@@ -16,7 +16,7 @@ const twoBlockDoc = () =>
 
 test("targetRangeToModel resolves a range within one block", () => {
   const d = twoBlockDoc();
-  const { map } = render(d, project(d));
+  const { map } = render(project(d));
   // "a" to "ab" -- offsets 1 to 2, both inside block1's text node
   const start = offsetToDomPoint(d, map, 1);
   const end = offsetToDomPoint(d, map, 2);
@@ -26,7 +26,7 @@ test("targetRangeToModel resolves a range within one block", () => {
 
 test("targetRangeToModel resolves a range spanning two blocks", () => {
   const d = twoBlockDoc();
-  const { map } = render(d, project(d));
+  const { map } = render(project(d));
   // offset 2 (after 'a', before 'b' in block1) to offset 5 (after 'c', before 'd' in block2)
   const start = offsetToDomPoint(d, map, 2);
   const end = offsetToDomPoint(d, map, 5);
@@ -36,7 +36,7 @@ test("targetRangeToModel resolves a range spanning two blocks", () => {
 
 test("targetRangeToModel resolves a collapsed range to lo === hi", () => {
   const d = twoBlockDoc();
-  const { map } = render(d, project(d));
+  const { map } = render(project(d));
   const p = offsetToDomPoint(d, map, 4);
   const r: StaticRangeLike = { startContainer: p.node, startOffset: p.offset, endContainer: p.node, endOffset: p.offset };
   expect(targetRangeToModel(r, d, map)).toEqual({ lo: 4, hi: 4 });
@@ -44,7 +44,7 @@ test("targetRangeToModel resolves a collapsed range to lo === hi", () => {
 
 test("targetRangeToModel normalizes a reversed range (end before start in DOM order)", () => {
   const d = twoBlockDoc();
-  const { map } = render(d, project(d));
+  const { map } = render(project(d));
   const hiPoint = offsetToDomPoint(d, map, 5);
   const loPoint = offsetToDomPoint(d, map, 2);
   // Deliberately swapped: startContainer/startOffset carry the LATER model offset.

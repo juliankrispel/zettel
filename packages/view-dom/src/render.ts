@@ -569,8 +569,8 @@ export const renderChild = (c: ChildNode, map: OffsetMap, index: number, views?:
 
 // `views`: the island views this surface draws, keyed by type; a type absent from it is drawn as
 // the `￼` placeholder, silently. It is threaded through to renderBlock and on to captureInline. A block's own attributes
-// (an ordered list's start) come from its node, so `doc` is unread; the parameter is the public shape.
-export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }): { root: HTMLElement; map: OffsetMap } => {
+// (an ordered list's start) come from its node.
+export const render = (tree: ProjTree, opts?: { views?: IslandViews | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
@@ -596,7 +596,7 @@ export const render = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews |
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
 // `views` as for `render`: a type absent from it is drawn as the `￼` placeholder, silently.
-export const renderInert = (_doc: Doc, tree: ProjTree, opts?: { views?: IslandViews | undefined }): HTMLElement => {
+export const renderInert = (tree: ProjTree, opts?: { views?: IslandViews | undefined }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, opts?.views)));

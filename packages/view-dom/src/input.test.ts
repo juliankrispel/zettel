@@ -34,7 +34,7 @@ test("replace over a collapsed range ([lo,hi) with lo===hi) inserts text and adv
   // resolves to a real, correctly-positioned DOM point: offset 3 in the after-doc is
   // immediately after the inserted "x" (before "b"), so round-tripping through
   // domPointToOffset must yield 3 right back.
-  const { map } = render(after, project(after));
+  const { map } = render(project(after));
   const point = offsetToDomPoint(after, map, plan!.caretAfter);
   expect(domPointToOffset(after, map, point.node, point.offset)).toBe(3);
 });
@@ -91,7 +91,7 @@ test("split over a collapsed range inserts a paragraph marker at lo and advances
   expect(rootBlocks(tree)[2]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
   // Same round-trip check as the replace test above: offset 4 in the after-doc is
   // the start of the freshly-split (empty) middle block.
-  const { map } = render(after, tree);
+  const { map } = render(tree);
   const point = offsetToDomPoint(after, map, plan!.caretAfter);
   expect(domPointToOffset(after, map, point.node, point.offset)).toBe(4);
 });

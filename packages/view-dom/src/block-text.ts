@@ -109,7 +109,7 @@ export const blockTextOf = (entry: OffsetMapEntry): string => {
 // at all (the string appears nowhere in `packages/view-dom/src/mount.ts`), so no live,
 // composable, caret-mapped surface can ever produce a `showDeleted` DOM in the first place.
 // The only `showDeleted` consumer in this repo is a READ-ONLY track-changes panel
-// (`packages/view-dom/demo/playground.ts:190-199`), which calls `render(doc, project(doc,
+// (`packages/view-dom/demo/playground.ts:190-199`), which calls `render(project(doc,
 // undefined, { showDeleted: true }))` directly -- a separate, freshly-built render, never a
 // `mount()` -- so no composition and no caret mapping ever runs against it, and these two
 // readers are never asked to agree over it.

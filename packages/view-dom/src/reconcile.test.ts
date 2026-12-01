@@ -16,7 +16,7 @@ test("reconciling details preserves its native open state and disclosure DOM", (
     marker(details, "details"), text(pid("a", 1), "Details"),
     marker(body, "paragraph", {}, details), text(pid("a", 21), "Body"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const disclosure = root.querySelector("details")!;
   const summary = disclosure.querySelector("summary")!;
   const paragraph = disclosure.querySelector("p")!;
@@ -39,7 +39,7 @@ test("reconciling marked inline content: adding a mark to an unmarked run does n
   // d1: "a" (unmarked) + "b" (bold) -> DOM: a<strong>b</strong>
   const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));
   const d1 = applyOp(d1base, addMark(d1base, 2, 3, "bold", pid("base", 5), true)); // bold over "b"
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const p = root.children[0] as HTMLElement;
   expect(p.tagName).toBe("P");
   const strongEl = p.querySelector("strong")!;
@@ -70,7 +70,7 @@ test("reconciling marked inline content: adding a mark to an unmarked run does n
 test("reconciling marked inline content: toggling bold off removes the <strong> wrapper and keeps the text", () => {
   const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));
   const d1 = applyOp(d1base, addMark(d1base, 2, 3, "bold", pid("base", 5), true)); // bold over "b"
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const p = root.children[0] as HTMLElement;
   expect(p.querySelector("strong")).not.toBeNull();
 
@@ -87,7 +87,7 @@ test("reconciling marked inline content: toggling bold off removes the <strong> 
 test("reconciling marked inline content: a text edit inside a bold run (same attrs) preserves the bold text node's identity", () => {
   const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "bold"));
   const d1 = applyOp(d1base, addMark(d1base, 2, 6, "bold", pid("base", 5), true)); // bold over "bold"
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const p = root.children[0] as HTMLElement;
   const strongEl = p.querySelector("strong")!;
   const boldTextNode = strongEl.childNodes[0]!;
@@ -113,7 +113,7 @@ test("reconciling marked inline content: a block with BOTH its own inline text a
     marker(pid("a", 10), "list", {}, pid("a", 1)),
     marker(pid("a", 11), "list-item", {}, pid("a", 10)), text(pid("a", 12), "sub"),
   );
-  const { root } = render(d1base, project(d1base));
+  const { root } = render(project(d1base));
   const outerItemEl = root.children[0]!.children[0] as HTMLElement; // <li data-z="a:1">
   expect(outerItemEl.tagName).toBe("LI");
   const nestedListEl = outerItemEl.children[0] as HTMLElement; // the nested <ul>
@@ -155,7 +155,7 @@ test("reconciling marked inline content: a block with own inline text AND a chil
     marker(pid("a", 10), "list", {}, pid("a", 1)),
     marker(pid("a", 11), "list-item", {}, pid("a", 10)), text(pid("a", 12), "sub"),
   );
-  const { root } = render(d1base, project(d1base));
+  const { root } = render(project(d1base));
   const outerItemEl = root.children[0]!.children[0] as HTMLElement; // <li data-z="a:1">
   const nestedListEl = outerItemEl.children[0] as HTMLElement; // the nested <ul>, UNCHANGED below
   const removeSpy = vi.spyOn(nestedListEl, "remove");
@@ -178,7 +178,7 @@ test("reconciling marked inline content: a block with own inline text AND a chil
 
 test("reconciling marked inline content: block element identity is preserved on a format toggle", () => {
   const d1 = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const p = root.children[0] as HTMLElement;
 
   const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
@@ -195,7 +195,7 @@ test("text-only change in block 2 preserves block 1's element and updates block 
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "two"),
   );
-  const { root, map } = render(d1, project(d1));
+  const { root, map } = render(project(d1));
   const block1El = root.children[0]!;
   const block2El = root.children[1]!;
   const block2TextNode = block2El.childNodes[0]!;
@@ -226,7 +226,7 @@ test("inserting a block between two preserves the originals and places the new o
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "first"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "third"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const firstEl = root.children[0]!;
   const thirdEl = root.children[1]!;
 
@@ -252,7 +252,7 @@ test("removing a block removes its element and preserves the siblings' node iden
     marker(pid("base", 5), "paragraph"), text(pid("base", 6), "second"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "third"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const firstEl = root.children[0]!;
   const middleEl = root.children[1]!;
   const thirdEl = root.children[2]!;
@@ -275,7 +275,7 @@ test("reordering two blocks preserves both elements' identity and swaps DOM orde
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "alpha"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "beta"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const alphaEl = root.children[0]!;
   const betaEl = root.children[1]!;
 
@@ -297,7 +297,7 @@ test("reconciling a nested child block's text preserves parent and sibling child
     marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "one"),
     marker(pid("a", 3), "list-item", {}, pid("a", 0)), text(pid("a", 4), "two"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const listEl = root.children[0]!;
   const item1El = listEl.children[0]!;
   const item2El = listEl.children[1]!;
@@ -320,7 +320,7 @@ test("a nested child block being inserted preserves the parent and the existing 
     marker(pid("a", 0), "list"),
     marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "one"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const listEl = root.children[0]!;
   const item1El = listEl.children[0]!;
 
@@ -339,7 +339,7 @@ test("a nested child block being inserted preserves the parent and the existing 
 
 test("a block whose blockType changed keeps the same data-z but gets a new element with the new tag", () => {
   const d1 = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const originalEl = root.children[0]!;
   expect(originalEl.tagName).toBe("P");
 
@@ -360,7 +360,7 @@ test("a block's canonical CLI handle is its native anchor id through initial ren
   const blockId = pid("writer@example.com", 42);
   const handle = serializePositionId(blockId);
   const d1 = doc(marker(blockId, "paragraph"), text(pid("writer@example.com", 43), "hi"));
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const originalEl = root.children[0] as HTMLElement;
 
   expect(originalEl.id).toBe(handle);
@@ -378,7 +378,7 @@ test("a block's canonical CLI handle is its native anchor id through initial ren
 
 test("reconcile on an empty block adds and removes the <br> filler consistently with render", () => {
   const d1 = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const el = root.children[0]!;
   expect(el.querySelector("br")).toBeNull();
 
@@ -402,7 +402,7 @@ test("reconcile's OffsetMap orders nested block entries post-order, like render'
     marker(pid("b", 1), "list-item", {}, pid("b", 0)), text(pid("b", 2), "aa"),
     marker(pid("b", 20), "list-item", {}, pid("b", 0)), text(pid("b", 21), "bb"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
 
   // Reconcile against an equivalent doc (text-only change) so the map is rebuilt fresh
   // by reconcile rather than by render.
@@ -432,7 +432,7 @@ test("a container block's blockType change preserves descendant block element id
     marker(pid("base", 0), "blockquote"),
     marker(pid("base", 1), "paragraph", {}, pid("base", 0)), text(pid("base", 2), "hi"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const containerEl = root.children[0]!;
   expect(containerEl.tagName).toBe("BLOCKQUOTE");
   const childEl = containerEl.children[0]!;
@@ -469,7 +469,7 @@ test("a container block's blockType change preserves descendant block element id
 test("reconciling a link mark's URL change: block identity preserved, touched === 1, new href shown (proves reconcile.ts is tag-agnostic for <a>, zero changes needed)", () => {
   const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
   const d1 = applyOp(d1base, addMark(d1base, 1, 3, "link", pid("base", 5), "https://old.example"));
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const p = root.children[0] as HTMLElement;
   const oldA = p.querySelector("a")!;
   expect(oldA).not.toBeNull();
@@ -498,7 +498,7 @@ test("reconciling a bold edit to the MIDDLE of a fully-linked run: the run enter
   // bare text node.
   const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linktext"));
   const d1 = applyOp(d1base, addMark(d1base, 1, 9, "link", pid("base", 5), "https://z"));
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const p = root.children[0] as HTMLElement;
   expect(p.querySelectorAll("a")).toHaveLength(1);
   const oldA = p.querySelector("a")!;
@@ -557,7 +557,7 @@ test("reconciling identical trees is a no-op that preserves all node identities"
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "two"),
   );
-  const { root } = render(d1, project(d1));
+  const { root } = render(project(d1));
   const block1El = root.children[0]!;
   const block2El = root.children[1]!;
   const text1Node = block1El.childNodes[0]!;
@@ -669,7 +669,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"), // the outer paragraph (will be edited)
     marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells), // the table (untouched)
   );
-  const { root } = render(d1, project(d1), { views: builtinViewsForTest });
+  const { root } = render(project(d1), { views: builtinViewsForTest });
   expect(root.children).toHaveLength(2);
 
   const table = root.querySelector("table")!;
@@ -686,7 +686,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hiya"),
     marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells),
   );
-  reconcile(root, project(d2), undefined, undefined, { views: builtinViewsForTest });
+  reconcile(root, project(d2), undefined, { views: builtinViewsForTest });
 
   // The outer paragraph's own edit actually landed.
   expect(root.children[0]!.textContent).toBe("hiya");

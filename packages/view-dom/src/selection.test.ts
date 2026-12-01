@@ -25,7 +25,7 @@ const twoBlockDoc = () =>
 
 test("caret in block 2's text at intra-offset 1 maps to the correct model offset, and round-trips", () => {
   const d = twoBlockDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const block2Text = root.children[1]!.childNodes[0]!;
   expect(block2Text.textContent).toBe("wxyz");
 
@@ -39,7 +39,7 @@ test("caret in block 2's text at intra-offset 1 maps to the correct model offset
 
 test("caret at a block boundary (offset 0 of a block's text) maps to the block's content-start offset, and round-trips", () => {
   const d = twoBlockDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const block1Text = root.children[0]!.childNodes[0]!;
 
   const offset = domPointToOffset(d, map, block1Text, 0);
@@ -52,7 +52,7 @@ test("caret at a block boundary (offset 0 of a block's text) maps to the block's
 
 test("caret at the end of a block's text round-trips to the end of that block's own text node (not the next block's start)", () => {
   const d = twoBlockDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const block1Text = root.children[0]!.childNodes[0]!;
 
   const offset = domPointToOffset(d, map, block1Text, 3); // end of "abc"
@@ -71,7 +71,7 @@ test("the offset after an opaque figure maps to the parent block boundary, not i
     marker(pid("fig", 0), "paragraph"),
     island(pid("fig", 1), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Map" }, {}),
   );
-  const { root, map } = render(d, project(d), { views: { figure: figureView } });
+  const { root, map } = render(project(d), { views: { figure: figureView } });
   const paragraph = root.querySelector("p")!;
   const figure = root.querySelector("figure")!;
 
@@ -83,7 +83,7 @@ test("the offset after an opaque figure maps to the parent block boundary, not i
 
 test("caret addressed to the block element itself (not a text node) resolves via child-index accounting", () => {
   const d = twoBlockDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const block1El = root.children[0] as HTMLElement;
   const block1Text = block1El.childNodes[0]!;
   expect(block1El.childNodes).toHaveLength(1);
@@ -98,7 +98,7 @@ test("caret addressed to the block element itself (not a text node) resolves via
 
 test("empty block (rendered as <br>, empty inlines) maps to its content-start offset regardless of whether the <p> or the <br> is addressed, and round-trips to the <p> element", () => {
   const d = doc(marker(pid("e", 0), "paragraph"));
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0] as HTMLElement;
   const br = p.childNodes[0]!;
   expect(p.innerHTML).toBe("<br>");
@@ -126,7 +126,7 @@ test("multi-inline block (text, inline-object placeholder, text): boundary offse
     inlineObject(pid("c", 20), "widget"),
     text(pid("c", 21), "cd"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0] as HTMLElement;
   expect(p.childNodes).toHaveLength(3);
   const [abNode, widgetNode, cdNode] = p.childNodes as unknown as [Node, Node, Node];
@@ -161,7 +161,7 @@ test("nested blocks: caret inside a list-item's text resolves to the deepest (li
     marker(pid("b", 1), "list-item", {}, pid("b", 0)), text(pid("b", 2), "aa"),
     marker(pid("b", 20), "list-item", {}, pid("b", 0)), text(pid("b", 21), "bb"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const list = root.children[0]!;
   const item2 = list.children[1]!;
   const item2Text = item2.childNodes[0]!;
@@ -180,7 +180,7 @@ test("nested blocks: caret inside a list-item's text resolves to the deepest (li
 
 test("domPointToOffset throws for a DOM node that belongs to no block in the map", () => {
   const d = twoBlockDoc();
-  const { map } = render(d, project(d));
+  const { map } = render(project(d));
   const foreign = document.createTextNode("nowhere");
   expect(() => domPointToOffset(d, map, foreign, 0)).toThrow();
 });
@@ -198,7 +198,7 @@ test("domPointToOffset descends when a caret is addressed against a container bl
     marker(pid("g", 1), "list-item", {}, pid("g", 0)), text(pid("g", 2), "project"),
     marker(pid("g", 20), "list-item", {}, pid("g", 0)), text(pid("g", 21), "render"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const list = root.children[0] as HTMLElement;
   expect(list.tagName).toBe("UL");
   expect(list.children).toHaveLength(2);
@@ -228,7 +228,7 @@ const marksDoc = () => {
 
 test("selection through inline-mark elements: nested text nodes, boundaries, and element-addressed points all round-trip", () => {
   const d = marksDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0] as HTMLElement;
   expect(p.textContent).toBe("plainboldbi");
   expect(p.childNodes).toHaveLength(3);
@@ -319,7 +319,7 @@ const linkDoc = () => {
 
 test("selection through a valued link mark: a point inside <a>'s plain text maps to the right offset and inverts, including the link/plain boundary and a nested <a><strong>", () => {
   const d = linkDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0] as HTMLElement;
   expect(p.textContent).toBe("plainlinktail");
   // Structure: "plain" (bare text), <a href>[<strong>li</strong>, "nk"]</a> (coalesced), "tail".
@@ -397,7 +397,7 @@ test("domPointToOffset still descends (not throws) for a caret addressed against
     marker(pid("h", 1), "list-item", {}, pid("h", 0)), text(pid("h", 2), "x"),
     marker(pid("h", 20), "list-item", {}, pid("h", 0)), text(pid("h", 21), "y"),
   );
-  const { root: listRoot, map: listMap } = render(listDoc, project(listDoc));
+  const { root: listRoot, map: listMap } = render(project(listDoc));
   const ul = listRoot.children[0] as HTMLElement;
   expect(ul.tagName).toBe("UL");
   const item2Text = ul.children[1]!.childNodes[0]!;
@@ -418,7 +418,7 @@ const threeItemListDoc = () =>
 
 test("container-addressed descent: (ul, k) for each item index resolves to that item's content start, and (ul, numItems) resolves to the last item's end -- none throw", () => {
   const d = threeItemListDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const ul = root.children[0] as HTMLElement;
   expect(ul.tagName).toBe("UL");
   expect(ul.children).toHaveLength(3);
@@ -435,7 +435,7 @@ test("container-addressed descent: (ul, k) for each item index resolves to that 
 
 test("no-throw sweep: domPointToOffset(ul, k) does not throw for any k in 0..childCount", () => {
   const d = threeItemListDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const ul = root.children[0] as HTMLElement;
   for (let k = 0; k <= ul.children.length; k++) {
     expect(() => domPointToOffset(d, map, ul, k)).not.toThrow();
@@ -444,7 +444,7 @@ test("no-throw sweep: domPointToOffset(ul, k) does not throw for any k in 0..chi
 
 test("round-trip: a caret inside an item's text survives domPointToOffset -> offsetToDomPoint", () => {
   const d = threeItemListDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const ul = root.children[0] as HTMLElement;
   const item1Text = ul.children[1]!.childNodes[0]!;
 
@@ -456,7 +456,7 @@ test("round-trip: a caret inside an item's text survives domPointToOffset -> off
 
 test("offsetToDomPoint at a container boundary lands inside the right <li>'s text, not the bare <ul>", () => {
   const d = threeItemListDoc();
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const ul = root.children[0] as HTMLElement;
   const item0Text = ul.children[0]!.childNodes[0]!;
 
@@ -468,7 +468,7 @@ test("offsetToDomPoint at a container boundary lands inside the right <li>'s tex
 
 test("empty item: a list-item with no own text (marker only, <br> filler) resolves without throwing, whether addressed via the <li> or the containing <ul>", () => {
   const d = doc(marker(pid("i", 0), "list"), marker(pid("i", 1), "list-item", {}, pid("i", 0)));
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const ul = root.children[0] as HTMLElement;
   const li = ul.children[0] as HTMLElement;
   expect(li.innerHTML).toBe("<br>");
@@ -489,7 +489,7 @@ test("nested list: a list-item with no own text keeps its caret on its own fille
     marker(pid("j", 2), "list", {}, pid("j", 1)),
     marker(pid("j", 3), "list-item", {}, pid("j", 2)), text(pid("j", 4), "deep"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const outerUl = root.children[0] as HTMLElement;
   const outerLi = outerUl.children[0] as HTMLElement;
   const innerUl = outerLi.querySelector("ul")!;
@@ -513,7 +513,7 @@ test("blockquote with paragraph children round-trips a caret through container d
     marker(pid("k", 1), "paragraph", {}, pid("k", 0)), text(pid("k", 2), "one"),
     marker(pid("k", 20), "paragraph", {}, pid("k", 0)), text(pid("k", 21), "two"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const bq = root.children[0] as HTMLElement;
   expect(bq.tagName).toBe("BLOCKQUOTE");
   expect(bq.children).toHaveLength(2);
@@ -540,7 +540,7 @@ test("combined-content (own text AND a nested child block): domPointToOffset deg
     marker(pid("m", 20), "list", {}, pid("m", 1)),
     marker(pid("m", 21), "list-item", {}, pid("m", 20)), text(pid("m", 22), "sub"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const outerLi = root.children[0]!.children[0] as HTMLElement;
   expect(outerLi.childNodes).toHaveLength(2); // own text "own", then the nested <ul>
   expect(outerLi.childNodes[0]!.textContent).toBe("own");
@@ -602,7 +602,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
 
   test("plain text block: oracle and domPointToOffset agree at the start, middle, and end", () => {
     const d = twoBlockDoc();
-    const { root, map } = render(d, project(d));
+    const { root, map } = render(project(d));
     const block1El = root.children[0] as HTMLElement;
     const block1Text = block1El.childNodes[0]!;
     const entry = map.blocks.get(block1El)!;
@@ -613,7 +613,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
 
   test("mark-wrapper block: oracle CAN answer for the nested text node directly, but refuses the <strong> wrapper element itself -- domPointToOffset resolves both", () => {
     const d = marksDoc();
-    const { root, map } = render(d, project(d));
+    const { root, map } = render(project(d));
     const p = root.children[0] as HTMLElement;
     const entry = map.blocks.get(p)!;
     const strongBold = p.childNodes[1] as HTMLElement;
@@ -625,7 +625,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
 
   test("block-element-addressed point: oracle refuses (the block element is not one of its own inlines), domPointToOffset resolves via child-index accounting", () => {
     const d = twoBlockDoc();
-    const { root, map } = render(d, project(d));
+    const { root, map } = render(project(d));
     const block1El = root.children[0] as HTMLElement;
     const entry = map.blocks.get(block1El)!;
     expect(blockCaretOffsetOracle(entry, block1El, 0)).toBeNull();
@@ -634,7 +634,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
 
   test("container block: oracle refuses (the container owns no inlines of its own), domPointToOffset descends into the addressed child", () => {
     const d = threeItemListDoc();
-    const { root, map } = render(d, project(d));
+    const { root, map } = render(project(d));
     const ul = root.children[0] as HTMLElement;
     const entry = map.blocks.get(ul)!;
     expect(entry.inlines.length).toBe(0);
@@ -680,7 +680,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
 
 test("mention boundaries keep the caret outside the uneditable chip and round-trip", () => {
   const d = doc(marker(pid("m", 0), "paragraph"), inlineObject(pid("m", 1), "mention", { seat: "nik" }));
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const paragraph = root.querySelector("p")!;
   for (const offset of [1, 2]) {
     const point = offsetToDomPoint(d, map, offset);

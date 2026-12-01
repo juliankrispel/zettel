@@ -196,7 +196,7 @@ const editorHandle = Object.assign(handle, { retokenized: (): number => retokeni
 const panel = document.getElementById("track-changes")!;
 const renderPanel = (): void => {
   const doc = handle.getDoc();
-  const { root } = render(doc, project(doc, undefined, { showDeleted: true }));
+  const { root } = render(project(doc, undefined, { showDeleted: true }));
   root.setAttribute("contenteditable", "false"); // render() defaults to true; this panel is read-only
   // Strip `data-z` -- purposeless here: reconcile.ts's block-matching key (render.ts's
   // `zid`) only matters for a LIVE mount, and this panel is never reconciled, just fully

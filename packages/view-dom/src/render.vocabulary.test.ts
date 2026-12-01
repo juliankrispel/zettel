@@ -41,7 +41,7 @@ test("a checked list item renders a checkbox before its text", () => {
     text(pid("a", 2), "done"),
   );
   d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), true));
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const li = root.querySelector("li")!;
   const box = li.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
   expect(box).not.toBeNull();
@@ -74,7 +74,7 @@ test("G-1 (render half): a code-marked run's interior is LITERAL — ** renders 
   // asterisks as characters and must not manufacture emphasis from them.
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "**bold**"));
   d = applyOp(d, addMark(d, 1, 9, "code", pid("base", 5), true)); // the whole run
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.querySelectorAll("strong").length).toBe(0);
   expect(p.querySelectorAll("em").length).toBe(0);
@@ -88,7 +88,7 @@ test("code nests INNERMOST: a run that is bold and code renders <strong><code>",
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "x"));
   d = applyOp(d, addMark(d, 1, 2, "bold", pid("base", 5), true));
   d = applyOp(d, addMark(d, 1, 2, "code", pid("base", 6), true));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.childNodes).toHaveLength(1);
   const strong = p.childNodes[0] as HTMLElement;
@@ -103,7 +103,7 @@ test("code nests inside em too: italic + code renders <em><code>", () => {
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "y"));
   d = applyOp(d, addMark(d, 1, 2, "italic", pid("base", 5), true));
   d = applyOp(d, addMark(d, 1, 2, "code", pid("base", 6), true));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const em = root.children[0]!.childNodes[0] as HTMLElement;
   expect(em.tagName).toBe("EM");
   expect((em.childNodes[0] as HTMLElement).tagName).toBe("CODE");
@@ -117,7 +117,7 @@ test("a leaf block whose text ENDS with a newline gets a trailing <br>, so the l
   // Blink snaps the caret back in front of the newline. The <br> gives that last line a box.
   // Same mechanism as the empty-block filler directly above it in render.ts, one case wider.
   const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "one\n"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const pre = root.children[0]!;
   expect(pre.tagName).toBe("PRE");
   expect(pre.querySelector("br")).not.toBeNull();
@@ -126,7 +126,7 @@ test("a leaf block whose text ENDS with a newline gets a trailing <br>, so the l
 
 test("a block NOT ending in a newline gets no filler", () => {
   const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "one\ntwo"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   expect(root.children[0]!.querySelector("br")).toBeNull();
 });
 
@@ -134,7 +134,7 @@ test("the trailing-newline filler leaves the offset map alone", () => {
   // The caret maps through TEXT nodes; a filler that got counted would shift every
   // offset after it and move the bug rather than fix it.
   const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "x\n"));
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const entry = map.blocks.get(root.children[0] as HTMLElement)!;
   expect(entry.inlines).toHaveLength(1);
   expect(entry.inlines[0]!.len).toBe(2);

@@ -49,7 +49,7 @@ const listView: IslandView = {
 const views: IslandViews = { bare: listView };
 const lis = (root: HTMLElement): string[] => [...root.querySelectorAll("li")].map((li) => li.getAttribute("data-id")!);
 const shellOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>(`[data-z-island="${iZid}"]`)!;
-const drawn = (d: Doc): HTMLElement => render(d, project(d), { views }).root;
+const drawn = (d: Doc): HTMLElement => render(project(d), { views }).root;
 
 let handle: MountHandle | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; });
@@ -91,16 +91,16 @@ test("a slot keyed __proto__ answers its blocks when stored and [] when not", ()
   };
   const stored = doc(marker(pid("p", 0), "paragraph"), island(I, "bare", {}, Object.defineProperty({}, "__proto__", { value: rows(0, 1), enumerable: true })));
   const none = doc(marker(pid("p", 0), "paragraph"), island(I, "bare", {}, {}));
-  expect(render(stored, project(stored), { views: view }).root.querySelectorAll("li").length).toBe(2);
-  expect(render(none, project(none), { views: view }).root.querySelectorAll("li").length).toBe(0);
+  expect(render(project(stored),{ views: view }).root.querySelectorAll("li").length).toBe(2);
+  expect(render(project(none),{ views: view }).root.querySelectorAll("li").length).toBe(0);
 });
 
 test("the island is rebuilt when a ctx.blocks answer changes, under reconcile and under a mount", () => {
   const d = withSlots({ items: rows(0, 1), note: para(5, "n"), extra: rows(7) });
-  const { root } = render(d, project(d), { views });
+  const { root } = render(project(d), { views });
   const before = shellOf(root);
   const next = change(d, addRow(d, "items", 0));
-  reconcile(root, project(next), undefined, undefined, { views });
+  reconcile(root, project(next), undefined,{ views });
   const after = shellOf(root);
   expect(after === before, "a new element").toBe(false);
   expect(after.querySelectorAll("li").length).toBe(3);
@@ -118,16 +118,16 @@ test("the island is rebuilt when a ctx.blocks answer changes, under reconcile an
 
 test("the island is not rebuilt when a slot it did not ask about changes", () => {
   const d = withSlots({ items: rows(0, 1), note: para(5, "n"), extra: rows(7) });
-  const { root } = render(d, project(d), { views });
+  const { root } = render(project(d), { views });
   const before = shellOf(root);
 
   const note = slotOf(d, "note");
   const typed = change(d, spliceAt(note, positionCount(note), 0, [text(pid("t", 1), "!")], undefined, path("note")));
-  reconcile(root, project(typed), undefined, undefined, { views });
+  reconcile(root, project(typed), undefined,{ views });
   expect(shellOf(root) === before, "text in a slot it only painted").toBe(true);
 
   const grown = change(typed, addRow(typed, "extra", 2));
-  reconcile(root, project(grown), undefined, undefined, { views });
+  reconcile(root, project(grown), undefined,{ views });
   expect(shellOf(root) === before, "a block in a slot it never read").toBe(true);
 });
 
@@ -145,11 +145,11 @@ test("a slot is walked only when its document changed, not on every edit elsewhe
     return walks;
   };
   const reconciled = (tree: ReturnType<typeof project>, root: HTMLElement): number =>
-    counting(() => reconcile(root, tree, undefined, undefined, { views }));
+    counting(() => reconcile(root, tree, undefined, { views }));
   const d = withSlots({ items: counted(rows(0, 1)), note: para(5, "n") });
   const tree = project(d);
   let root!: HTMLElement;
-  expect(counting(() => { root = render(d, tree, { views }).root; }), "the draw walks items once").toBe(1);
+  expect(counting(() => { root = render(tree, { views }).root; }), "the draw walks items once").toBe(1);
   const before = shellOf(root);
 
   let cur = d;
@@ -179,10 +179,10 @@ test("a ctx.blocks call after render returned answers [] and is not remembered",
   let kept: IslandRenderCtx | undefined;
   const late: IslandViews = { bare: { render: (_node, ctx) => { kept = ctx; return document.createElement("section"); } } };
   const d = withSlots({ items: rows(0, 1) });
-  const { root } = render(d, project(d), { views: late });
+  const { root } = render(project(d), { views: late });
   expect(kept!.blocks("items")).toEqual([]);
   const before = shellOf(root);
-  reconcile(root, project(change(d, addRow(d, "items", 0))), undefined, undefined, { views: late });
+  reconcile(root, project(change(d, addRow(d, "items", 0))), undefined, { views: late });
   expect(shellOf(root) === before).toBe(true);
 });
 
@@ -194,11 +194,11 @@ test("a view that starts asking is rebuilt for that key from then on", () => {
     } },
   };
   const quiet = withSlots({ items: rows(0) }, { list: false });
-  const { root } = render(quiet, project(quiet), { views: maybe });
+  const { root } = render(project(quiet),{ views: maybe });
   const asking = withSlots({ items: rows(0) }, { list: true });
-  reconcile(root, project(asking), undefined, undefined, { views: maybe });
+  reconcile(root, project(asking), undefined,{ views: maybe });
   const second = shellOf(root);
-  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, undefined, { views: maybe });
+  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, { views: maybe });
   expect(shellOf(root) === second).toBe(false);
 });
 
@@ -212,15 +212,15 @@ test("a view that stops asking is no longer rebuilt for that key", () => {
     } },
   };
   const asking = withSlots({ items: rows(0) }, { list: true });
-  const { root } = render(asking, project(asking), { views: maybe });
+  const { root } = render(project(asking),{ views: maybe });
   const first = shellOf(root);
-  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, undefined, { views: maybe });
+  reconcile(root, project(change(asking, addRow(asking, "items", 0))), undefined, { views: maybe });
   expect(shellOf(root) === first, "asked: a new block rebuilds").toBe(false);
 
   const quiet = withSlots({ items: rows(0) }, { list: false });
-  reconcile(root, project(quiet), undefined, undefined, { views: maybe });
+  reconcile(root, project(quiet), undefined,{ views: maybe });
   const second = shellOf(root);
   expect(second.getAttribute("data-asked")).toBe("false");
-  reconcile(root, project(change(quiet, addRow(quiet, "items", 1))), undefined, undefined, { views: maybe });
+  reconcile(root, project(change(quiet, addRow(quiet, "items", 1))), undefined, { views: maybe });
   expect(shellOf(root) === second, "no longer asked: a new block keeps it").toBe(true);
 });

@@ -142,7 +142,7 @@ test("Gate 1d -- inside a container, the FIRST keystroke after mount costs what 
   // gate measures cache churn it created itself, which is how its first draft "failed" against a
   // working fix.
   const tree1 = p.project(doc1);
-  let gen = reconcile(root, tree1, undefined, doc1);
+  let gen = reconcile(root, tree1, undefined);
 
   // NON-VACUITY: the corpus really is one container holding CONTAINED blocks, which is the only
   // shape that can lose the reference-skip. A flat corpus would make the equality trivial.
@@ -153,7 +153,7 @@ test("Gate 1d -- inside a container, the FIRST keystroke after mount costs what 
   const touches: number[] = [];
   for (let k = 1; k <= 2; k++) {
     d = applyOp(d, spliceAt(d, editAt, 1, undefined, undefined, undefined, pid("del", k)));
-    gen = reconcile(root, p.project(d), gen.nodeMap, d);
+    gen = reconcile(root, p.project(d), gen.nodeMap);
     touches.push(gen.touched);
   }
   const [first, second] = touches as [number, number];
@@ -171,14 +171,14 @@ test("Gate 1b -- checked task reconcile consumes projected checked state, not re
     const p = projector();
     const tree1 = p.project(doc1);
     const root = document.createElement("div");
-    const gen1 = reconcile(root, tree1, undefined, doc1);
+    const gen1 = reconcile(root, tree1, undefined);
 
     const editOffset = 1 + 20 * LEAF + 10;
     const doc2 = applyOp(doc1, spliceAt(doc1, editOffset, 1, undefined, undefined, undefined, pid("del-task", 0)));
     const tree2 = p.project(doc2);
     attrsAt.mockClear();
 
-    reconcile(root, tree2, gen1.nodeMap, doc2);
+    reconcile(root, tree2, gen1.nodeMap);
 
     expect(attrsAt).not.toHaveBeenCalled();
   } finally {
@@ -222,13 +222,13 @@ test("Gate 1c -- a NESTED list costs zero attributesAt on reconcile", () => {
     const p = projector();
     const tree1 = p.project(doc1);
     const root = document.createElement("div");
-    const gen1 = reconcile(root, tree1, undefined, doc1);
+    const gen1 = reconcile(root, tree1, undefined);
 
     const doc2 = applyOp(doc1, spliceAt(doc1, 3, 1, undefined, undefined, undefined, pid("del-nested", 0)));
     const tree2 = p.project(doc2);
     attrsAt.mockClear();
 
-    reconcile(root, tree2, gen1.nodeMap, doc2);
+    reconcile(root, tree2, gen1.nodeMap);
 
     // NON-VACUITY: the corpus really does contain parent list-items, which is the only shape
     // that can reach the expensive branch. Without this, a fixture that accidentally projected
@@ -420,7 +420,7 @@ test("Gate 6 -- flat-corpus child-descent guard: domPointToOffset never hits the
   const doc = sumTreeDoc("base", BLOCK_COUNT);
   const p = projector();
   const tree = p.project(doc);
-  const { map } = render(doc, tree);
+  const { map } = render(tree);
 
   expect(map.blocks.size).toBe(BLOCK_COUNT);
   for (const [el, entry] of map.blocks) {

@@ -8,7 +8,7 @@ import { render, renderInert, blockTag, safeHref } from "./render.js";
 
 test("renders a paragraph block with text content", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   expect(root.children).toHaveLength(1);
   const p = root.children[0]!;
   expect(p.tagName).toBe("P");
@@ -18,7 +18,7 @@ test("renders a paragraph block with text content", () => {
 
 test("renders a heading marker as h1", () => {
   const d = doc(marker(pid("base", 0), "heading"), text(pid("base", 1), "Title"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const h = root.children[0]!;
   expect(h.tagName).toBe("H1");
   expect(h.textContent).toBe("Title");
@@ -30,7 +30,7 @@ test("renders a details block as native disclosure with its own text in summary"
     marker(details, "details"), text(pid("base", 1), "Why it matters"),
     marker(pid("base", 20), "paragraph", {}, details), text(pid("base", 21), "Hidden body"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const disclosure = root.querySelector("details")!;
   const summary = disclosure.querySelector(":scope > summary")!;
 
@@ -43,7 +43,7 @@ test("renders a details block as native disclosure with its own text in summary"
 
 test("renders an empty block with a <br> filler", () => {
   const d = doc(marker(pid("base", 0), "paragraph"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.tagName).toBe("P");
   expect(p.getAttribute("data-z")).toBe("base:0");
@@ -55,7 +55,7 @@ test("renders a two-block doc as sibling block elements in order", () => {
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),
     marker(pid("base", 3), "heading"), text(pid("base", 4), "two"),
   );
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   expect(root.children).toHaveLength(2);
   expect(root.children[0]!.tagName).toBe("P");
   expect(root.children[0]!.textContent).toBe("one");
@@ -74,7 +74,7 @@ test("blockTag maps known block types and falls back to p", () => {
 
 test("render root is a contenteditable div", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   expect(root.tagName).toBe("DIV");
   expect(root.getAttribute("contenteditable")).toBe("true");
 });
@@ -89,7 +89,7 @@ test("render root is a contenteditable div", () => {
 // same doc, same project() call, opposite promise.
 test("renderInert produces no contenteditable node, at any depth, and still renders the doc's text", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const root = renderInert(d, project(d));
+  const root = renderInert(project(d));
   expect(root.tagName).toBe("DIV");
   expect(root.getAttribute("contenteditable")).toBeNull();
   expect(root.querySelectorAll("[contenteditable]").length).toBe(0);
@@ -98,7 +98,7 @@ test("renderInert produces no contenteditable node, at any depth, and still rend
 
 test("OffsetMap records marker id and ordered inline (node,len) per block", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0]!;
   const entry = map.blocks.get(p as HTMLElement);
   expect(entry).toBeDefined();
@@ -119,7 +119,7 @@ test("a container block (empty own-text, non-empty children) gets no <br> filler
     marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "a"),
     marker(pid("a", 3), "list-item", {}, pid("a", 0)), text(pid("a", 4), "b"),
   );
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   expect(root.children).toHaveLength(1);
   const list = root.children[0]!;
   expect(list.tagName).toBe("UL");
@@ -148,7 +148,7 @@ test("renders bold/italic marks as canonically-nested <strong>/<em> wrappers", (
   d = applyOp(d, addMark(d, 2, 3, "bold", pid("base", 5), true)); // bold over "b"
   d = applyOp(d, addMark(d, 3, 4, "bold", pid("base", 6), true)); // bold over "c"
   d = applyOp(d, addMark(d, 3, 4, "italic", pid("base", 7), true)); // italic over "c"
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0]!;
   expect(p.tagName).toBe("P");
   expect(p.textContent).toBe("abc");
@@ -185,7 +185,7 @@ test("renders bold/italic marks as canonically-nested <strong>/<em> wrappers", (
 test("renders an italic-only run as <em> (no <strong>)", () => {
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
   d = applyOp(d, addMark(d, 1, 3, "italic", pid("base", 5), true)); // italic over "hi"
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.childNodes).toHaveLength(1);
   const em = p.childNodes[0] as HTMLElement;
@@ -197,7 +197,7 @@ test("renders underline and strikethrough as live semantic <u>/<s> wrappers", ()
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "us"));
   d = applyOp(d, addMark(d, 1, 2, "underline", pid("base", 5), true));
   d = applyOp(d, addMark(d, 2, 3, "strikethrough", pid("base", 6), true));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
 
   expect(p.innerHTML).toBe("<u>u</u><s>s</s>");
@@ -210,7 +210,7 @@ test("canonical mark nesting keeps code innermost after underline and strikethro
   d = applyOp(d, addMark(d, 1, 2, "underline", pid("base", 6), true));
   d = applyOp(d, addMark(d, 1, 2, "strikethrough", pid("base", 7), true));
   d = applyOp(d, addMark(d, 1, 2, "code", pid("base", 8), true));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
 
   expect(root.children[0]!.innerHTML).toBe("<strong><u><s><code>x</code></s></u></strong>");
 });
@@ -235,7 +235,7 @@ test("renders a link mark as a sanitized <a href> wrapping the linked text", () 
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abc"));
   // offsets: marker@0, a@1, b@2, c@3 (text spans 1..4); link "bc" (offsets 2..4)
   d = applyOp(d, addMark(d, 2, 4, "link", pid("base", 5), "https://x"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.textContent).toBe("abc");
   expect(p.childNodes).toHaveLength(2);
@@ -251,7 +251,7 @@ test("an overlapping link+bold run renders <a href><strong>...</strong></a> (lin
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
   d = applyOp(d, addMark(d, 1, 3, "bold", pid("base", 5), true)); // bold over "hi"
   d = applyOp(d, addMark(d, 1, 3, "link", pid("base", 6), "https://y")); // link over "hi"
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.childNodes).toHaveLength(1);
   const a = p.childNodes[0] as HTMLElement;
@@ -271,7 +271,7 @@ test("a link that is only PARTIALLY bold renders as ONE continuous <a>, not mult
   // offsets: marker@0, text spans 1..9 ("linktext", 8 chars)
   d = applyOp(d, addMark(d, 1, 9, "link", pid("base", 5), "https://z")); // whole text linked
   d = applyOp(d, addMark(d, 4, 7, "bold", pid("base", 6), true)); // "kte" (middle) bold
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
   const p = root.children[0]!;
   expect(p.textContent).toBe("linktext");
 
@@ -304,7 +304,7 @@ test("two adjacent runs with DIFFERENT link values render as TWO separate <a> el
   // offsets: marker@0, text spans 1..7; "one" = 1..4, "two" = 4..7
   d = applyOp(d, addMark(d, 1, 4, "link", pid("base", 5), "https://one"));
   d = applyOp(d, addMark(d, 4, 7, "link", pid("base", 6), "https://two"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.childNodes).toHaveLength(2);
   const [a1, a2] = Array.from(p.childNodes) as [HTMLElement, HTMLElement];
@@ -320,7 +320,7 @@ test("a link run followed by an unlinked run closes the anchor: one <a> then bar
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linkplain"));
   // offsets: marker@0, text spans 1..10; "link" = 1..5, "plain" = 5..10 (unlinked)
   d = applyOp(d, addMark(d, 1, 5, "link", pid("base", 5), "https://x"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   expect(p.childNodes).toHaveLength(2);
   const [a, tail] = Array.from(p.childNodes) as [HTMLElement, Node];
@@ -334,7 +334,7 @@ test("a link run followed by an unlinked run closes the anchor: one <a> then bar
 test("a javascript: link renders <a> with NO href attribute but the text is still present", () => {
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
   d = applyOp(d, addMark(d, 1, 3, "link", pid("base", 5), "javascript:alert(1)"));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const p = root.children[0]!;
   const a = p.childNodes[0] as HTMLElement;
   expect(a.tagName).toBe("A");
@@ -359,10 +359,7 @@ const tree = (): ProjTree => ({
 });
 
 test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", () => {
-  // A real (empty) Doc, not a stub: `doc` must be Doc-shaped even here, where the ProjTree is
-  // hand-built and doesn't correspond to any real backing store -- the empty doc is a
-  // legitimate no-op input, not a workaround.
-  const { root } = render(doc(), tree());
+  const { root } = render(tree());
   const dels = root.querySelectorAll("del");
   expect(dels.length).toBe(2); // the two deleted runs, not the live one
   const withDeleter = root.querySelector("del.del-author-b");
@@ -371,8 +368,7 @@ test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", 
 });
 
 test("a live TextNode renders NO <del>; a deleted node with no deletedBy renders a bare <del> (no colour class)", () => {
-  // See the comment on the previous test: a real empty Doc, not a stub.
-  const { root } = render(doc(), tree());
+  const { root } = render(tree());
   // live text is not inside any <del>
   const live = [...root.querySelectorAll("p")][0]!;
   expect(live.textContent).toBe("livegoneanon");
@@ -392,7 +388,7 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
       [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
     }),
   );
-  const { root } = render(d, project(d), { views: builtinViewsForTest });
+  const { root } = render(project(d), { views: builtinViewsForTest });
   const table = root.querySelector("table")!;
   expect(table).not.toBeNull();
   expect(table.getAttribute("contenteditable")).toBe("false");
@@ -410,7 +406,7 @@ test("an island type with no view passed in renders the ￼ placeholder", () => 
   // no-view placeholder path.
   const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "mystery", {}, { caption: inner }));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   expect(root.querySelector("table")).toBeNull();
   const p = root.children[0]!;
   expect(p.textContent).toContain("￼");
@@ -421,7 +417,7 @@ test("a file card is projected with no slots and drawn by its view with nothing 
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "file", props, {}));
   const tree = project(d);
   expect(rootBlocks(tree)[0]!.inline.find((c) => c.kind === "island")).toMatchObject({ islandType: "file", slots: {} });
-  const { root } = render(d, tree, { views: builtinViewsForTest });
+  const { root } = render(tree, { views: builtinViewsForTest });
   expect(root.querySelector(".file-element a.file-download")!.getAttribute("download")).toBe("a.bin");
 });
 
@@ -442,7 +438,7 @@ test("a tombstoned list container renders as a real ordered list around its stra
   );
   d = applyOp(d, { op: "splice", deleteIds: [listId], livenessId: pid("t", 900) });
 
-  const { root, map } = render(d, project(d));
+  const { root, map } = render(project(d));
 
   // ONE <ol> at top level, not two bare <li>s escaping the list
   expect(root.children).toHaveLength(1);
@@ -468,7 +464,7 @@ test("a well-formed list renders with no shadow element", () => {
     marker(listId, "ordered-list"),
     marker(pid("a", 1), "list-item", {}, listId), text(pid("a", 2), "x"),
   );
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   expect(root.querySelectorAll("[data-z-shadow]")).toHaveLength(0);
   expect(root.children[0]!.getAttribute("data-z")).toBe("a:0");
 });
@@ -492,7 +488,7 @@ const changedTree = (): ProjTree => ({
 });
 
 test("an inserted TextNode renders inside <ins>, coloured by the peer that added it", () => {
-  const { root } = render(doc(), changedTree());
+  const { root } = render(changedTree());
 
   const ins = root.querySelector("ins.ins-author-nik");
   expect(ins).not.toBeNull();
@@ -503,7 +499,7 @@ test("an inserted TextNode renders inside <ins>, coloured by the peer that added
 });
 
 test("an inserted node with no author renders a bare <ins>", () => {
-  const { root } = render(doc(), {
+  const { root } = render({
     kind: "root",
     children: [{
       kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
@@ -523,7 +519,7 @@ test.each([
   ["é", ""], // no ASCII letter or digit: a bare <del>, no author class
   ["", ""], // an empty name: a bare <del>, no author class
 ])("the author class is the peer name's plain slug (%j -> %j)", (peer, expected) => {
-  const { root } = render(doc(), {
+  const { root } = render({
     kind: "root",
     children: [{
       kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
@@ -536,7 +532,7 @@ test.each([
 });
 
 test("a removed block is named on the element, so a surface can show it as gone", () => {
-  const { root } = render(doc(), {
+  const { root } = render({
     kind: "root",
     children: [
       { kind: "block", id: pid("m", 0), blockType: "paragraph", children: [], inline: [{ kind: "text", text: "here", attrs: {} }] },
@@ -581,7 +577,7 @@ test("a list item with leftover question attributes renders as an ordinary list 
   expect(attributesAt(marked, offsetOf(marked, first)!)).toMatchObject({ recommended: true });
   expect(attributesAt(marked, offsetOf(marked, second)!)).toMatchObject({ chosen: true });
 
-  const { root } = render(marked, project(marked));
+  const { root } = render(project(marked));
   const li = root.querySelector<HTMLElement>('[data-z="s:1"]')!;
   expect(li.tagName).toBe("LI");
   const all = [li, ...li.querySelectorAll("*")];
@@ -592,5 +588,5 @@ test("a list item with leftover question attributes renders as an ordinary list 
   expect(li.querySelectorAll("button")).toHaveLength(0);
   expect(li.textContent).toBe("Ship it now, or wait?Ship nowWait a week");
   // And it is byte-for-byte the render of the same list without those marks.
-  expect(root.innerHTML).toBe(render(plain, project(plain)).root.innerHTML);
+  expect(root.innerHTML).toBe(render(project(plain)).root.innerHTML);
 });

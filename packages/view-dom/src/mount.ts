@@ -868,7 +868,7 @@ export const mount = (
     // reference is dropped right here, never retained alongside the new one.
     let gen = (() => {
       const doc = ctx.getDoc();
-      return reconcile(hostEl, ctx.project(doc), undefined, doc, { views });
+      return reconcile(hostEl, ctx.project(doc), undefined, { views });
     })();
     let map: OffsetMap = gen.offsetMap;
     let nodeMap: NodeMap = gen.nodeMap;
@@ -1578,7 +1578,7 @@ export const mount = (
     // miscounted as escapes with two (or more) bindings live.
     const reconcileHost = (): void => {
       const doc = ctx.getDoc();
-      gen = reconcile(hostEl, ctx.project(doc), nodeMap, doc, { views }); // `nodeMap` here is still the PREVIOUS generation
+      gen = reconcile(hostEl, ctx.project(doc), nodeMap, { views }); // `nodeMap` here is still the PREVIOUS generation
       map = gen.offsetMap;
       nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
       lastTouched = gen.touched;

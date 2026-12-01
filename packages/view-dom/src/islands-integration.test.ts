@@ -160,7 +160,7 @@ const nestedDoc = (): Doc => {
 
 test("nested figure-in-a-cell: the table's element declares only its own cell; the nested figcaption is the figure's region, not the table's", () => {
   const d = nestedDoc();
-  const { root: out } = render(d, project(d), { views: builtinViewsForTest });
+  const { root: out } = render(project(d), { views: builtinViewsForTest });
 
   const tableEl = out.querySelector<HTMLElement>(`[data-z-island="${nTableZid}"]`)!;
   expect(tableEl).toBeTruthy();

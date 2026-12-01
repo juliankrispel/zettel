@@ -26,7 +26,7 @@ const bothOrders = (d: Doc, a: [string, Op, number?], b: [string, Op, number?]):
   change(change(d, ...b), ...a),
 ];
 const trs = (root: HTMLElement): HTMLTableRowElement[] => [...root.querySelectorAll("tr")];
-const drawn = (d: Doc): HTMLElement => render(d, project(d), { views }).root;
+const drawn = (d: Doc): HTMLElement => render(project(d), { views }).root;
 
 let handle: MountHandle | undefined;
 let host: HTMLElement | undefined;

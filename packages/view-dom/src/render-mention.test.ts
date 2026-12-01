@@ -9,7 +9,7 @@ import { render } from "./render.js";
 // the full name all along. The title and data-seat stay.
 test("a mention chip paints the full seat, with the seat in title and data-seat", () => {
   const d = doc(marker(pid("m", 0), "paragraph"), inlineObject(pid("m", 1), "mention", { seat: "cc/perf" }));
-  const { root } = render(d, project(d));
+  const { root } = render(project(d));
   const chip = root.querySelector<HTMLElement>(".mention")!;
   expect(chip.textContent).toBe("@cc/perf");
   expect(chip.title).toBe("cc/perf");
