@@ -9,7 +9,7 @@
 // This is the CORE view seam — it stays in `@zettel/view-dom` and ships as the frozen
 // public `@zettel/view-dom/island-view` subpath (see view-dom's package.json `exports`).
 // The extracted island packages (`@zettel/island-table`, `@zettel/island-figure`) import
-// `Island`/`IslandView`/`IslandRenderCtx` FROM that subpath — deliberately NOT the DOM-heavy
+// `view` and the entry types FROM that subpath — deliberately NOT the DOM-heavy
 // `@zettel/view-dom` barrel, so pulling an island package into a DOM-less upstream program
 // (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks

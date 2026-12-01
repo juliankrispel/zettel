@@ -103,6 +103,24 @@ test("mount throws when the schema declares a listed island with different attri
   expect(root.outerHTML).toBe(before);
 });
 
+test("mount accepts a listed island when the schema declares it with one more attribute", () => {
+  const root = document.createElement("div");
+  const wider = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, defineIsland("x-note", { attrs: { width: "number" } })] });
+  handle = mount(root, noteDoc(), { views: [note], schema: wider });
+  expect(root.querySelectorAll("aside").length).toBe(1);
+});
+
+test("mount throws when the schema declares a listed island's attribute with a different type", () => {
+  const root = document.createElement("div");
+  root.innerHTML = "<p>host content</p>";
+  const before = root.outerHTML;
+  const wide: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: note.view };
+  const stringWidth = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, defineIsland("x-note", { attrs: { width: "string" } })] });
+  expect(() => { handle = mount(root, noteDoc(), { views: [wide], schema: stringWidth }); })
+    .toThrow('mount: island "x-note" is declared differently in the schema');
+  expect(root.outerHTML).toBe(before);
+});
+
 test("mount's check treats an island named like an Object.prototype member as undeclared", () => {
   for (const name of ["constructor", "toString"]) {
     const root = document.createElement("div");

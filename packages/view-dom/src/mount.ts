@@ -1,4 +1,4 @@
-import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
+import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
@@ -469,7 +469,9 @@ export const mount = (
     schema?: Schema;
     // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
     // the schema does not declare, declares differently, or one listed twice, throws before
-    // anything is drawn. Omitted -> the entries of `defaultViews` the schema declares exactly.
+    // anything is drawn. The schema declares an entry when it declares the same mark value, and
+    // each attribute or prop the entry's definition declares with the same type; it may declare
+    // more. Omitted -> the entries of `defaultViews` the schema declares.
     // A mark with no listed view draws its text unwrapped; an island or inline object with none
     // is the one-character `￼` placeholder, silently. A passed list is used exactly: one without
     // `defaultViews` draws no bold, link or mention, though they can still be written;
@@ -478,12 +480,18 @@ export const mount = (
   },
 ): MountHandle => {
   const { schema = defaultSchema } = opts ?? {};
-  // How the schema declares a definition: undefined when it does not, else whether it declares what
-  // drawing depends on: a mark's value, an inline object's props, an island's attrs.
-  const drawn = (d: { readonly value?: unknown; readonly props?: unknown; readonly attrs?: unknown }): string => canonicalJson(d.value ?? d.props ?? d.attrs ?? null);
-  const declares = ({ kind, name, ...fields }: View["definition"]): boolean | undefined => {
-    const table = kind === "mark" ? schema.data.marks : kind === "island" ? schema.data.islands : schema.data.inlineObjects;
-    return Object.hasOwn(table, name) ? drawn(table[name]!) === drawn(fields) : undefined;
+  // How the schema declares a definition: undefined when it does not, else whether it declares
+  // everything drawing depends on, with the same types: a mark's value; each of an island's attrs
+  // and each of an inline object's props, among any more the schema declares.
+  const within = (mine: AttrTypes, theirs: AttrTypes): boolean =>
+    Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) && canonicalJson(theirs[name]) === canonicalJson(type));
+  const declares = (d: View["definition"]): boolean | undefined => {
+    const { marks, islands, inlineObjects } = schema.data;
+    const table = d.kind === "mark" ? marks : d.kind === "island" ? islands : inlineObjects;
+    if (!Object.hasOwn(table, d.name)) return undefined;
+    return d.kind === "mark" ? marks[d.name]!.value === d.value
+      : d.kind === "island" ? within(d.attrs, islands[d.name]!.attrs)
+      : within(d.props, inlineObjects[d.name]!.props);
   };
   const views = opts?.views ?? defaultViews.filter((v) => declares(v.definition) === true);
   // mount names no mark, inline-object or island type and imports nothing from any island
