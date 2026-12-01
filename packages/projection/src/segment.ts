@@ -122,7 +122,7 @@ export const declaredAttrs = (
 
 const NO_ISLAND_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
 
-const fits = (value: unknown, type: AttrType): boolean =>
+export const attrFits = (value: unknown, type: AttrType): boolean =>
   typeof type === "string"
     ? type === "number" ? typeof value === "number" && Number.isFinite(value) : typeof value === type
     : type.some((member) => member === value);
@@ -141,7 +141,7 @@ export const islandAttrs = (
   for (const [name, type] of Object.entries(declared)) {
     const value = Object.hasOwn(folded, name) ? folded[name]
       : Object.hasOwn(island.props, name) ? island.props[name] : undefined;
-    if (fits(value, type)) out[name] = value;
+    if (attrFits(value, type)) out[name] = value;
   }
   return Object.freeze(out);
 };

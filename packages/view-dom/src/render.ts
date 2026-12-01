@@ -1,5 +1,5 @@
 import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs, type IslandStep, type Path } from "@zettel/model";
-import { islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
+import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
 import type { Island, IslandRenderCtx } from "./islands/island-view.js";
 
 // The listed islands, found by island type (the definition's name), and what a view's
@@ -253,7 +253,9 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: { done: boolean; el?: HTMLElement }): IslandRenderCtx => ({
   zid,
   setAttr: (name, value) => {
-    if (!Object.hasOwn(byType.get(node.islandType)!.definition.attrs, name)) throw new Error(`setAttr: island "${node.islandType}" declares no attribute "${name}"`);
+    const declared = byType.get(node.islandType)!.definition.attrs;
+    if (!Object.hasOwn(declared, name)) throw new Error(`setAttr: island "${node.islandType}" declares no attribute "${name}"`);
+    if (!attrFits(value, declared[name]!)) throw new Error(`setAttr: island "${node.islandType}" attribute "${name}" takes ${JSON.stringify(declared[name])}`);
     if (!drawn.done) throw new Error("setAttr: called while drawing");
     if (drawn.el !== undefined) byType.setAttr?.(drawn.el, node.id, name, value);
   },

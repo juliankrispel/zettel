@@ -88,17 +88,29 @@ test("a figure inside a table cell is resized in its cell, with the caret in the
   expect(commits.map((t) => t.ops.map((op) => op.path))).toEqual([[cellPath], [cellPath], [cellPath]]);
 });
 
-test("a wrong-typed value for a declared attribute is stored and wins, and the reading leaves the attribute out", () => {
+test("a figure in a table in a table cell is reached by a two-step path", () => {
+  const T2 = pid("tbl", 1);
+  const deepPath: Path = [...cellPath, { islandId: T2, slotId: cellKey(R, C) }];
+  const inner = tableIsland(T2, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 1), "paragraph"), island(F, "figure", { asset }, {})) });
+  const nested = doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 0), "paragraph"), inner) }));
+  handle = mountWith(nested, [table, figure], testSchema);
+  arrowRight(stub(figureEl()));
+  expect(attrsOf(handle.getDoc(), F, testSchema, deepPath)["width"]).toBe(210);
+  expect(commits.map((t) => t.ops.map((op) => op.path))).toEqual([[deepPath]]);
+});
+
+test("a wrong-typed value for a declared attribute throws to the caller and leaves the document and the earlier width untouched", () => {
   let ctx: IslandRenderCtx | undefined;
   const spy: Island = { ...figure, view: { render: (node, c) => { ctx = c; return figure.view.render(node, c); } } };
   handle = mountWith(doc(marker(pid("p", 0), "paragraph"), island(F, "figure", { asset }, {})), [spy], testSchema);
   ctx!.setAttr("width", 300);
   expect(figureEl().querySelector("img")!.style.width).toBe("300px");
-  ctx!.setAttr("width", "wide");
-  expect(commits).toHaveLength(2);
-  expect(handle.getDoc().markOps.map((m) => m.value)).toEqual([300, "wide"]);
-  expect(attrsOf(handle.getDoc(), F, testSchema)).not.toHaveProperty("width");
-  expect(figureEl().querySelector("img")!.style.width).toBe("");
+  const before = handle.getDoc();
+  expect(() => ctx!.setAttr("width", "wide")).toThrow('setAttr: island "figure" attribute "width" takes "number"');
+  expect(handle.getDoc()).toBe(before);
+  expect(commits).toHaveLength(1);
+  expect(attrsOf(handle.getDoc(), F, testSchema)["width"]).toBe(300);
+  expect(figureEl().querySelector("img")!.style.width).toBe("300px");
 });
 
 // --- a host island ------------------------------------------------------------------------
@@ -214,6 +226,34 @@ test("a view calling setAttr inside its render throws out of mount; one that cat
   expect(root.querySelectorAll("aside")).toHaveLength(2);
   expect(toneOf(handle.getDoc(), CALLOUT)).toBe("info");
   expect(commits).toHaveLength(0);
+});
+
+test("a setAttr on a finished island's ctx from another island's render, before the mount is up, changes nothing", () => {
+  const note: Island = {
+    definition: defineIsland("note", { attrs: {} }),
+    view: { render: () => { ctxOf(CALLOUT).setAttr("tone", "warn"); return document.createElement("aside"); } },
+  };
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout.definition, note.definition] });
+  const d = doc(marker(pid("p", 0), "paragraph"), island(CALLOUT, "callout", { tone: "info" }, {}), island(OTHER, "note", {}, {}));
+  handle = mountWith(d, [callout, note], schema);
+  expect(attrsOf(handle.getDoc(), CALLOUT, schema)["tone"]).toBe("info");
+  expect(commits).toHaveLength(0);
+});
+
+test("a setAttr from an onCommit listener waits for that listener to return and lands as its own change", () => {
+  handle = mountWith(calloutDoc(), [callout], calloutSchema);
+  const seen: string[] = [];
+  let first = true;
+  handle.onCommit(() => {
+    if (!first) { seen.push("second commit"); return; }
+    first = false;
+    ctxOf(CALLOUT).setAttr("tone", "queued");
+    seen.push("first listener returned");
+  });
+  asideOf(OTHER).querySelector("button")!.click();
+  expect(seen).toEqual(["first listener returned", "second commit"]);
+  expect(toneOf(handle.getDoc(), CALLOUT)).toBe("queued");
+  expect(commits).toHaveLength(2);
 });
 
 test("a setAttr from a handler that fires during a DOM sync waits for the sync and lands as its own change", () => {

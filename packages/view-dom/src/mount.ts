@@ -475,11 +475,13 @@ export const mount = (
 ): MountHandle => {
   const { schema = defaultSchema, islands = [] } = opts ?? {};
   // mount names no island type and imports nothing from any island package; islands arrive in `islands`.
-  islands.forEach(({ definition: { name, attrs } }, i) => {
+  const listed = new Set<string>();
+  for (const { definition: { name, attrs } } of islands) {
     if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of islands`);
     if (canonicalJson(schema.data.islands[name]!.attrs) !== canonicalJson(attrs)) throw new Error(`mount: island "${name}" is declared differently in the schema`);
-    if (islands.findIndex((other) => other.definition.name === name) !== i) throw new Error(`mount: island "${name}" is listed twice`);
-  });
+    if (listed.has(name)) throw new Error(`mount: island "${name}" is listed twice`);
+    listed.add(name);
+  }
   // A view's `ctx.setAttr`: a root commit at the island's path, read from where its element sits.
   // An element no longer under this root (rebuilt, or its island deleted) changes nothing.
   const byType = viewsByType(islands, (islandEl, id, name, value) => loop.runExclusive(() => {

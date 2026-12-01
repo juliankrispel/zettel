@@ -250,6 +250,27 @@ test("ArrowRight on a top-level figure's resize handle stores the width and draw
   } finally { editor.destroy(); el.remove(); }
 });
 
+test("dragging the resize handle stores the dragged width", () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const editor = createEditor({ doc: assetFigureDoc() }).mount(el);
+  try {
+    const figure = el.querySelector<HTMLElement>("figure")!;
+    Object.defineProperty(figure, "clientWidth", { value: 600 });
+    figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
+    const handle = figure.querySelector<HTMLElement>(".figure-resize")!;
+    handle.setPointerCapture = () => {};
+    handle.releasePointerCapture = () => {};
+    const pointer = (type: string, clientX: number): void => { handle.dispatchEvent(new MouseEvent(type, { clientX, button: 0, bubbles: true, cancelable: true })); };
+    pointer("pointerdown", 100);
+    pointer("pointermove", 150);
+    expect(figure.querySelector("img")!.style.width).toBe("250px");
+    pointer("pointerup", 150);
+    expect(widthAttr(editor.doc)).toBe(250);
+    expect(el.querySelector("img")!.style.width).toBe("250px");
+  } finally { editor.destroy(); el.remove(); }
+});
+
 test("a host schema without the figure definition stores a peer's width mark and draws the figure as a placeholder", () => {
   const el = document.createElement("div");
   document.body.append(el);
