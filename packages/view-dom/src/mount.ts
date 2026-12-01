@@ -511,16 +511,18 @@ export const mount = (
   // island's path in it (a cell's binding adds its own prefix). A block's attribute is a mark over
   // its marker, the same op `setIslandAttr` writes from an island's id. An element no longer under
   // this root (rebuilt, or deleted) changes nothing.
-  const byType = viewsByType(views, (definition, el, id, name, value) => loop.runExclusive(() => {
+  const byType = viewsByType(views, (definition, el, id, name, value) => {
     if (definition.kind === "block" && !Object.hasOwn(own(schema.data.blocks, definition.name)?.attrs ?? {}, name)) {
       throw new Error(`setAttr: the schema declares no attribute "${name}" on block "${definition.name}"`);
     }
-    const path = slotPath(el, rootEl);
-    if (path === undefined) return;
-    const cell = path.length === 0 ? undefined : cellBindings.get(pathKey(path));
-    const op = setIslandAttr(id, name, value, alloc.alloc(1)[0]!, cell === undefined ? path : []);
-    (cell?.binding ?? rootBinding).dispatch(op);
-  }));
+    loop.runExclusive(() => {
+      const path = slotPath(el, rootEl);
+      if (path === undefined) return;
+      const cell = path.length === 0 ? undefined : cellBindings.get(pathKey(path));
+      const op = setIslandAttr(id, name, value, alloc.alloc(1)[0]!, cell === undefined ? path : []);
+      (cell?.binding ?? rootBinding).dispatch(op);
+    });
+  });
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
   // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
@@ -2993,7 +2995,7 @@ export const mount = (
         plainEnterPending = true;
         setTimeout(() => { plainEnterPending = false; }, 0);
       }
-      if (isViewOwnedEvent(e.target)) return;
+      if (isViewOwnedEvent(e.target) && !(e.target instanceof HTMLInputElement && e.target.type === "checkbox")) return;
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
       // unless the selection is ours -- the owning binding handles it.

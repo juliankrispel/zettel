@@ -212,6 +212,11 @@ test("ctx.setAttr on a block attribute the schema does not declare throws and co
   expect(handle.getDoc()).toBe(before);
   handle.undo();
   expect(handle.getDoc()).toBe(before);
+  caretAt(ownText(root.querySelector("section")!), 5);
+  handle.insertText("!");
+  expect(blockModelTextOf(handle.getDoc(), C)).toBe("hello!");
+  expect(attrOf(handle.getDoc(), C, "collapsed")).toBeUndefined();
+  expect(handle.divergence()).toEqual([]);
 });
 
 test("a block view that returns an element it returned before throws", () => {
@@ -311,6 +316,54 @@ test("checking a task replaces its element; the caret's text node, the selection
   expect(after.querySelector(":scope > ul")).toBe(sub);
   expect(sub.querySelector("li")).toBe(subItem);
   expect(handle.selectionOffsets()).toEqual(before);
+});
+
+const twoTasks = (): Doc => {
+  const L = pid("l", 0), A = pid("a", 0), B = pid("b", 0);
+  let d = doc(marker(L, "list"), marker(A, "list-item", {}, L), text(pid("a", 1), "first"), marker(B, "list-item", {}, L), text(pid("b", 1), "second"));
+  d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 0), false));
+  return applyOp(d, addMark(d, 7, 8, "checked", pid("m", 1), false));
+};
+
+test("checking a task keeps the caret where it was in another item, through undo and redo", () => {
+  handle = mount(root, twoTasks());
+  const caret = ownText(root.querySelectorAll("li")[1]!);
+  caretAt(caret, 3);
+  const before = handle.selectionOffsets();
+  click(root.querySelector("li input")!);
+  expect(handle.selectionOffsets()).toEqual(before);
+  handle.undo();
+  expect(handle.selectionOffsets()).toEqual(before);
+  handle.redo();
+  expect(handle.selectionOffsets()).toEqual(before);
+});
+
+test("checking a task in a table cell, caret in a root paragraph: the caret moves into the cell, as it did before views", () => {
+  const T = pid("tbl", 0), R = pid("row", 0), K0 = pid("col", 0), L = pid("l", 0), I = pid("i", 0);
+  let cell = doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "todo"));
+  cell = applyOp(cell, addMark(cell, 1, 2, "checked", pid("m", 0), false));
+  const d = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "abc"), tableIsland(T, [R], [K0], { [cellKey(R, K0)]: cell }));
+  handle = mount(root, d, { schema: testSchema, views: [...defaultViews, table] });
+  caretAt(root.querySelector("p")!.firstChild!, 2);
+  click(root.querySelector("table input[data-z-task-checkbox]")!);
+  expect(root.querySelector("table")!.contains(window.getSelection()!.anchorNode)).toBe(true);
+});
+
+const cmdZ = (target: EventTarget): KeyboardEvent => {
+  const event = new KeyboardEvent("keydown", { key: "z", metaKey: true, cancelable: true, bubbles: true });
+  target.dispatchEvent(event);
+  return event;
+};
+
+test("after checking a task by click, the undo key aimed at the checkbox unchecks it", () => {
+  handle = mount(root, twoTasks());
+  const box = root.querySelector<HTMLInputElement>("li input")!;
+  box.focus();
+  click(box);
+  const checked = root.querySelector<HTMLInputElement>("li input")!;
+  expect(checked.checked).toBe(true);
+  expect(cmdZ(checked).defaultPrevented).toBe(true);
+  expect(root.querySelector<HTMLInputElement>("li input")!.checked).toBe(false);
 });
 
 test("a peer's change to checked redraws the box", () => {
