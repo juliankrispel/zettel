@@ -8,12 +8,12 @@
 // This is the CORE view seam — it stays in `@zettel/view-dom` and ships as the frozen
 // public `@zettel/view-dom/island-view` subpath (see view-dom's package.json `exports`).
 // The extracted island packages (`@zettel/island-table`, `@zettel/island-figure`) import
-// `IslandView`/`IslandRenderCtx` FROM that subpath — deliberately NOT the DOM-heavy
+// `Island`/`IslandView`/`IslandRenderCtx` FROM that subpath — deliberately NOT the DOM-heavy
 // `@zettel/view-dom` barrel, so pulling an island package into a DOM-less upstream program
 // (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
 // in those DOM-less `tsc` programs.
-import type { PositionId } from "@zettel/model";
+import type { IslandDef, PositionId } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
 
 // What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
@@ -39,7 +39,11 @@ export interface IslandView {
   readonly render: (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell
 }
 
-// The views a caller hands to `mount`, `render`, `renderInert` or `reconcile`, keyed by island type.
-// A type absent from the map is drawn as the one-character `￼` placeholder, silently;
-// registering an island's projection code does not give it a view.
-export type IslandViews = Readonly<Record<string, IslandView>>;
+// What an island package exports and a host lists in `islands` for `mount`, `render`, `renderInert`
+// or `reconcile`: the definition a schema declares and the view that draws it, found by the
+// definition's name. An island type with no listed view is drawn as the one-character `￼`
+// placeholder, silently. `mount` refuses a listed island its schema does not declare.
+export interface Island {
+  readonly definition: IslandDef;
+  readonly view: IslandView;
+}

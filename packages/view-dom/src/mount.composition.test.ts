@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
-import { tableIsland, cellKey, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Fix round 2: the with-a-view island composition gate below needs a REAL island view
@@ -656,7 +656,7 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
 // isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
 // (no view). "unregistered-widget"
-// stays outside every name `builtinViewsForTest` knows, and this mount is handed no `views`, so render.ts's generic
+// stays outside every name `builtinIslandsForTest` knows, and this mount is handed no `islands`, so render.ts's generic
 // placeholder path renders it as a single "￼" text node inline within the SAME paragraph
 // as the surrounding text runs -- exactly the shape block-text.ts's own agedDoc fixture
 // (block-text.test.ts) models at the Doc level. See islands-integration.test.ts for how a
@@ -711,8 +711,8 @@ test("composition after an inline island in the same block: a REPLACING composit
   }
 });
 
-// FIX ROUND 2, finding 2: the crossed gate above uses an UNREGISTERED island (no view
-// in `views`), which render.ts renders as a plain single-char "￼" Text node -- so the
+// FIX ROUND 2, finding 2: the crossed gate above uses an UNREGISTERED island (no listed
+// view), which render.ts renders as a plain single-char "￼" Text node -- so the
 // island-opacity branch inside `liveInlineLeaves` (mount.ts: the `data-z-island` early
 // return that stops the walk from descending into an island's rendered interior) is never
 // actually exercised by that gate: a bare Text node was never going to be descended into
@@ -735,7 +735,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const h = mount(host, d, { peer: "a", views: builtinViewsForTest });
+  const h = mount(host, d, { peer: "a", islands: builtinIslandsForTest, schema: testSchema });
   try {
     // The OUTER paragraph is the first <p> in document order (the table's own cell <p> is
     // nested inside it, encountered later in a pre-order query) -- confirmed by structure,

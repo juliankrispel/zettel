@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, materialize, docAtPath, pid, text, type Doc } from "@zettel/model";
-import { builtinViewsForTest, cellKey, tableIsland } from "@zettel/test-islands";
+import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // A table cell's content is read with the mount's schema, before and after an edit inside the
@@ -11,7 +11,7 @@ import { mount, type MountHandle } from "./mount.js";
 const strict = createSchema({ name: "strict", version: 1, textBlock: "paragraph", use: [
   defineBlock("paragraph"), defineBlock("list", { text: false, contains: ["list-item"] }),
   defineBlock("list-item", { contains: ["paragraph"], defaultContainer: "list" }),
-  defineBlock("blockquote", { contains: ["paragraph"] }),
+  defineBlock("blockquote", { contains: ["paragraph"] }), table.definition,
 ] });
 
 const ISLAND = pid("t", 0), ROW0 = pid("r", 0), COL0 = pid("c", 0);
@@ -66,7 +66,7 @@ const typeInItem = (data: string): void => {
 const slotText = (): string => materialize(docAtPath(handle!.getDoc(), [{ islandId: ISLAND, slotId: CELL }]));
 
 test("under the default schema the cell's list renders inside its quote, before and after an edit", () => {
-  handle = mount(root, tableDoc(), { views: builtinViewsForTest });
+  handle = mount(root, tableDoc(), { islands: [table], schema: testSchema });
   expect(cellShape().listInQuote).toBe(true);
   typeInItem("y");
   expect(slotText()).toContain("xy");
@@ -74,7 +74,7 @@ test("under the default schema the cell's list renders inside its quote, before 
 });
 
 test("under a custom schema the cell's list renders beside its quote, before and after an edit", () => {
-  handle = mount(root, tableDoc(), { schema: strict, views: builtinViewsForTest });
+  handle = mount(root, tableDoc(), { schema: strict, islands: [table] });
   expect(cellShape()).toEqual({ top: ["blockquote", "ul"], listInQuote: false });
   typeInItem("y");
   expect(slotText()).toContain("xy");

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
-import { tableIsland, cellKey, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
 import { project, rootBlocks } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
 import { render, renderInert, blockTag, safeHref } from "./render.js";
@@ -388,7 +388,7 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
       [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
     }),
   );
-  const { root } = render(project(d), { views: builtinViewsForTest });
+  const { root } = render(project(d), { islands: builtinIslandsForTest });
   const table = root.querySelector("table")!;
   expect(table).not.toBeNull();
   expect(table.getAttribute("contenteditable")).toBe("false");
@@ -417,7 +417,7 @@ test("a file card is projected with no slots and drawn by its view with nothing 
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "file", props, {}));
   const tree = project(d);
   expect(rootBlocks(tree)[0]!.inline.find((c) => c.kind === "island")).toMatchObject({ islandType: "file", slots: {} });
-  const { root } = render(tree, { views: builtinViewsForTest });
+  const { root } = render(tree, { islands: builtinIslandsForTest });
   expect(root.querySelector(".file-element a.file-download")!.getAttribute("download")).toBe("a.bin");
 });
 

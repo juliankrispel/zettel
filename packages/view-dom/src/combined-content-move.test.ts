@@ -2,11 +2,11 @@
 import { expect, test } from "vitest";
 import { doc, island, marker, pid, text } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { figureView } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 
-const views = { figure: figureView };
+const islands = [figure];
 
 const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
 
@@ -33,7 +33,7 @@ test("reconciling a combined-content block never detaches an unchanged island", 
   );
 
   const before = build("item");
-  const { root } = render(project(before), { views });
+  const { root } = render(project(before), { islands });
 
   const shell = root.querySelector("[data-z-island]") as HTMLElement;
   const img = root.querySelector("img");
@@ -50,7 +50,7 @@ test("reconciling a combined-content block never detaches an unchanged island", 
   observer.observe(root, { childList: true, subtree: true });
 
   const after = build("item edited");
-  reconcile(root, project(after), undefined, { views });
+  reconcile(root, project(after), undefined, { islands });
 
   await Promise.resolve();
   for (const r of observer.takeRecords()) for (const n of Array.from(r.removedNodes)) detached.push(n);

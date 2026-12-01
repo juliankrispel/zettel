@@ -1,13 +1,28 @@
 // @vitest-environment jsdom
-// The editor "batteries" contract: createEditor passes the built-in island views (table, figure,
-// file), so an app using `@zettel/editor` gets working islands with no setup; a host's `views`
-// entry of the same name replaces one. An UNKNOWN island type never crashes mount/render.
-import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, defaultSchema, type Doc } from "@zettel/model";
+// The editor "batteries" contract: createEditor passes the built-in islands (table, figure,
+// file), so an app using `@zettel/editor` gets working islands with no setup; a host's `islands`
+// list replaces them. An UNKNOWN island type never crashes mount/render.
+import { test, expect, vi } from "vitest";
+import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, defaultSchema, defineIsland, type Doc, type Schema } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { tableIsland, cellKey } from "@zettel/island-table";
-import { createEditor, editorSchema, type IslandView } from "./index.js";
+import { tableIsland, cellKey, table } from "@zettel/island-table";
+import { file } from "@zettel/island-figure";
+import { createEditor, editorSchema, type Island, type IslandView } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
+
+// The schema each mount was handed, so a test can read what createEditor built.
+const mountedSchemas = vi.hoisted(() => [] as Schema[]);
+vi.mock("@zettel/view-dom", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@zettel/view-dom")>();
+  return {
+    ...real,
+    mount: (...args: Parameters<typeof real.mount>) => {
+      mountedSchemas.push(args[2]!.schema!);
+      return real.mount(...args);
+    },
+  };
+});
+const lastSchema = (): Schema => mountedSchemas[mountedSchemas.length - 1]!;
 
 const widthAttr = (d: Doc): unknown =>
   (project(d, undefined, { schema: editorSchema }).children[0] as BlockNode).inline.find((i): i is IslandNode => i.kind === "island")!.attrs["width"];
@@ -37,7 +52,6 @@ test("PIN A: an island type with no view renders the ￼ placeholder and never t
   el.remove();
 });
 
-// createEditor's `views` option: the composition of built-in views and the caller's own.
 const noteView: IslandView = {
   render: () => {
     const el = document.createElement("aside");
@@ -46,26 +60,101 @@ const noteView: IslandView = {
   },
 };
 
-test("createEditor({ views }) draws a custom view for an island type no package knows", () => {
+// A host-defined island with one attribute, drawn as an <aside> carrying it.
+const CALLOUT = pid("n", 0);
+const callout: Island = {
+  definition: defineIsland("callout", { attrs: { tone: "string" } }),
+  view: {
+    render: (node) => {
+      const el = document.createElement("aside");
+      el.setAttribute("data-tone", String(node.attrs["tone"]));
+      return el;
+    },
+  },
+};
+
+const asset = `assets/${"a".repeat(64)}`;
+const threeIslandsDoc = (): Doc => {
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
+  return doc(
+    marker(pid("p", 0), "paragraph"),
+    tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }),
+    island(pid("f", 0), "figure", { asset: `${asset}.png` }, {}),
+    island(pid("b", 0), "file", { asset: `${asset}.bin`, name: "a.bin", bytes: 3 }, {}),
+  );
+};
+const placeholders = (el: HTMLElement): number => [...(el.textContent ?? "")].filter((c) => c === "￼").length;
+
+test("a host-defined island passed with no schema is drawn, its attribute shows, and undo restores it without touching neighbouring text", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const noteDoc: Doc = doc(marker(pid("p", 0), "paragraph"), island(pid("n", 0), "x-note", {}, {}));
-  const editor = createEditor({ doc: noteDoc, views: { "x-note": noteView } });
-  editor.mount(el);
-  expect(el.querySelector("aside")?.textContent).toBe("a note");
-  editor.destroy();
+  const seed = doc(marker(pid("p", 0), "paragraph"), text(pid("a", 0), "a"), island(CALLOUT, "callout", { tone: "info" }, {}));
+  const editor = createEditor({ doc: seed, islands: [callout] }).mount(el);
+  try {
+    expect(el.querySelector("aside")?.getAttribute("data-tone")).toBe("info");
+    editor.dispatchRoot(setIslandAttr(CALLOUT, "tone", "warn", pid("h", 1)));
+    expect(el.querySelector("aside")?.getAttribute("data-tone")).toBe("warn");
+    editor.dispatchRoot(spliceAt(editor.doc, 3, 0, [text(pid("h", 2), "b")]));
+    editor.undo();
+    editor.undo();
+    expect(el.querySelector("aside")?.getAttribute("data-tone")).toBe("info");
+    editor.redo();
+    editor.redo();
+    expect(el.querySelector("aside")?.getAttribute("data-tone")).toBe("warn");
+    expect(attributesAt(editor.doc, 1)["tone"]).toBeUndefined();
+    expect(attributesAt(editor.doc, 3)["tone"]).toBeUndefined();
+  } finally { editor.destroy(); el.remove(); }
+});
+
+test("createEditor({ islands: [] }) draws a table, a figure and a file card as placeholders, under a schema with no figure", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  let editor: ReturnType<typeof createEditor> | undefined;
+  expect(() => { editor = createEditor({ doc: threeIslandsDoc(), islands: [] }).mount(el); }).not.toThrow();
+  expect(placeholders(el)).toBe(3);
+  expect(el.querySelector("table, figure, .file-element")).toBeNull();
+  expect(Object.hasOwn(lastSchema().data.islands, "figure")).toBe(false);
+  editor!.destroy();
   el.remove();
 });
 
-test("createEditor({ views: { table } }) overrides the built-in table view", () => {
+test("createEditor({ islands: [table] }) draws an editable table and a figure as a placeholder", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const editor = createEditor({ doc: oneByOneTableDoc(), views: { table: noteView } });
-  editor.mount(el);
-  expect(el.querySelector("aside")).not.toBeNull();
-  expect(el.querySelector("table")).toBeNull();
-  editor.destroy();
+  const editor = createEditor({ doc: threeIslandsDoc(), islands: [table] }).mount(el);
+  try {
+    expect(el.querySelector("table")).not.toBeNull();
+    expect(el.querySelector("figure, .file-element")).toBeNull();
+    expect(placeholders(el)).toBe(2);
+    const td = el.querySelector<HTMLElement>("td[data-z-slot]")!;
+    const range = document.createRange();
+    range.setStart(td.querySelector("p")!.firstChild!, 1);
+    range.collapse(true);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    td.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "Z", cancelable: true, bubbles: true }));
+    expect(el.querySelector("td")!.textContent).toBe("AZ");
+  } finally { editor.destroy(); el.remove(); }
+});
+
+test("with no schema option the editor's schema declares exactly the listed islands", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  createEditor({ islands: [table, callout] }).mount(el).destroy();
+  const built = lastSchema();
+  expect(Object.keys(built.data.islands).sort()).toEqual(["callout", "table"]);
+  expect([built.name, built.version, built.textBlock]).toEqual([editorSchema.name, editorSchema.version, editorSchema.textBlock]);
+  expect(Object.keys(editorSchema.data.islands).sort()).toEqual(["figure", "file", "table"]);
   el.remove();
+});
+
+test("createEditor with a host schema lacking a listed island throws at mount and leaves the element untouched", () => {
+  const el = document.createElement("div");
+  el.innerHTML = "<p>host</p>";
+  const before = el.outerHTML;
+  const editor = createEditor({ doc: oneByOneTableDoc(), schema: defaultSchema });
+  expect(() => editor.mount(el)).toThrow('mount: island "table" is not in the schema');
+  expect(el.outerHTML).toBe(before);
 });
 
 test("createEditor draws a table, a figure and a file card with no option", () => {
@@ -91,7 +180,7 @@ test("a host view replaces a built-in one: a file card drawn by the host's view"
   const seed = doc(marker(pid("p", 0), "paragraph"), island(pid("b", 0), "file", { asset: `assets/${"a".repeat(64)}.bin`, name: "a.bin", bytes: 3 }, {}));
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const editor = createEditor({ doc: seed, views: { file: noteView } }).mount(el);
+  const editor = createEditor({ doc: seed, islands: [{ definition: file.definition, view: noteView }] }).mount(el);
   expect(el.querySelector("aside")).not.toBeNull();
   expect(el.querySelector(".file-element")).toBeNull();
   editor.destroy();
@@ -144,15 +233,16 @@ test("the resize handle of a top-level figure changes the drawn width, keeps foc
   } finally { editor.destroy(); el.remove(); }
 });
 
-test("a host schema without the figure definition stores a peer's width mark and draws the figure at automatic width", () => {
+test("a host schema without the figure definition stores a peer's width mark and draws the figure as a placeholder", () => {
   const el = document.createElement("div");
   document.body.append(el);
-  const editor = createEditor({ doc: assetFigureDoc(), schema: defaultSchema }).mount(el);
+  const editor = createEditor({ doc: assetFigureDoc(), schema: defaultSchema, islands: [] }).mount(el);
   try {
     const peerWidth = tx({ peer: "peer", origin: "remote" }, setIslandAttr(pid("image", 1), "width", 240, pid("peer", 1)));
     expect(() => editor.applyExternal(peerWidth)).not.toThrow();
     expect(editor.doc.markOps.map((m) => [m.type, m.value])).toEqual([["width", 240]]);
     expect(deserialize(serialize(editor.doc)).markOps).toEqual(editor.doc.markOps);
-    expect(el.querySelector("img")!.style.width).toBe("");
+    expect(el.querySelector("figure")).toBeNull();
+    expect(placeholders(el)).toBe(1);
   } finally { editor.destroy(); el.remove(); }
 });

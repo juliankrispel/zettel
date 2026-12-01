@@ -7,7 +7,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import type { PositionId } from "@zettel/model";
-import { tableIsland, cellKey, addColumn, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, addColumn, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
@@ -149,7 +149,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 };
 
 test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps edits routed to it", () => {
-  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
+  handle = mount(root, twoCellTableDoc(), { islands: builtinIslandsForTest, schema: testSchema });
   const keyA = cellDataZ(cellKey(ROW0, COL0));
   const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
 
@@ -183,7 +183,7 @@ test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps 
 });
 
 test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table without the column and rebinds its cells", () => {
-  handle = mount(root, twoCellTableDoc(), { views: builtinViewsForTest });
+  handle = mount(root, twoCellTableDoc(), { islands: builtinIslandsForTest, schema: testSchema });
   const keyA = cellDataZ(cellKey(ROW0, COL0));
   const keyB = cellDataZ(cellKey(ROW0, COL1));
   const tdCount = root.querySelectorAll("td").length;

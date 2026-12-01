@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, liveBlockIds, type IslandRun } from "@zettel/model";
-import { builtinViewsForTest } from "@zettel/test-islands";
+import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Paste, as a CONTROLLED edit. Before this file, `insertFromPaste` was not in
@@ -134,7 +134,7 @@ test("inline Markdown paste keeps the current block and applies its marks", () =
 });
 
 test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
-  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
+  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste(`# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two\n\n![diagram](${ASSET})`);
 
@@ -184,7 +184,7 @@ test("inline rich HTML stays inline and preserves marks", () => {
 });
 
 test("rich HTML preserves figure and table objects with their nested documents", () => {
-  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
+  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste(
     "Caption\nA\tB",
@@ -199,7 +199,7 @@ test("rich HTML preserves figure and table objects with their nested documents",
 });
 
 test("a pasted HTML table with rowspan and colspan arrives as a plain grid with every cell's text", () => {
-  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
+  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste(
     "A\tB\nC\nD",
@@ -220,7 +220,7 @@ test("a pasted HTML table with rowspan and colspan arrives as a plain grid with 
 });
 
 test("a pasted table cell with an enormous rowspan does not hang and keeps its text", () => {
-  handle = mount(root, emptyParaDoc(), { views: builtinViewsForTest });
+  handle = mount(root, emptyParaDoc(), { islands: builtinIslandsForTest, schema: testSchema });
   caretInEmpty("p");
   firePaste("A\tB", root, `<table><tr><td rowspan="65534">A</td><td>B</td></tr></table>`);
 

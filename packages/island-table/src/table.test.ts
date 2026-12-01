@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import {
-  apply, createAllocator, createSchema, defineBlock, doc, docAtPath, indent, invert, liveBlockIds, marker,
+  apply, createAllocator, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, indent, invert, liveBlockIds, marker,
   pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
 } from "@zettel/model";
 import { islandSlotDocs, project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { mount, render, type MountHandle } from "@zettel/view-dom";
-import { addColumn, addRow, cellKey, removeColumn, removeRow, tableIsland, tableView } from "./index.js";
+import { addColumn, addRow, cellKey, removeColumn, removeRow, table, tableIsland } from "./index.js";
 
 const T = pid("t", 0);
 const tZid = `${T.peer}:${T.counter}`;
 const [r0, r1] = [pid("r", 1), pid("r", 2)];
 const [c0, c1, c2] = [pid("c", 1), pid("c", 2), pid("c", 3)];
-const views = { table: tableView };
+const islands = [table];
+const tableSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
 const cell = (peer: string, s: string): Doc => doc(marker(pid(peer, 0), "paragraph"), text(pid(peer, 1), s));
 const seed = (rows: PositionId[] = [r0, r1], cols: PositionId[] = [c0, c1, c2], cells: Record<string, Doc> = {}): Doc =>
   doc(marker(pid("p", 0), "paragraph"), tableIsland(T, rows, cols, cells));
@@ -26,7 +27,7 @@ const bothOrders = (d: Doc, a: [string, Op, number?], b: [string, Op, number?]):
   change(change(d, ...b), ...a),
 ];
 const trs = (root: HTMLElement): HTMLTableRowElement[] => [...root.querySelectorAll("tr")];
-const drawn = (d: Doc): HTMLElement => render(project(d), { views }).root;
+const drawn = (d: Doc): HTMLElement => render(project(d), { islands }).root;
 
 let handle: MountHandle | undefined;
 let host: HTMLElement | undefined;
@@ -34,7 +35,7 @@ afterEach(() => { handle?.destroy(); handle = undefined; host?.remove(); host = 
 const mounted = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   host = document.createElement("div");
   document.body.appendChild(host);
-  handle = mount(host, d, { views, ...opts });
+  handle = mount(host, d, { islands, schema: tableSchema, ...opts });
   return handle;
 };
 
@@ -162,7 +163,7 @@ test("removing the last column then adding one at start", () => {
 });
 
 test("a table under a schema with no paragraph block still draws its rows and columns", () => {
-  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: defineBlock("line") });
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: [defineBlock("line"), table.definition] });
   const d = doc(marker(pid("p", 0), "line"), tableIsland(T, [r0, r1], [c0, c1, c2]));
   mounted(d, { schema: lines });
   expect(trs(host!).map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);

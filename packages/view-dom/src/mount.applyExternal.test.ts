@@ -11,12 +11,12 @@ import {
   type Doc, type Transaction, type MarkChange,
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
-import { reconcile } from "./reconcile.js";
-import { tableIsland, cellKey, probeIsland, setFlag, builtinViewsForTest, testSchema } from "@zettel/test-islands";
+import { reconcileWith } from "./reconcile.js";
+import { tableIsland, cellKey, probeIsland, setFlag, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 
 vi.mock("./reconcile.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./reconcile.js")>();
-  return { ...actual, reconcile: vi.fn(actual.reconcile) };
+  return { ...actual, reconcileWith: vi.fn(actual.reconcileWith) };
 });
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
@@ -27,7 +27,7 @@ let handle: MountHandle | undefined;
 beforeEach(() => {
   root = document.createElement("div");
   document.body.appendChild(root);
-  (reconcile as unknown as ReturnType<typeof vi.fn>).mockClear();
+  (reconcileWith as unknown as ReturnType<typeof vi.fn>).mockClear();
 });
 afterEach(() => {
   handle?.destroy();
@@ -115,12 +115,12 @@ test("bulk: applyExternal([t1..tN]) integrates all N in order with exactly ONE r
   const t2: Transaction = tx({ origin: "remote", peer: "peer" }, spliceAt(d1, positionCount(d1), 0, [text(pid("peer", 1), "B")]));
   const d2 = apply(d1, t2);
 
-  (reconcile as unknown as ReturnType<typeof vi.fn>).mockClear();
+  (reconcileWith as unknown as ReturnType<typeof vi.fn>).mockClear();
   handle.applyExternal([t1, t2]);
 
   expect(materialize(handle.getDoc())).toBe(materialize(d2));
   expect(materialize(handle.getDoc())).toBe(" helloAB");
-  expect((reconcile as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
+  expect((reconcileWith as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
 });
 
 test("Pin 1: applyExternal advances the clock so a later local undo's counter-op dominates a same-peer remote op it overlaps", () => {
@@ -172,7 +172,7 @@ test("Pin 1 (island attribute ids): applyExternal observes the id of an attribut
     probeIsland(ISLAND, doc()),
   );
   // local allocator: peer "user", starts at 1
-  handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest, schema: testSchema });
+  handle = mount(root, baseDoc, { peer: "user", islands: builtinIslandsForTest, schema: testSchema });
 
   // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
   // above) whose setFlag MINTS a fresh id at a counter far ahead of the local
@@ -200,7 +200,7 @@ test("Pin 1 (island attribute ids): applyExternal observes the id of an attribut
 
 test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an INSERTED, already-populated island's props + slot Docs, not just its own top-level id", () => {
   const baseDoc = doc(marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"));
-  handle = mount(root, baseDoc, { peer: "user", views: builtinViewsForTest }); // local allocator: peer "user", starts at 1
+  handle = mount(root, baseDoc, { peer: "user", islands: builtinIslandsForTest, schema: testSchema }); // local allocator: peer "user", starts at 1
 
   // A same-peer remote SPLICE inserting an already-populated table -- every id it carries
   // (its own top-level id and the ids inside its row, column and cell slot Docs) is on

@@ -1,6 +1,6 @@
 import { apply, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
-import { reconcile, type NodeMap } from "./reconcile.js";
+import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { CARD_PART_ATTR, zid, islandRegions, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
-import type { IslandViews } from "./islands/island-view.js";
+import type { Island, IslandView } from "./islands/island-view.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
@@ -466,13 +466,20 @@ export const mount = (
     // insertion, until those commands move to the schema.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
-    // The island views this surface draws, keyed by island type. A type absent here is drawn
-    // as the one-character `￼` placeholder, silently.
-    views?: IslandViews | undefined;
+    // The islands this surface draws, each declared by `schema`: a listed island the schema does
+    // not declare, or one listed twice, throws before anything is drawn. A schema island with no
+    // listed view is drawn as the one-character `￼` placeholder, silently.
+    islands?: readonly Island[] | undefined;
   },
 ): MountHandle => {
-  const { schema = defaultSchema, views } = opts ?? {};
-  // mount names no island type and imports nothing from any island package; views arrive in `views`.
+  const { schema = defaultSchema, islands = [] } = opts ?? {};
+  // mount names no island type and imports nothing from any island package; islands arrive in `islands`.
+  const byType = new Map<string, IslandView>();
+  for (const { definition: { name }, view } of islands) {
+    if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is not in the schema`);
+    if (byType.has(name)) throw new Error(`mount: island "${name}" is listed twice`);
+    byType.set(name, view);
+  }
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
   // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
@@ -863,7 +870,7 @@ export const mount = (
     // reference is dropped right here, never retained alongside the new one.
     let gen = (() => {
       const doc = ctx.getDoc();
-      return reconcile(hostEl, ctx.project(doc), undefined, { views });
+      return reconcileWith(hostEl, ctx.project(doc), undefined, byType);
     })();
     let map: OffsetMap = gen.offsetMap;
     let nodeMap: NodeMap = gen.nodeMap;
@@ -1573,7 +1580,7 @@ export const mount = (
     // miscounted as escapes with two (or more) bindings live.
     const reconcileHost = (): void => {
       const doc = ctx.getDoc();
-      gen = reconcile(hostEl, ctx.project(doc), nodeMap, { views }); // `nodeMap` here is still the PREVIOUS generation
+      gen = reconcileWith(hostEl, ctx.project(doc), nodeMap, byType); // `nodeMap` here is still the PREVIOUS generation
       map = gen.offsetMap;
       nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
       lastTouched = gen.touched;

@@ -1,8 +1,9 @@
 /// <reference lib="dom" />
 // The figure island — a fixed TWO-slot shape (a read-only `media` slot + an editable
 // `caption` slot) and one declared attribute (`width`, a mark). It registers nothing: core
-// reads it like any island type, every stored slot under its key. The VIEW is a value
-// (`figureView`) the caller passes in `views`, and caption editing "just works": the view
+// reads it like any island type, every stored slot under its key. The package exports one
+// value, `figure` (its definition and its view), which a host lists in `islands`, and caption
+// editing "just works": the view
 // declares the caption with `ctx.slot` and the mount binds it — the mount never names
 // `figure` or `caption`.
 //
@@ -15,10 +16,7 @@ import { bindImageStatus } from "./asset-status.js";
 import { defineIsland } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
-import type { IslandRenderCtx, IslandView } from "@zettel/view-dom/island-view";
-
-// The figure's one attribute: a width is a mark on its position, written with `setIslandAttr`.
-export const figureDefinition = defineIsland("figure", { attrs: { width: "number" } });
+import type { Island, IslandRenderCtx } from "@zettel/view-dom/island-view";
 
 export const isImageWidth = (width: unknown): width is number =>
   typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
@@ -37,7 +35,7 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
   slots: { [MEDIA]: media, [CAPTION]: caption },
 });
 
-// The figure VIEW (passed in `views`, not registered) — render: build a fresh `<figure>` shell for a "figure" IslandNode:
+// The figure VIEW (listed in `islands`, not registered) — render: build a fresh `<figure>` shell for a "figure" IslandNode:
 //   (a) a `<div class="fig-media" ce=false>` holding the media slot tree, rendered
 //       read-only — `ctx.slot` with `editable: false` paints it without declaring a region, so
 //       the mount never binds it as an editing host (rich media is a VIEW upgrade; the model
@@ -168,11 +166,13 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   return figure;
 };
 
-// The figure's view, handed to `mount`/`render`/`createEditor` as `views.figure`.
-export const figureView: IslandView = {
-  render: (node, ctx) => renderFigure(node, ctx),
+// The figure a host lists in `islands` and its schema declares. Its one attribute, `width`, is a
+// mark on its position, written with `setIslandAttr`.
+export const figure: Island = {
+  definition: defineIsland("figure", { attrs: { width: "number" } }),
+  view: { render: renderFigure },
 };
 
-export { fileView, isFileProps, fileCardHtml, type FileProps } from "./file.js";
+export { file, isFileProps, fileCardHtml, type FileProps } from "./file.js";
 
 export { bindImageStatus, bindFileStatus, bindAttachmentStatus, retryAttachments } from "./asset-status.js";

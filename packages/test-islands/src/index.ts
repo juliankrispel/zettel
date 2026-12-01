@@ -1,4 +1,4 @@
-// Tests-only. Re-exports the built-in island packages' views, definitions and constructors so
+// Tests-only. Re-exports the built-in island packages' islands and constructors so
 // UPSTREAM core tests (model/projection/fuzz) don't import @zettel/view-dom directly. The
 // model→test-islands→island-table→view-dom→model chain is a DEV/TEST-graph cycle only (core
 // prod deps stay acyclic; resolution is source-based via main:src) — pnpm + vitest tolerate it.
@@ -11,19 +11,19 @@
 // @zettel/view-dom/island-view subpath (which surfaces the view seam WITHOUT mount/render),
 // and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
 // across the DOM-less upstream programs.
-import { tableView } from "@zettel/island-table";
-import { figureView, fileView, figureDefinition } from "@zettel/island-figure";
+import { table } from "@zettel/island-table";
+import { figure, file } from "@zettel/island-figure";
 import { createSchema, defaultDefinitions } from "@zettel/model";
-import type { IslandViews } from "@zettel/view-dom/island-view";
+import type { Island } from "@zettel/view-dom/island-view";
 import { probeDefinition } from "./probe-island.js";
 
-// The default vocabulary plus the figure's and the probe's definitions, for tests that read an
-// island's attributes.
-export const testSchema = createSchema({ name: "test", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figureDefinition, probeDefinition] });
+// The three built-in islands, for a test to pass as `islands`.
+export const builtinIslandsForTest: readonly Island[] = [table, figure, file];
 
-// The three built-in views, keyed by island type, for a test to pass as `views`.
-export const builtinViewsForTest: IslandViews = { table: tableView, figure: figureView, file: fileView };
+// The default vocabulary plus the built-in islands' and the probe's definitions: the schema a
+// test mounts the built-in islands under. The probe has a definition and no view.
+export const testSchema = createSchema({ name: "test", version: 1, textBlock: "paragraph", use: [defaultDefinitions, ...builtinIslandsForTest.map((i) => i.definition), probeDefinition] });
 
-export { tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey } from "@zettel/island-table";
-export { figureIsland } from "@zettel/island-figure";
+export { tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey, table } from "@zettel/island-table";
+export { figureIsland, figure, file } from "@zettel/island-figure";
 export { PROBE_TYPE, probeIsland, probeDefinition, setFlag, type ProbeProps } from "./probe-island.js";

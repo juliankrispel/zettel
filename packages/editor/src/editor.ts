@@ -1,8 +1,8 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, setIslandAttr, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type IslandViews } from "@zettel/view-dom";
+import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, setIslandAttr, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type Island } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
-import { tableView } from "@zettel/island-table";
-import { figureDefinition, isImageWidth, figureView, fileView } from "@zettel/island-figure";
+import { table } from "@zettel/island-table";
+import { isImageWidth, figure, file } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -141,12 +141,16 @@ export interface Editor {
 const genPeer = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
 
-export const editorDefinitions: Definitions = [defaultDefinitions, figureDefinition];
+const builtinIslands: readonly Island[] = [table, figure, file];
 
-// What `createEditor` reads and edits against when no schema is passed.
-export const editorSchema: Schema = createSchema({
-  name: "zettel-default", version: 1, textBlock: "paragraph", use: editorDefinitions,
+// The default vocabulary plus the definitions of `islands`: what `createEditor` reads and edits
+// against when no schema is passed.
+const schemaFor = (islands: readonly Island[]): Schema => createSchema({
+  name: "zettel-default", version: 1, textBlock: "paragraph", use: [defaultDefinitions, ...islands.map((i) => i.definition)],
 });
+
+// The schema of the built-in islands.
+export const editorSchema: Schema = schemaFor(builtinIslands);
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
@@ -333,19 +337,21 @@ export const createEditor = (opts?: {
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
   // edge rules follow it; some key gestures (the Enter and Backspace rules, rich paste, block
   // insertion) still write the default vocabulary's type names until those commands move to
-  // the schema. Omitted -> `editorSchema`: the default vocabulary plus the figure's definition.
+  // the schema. Omitted -> the default vocabulary plus the definitions of `islands`. Passed ->
+  // used as given, and it must declare every listed island (`mount` throws otherwise).
   schema?: Schema;
-  // Island views, keyed by island type, passed to `mount`. They sit on top of the built-in
-  // table, figure and file views, so an entry here replaces the built-in for its type.
-  views?: IslandViews | undefined;
+  // The islands passed to `mount`. Omitted -> the built-in table, figure and file. Passed ->
+  // these replace the built-ins; an island in the document with no listed view is drawn as the
+  // `￼` placeholder.
+  islands?: readonly Island[] | undefined;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
-  // passes the built-in island views, so a consumer using `@zettel/editor` gets working islands
+  // passes the built-in islands, so a consumer using `@zettel/editor` gets working islands
   // out of the box.
-  const views: IslandViews = { table: tableView, figure: figureView, file: fileView, ...opts?.views };
+  const { islands = builtinIslands } = opts ?? {};
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
-  const { schema = editorSchema } = opts ?? {};
+  const schema = opts?.schema ?? schemaFor(islands);
   const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
@@ -427,8 +433,8 @@ export const createEditor = (opts?: {
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
         schema: Schema;
-        views: IslandViews;
-      } = { peer, decorations, schema, views };
+        islands: readonly Island[];
+      } = { peer, decorations, schema, islands };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;

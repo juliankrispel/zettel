@@ -21,7 +21,7 @@ afterEach(() => { editor?.destroy(); editor = undefined; el.remove(); });
 
 test("with no doc, the editor starts with one block of the schema's text block", () => {
   const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: defineBlock("line") });
-  editor = createEditor({ schema: lines }).mount(el);
+  editor = createEditor({ schema: lines, islands: [] }).mount(el);
   const types: string[] = [];
   for (const r of editor.doc.store.runs()) if (r.kind === "marker" && !r.deleted) types.push(r.markerType);
   expect(types).toEqual(["line"]);
@@ -33,7 +33,7 @@ test("without a schema the paragraph renders inside the blockquote", () => {
 });
 
 test("with a custom schema the paragraph the blockquote cannot hold renders outside it", () => {
-  editor = createEditor({ doc: fixture(), schema: headingsOnly }).mount(el);
+  editor = createEditor({ doc: fixture(), schema: headingsOnly, islands: [] }).mount(el);
   expect(el.querySelector("blockquote p")).toBeNull();
   expect(el.querySelector("p")?.textContent).toBe("para");
 });

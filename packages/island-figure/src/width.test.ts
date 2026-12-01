@@ -4,9 +4,9 @@ import {
   pid, redo, serialize, setIslandAttr, tx, undo, type Doc,
 } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { figureDefinition } from "./index.js";
+import { figure } from "./index.js";
 
-const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figureDefinition] });
+const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
 const ID = pid("image", 1);
 const seed: Doc = doc(marker(pid("image", 0), "paragraph"), island(ID, "figure", {}, {}));
 const attrs = (d: Doc) => {
@@ -17,8 +17,8 @@ const write = (peer: string, counter: number, width: number | undefined, clock?:
   tx({ peer, origin: "test", ...(clock === undefined ? {} : { clock }) }, setIslandAttr(ID, "width", width, pid(peer, counter)));
 
 describe("the figure's width", () => {
-  test("figureDefinition declares one numeric attribute, width", () => {
-    expect(figureDefinition).toEqual(defineIsland("figure", { attrs: { width: "number" } }));
+  test("the figure's definition declares one numeric attribute, width", () => {
+    expect(figure.definition).toEqual(defineIsland("figure", { attrs: { width: "number" } }));
   });
 
   test("a width of 240 reads on the node, and a later clear leaves none", () => {

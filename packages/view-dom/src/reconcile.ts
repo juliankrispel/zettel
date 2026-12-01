@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
-import type { IslandViews } from "./islands/island-view.js";
-import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import type { Island } from "./islands/island-view.js";
+import { blockTag, captureInline, CARD_PART_ATTR, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, taskStateOf, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -139,7 +139,7 @@ const reconcileBlockInto = (
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
-  views?: IslandViews,
+  byType?: ViewsByType,
 ): void => {
   syncOrderedListStart(el, b);
   const inlineHost = inlineHostForBlock(el, b);
@@ -170,7 +170,7 @@ const reconcileBlockInto = (
   // blocks — see renderBlock and the cursor comment in reconcileChildren below).
   // `firstBlockChildEl`, captured before the call, is where they actually belong.
   const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
-  const inlines = captureInline(inlineHost, b, views, { texts: textNodes, br, islands });
+  const inlines = captureInline(inlineHost, b, byType, { texts: textNodes, br, islands });
   if (firstBlockChildEl && inlineHost === el) {
     // Move any non-block-child that is still SITTING AFTER the block children back in front of
     // them, preserving relative order. Two things this loop used to get wrong:
@@ -202,7 +202,7 @@ const reconcileBlockInto = (
   // Recurse into children BEFORE recording this block's own map entry: map.blocks must
   // iterate in post-order (children before their parent) — see the note on captureInline
   // in render.ts and findBlock in selection.ts, which relies on that order.
-  reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters, views);
+  reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters, byType);
   map.blocks.set(el, { markerId: b.id, inlines });
 };
 
@@ -235,7 +235,7 @@ const reconcileChildren = (
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
-  views?: IslandViews,
+  byType?: ViewsByType,
 ): void => {
   // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
   // cursor walk below only ever encounters block-children that are actually going to
@@ -280,7 +280,7 @@ const reconcileChildren = (
         sel = found;
       } else {
         if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); }
-        sel = renderShadow({ ...b, children: [] }, map, blockIndex, views);
+        sel = renderShadow({ ...b, children: [] }, map, blockIndex, byType);
       }
       // Match pool: the shadow's own current children, PLUS any member element still
       // living at the parent level (the newly-enclosed case). Adopting it lets the normal
@@ -292,7 +292,7 @@ const reconcileChildren = (
         const outer = pool.has(ck) ? undefined : existingByKey.get(ck);
         if (outer) pool.set(ck, outer);
       }
-      reconcileChildren(sel, b.children, pool, map, prev, nodeMap, counters, views);
+      reconcileChildren(sel, b.children, pool, map, prev, nodeMap, counters, byType);
       counters.touched++;
       if (sel === cursor) {
         cursor = cursor.nextSibling;
@@ -336,14 +336,14 @@ const reconcileChildren = (
       // even though nothing in its own content actually changed; see the report for the
       // resulting touched()-count trade-off).
       el = cached.el;
-      reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, views);
+      reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
       nodeMap.set(b, { el, entry: map.blocks.get(el)! });
       counters.touched++;
     } else {
       const existing = existingByKey.get(key);
       if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {
         el = existing;
-        reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, views);
+        reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
       } else if (existing) {
         // Matched id, but blockType (hence tag) changed: a tag change requires a new element
         // (the DOM has no way to change an element's tagName in place), so the block's OWN
@@ -362,7 +362,7 @@ const reconcileChildren = (
         // to an already-detached node would throw.
         if (existing === cursor) cursor = existing.nextSibling;
         existing.remove();
-        reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, views);
+        reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, byType);
       } else {
         // No existing element for this id at all: nothing to reuse. `renderBlock` records the
         // whole fresh subtree into `nodeMap` as it builds it, descendants included, so every block
@@ -371,7 +371,7 @@ const reconcileChildren = (
         // projector's cache has had a chance to hand back stable BlockNode objects on some later
         // call" -- the projector needs no such chance, and the missing entries cost a whole-
         // container rebuild on the first keystroke after mount. Gate 1d.
-        el = renderBlock(b, map, views, nodeMap);
+        el = renderBlock(b, map, byType, nodeMap);
       }
       // CHANGED / NEW: record the freshly-built entry and count the touch. map.blocks.get(el)
       // is guaranteed set by this point — every branch above sets it (reconcileBlockInto sets it
@@ -402,12 +402,20 @@ export const reconcile = (
   root: HTMLElement,
   tree: ProjTree,
   prev?: NodeMap,
-  opts?: { views?: IslandViews | undefined },
+  opts?: { islands?: readonly Island[] | undefined },
+): ReturnType<typeof reconcileWith> => reconcileWith(root, tree, prev, viewsByType(opts?.islands));
+
+// `reconcile` with the islands' views already found by type, so a mount finds them once.
+export const reconcileWith = (
+  root: HTMLElement,
+  tree: ProjTree,
+  prev: NodeMap | undefined,
+  byType: ViewsByType,
 ): { offsetMap: OffsetMap; nodeMap: NodeMap; touched: number; removed: number } => {
   const map: OffsetMap = { blocks: new Map() };
   const nodeMap: NodeMap = new Map();
   const counters = { touched: 0, removed: 0 };
   const { blockChildren } = partitionChildren(root);
-  reconcileChildren(root, tree.children, blockChildren, map, prev, nodeMap, counters, opts?.views);
+  reconcileChildren(root, tree.children, blockChildren, map, prev, nodeMap, counters, byType);
   return { offsetMap: map, nodeMap, touched: counters.touched, removed: counters.removed };
 };

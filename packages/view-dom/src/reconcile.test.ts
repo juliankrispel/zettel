@@ -4,7 +4,7 @@ import {
   doc, marker, text, pid, applyOp, addMark, removeMark,
   sumTree, spliceAt, createAllocator, offsetOf, serializePositionId, type Doc,
 } from "@zettel/model";
-import { tableIsland, cellKey, builtinViewsForTest } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
 import { project, projector } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
@@ -669,7 +669,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"), // the outer paragraph (will be edited)
     marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells), // the table (untouched)
   );
-  const { root } = render(project(d1), { views: builtinViewsForTest });
+  const { root } = render(project(d1), { islands: builtinIslandsForTest });
   expect(root.children).toHaveLength(2);
 
   const table = root.querySelector("table")!;
@@ -686,7 +686,7 @@ test("reconcile keeps a table island's <table> shell and <td> cell hosts referen
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hiya"),
     marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], cells),
   );
-  reconcile(root, project(d2), undefined, { views: builtinViewsForTest });
+  reconcile(root, project(d2), undefined, { islands: builtinIslandsForTest });
 
   // The outer paragraph's own edit actually landed.
   expect(root.children[0]!.textContent).toBe("hiya");

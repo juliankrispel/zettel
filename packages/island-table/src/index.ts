@@ -6,9 +6,9 @@
 //
 // Imports only the public `@zettel/model` seam and the `@zettel/view-dom/island-view` subpath, and
 // carries the `dom` lib reference so the view type-checks in DOM-less programs that import it.
-import { arrayStore, marker } from "@zettel/model";
+import { arrayStore, defineIsland, marker } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, Splice } from "@zettel/model";
-import type { IslandView } from "@zettel/view-dom/island-view";
+import type { Island } from "@zettel/view-dom/island-view";
 
 const pk = (p: PositionId): string => `${p.peer}:${p.counter}`;
 export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
@@ -50,20 +50,24 @@ export const addColumn = add("columns");
 export const removeRow = remove("rows");
 export const removeColumn = remove("columns");
 
-// One `tr` per live row and one `td` per live row × live column, each cell its own region.
-export const tableView: IslandView = {
-  render: (node, ctx) => {
-    const table = document.createElement("table");
-    const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
-    for (const row of rows) {
-      const tr = document.createElement("tr");
-      for (const col of cols) {
-        const td = document.createElement("td");
-        ctx.slot(cellKey(row, col), td);
-        tr.appendChild(td);
+// The table a host lists in `islands` and its schema declares. Its view draws one `tr` per live
+// row and one `td` per live row × live column, each cell its own region.
+export const table: Island = {
+  definition: defineIsland("table"),
+  view: {
+    render: (node, ctx) => {
+      const el = document.createElement("table");
+      const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        for (const col of cols) {
+          const td = document.createElement("td");
+          ctx.slot(cellKey(row, col), td);
+          tr.appendChild(td);
+        }
+        el.appendChild(tr);
       }
-      table.appendChild(tr);
-    }
-    return table;
+      return el;
+    },
   },
 };

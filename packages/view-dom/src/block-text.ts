@@ -34,7 +34,7 @@ const OBJECT_REPLACEMENT = "￼";
 // render.ts's captureInline records EITHER a Text node (for a `text` run, or the generic
 // tracer placeholder for an inline-object or island with no view -- both cases keep
 // `node.data`/`len` equal to each other by construction) OR, for an island
-// WITH a view in `views`, that island's own rendered shell element
+// WITH a listed view, that island's own rendered shell element
 // (e.g. a table island's `<table>`) with `len: 1` -- "ONE opaque inline position, same as a
 // live island offset". That shell's DOM textContent is the concatenation of
 // everything rendered inside it (every cell of the table), which has nothing to do with the

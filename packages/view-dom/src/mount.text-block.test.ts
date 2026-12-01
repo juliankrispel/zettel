@@ -4,14 +4,14 @@ import {
   apply, createAllocator, createSchema, defineBlock, doc, docAtPath, island, marker, pid, text,
   type Doc,
 } from "@zettel/model";
-import { figureView } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { mount, type MountHandle } from "./mount.js";
 import { planEdit } from "./input.js";
 
 // The blocks the view creates on its own -- the new block of a plain split, and the first block
 // of an empty editable slot -- are the schema's text block, not a fixed type.
 
-const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: defineBlock("line") });
+const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: [defineBlock("line"), figure.definition] });
 
 const liveMarkerTypes = (d: Doc): string[] => {
   const out: string[] = [];
@@ -56,7 +56,7 @@ test("a mount over a doc with no block repairs it with the schema's text block",
 test("an empty editable slot is seeded with the schema's text block", () => {
   const FIG = pid("f", 0);
   const d = doc(marker(pid("p", 0), "line"), island(FIG, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}));
-  handle = mount(root, d, { schema: lines, views: { figure: figureView } });
+  handle = mount(root, d, { schema: lines, islands: [figure] });
   const cap = root.querySelector<HTMLElement>('figcaption[data-z-slot="f:0|caption"]')!;
   cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
   expect(liveMarkerTypes(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toEqual(["line"]);
