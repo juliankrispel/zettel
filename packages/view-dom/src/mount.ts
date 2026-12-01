@@ -486,6 +486,9 @@ export const mount = (
     // before asking any keymap, or an `input:` type other than `format…`, throws.
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
+    // `Enter` runs on the input that splits a block, never on keydown, with the range that split
+    // covers; not over a range covering a block `showBlock` hides. In a code block Enter adds a
+    // line, so a command sees only Enter on its empty last line, as a range over that newline.
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
@@ -3007,7 +3010,7 @@ export const mount = (
       // KeyboardEvent has no getTargetRanges() -- the live Selection is the only span source
       // on this signal.
       const name = keyOf(e);
-      const commands = e.isComposing || gate.composing() ? [] : boundTo(name);
+      const commands = name === "Enter" || e.isComposing || gate.composing() ? [] : boundTo(name);
       if (commands.length > 0 && claim(e, resolveRange(), commands, name)) return;
       if (mod && key === "k") {
         // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
@@ -3265,6 +3268,32 @@ export const mount = (
         if (bi && bi.type === "code") intent = { kind: "split", lo: lo - 1, hi: lo };
       }
 
+      // The DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore.
+      // Pin 1 (a site the original enumeration missed entirely): this is the NATIVE
+      // beforeinput path -- every real keystroke, not just the programmatic insertText/
+      // dispatch APIs -- so a dropped `backward` here is the single highest-traffic instance
+      // of the whole defect class.
+      //
+      // Review round 2 (Minor 6): the reason stated here previously -- that `selectionBackward()`
+      // reads "the exact" selection `lo`/`hi` were resolved from -- overclaims. It is not true on
+      // two of this function's own paths: `lo`/`hi` can come from the browser's own
+      // `getTargetRanges()` (the "target" arm above), which is a different object than the live
+      // Selection `selectionBackward()` reads and is not byte-identical by API contract, only
+      // conventionally so for an ordinary edit; and on the fallback-degradation arm (`source ===
+      // "fallback" && lo === hi`, ABOVE -- see FALLBACK-ARM DEGRADATION, pin 5) `lo`/`hi` were
+      // ALREADY synthesized +-1 BEFORE this line runs, so by the time they reach `planEdit` they
+      // no longer describe the same span `selectionBackward()` looked at when THIS line reads it.
+      //
+      // The real reason this is safe: `selectionBackward()` returns `true` ONLY when the live
+      // Selection is genuinely non-collapsed. The one arm whose `lo`/`hi` end up describing a
+      // DIFFERENT span than the live selection (the fallback-degradation synthesis) only ever
+      // fires when that live selection is COLLAPSED -- so `selectionBackward()` returns `false`
+      // for it regardless of when its own read happens to land relative to that earlier
+      // synthesis. A bogus flag on a synthesized span is structurally unreachable, not merely
+      // untested.
+      const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
+      const carve = carveFor(lo, hi);
+
       if (intent.kind === "split") {
         const bi = blockInfo(lo);
         // DOOR 3 of 3 (see MountCapabilities), and the only one gated in PART. This fold has
@@ -3296,6 +3325,14 @@ export const mount = (
           // appeared AFTER all of it, and a nested item skipped every level at once.
           e.preventDefault();
           outdentItem();
+          return;
+        }
+        // A range over a region this surface hides is left to the plain split, which carves it.
+        const edit = carve === undefined ? editAt({ lo: intent.lo, hi: intent.hi }, boundTo("Enter"), "Enter") : null;
+        if (edit !== null) {
+          e.preventDefault();
+          if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
+          loop.runExclusive(() => applyEdit(selBefore, edit));
           return;
         }
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
@@ -3418,38 +3455,11 @@ export const mount = (
       const tailOwnedByMe = undoStack.length > 0 && undoStack[undoStack.length - 1]!.owner === selfWriter;
       const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent && tailOwnedByMe;
       const group = continues ? lastGroup! : `group-${groupSeq++}`;
-      // The DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore.
-      // Pin 1 (a site the original enumeration missed entirely): this is the NATIVE
-      // beforeinput path -- every real keystroke, not just the programmatic insertText/
-      // dispatch APIs -- so a dropped `backward` here is the single highest-traffic instance
-      // of the whole defect class.
-      //
-      // Review round 2 (Minor 6): the reason stated here previously -- that `selectionBackward()`
-      // reads "the exact" selection `lo`/`hi` were resolved from -- overclaims. It is not true on
-      // two of this function's own paths: `lo`/`hi` can come from the browser's own
-      // `getTargetRanges()` (the "target" arm above), which is a different object than the live
-      // Selection `selectionBackward()` reads and is not byte-identical by API contract, only
-      // conventionally so for an ordinary edit; and on the fallback-degradation arm (`source ===
-      // "fallback" && lo === hi`, ABOVE -- see FALLBACK-ARM DEGRADATION, pin 5) `lo`/`hi` were
-      // ALREADY synthesized +-1 BEFORE this line runs (review round 3: the previous wording of
-      // this paragraph had the ordering backwards -- "below"/"AFTER this line runs" -- the
-      // synthesis is earlier in this same function, this `selBefore` line is later), so by the
-      // time they reach `planEdit` they no longer describe the same span `selectionBackward()`
-      // looked at when THIS line reads it.
-      //
-      // The real reason this is safe: `selectionBackward()` returns `true` ONLY when the live
-      // Selection is genuinely non-collapsed. The one arm whose `lo`/`hi` end up describing a
-      // DIFFERENT span than the live selection (the fallback-degradation synthesis) only ever
-      // fires when that live selection is COLLAPSED -- so `selectionBackward()` returns `false`
-      // for it regardless of when its own read happens to land relative to that earlier
-      // synthesis. A bogus flag on a synthesized span is structurally unreachable, not merely
-      // untested.
-      const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
       // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
       // the gesture to the browser either.
       e.preventDefault();
-      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi), loop.nextClock(), schema, [...byType.islands.values()]);
+      const plan = planEdit(doc, alloc, intent, group, carve, loop.nextClock(), schema, [...byType.islands.values()]);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
@@ -3584,6 +3594,8 @@ export const mount = (
       lastGroup = group;
       lastCaretAfter = clamped;
       lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
+      // Enter is always its own undo step: typing after it starts a new one.
+      if (intent.kind === "split") resetBurst();
       });
     };
 

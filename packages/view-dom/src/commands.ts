@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, offsetOf, positionCount, positionIdAt, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, marker, offsetOf, positionCount, positionIdAt, removeMark, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -122,6 +122,28 @@ export const join = (state: EditorState, block: BlockHandle): Edit | null => {
     ops: [...block.children.map((child) => indent(doc, child.id, before.id, state.id())), spliceAt(doc, at(doc, block.id), 1, [], undefined, undefined, state.id())],
     selection: { anchor: { block: before.id, offset: before.length } },
   };
+};
+
+// Splits at the selection: a range is deleted first, then what follows the caret in its block
+// moves into a new block, and the caret lands at that block's start. The new block is the
+// schema's text block at the top level unless `as` says otherwise: its definition, attributes and
+// parent, and whether the split block's children move under it. Null for an island selection.
+export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
+  readonly block: BlockDef<A>;
+  readonly attrs?: Partial<AttrValues<A>>;
+  readonly parent?: BlockHandle;
+  readonly takeChildren?: boolean;
+}): Edit | null => {
+  const { doc, schema, selection: s } = state;
+  if (s.kind === "island") return null;
+  const [from, to] = s.kind === "cursor" ? [s, s] : [s.start, s.end];
+  const lo = offsetAt(doc, from), hi = offsetAt(doc, to);
+  const lid = hi > lo ? state.id() : undefined;
+  const id = state.id();
+  const ops: Op[] = [spliceAt(doc, lo, hi - lo, [marker(id, as?.block.name ?? schema.textBlock, {}, as?.parent?.id)], undefined, undefined, lid)];
+  for (const [name, value] of Object.entries(as?.attrs ?? {})) ops.push(setIslandAttr(id, name, value, state.id()));
+  if (as?.takeChildren === true) for (const child of from.block.children) ops.push(indent(doc, child.id, id, state.id()));
+  return { ops, selection: { anchor: { block: id, offset: 0 } } };
 };
 
 // Over a range: removes the mark when every position has it, else adds it over all of it. At a
