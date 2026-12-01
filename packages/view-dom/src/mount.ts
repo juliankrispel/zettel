@@ -7,7 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { keyOf, offsetsOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
+import { keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -1811,6 +1811,20 @@ export const mount = (
       return { ...s, lo: Math.max(0, Math.min(s.lo, count)), hi: Math.max(0, Math.min(s.hi, count)) };
     };
 
+    // An edit's selection as offsets in the live document; null when it has none, or names a block
+    // the document does not hold.
+    const selOf = (s: Edit["selection"]): Sel | null => {
+      const doc = ctx.getDoc();
+      const offset = (p: EditPoint): number | null => {
+        const off = offsetOf(doc, p.block);
+        return off === null || doc.store.isDeleted(p.block) ? null : off + 1 + p.offset;
+      };
+      const anchor = s === undefined ? null : offset(s.anchor);
+      const focus = s?.focus === undefined ? anchor : offset(s.focus);
+      if (anchor === null || focus === null) return null;
+      return focus < anchor ? { lo: focus, hi: anchor, backward: true } : { lo: anchor, hi: focus };
+    };
+
     // Applies a command's edit to the selection `before` it was computed for. Ops are their OWN
     // undo unit: a fresh group, never joined to a typing burst, and `resetBurst()` after so a
     // later keystroke cannot continue into it. Undo restores `before`, direction included.
@@ -1821,13 +1835,13 @@ export const mount = (
         const group = `group-${groupSeq++}`;
         ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
         syncDom();
-        const selAfter = clampSel(edit.selection === undefined ? before : offsetsOf(ctx.getDoc(), edit.selection));
+        const selAfter = clampSel(selOf(edit.selection) ?? before);
         writeSelection(selAfter);
         pushUndo({ group, selBefore: before, selAfter });
         redoStack = [];
         resetBurst();
       } else if (edit.selection !== undefined) {
-        writeSelection(clampSel(offsetsOf(ctx.getDoc(), edit.selection)));
+        writeSelection(clampSel(selOf(edit.selection) ?? before));
       } else if (edit.nextMarks !== undefined) {
         const plain = [...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined));
         pendingMarks = plain.length > 0 ? new Set(plain) : null;

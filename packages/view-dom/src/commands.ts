@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, offsetOf, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, offsetOf, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -41,12 +41,17 @@ export type EditorSelection =
   | { readonly kind: "range"; readonly anchor: Point; readonly focus: Point; readonly start: Point; readonly end: Point }
   | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string } };
 
+// A place in the document after an edit, named by block so it can name a block the edit's ops
+// moved. `offset` counts positions in that block.
+export interface EditPoint { readonly block: PositionId; readonly offset: number }
+
 // What a command asks for. Ops are one undo step, and `selection` is where the selection goes
-// after them (omitted: it stays as the state had it); without ops, `selection` only moves it.
-// With neither, `nextMarks` arms the schema's plain marks it names for the next typed text.
+// after them (omitted, or naming a block the document no longer holds: it stays as the state had
+// it), a caret when `focus` is omitted; without ops, `selection` only moves it. With neither,
+// `nextMarks` arms the schema's plain marks it names for the next typed text.
 export interface Edit {
   readonly ops?: readonly Op[];
-  readonly selection?: EditorSelection;
+  readonly selection?: { readonly anchor: EditPoint; readonly focus?: EditPoint };
   readonly nextMarks?: ReadonlySet<string>;
 }
 
@@ -110,18 +115,19 @@ export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle 
 export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;
 export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === s.block.length;
 
-// A selection as document offsets, `backward` when the focus is before the anchor.
-export const offsetsOf = (doc: Doc, s: EditorSelection): { lo: number; hi: number; backward?: boolean } => {
-  if (s.kind === "island") {
-    const lo = at(doc, s.island.id);
-    return { lo, hi: lo + 1 };
-  }
-  if (s.kind === "cursor") {
-    const lo = offsetAt(doc, s);
-    return { lo, hi: lo };
-  }
-  const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
-  return offsetAt(doc, s.anchor) > offsetAt(doc, s.focus) ? { lo, hi, backward: true } : { lo, hi };
+// Joins `block` onto the block before it: its text follows that block's text, its children become
+// that block's children, and the caret lands at the join. Null when nothing is before it, when
+// the block before holds no text of its own, or when the schema does not let that block hold the
+// children.
+export const join = (state: EditorState, block: BlockHandle): Edit | null => {
+  const { doc, schema } = state;
+  const before = blockBefore(state, block);
+  if (before === undefined || schema.block(before.type)?.text === false) return null;
+  if (block.children.some((child) => !schema.canContain(before.type, child.type))) return null;
+  return {
+    ops: [...block.children.map((child) => indent(doc, child.id, before.id, state.id())), spliceAt(doc, at(doc, block.id), 1, [], undefined, undefined, state.id())],
+    selection: { anchor: { block: before.id, offset: before.length } },
+  };
 };
 
 // Over a range: removes the mark when every position has it, else adds it over all of it. At a
@@ -141,7 +147,7 @@ export const toggleMark = (mark: MarkDef<undefined>): Command => (state) => {
   const op = rangeFullyMarked(doc, lo, hi, mark.name)
     ? removeMark(doc, lo, hi, mark.name, state.id(), undefined, schema)
     : addMark(doc, lo, hi, mark.name, state.id(), undefined, undefined, schema);
-  return { ops: [op], selection: s };
+  return { ops: [op] };
 };
 
 // Over a range: sets the mark's value on all of it, or removes the mark for null.
@@ -152,5 +158,5 @@ export const setMark = <V extends "string" | "number" | "boolean">(mark: MarkDef
   const op = value === null
     ? removeMark(doc, lo, hi, mark.name, state.id(), undefined, schema)
     : addMark(doc, lo, hi, mark.name, state.id(), value, undefined, schema);
-  return { ops: [op], selection: s };
+  return { ops: [op] };
 };

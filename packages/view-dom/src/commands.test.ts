@@ -437,7 +437,7 @@ test("an edit with only a selection moves the caret", () => {
   let commits = 0;
   h().onCommit(() => { commits++; });
   const before = h().getDoc();
-  expect(h().run((s) => (s.selection.kind === "cursor" ? { selection: { ...s.selection, offset: 1 } } : null))).toBe(true);
+  expect(h().run((s) => (s.selection.kind === "cursor" ? { selection: { anchor: { block: s.selection.block.id, offset: 1 } } } : null))).toBe(true);
   expect(h().selectionOffsets()).toEqual({ from: 2, to: 2 });
   h().undo();
   expect([commits, h().getDoc()]).toEqual([0, before]);

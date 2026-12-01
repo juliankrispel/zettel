@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { doc, inlineObject, marker, pid, text, type Doc } from "@zettel/model";
+import { doc, inlineObject, marker, pid, spliceAt, text, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, keymap, type BlockHandle, type EditorState } from "./commands.js";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, type BlockHandle, type Edit, type EditorState } from "./commands.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -131,4 +131,66 @@ test("atBlockStart and atBlockEnd count positions, not characters", () => {
   const at = (o: number) => { const s = stateAt(o); return [atBlockStart(s.selection), atBlockEnd(s.selection)]; };
   expect([at(1), at(3), at(4)]).toEqual([[true, false], [false, false], [false, true]]);
   expect(cursorBlock(stateAt(4)).length).toBe(3);
+});
+
+// Binds `Mod-j` to join the cursor's block, and records what join returned.
+const joinOnModJ = (d: Doc, at: number): { prevented: boolean; edit: Edit | null | undefined } => {
+  let edit: Edit | null | undefined;
+  start(d, { keys: [keymap({ "Mod-j": [(s) => (edit = s.selection.kind === "cursor" ? join(s, s.selection.block) : null)] })] });
+  caretAt(at);
+  const e = new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  return { prevented: e.defaultPrevented, edit };
+};
+
+test("join carries a block's children onto the block before it and puts the caret at the join", () => {
+  const L = pid("l", 0), B = pid("b", 0), L2 = pid("l", 10);
+  const d = doc(
+    marker(L, "list"),
+    marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(B, "list-item", {}, L), text(pid("b", 1), "b"),
+    marker(L2, "list", {}, B),
+    marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
+  );
+  start(d);
+  const before = shape();
+  expect(joinOnModJ(d, 4).prevented).toBe(true);
+  expect(shape()).toBe('list\n  list-item "ab"\n    list\n      list-item "c"');
+  expect(h().selectionOffsets()).toEqual({ from: 3, to: 3 });
+  h().undo();
+  expect([shape(), h().selectionOffsets()]).toEqual([before, { from: 4, to: 4 }]);
+});
+
+test("join returns null when the block before cannot hold the children", () => {
+  const Q = pid("q", 0);
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(Q, "blockquote"), text(pid("q", 1), "q"),
+    marker(pid("x", 0), "paragraph", {}, Q), text(pid("x", 1), "x"),
+  );
+  const { prevented, edit } = joinOnModJ(d, 3);
+  expect([prevented, edit, shape()]).toEqual([false, null, 'paragraph "p"\nblockquote "q"\n  paragraph "x"']);
+});
+
+test("join on a container's first child changes nothing (the block before holds no text)", () => {
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(pid("l", 0), "list"),
+    marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
+  );
+  const { prevented, edit } = joinOnModJ(d, 4);
+  expect([prevented, edit, h().getDoc()]).toEqual([false, null, d]);
+});
+
+test("an edit's selection naming a block the document does not hold leaves a valid caret and one undo step", () => {
+  const Q = pid("q", 0);
+  const d = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"), marker(Q, "paragraph"), text(pid("q", 1), "cd"));
+  for (const named of [Q, pid("nope", 0)]) {
+    start(d, { keys: [keymap({ "Mod-j": [(s) => ({ ops: [spliceAt(s.doc, 3, 1, [], undefined, undefined, s.id())], selection: { anchor: { block: named, offset: 0 } } })] })] });
+    caretAt(4);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
+    expect([shape(), h().selectionOffsets()], named.peer).toEqual(['paragraph "abcd"', { from: 4, to: 4 }]);
+    h().undo();
+    expect([shape(), h().selectionOffsets()], named.peer).toEqual(['paragraph "ab"\nparagraph "cd"', { from: 4, to: 4 }]);
+  }
 });
