@@ -220,7 +220,7 @@ test("a view calling setAttr inside its render throws out of mount; one that cat
     },
   });
   const errors: string[] = [];
-  expect(() => mount(root, calloutDoc(), { views: [drawing(false)],schema: calloutSchema })).toThrow("setAttr: called while drawing");
+  expect(() => mount(root, calloutDoc(), { views: [drawing(false)], schema: calloutSchema })).toThrow("setAttr: called while drawing");
   expect(root.getAttribute("contenteditable")).toBe("true");
   expect(root.childNodes).toHaveLength(0);
 

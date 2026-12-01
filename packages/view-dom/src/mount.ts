@@ -471,16 +471,19 @@ export const mount = (
     // the schema does not declare, declares differently, or one listed twice, throws before
     // anything is drawn. Omitted -> the entries of `defaultViews` the schema declares exactly.
     // A mark with no listed view draws its text unwrapped; an island or inline object with none
-    // is the one-character `￼` placeholder, silently.
+    // is the one-character `￼` placeholder, silently. A passed list is used exactly: one without
+    // `defaultViews` draws no bold, link or mention, though they can still be written;
+    // `[...defaultViews, mine]` adds to them.
     views?: readonly View[] | undefined;
   },
 ): MountHandle => {
   const { schema = defaultSchema } = opts ?? {};
-  // How the schema declares a definition: undefined when it does not, else whether it declares it
-  // exactly. The schema keeps a definition's fields without its kind and name.
+  // How the schema declares a definition: undefined when it does not, else whether it declares what
+  // drawing depends on: a mark's value, an inline object's props, an island's attrs.
+  const drawn = (d: { readonly value?: unknown; readonly props?: unknown; readonly attrs?: unknown }): string => canonicalJson(d.value ?? d.props ?? d.attrs ?? null);
   const declares = ({ kind, name, ...fields }: View["definition"]): boolean | undefined => {
     const table = kind === "mark" ? schema.data.marks : kind === "island" ? schema.data.islands : schema.data.inlineObjects;
-    return Object.hasOwn(table, name) ? canonicalJson(table[name]) === canonicalJson(fields) : undefined;
+    return Object.hasOwn(table, name) ? drawn(table[name]!) === drawn(fields) : undefined;
   };
   const views = opts?.views ?? defaultViews.filter((v) => declares(v.definition) === true);
   // mount names no mark, inline-object or island type and imports nothing from any island

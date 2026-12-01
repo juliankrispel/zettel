@@ -656,7 +656,7 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
 // isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
 // (no view). "unregistered-widget"
-// stays outside every name `builtinIslandsForTest` knows, and this mount is handed no `islands`, so render.ts's generic
+// stays outside every name `builtinIslandsForTest` knows, and this mount lists no view for it, so render.ts's generic
 // placeholder path renders it as a single "￼" text node inline within the SAME paragraph
 // as the surrounding text runs -- exactly the shape block-text.ts's own agedDoc fixture
 // (block-text.test.ts) models at the Doc level. See islands-integration.test.ts for how a

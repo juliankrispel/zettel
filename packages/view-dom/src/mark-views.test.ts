@@ -122,6 +122,34 @@ test("mount refuses a listed mark the schema declares with a different value, an
   expect(root.outerHTML).toBe(before);
 });
 
+test("a plain mark view that returns an element with content is refused", () => {
+  const starred: Mark = { definition: defineMark("highlight", { expands: true }), view: () => Object.assign(document.createElement("span"), { innerHTML: "<i>★</i>" }) };
+  expect(() => html(marked([1, 4, "highlight", true]), [starred])).toThrow('mark view "highlight" must return an empty element');
+});
+
+test("a valued mark view that returns an element with content is refused", () => {
+  const starred: Mark = { definition: comment.definition, view: () => Object.assign(document.createElement("span"), { innerHTML: "<i>★</i>" }) };
+  expect(() => html(marked([1, 4, "comment", "c1"]), [starred])).toThrow('mark view "comment" must return an empty element');
+});
+
+test("with views omitted, a schema that declares link with a different expands still draws links", () => {
+  const link = defaultDefinitions.find((d) => d.kind === "mark" && d.name === "link")!;
+  if (link.kind !== "mark") throw new Error("link is a mark");
+  const other = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions.filter((d) => d.name !== "link"), defineMark("link", { expands: !link.expands, value: "string" })] });
+  const root = document.createElement("div");
+  let d = doc(marker(pid("p", 0), "paragraph"), text(pid("t", 0), "abc"));
+  d = applyOp(d, addMark(d, 1, 4, "link", pid("m", 0), "https://a", undefined, other));
+  handle = mount(root, d, { schema: other });
+  expect(root.querySelector("p")!.innerHTML).toBe('<a href="https://a">abc</a>');
+});
+
+test("a passed list is accepted when the schema declares a mark with the same value and a different expands", () => {
+  const root = document.createElement("div");
+  const loose: Mark = { definition: defineMark("highlight", { expands: false }), view: highlight.view };
+  handle = mount(root, marked(), { schema, views: [...defaultViews, loose] });
+  expect(root.querySelector("p")).not.toBeNull();
+});
+
 test("mount refuses a mark listed twice, and leaves the element untouched", () => {
   const root = document.createElement("div");
   root.innerHTML = "<p>host content</p>";

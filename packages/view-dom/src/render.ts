@@ -3,8 +3,6 @@ import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode
 import type { InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
 import { defaultViews } from "./default-views.js";
 
-export { safeHref } from "./default-views.js";
-
 // The listed views, found once: islands and inline objects by name, and the marks in list order,
 // those that declare a value apart from those that do not (they nest differently, see
 // captureInline). `setAttr` is what a view's `ctx.setAttr` hands its island's element to once the
@@ -18,18 +16,26 @@ export interface ViewsByType {
   readonly plain: readonly Mark[];
   readonly setAttr?: SetAttr | undefined;
 }
-const isIsland = (v: View): v is Island => v.definition.kind === "island";
-const isObject = (v: View): v is InlineObject => v.definition.kind === "inline-object";
-const isMark = (v: View): v is Mark => v.definition.kind === "mark";
 export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr): ViewsByType => {
-  const marks = views.filter(isMark);
-  return {
-    islands: new Map(views.filter(isIsland).map((v) => [v.definition.name, v])),
-    objects: new Map(views.filter(isObject).map((v) => [v.definition.name, v])),
-    valued: marks.filter((m) => m.definition.value !== undefined),
-    plain: marks.filter((m) => m.definition.value === undefined),
-    setAttr,
-  };
+  const islands = new Map<string, Island>();
+  const objects = new Map<string, InlineObject>();
+  const valued: Mark[] = [];
+  const plain: Mark[] = [];
+  for (const v of views) {
+    switch (v.definition.kind) {
+      case "island": islands.set(v.definition.name, v as Island); break;
+      case "inline-object": objects.set(v.definition.name, v as InlineObject); break;
+      case "mark": (v.definition.value === undefined ? plain : valued).push(v as Mark); break;
+    }
+  }
+  return { islands, objects, valued, plain, setAttr };
+};
+
+// A mark view's element is empty: core puts the text inside it.
+const markElement = ({ definition: { name }, view }: Mark, value: unknown): HTMLElement => {
+  const el = view(value);
+  if (el.hasChildNodes()) throw new Error(`mark view "${name}" must return an empty element`);
+  return el;
 };
 
 // The slot each element `ctx.slot` painted holds. `slotPath` walks up from an island's element to
@@ -118,9 +124,8 @@ export const syncOrderedListStart = (el: HTMLElement, b: BlockNode): void => {
 const wrapMarks = (core: Node, attrs: Attrs, plain: readonly Mark[]): Node => {
   let node: Node = core;
   for (let i = plain.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
-    const { definition: { name }, view } = plain[i]!;
-    if (attrs[name] === true) {
-      const w = view(true);
+    if (attrs[plain[i]!.definition.name] === true) {
+      const w = markElement(plain[i]!, true);
       w.appendChild(node);
       node = w;
     }
@@ -471,7 +476,7 @@ export const captureInline = (
     for (let j = k; j < wanted.length; j++) {
       const value = wanted[j];
       if (value === undefined) { open.push(undefined); continue; }
-      const w = j < byType.valued.length ? byType.valued[j]!.view(value) : Object.assign(document.createElement("span"), { className: value });
+      const w = j < byType.valued.length ? markElement(byType.valued[j]!, value) : Object.assign(document.createElement("span"), { className: value });
       if (parent) parent.appendChild(w); else place(w);
       open.push({ value, el: w });
       parent = w;

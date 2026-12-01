@@ -346,7 +346,8 @@ export const createEditor = (opts?: {
   schema?: Schema;
   // The views passed to `mount`. Omitted with no `schema` -> `builtinViews`. Omitted with a
   // `schema` -> none passed, so `mount` draws the default views that schema declares, and its
-  // islands as the placeholder until listed. Passed -> exactly these; `[...builtinViews, mine]`
+  // islands as the placeholder until listed. Passed -> exactly these: a list without `defaultViews`
+  // draws no bold, link or mention, though they can still be written; `[...builtinViews, mine]`
   // adds to the built-ins.
   views?: readonly View[] | undefined;
 }): Editor => {

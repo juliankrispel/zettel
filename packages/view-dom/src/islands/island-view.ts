@@ -59,7 +59,9 @@ export interface Island {
 
 // A mark's view: the element that wraps text carrying the mark. A mark that declares a value is
 // handed it, once per element shared by adjacent runs carrying that value; one that declares none
-// is handed `true`, once per run.
+// is handed `true`, once per run. The view returns an empty element; core puts the text inside.
+// A mark that declares none is drawn where its value is `true`; one that declares a value, where the
+// value fits that type and is not the empty string.
 export interface Mark {
   readonly definition: MarkDef;
   readonly view: (value: unknown) => HTMLElement;

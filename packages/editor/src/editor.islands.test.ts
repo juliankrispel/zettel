@@ -242,10 +242,11 @@ test("createEditor with views and no schema draws exactly those: islands alone d
 test("with no schema option a listed host mark is declared once beside the default definitions, even one named like a default", () => {
   const highlight: Mark = { definition: defineMark("highlight", { expands: true }), view: () => document.createElement("mark") };
   const bold: Mark = { definition: defineMark("bold", { expands: true }), view: () => document.createElement("b") };
-  const editor = createEditor({ views: [highlight, bold, ...builtinViews] });
+  const views = [highlight, bold, ...builtinViews.filter((v) => v.definition.name !== "bold")];
+  const editor = createEditor({ views });
   expect(Object.keys(editor.schema.data.marks)).toContain("highlight");
   expect(Object.keys(editor.schema.data.marks).filter((name) => name === "bold")).toHaveLength(1);
-  expect(paragraphHtml({ views: [bold, highlight] })).toBe("<b>ab</b>");
+  expect(paragraphHtml({ views })).toBe("<b>ab</b>");
 });
 
 test("editorSchema is the default schema's vocabulary: same name, version, text block and root", () => {
