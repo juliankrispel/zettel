@@ -63,6 +63,20 @@ test("Backspace in an empty block after a details that ends in a table", () => {
   expect(h().selectionOffsets()).toEqual({ from: 8, to: 9 });
 });
 
+test("Backspace after a details, with a hidden block between, leaves the block it cannot see alone", () => {
+  const details = pid("d", 0);
+  const d = doc(
+    marker(details, "details"), text(pid("d", 1), "Why"),
+    marker(pid("p", 0), "paragraph", {}, details), text(pid("p", 1), "One"),
+    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "H"),
+    marker(pid("e", 0), "paragraph"), text(pid("e", 1), "After"),
+  );
+  start(d, { showBlock: (type) => type !== "heading-3" });
+  caretAt(11);
+  expect(key("Backspace").defaultPrevented).toBe(false);
+  expect(h().getDoc()).toBe(d);
+});
+
 // The state a command sees at model offset `at`, read through a bound key.
 const stateAt = (at: number): EditorState => {
   let seen: EditorState | undefined;
@@ -202,11 +216,13 @@ const twoItems = (p = "i"): Doc => doc(
   marker(pid(p, 10), "list-item", {}, pid(p, 0)), text(pid(p, 11), "a"),
   marker(pid(p, 20), "list-item", {}, pid(p, 0)), text(pid(p, 21), "b"),
 );
-const deleteBackward = (): InputEvent => {
-  const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
+const beforeInput = (inputType: string) => (): InputEvent => {
+  const e = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
   root.dispatchEvent(e);
   return e;
 };
+const deleteBackward = beforeInput("deleteContentBackward");
+const deleteForward = beforeInput("deleteContentForward");
 
 test("a host binds Backspace to join for its own block", () => {
   const callout = defineBlock("callout", { contains: ["paragraph"] });
@@ -310,4 +326,52 @@ test("a list item drawn first but stored after a sibling: Backspace is claimed b
   caretAt(1);
   expect(key("Backspace").defaultPrevented).toBe(true);
   expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
+
+  // Drawn in a shadow list, an item has no parent a command can name, so it is never "first":
+  // it joins the paragraph before it.
+  start(doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "a"),
+  ));
+  caretAt(3);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "pa"', { from: 2, to: 2 }]);
+});
+
+const deleteAtEnd = (d: Doc, at: number, shiftKey = false): KeyboardEvent => {
+  start(d);
+  caretAt(at);
+  return key("Delete", root, shiftKey);
+};
+
+test("Delete at the end of a list item before a nested list changes nothing and is prevented", () => {
+  const L = pid("l", 0), A = pid("a", 0), L2 = pid("l", 10);
+  const d = doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(L2, "list", {}, A),
+    marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
+  );
+  for (const shift of [false, true]) {
+    expect(deleteAtEnd(d, 3, shift).defaultPrevented).toBe(true);
+    expect(deleteForward().defaultPrevented).toBe(true);
+    expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
+  }
+});
+
+test("Delete at the end of a list item before a level-2 heading changes nothing (kept oversight)", () => {
+  const d = doc(
+    marker(pid("l", 0), "list"),
+    marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
+    marker(pid("h", 0), "heading-2"), text(pid("h", 1), "h"),
+  );
+  expect(deleteAtEnd(d, 3).defaultPrevented).toBe(true);
+  expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
+  const heading = doc(
+    marker(pid("l", 0), "list"),
+    marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
+    marker(pid("h", 0), "heading"), text(pid("h", 1), "h"),
+  );
+  expect(deleteAtEnd(heading, 3, true).defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "ah"', { from: 3, to: 3 }]);
 });

@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, offsetOf, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, offsetOf, pidEquals, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -117,12 +117,13 @@ export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" &
 
 // Joins `block` onto the block before it: its text follows that block's text, its children become
 // that block's children, and the caret lands at the join. Null when nothing is before it, when
-// the block before holds no text of its own, or when the schema does not let that block hold the
-// children.
+// a block the surface does not draw is between them, when the block before holds no text of its
+// own, or when the schema does not let that block hold the children.
 export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   const { doc, schema } = state;
   const before = blockBefore(state, block);
-  if (before === undefined || schema.block(before.type)?.text === false) return null;
+  const stored = doc.store.blockAt(at(doc, block.id));
+  if (before === undefined || stored === null || !pidEquals(stored, before.id) || schema.block(before.type)?.text === false) return null;
   if (block.children.some((child) => !schema.canContain(before.type, child.type))) return null;
   return {
     ops: [...block.children.map((child) => indent(doc, child.id, before.id, state.id())), spliceAt(doc, at(doc, block.id), 1, [], undefined, undefined, state.id())],
