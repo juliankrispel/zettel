@@ -24,13 +24,13 @@ const body = (s: string, n: number): Doc => doc(marker(pid("bm", n), "paragraph"
 const P = pid("prb", 0);
 const path: Path = [{ islandId: P, slotId: "body" }];
 
-test("islandSlotDocs(node) is the island run's own slots object, for a type with no facet", () => {
+test("islandSlotDocs(node) is the island run's own slots object, for the probe island", () => {
   const d = doc(marker(pid("p", 0), "paragraph"), probeIsland(P, body("hi", 0)));
   const [node] = islandNodes(project(d));
   expect(islandSlotDocs(node!) === islandRuns(d)[0]!.slots).toBe(true);
 });
 
-test("islandSlotDocs(node) is the island run's own slots object, for a type with a projection facet (the table)", () => {
+test("islandSlotDocs(node) is the island run's own slots object, for the table island", () => {
   const T = pid("t", 0), R = pid("r", 0), C = pid("c", 0);
   const d = doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [R], [C], { [cellKey(R, C)]: body("cell", 1) }));
   const [node] = islandNodes(project(d));

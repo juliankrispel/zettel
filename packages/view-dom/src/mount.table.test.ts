@@ -441,6 +441,17 @@ test("remove row through the mounted editor: a neighbouring row takes keystrokes
   typeAtEnd(ROW0, COL0, "v");
 });
 
+test("dispatch of a table change with the caret in a cell throws commit refused; dispatchRoot applies it", () => {
+  handle = mount(root, gridDoc(), { views: builtinViewsForTest });
+  typeAtEnd(ROW0, COL0, "w");
+  expect(() => handle!.dispatch(addRow(ISLAND, pid("a", 10), ROW1))).toThrow(/commit refused: island-absent/);
+  expect(shape()).toEqual([2, 2]);
+  handle.undo();
+  expect(tdAt(ROW0, COL0).textContent).toBe("00");
+  handle.dispatchRoot(addRow(ISLAND, pid("a", 10), ROW1));
+  expect(shape()).toEqual([2, 2, 2]);
+});
+
 // A cell that was never written paints one implicit block; focusing it writes the block. That
 // write is not the person's act, so it is not an undo step.
 const halfWrittenDoc = (): Doc => {

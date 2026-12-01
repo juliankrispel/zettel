@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
 import { apply, createSchema, defineBlock, doc, island, marker, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
-import { probeIsland } from "@zettel/test-islands";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import type { IslandNode, ProjTree } from "./tree.js";
@@ -36,12 +35,8 @@ const slotTopLevel = (t: ProjTree, slot: string): string[] => {
   return tree.children.map((c) => c.blockType);
 };
 
-const fixtures = {
-  // A registered island type: its projection facet reads the slot through the callback it is handed.
-  registered: { d: outer(probeIsland(pid("c", 0), slotBody())), slot: "body" },
-  // An island type nothing registered: the reading projects each slot itself.
-  unregistered: { d: outer(island(pid("c", 0), "no-such-island", {}, { cell: slotBody() })), slot: "cell" },
-};
+const d = outer(island(pid("c", 0), "no-such-island", {}, { cell: slotBody() }));
+const slot = "cell";
 
 // A slot id is data: one keyed "__proto__" is an ordinary slot, in both readings.
 const protoSlotDoc = (): Doc => outer(island(pid("c", 0), "no-such-island", {}, Object.fromEntries([
@@ -69,17 +64,15 @@ test("a slot keyed __proto__ survives the incremental projector", () => {
   expect(protoSlotText(projector().project(protoSlotDoc()))).toBe("hi");
 });
 
-for (const [name, { d, slot }] of Object.entries(fixtures)) {
-  test(`${name} island: the slot reads under the default schema, and is corrected by a custom one, through project`, () => {
-    expect(slotTopLevel(project(d), slot)).toEqual(["blockquote"]);
-    expect(slotTopLevel(project(d, undefined, { schema: strict }), slot)).toEqual(["blockquote", "list"]);
-  });
+test("the slot reads under the default schema, and is corrected by a custom one, through project", () => {
+  expect(slotTopLevel(project(d), slot)).toEqual(["blockquote"]);
+  expect(slotTopLevel(project(d, undefined, { schema: strict }), slot)).toEqual(["blockquote", "list"]);
+});
 
-  test(`${name} island: the slot is corrected by a custom schema through one projector, across an edit`, () => {
-    const p = projector(strict);
-    expect(slotTopLevel(p.project(d), slot)).toEqual(["blockquote", "list"]);
-    const d1 = apply(d, tx({ origin: "t", peer: "t" }, spliceAt(d, 2, 0, [text(pid("e", 5), "!")]))); // type in the host block
-    expect(slotTopLevel(p.project(d1), slot)).toEqual(["blockquote", "list"]);
-    expect(slotTopLevel(projector().project(d1), slot)).toEqual(["blockquote"]);
-  });
-}
+test("the slot is corrected by a custom schema through one projector, across an edit", () => {
+  const p = projector(strict);
+  expect(slotTopLevel(p.project(d), slot)).toEqual(["blockquote", "list"]);
+  const d1 = apply(d, tx({ origin: "t", peer: "t" }, spliceAt(d, 2, 0, [text(pid("e", 5), "!")]))); // type in the host block
+  expect(slotTopLevel(p.project(d1), slot)).toEqual(["blockquote", "list"]);
+  expect(slotTopLevel(projector().project(d1), slot)).toEqual(["blockquote"]);
+});

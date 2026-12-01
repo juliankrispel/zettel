@@ -1,9 +1,9 @@
 import { attrsEqual, defaultSchema, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
-import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
+import type { BlockNode, ChildNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
 import { buildMarkIndex } from "./mark-index.js";
-import { recordSlotDocs } from "./island-slot-docs.js";
+import { islandNode } from "./island-slot-docs.js";
 import { membershipOf, type ChangeSet } from "./change-set.js";
 
 export type { RawBlock };
@@ -232,10 +232,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       offset += 1; continue;
     }
     if (r.kind === "island") {
-      const attrs = islandAttrs(() => marks.attrsAt(offset), r, schema);
-      const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
-      const node: IslandNode = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
-      items.push({ kind: "inline", node: recordSlotDocs(node, r) });
+      items.push({ kind: "inline", node: islandNode(r, islandAttrs(() => marks.attrsAt(offset), r, schema), projectSlot) });
       offset += 1; continue;
     }
     // text: one inline item per character (pre-seam-merge)

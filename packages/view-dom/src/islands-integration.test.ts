@@ -6,8 +6,8 @@ import { tableIsland, cellKey, figureIsland, builtinViewsForTest } from "@zettel
 import { render, islandRegions } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 
-// Task 4 of the island registry work: the "registry is real" scenarios. Neither `table` nor
-// `figure` registers anything, and both have views passed in; THIS file proves they COEXIST in one
+// Two island types in one document. `table` and `figure` both have views passed in; THIS file
+// proves they COEXIST in one
 // document/mount without cross-capture -- a scenario no earlier gate exercised (table.test
 // only ever mounts a table, figure.test only ever mounts a figure) -- plus a
 // characterization of the nested (figure-in-a-cell) shape the cross-capture filter
@@ -50,7 +50,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 };
 
 // ============================================================================
-// TEST 1 -- SIBLING TYPES ("registry is real"): a table AND a figure as sibling
+// TEST 1 -- SIBLING TYPES: a table AND a figure as sibling
 // blocks in ONE doc/mount, distinct ids/peers, both interiors editable, no
 // cross-capture between the two bindings.
 // ============================================================================
@@ -136,8 +136,8 @@ test("sibling table + figure through ONE mount: both interiors editable, correct
 // table cell's slot doc. Proves the table's element does not declare the nested
 // figcaption as one of its regions (no cross-capture), and documents that the
 // nested figure's caption is NOT bound as a mount-level editing host this
-// slice (ensureCells walks TOP-LEVEL island runs only -- the island registry
-// work's deferred nested-binding limitation).
+// slice (ensureCells walks TOP-LEVEL island runs only -- a deferred nested-binding
+// limitation).
 // ============================================================================
 
 const NTABLE_ID = pid("ntbl", 0);

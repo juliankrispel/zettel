@@ -12,13 +12,14 @@ const withIsland = (type: string, props: Record<string, unknown>, slots: Record<
 const islandOf = (tree: ProjTree): IslandNode => rootBlocks(tree)[0]!.inline.find((c): c is IslandNode => c.kind === "island")!;
 const textOf = (tree: ProjTree): string => (rootBlocks(tree)[0]!.inline[0] as TextNode).text;
 
-const readers: [string, (d: Doc) => ProjTree][] = [
-  ["project", (d) => project(d)],
-  ["projector", (d) => projector().project(d)],
+const readers: [string, () => (d: Doc) => ProjTree][] = [
+  ["project", () => (d) => project(d)],
+  ["projector", () => { const p = projector(); return (d) => p.project(d); }],
 ];
 
-describe.each(readers)("%s", (_name, read) => {
+describe.each(readers)("%s", (_name, reader) => {
   test("an island type nobody declared is projected by its stored slots, drawn as the placeholder, and takes a path splice", () => {
+    const read = reader();
     const d = withIsland("x-nobody", { n: 1 }, { left: slotDoc("l", "LEFT"), right: slotDoc("r", "RIGHT") });
     const node = islandOf(read(d));
     expect(node.islandType).toBe("x-nobody");
@@ -28,13 +29,14 @@ describe.each(readers)("%s", (_name, read) => {
     expect(textOf(node.slots["right"]!)).toBe("RIGHT");
 
     const path = [{ islandId: ID, slotId: "left" }];
-    const op = { ...spliceAt(slotDoc("l", "LEFT"), 2, 0, [text(pid("a", 1), "!")]), path };
+    const op = { ...spliceAt(slotDoc("l", "LEFT"), 2, 0, [text(pid("a", 9), "!")]), path };
     const after = apply(d, tx({ peer: "a", origin: "test" }, op));
-    expect([...textOf(islandOf(read(after)).slots["left"]!)].sort().join("")).toBe("!EFLT");
+    expect(textOf(islandOf(read(after)).slots["left"]!)).toBe("L!EFT");
     expect(requireIsland(after, ID).island.slots["right"]).toBe(requireIsland(d, ID).island.slots["right"]);
   });
 
   test("a file card is projected with no slots when it stores none; a slot it does store is projected like any island's", () => {
+    const read = reader();
     const props = { asset: `assets/${"a".repeat(64)}.bin`, name: "a.bin", bytes: 3 };
     const bare = islandOf(read(withIsland("file", props, {})));
     expect(bare.slots).toEqual({});

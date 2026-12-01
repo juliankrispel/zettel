@@ -7,14 +7,14 @@ import { serialize } from "./serialize.js";
 import type { Doc } from "./doc.js";
 import { addRow, tableIsland } from "@zettel/test-islands";
 
-// A type name declared nowhere in this repo, so no suite's schema or registration can reach it.
+// A type name declared nowhere in this repo, so no suite's schema can reach it.
 // The island needs its own id: the preceding text already occupies counter 2.
-const UNREGISTERED = "no-such-island-type/v1";
+const UNDECLARED = "no-such-island-type/v1";
 
 const base: Doc = doc(
   marker(pid("a", 0), "paragraph"),
   text(pid("a", 1), "hello"),
-  island(pid("a", 20), UNREGISTERED),
+  island(pid("a", 20), UNDECLARED),
 );
 
 // Two silent returns in applyOp, as two ops: a kind this version does not know, and a path step
@@ -26,10 +26,10 @@ const pathStepAbsent: Op = {
 };
 
 // PROVE THE FIXTURE BEFORE THE PROPERTY: the doc holds a real island, of a type nothing declares.
-test("fixture: base holds exactly one island, of the unregistered type", () => {
+test("fixture: base holds exactly one island, of the undeclared type", () => {
   const islands = [...base.store.runs()].filter((r) => r.kind === "island");
   expect(islands).toHaveLength(1);
-  expect(islands[0]).toMatchObject({ islandType: UNREGISTERED });
+  expect(islands[0]).toMatchObject({ islandType: UNDECLARED });
 });
 
 // The doc each of these ops produces must not change when they report: every consumer keeps

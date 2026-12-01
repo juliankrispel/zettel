@@ -2,7 +2,7 @@ import {
   resolveAnchor, pidEquals, defaultSchema,
   type ChunkId, type Doc, type FallbackSink, type PositionId, type Run, type Schema,
 } from "@zettel/model";
-import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
+import type { BlockNode, ChildNode, InlineNode, ProjTree } from "./tree.js";
 import {
   IMPLICIT, key as blockKey, mergeInline, buildClassAt, isBlockDecoration, resolveDecorations,
   deadMarkerTypeIn, encloseRootInvalid, isUnknownBlock, declaredAttrs, islandAttrs,
@@ -11,7 +11,7 @@ import {
 import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
-import { recordSlotDocs } from "./island-slot-docs.js";
+import { islandNode } from "./island-slot-docs.js";
 
 // ── Sub-phase attribution (committed, env-flagged; zero-cost when off) ─────────
 // Third milestone to need project() sub-phase attribution (M2, secondary-index,
@@ -249,10 +249,7 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       continue;
     }
     if (r.kind === "island") {
-      const attrs = islandAttrs(() => foldAttrsAt(overlapping, offset), r, schema);
-      const slots = Object.fromEntries(Object.entries(r.slots).map(([slotId, slotDoc]) => [slotId, projectSlot(slotDoc)]));
-      const node: IslandNode = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, attrs, slots };
-      items.push({ kind: "inline", node: recordSlotDocs(node, r) });
+      items.push({ kind: "inline", node: islandNode(r, islandAttrs(() => foldAttrsAt(overlapping, offset), r, schema), projectSlot) });
       offset += 1;
       continue;
     }

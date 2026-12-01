@@ -57,7 +57,7 @@ test("without views, no entry point draws the island's view", () => {
   expect(render(project(d)).root.querySelectorAll("aside").length).toBe(0);
   expect(renderInert(project(d)).querySelectorAll("aside").length).toBe(0);
   const rec = document.createElement("div");
-  reconcile(rec, project(d), undefined);
+  reconcile(rec, project(d));
   expect(rec.querySelectorAll("aside").length).toBe(0);
   const root = document.createElement("div");
   document.body.appendChild(root);

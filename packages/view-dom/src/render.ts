@@ -568,8 +568,7 @@ export const renderChild = (c: ChildNode, map: OffsetMap, index: number, views?:
   c.kind === "shadow" ? renderShadow(c, map, index, views) : renderBlock(c, map, views);
 
 // `views`: the island views this surface draws, keyed by type; a type absent from it is drawn as
-// the `￼` placeholder, silently. It is threaded through to renderBlock and on to captureInline. A block's own attributes
-// (an ordered list's start) come from its node.
+// the `￼` placeholder, silently. It is threaded through to renderBlock and on to captureInline.
 export const render = (tree: ProjTree, opts?: { views?: IslandViews | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");

@@ -103,13 +103,26 @@ for (const [name, make] of stores) {
   });
 }
 
-// A mark into the slot of an island the doc does not hold (reachable through `handle.dispatch` with
-// the caret in a cell): skipped, reported, committed, and the next undo does not throw.
-test("a skip that is not a refusal still reaches onSkip", () => {
+const intoAbsentIsland = (): Op => setIslandAttr(pid("q", 6), "bold", true, pid("u", 50), [{ islandId: pid("q", 5), slotId: "body" }]);
+
+test("a local commit of a path op naming an absent island is refused and changes nothing", () => {
+  const loop = createTxnLoop(base(), { peer: "u" });
+  const fired: unknown[] = [];
+  loop.onCommit((t) => fired.push(t));
+  const before = loop.getDoc();
+  const historyBefore = loop.getHistory();
+  expect(() => loop.commit(tx(meta("u"), intoAbsentIsland()), "dispatch")).toThrow(/commit refused: island-absent/);
+  loop.drainCommits();
+  expect(loop.getDoc()).toBe(before);
+  expect(loop.getHistory()).toBe(historyBefore);
+  expect(fired).toEqual([]);
+});
+
+test("a local skip is thrown, not sent to onSkip; the same op from a peer is", () => {
   const seen: Skip[] = [];
   const loop = createTxnLoop(base(), { peer: "u", onSkip: (s) => seen.push(s) });
-  const path = [{ islandId: pid("q", 5), slotId: "body" }];
-  loop.commit(tx(meta("u"), setIslandAttr(pid("q", 6), "bold", true, loop.alloc.alloc(1)[0]!, path)), "dispatch");
+  expect(() => loop.commit(tx(meta("u"), intoAbsentIsland()), "dispatch")).toThrow();
+  expect(seen).toEqual([]);
+  loop.applyExternal(tx(meta("z"), intoAbsentIsland()), {});
   expect(seen.map((s) => s.code)).toEqual(["island-absent"]);
-  expect(() => loop.undoRedo("undo")).not.toThrow();
 });

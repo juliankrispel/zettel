@@ -1,7 +1,7 @@
 // GATE: an island's slot subtree must not be re-projected when the slot doc did not change.
 //
 // The incremental projector's whole contract stops at the island boundary: `projector.ts`
-// hands each island facet the NON-incremental `projectPure`, so any chunk that goes dirty
+// projects each island's slots with the NON-incremental `projectPure`, so any chunk that goes dirty
 // re-projects every island in it from scratch. On a long-lived record that is pure
 // waste — setting one island's attribute changes nothing in any body, while all 30 island
 // body slot docs stay REFERENCE-IDENTICAL (measured 2026-08-13). The

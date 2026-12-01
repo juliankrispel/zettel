@@ -188,9 +188,8 @@ export interface MountHandle {
   // its selection policy is documented at the call site (see `dispatch`
   // below): preserve the current caret/selection if it's still a valid
   // offset pair in the post-commit doc, else clamp to the doc's live end.
-  // `dispatch` routes to the binding holding the selection, so a table structure change
-  // (addRow/removeColumn/...) goes through `dispatchRoot`.
-  // A transaction `apply` would refuse or trim throws `commit refused` and changes nothing.
+  // `dispatch` commits in the binding holding the selection: an op `apply` skips there (a table change
+  // with the caret in a cell) throws `commit refused` and changes nothing. `dispatchRoot` commits at the root.
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   /** Commit a caller-built op against the outer document even while a nested island slot owns focus. */
   dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
@@ -468,16 +467,12 @@ export const mount = (
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
     // The island views this surface draws, keyed by island type. A type absent here is drawn
-    // as the one-character `￼` placeholder, silently; registering an island's projection code does
-    // not give it a view.
+    // as the one-character `￼` placeholder, silently.
     views?: IslandViews | undefined;
   },
 ): MountHandle => {
   const { schema = defaultSchema, views } = opts ?? {};
-  // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
-  // The island MODEL and PROJECTION facets are registered by an explicit `register<Type>Island()`
-  // call the CONSUMER makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup)
-  // BEFORE mount projects; the VIEWS arrive in `views`. mount imports NOTHING from any island package.
+  // mount names no island type and imports nothing from any island package; views arrive in `views`.
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
   // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see

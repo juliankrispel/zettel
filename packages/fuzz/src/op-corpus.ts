@@ -21,14 +21,13 @@
 // (txn count + digest), not just lengths -- a session once published wrong facts from a stale
 // replica. 2026-08-03, Task 9 follow-up, re-measured after Finding 2 caught the first version of
 // this comment quoting a DIFFERENT record: a hardcoded absolute path to the primary checkout
-// (333 txns) rather than the worktree actually being worked in (272 txns) -- the load path
-// itself was also wrong, a bare `loadDoc` with no island registration silently skipped
-// island ops. `op-corpus-bench.ts` fixes both: a path resolved relative to itself, and
-// island registration called before load, matching `boot.ts`'s own ordering.
+// (333 txns) rather than the worktree actually being worked in (272 txns) -- and the load path
+// silently skipped island ops. `op-corpus-bench.ts` resolved its path relative to itself and
+// loaded every op.
 //
 //   replica identity: txns=285 · positions=32229 · digest=sha256:77f5ab654df3fc35
 //   live=32229 full=34362 (docs/roadmap.zettel, THIS worktree -- re-measured with
-//   `op-corpus-bench.ts`; SKIPPED: none, confirming island registration closes the load gap)
+//   `op-corpus-bench.ts`; SKIPPED: none)
 //
 // RE-MEASURED 2026-08-03 (whole-branch review) after appending a correction to that record; the
 // previous line read `txns=272 · positions=23288 · digest=sha256:ba2b5297ddf0d137`. The record is

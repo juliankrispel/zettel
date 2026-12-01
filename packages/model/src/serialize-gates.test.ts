@@ -10,20 +10,20 @@ import { tableIsland, removeRow, cellKey } from "@zettel/test-islands";
 
 // Named-gate model-only tests for the recursive canonical Doc serialization format.
 // These are characterization gates, not exploratory tests: each pins a specific claim the
-// format engine makes (registry-independence, per-level canonicalization of nested markOps,
+// format engine makes (any island type round-trips, per-level canonicalization of nested markOps,
 // byte-stable idempotence for cross-runtime-risky values, fail-loud on lossy input). DOM-free —
 // @zettel/model must not import @zettel/projection (circular dep), so semantics are checked via
 // store.runs() / props equality / byte-fixpoint, never via a rendered view.
 
-test("registry-independence: an unregistered island type round-trips losslessly (no registrations)", () => {
+test("an island's type name, nested props and slot round-trip losslessly", () => {
   const cell = doc(text(pid("a", 0), "data"));
   const d = doc(marker(pid("p", 0), "paragraph"),
-    island(pid("z", 0), "totally-unregistered-widget", { a: 1, nested: { b: [1, 2] } }, { slotX: cell }));
+    island(pid("z", 0), "x-widget", { a: 1, nested: { b: [1, 2] } }, { slotX: cell }));
   const s = serialize(d);
   expect(serialize(deserialize(s))).toBe(s);
   // props + slot survive verbatim
   const isl = [...deserialize(s).store.runs()].find((r) => r.kind === "island") as IslandRun;
-  expect(isl.islandType).toBe("totally-unregistered-widget");
+  expect(isl.islandType).toBe("x-widget");
   expect(isl.props).toEqual({ a: 1, nested: { b: [1, 2] } });
 });
 

@@ -13,8 +13,8 @@ import { figureIsland, figureView } from "@zettel/island-figure";
 
 // `figure` is a SECOND island type — a structurally-different 2-slot shape (read-only
 // `media` + editable `caption`, NO structural ops) that works end-to-end through the
-// UNCHANGED mount/createBinding machinery. It registers nothing: core reads it like any
-// island type, and its view is an object passed in `views`.
+// UNCHANGED mount/createBinding machinery. Core reads it like any island type, and its view
+// is an object passed in `views`.
 
 const views = { figure: figureView };
 
@@ -203,7 +203,7 @@ test("pointerdown owns the figure selection and Cmd+Down places a caret after a 
   expect(range.startOffset).toBe(1);
 });
 
-test("a non-registered island type still renders the ￼ placeholder (no <figure>)", () => {
+test("an island type with no view still renders the ￼ placeholder (no <figure>)", () => {
   const d = doc(marker(pid("p", 0), "paragraph"), island(pid("z", 0), "mystery", {}, {}));
   const { root: out } = render(project(d));
   expect(out.querySelector("figure")).toBeNull();

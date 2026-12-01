@@ -235,14 +235,14 @@ test("a slot that is not stored paints nothing without a mount, and shows one em
 
 test("a slot keyed __proto__ is painted when stored and empty when not", () => {
   const body = doc(marker(pid("pm", 0), "paragraph"), text(pid("px", 0), "proto"));
-  // A type with no projection facet: its slots are projected generically, own keys only.
+  // Slots are projected by their own keys only.
   const views = only("__proto__", undefined, "bare");
   const withProto = doc(marker(pid("p", 0), "paragraph"),
     island(P, "bare", {}, Object.defineProperty({}, "__proto__", { value: body, enumerable: true })));
-  const a = render(project(withProto),{ views });
+  const a = render(project(withProto), { views });
   expect(a.root.querySelector("aside > div")!.textContent).toBe("proto");
   const without = doc(marker(pid("p", 0), "paragraph"), island(P, "bare", {}, {}));
-  const b = render(project(without),{ views });
+  const b = render(project(without), { views });
   expect(b.root.querySelector("aside > div")!.childNodes.length).toBe(0);
 });
 
