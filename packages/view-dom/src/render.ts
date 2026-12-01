@@ -1,12 +1,27 @@
-import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs, type IslandStep, type Path } from "@zettel/model";
 import { islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
-import type { Island, IslandRenderCtx, IslandView } from "./islands/island-view.js";
+import type { Island, IslandRenderCtx } from "./islands/island-view.js";
 
-// The listed islands' views, found by island type (the definition's name). A Map, so a type
-// named `constructor` or `toString` finds no view rather than a function.
-export type ViewsByType = ReadonlyMap<string, IslandView>;
-export const viewsByType = (islands: readonly Island[] | undefined): ViewsByType =>
-  new Map(islands?.map((i) => [i.definition.name, i.view]));
+// The listed islands, found by island type (the definition's name), and what a view's
+// `ctx.setAttr` hands its island's element to once the name is checked: a mount's commit, or
+// nothing. A Map, so a type named `constructor` or `toString` finds no island rather than a function.
+export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
+export type ViewsByType = ReadonlyMap<string, Island> & { readonly setAttr?: SetAttr | undefined };
+export const viewsByType = (islands: readonly Island[] | undefined, setAttr?: SetAttr): ViewsByType =>
+  Object.assign(new Map(islands?.map((i) => [i.definition.name, i])), { setAttr });
+
+// The slot each element `ctx.slot` painted holds. `slotPath` walks up from an island's element to
+// `root`, outermost slot first: the island's path; undefined once the element is not under `root`.
+const slotSteps = new WeakMap<Element, IslandStep>();
+export const slotPath = (el: HTMLElement, root: HTMLElement): Path | undefined => {
+  const path: IslandStep[] = [];
+  for (let at = el.parentElement; at !== root; at = at.parentElement) {
+    if (at === null) return undefined;
+    const step = slotSteps.get(at);
+    if (step !== undefined) path.unshift(step);
+  }
+  return path;
+};
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
 // per-block entry shape without duplicating it structurally.
@@ -226,16 +241,22 @@ const slotDoc = (node: IslandNode, key: string): Doc | undefined => {
 const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : liveBlockIds(d));
 
 // The render ctx handed to an island VIEW (islands/island-view.ts): the `data-z` key format,
-// `slot` and `blocks`, so a view (`@zettel/island-table`) builds its own DOM shell (a `<table>`)
-// WITHOUT importing a render.ts internal. Built per island drawn, filling `memo`. `slot` paints
+// `slot`, `blocks` and `setAttr`, so a view (`@zettel/island-table`) builds its own DOM shell (a
+// `<table>`) WITHOUT importing a render.ts internal. Built per island drawn, filling `memo`. `slot` paints
 // the node's slot into the element (carrying the caller's islands down to an island nested in it)
 // and, unless the view asked otherwise, stamps and records the element as a region -- the first
 // render of an island runs inside the mount's root binding construction, before any cell binding
 // can exist, so the mount binds the recorded regions afterwards (`islandRegions`). `renderChild`
 // is a `const` declared below, which `slot` only reaches when called. `drawn.done` is set once
-// `render` has returned; a `slot` or `blocks` call after that is ignored.
-const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: { done: boolean }): IslandRenderCtx => ({
+// `render` has returned; a `slot` or `blocks` call after that is ignored, a `setAttr` before it
+// throws. `drawn.el` is the element `render` returned, which `setAttr` hands to `byType.setAttr`.
+const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: { done: boolean; el?: HTMLElement }): IslandRenderCtx => ({
   zid,
+  setAttr: (name, value) => {
+    if (!Object.hasOwn(byType.get(node.islandType)!.definition.attrs, name)) throw new Error(`setAttr: island "${node.islandType}" declares no attribute "${name}"`);
+    if (!drawn.done) throw new Error("setAttr: called while drawing");
+    if (drawn.el !== undefined) byType.setAttr?.(drawn.el, node.id, name, value);
+  },
   blocks: (key) => {
     if (drawn.done) return [];
     const doc = slotDoc(node, key);
@@ -251,9 +272,11 @@ const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo
       previous.el.replaceChildren();
       previous.el.removeAttribute("contenteditable");
       previous.el.removeAttribute("data-z-slot");
+      slotSteps.delete(previous.el);
     }
     const editable = opts?.editable !== false;
     memo.painted.set(key, { el, editable });
+    slotSteps.set(el, { islandId: node.id, slotId: key });
     // Index 0: a slot's children are rendered independently, so a shadow's view key is
     // scoped to its own throwaway map and never competes with the root's.
     const map: OffsetMap = { blocks: new Map() };
@@ -354,8 +377,8 @@ export const captureInline = (
     // a live structural dispatch actually RENDER. This is BEFORE the generic placeholder
     // branch below, which still handles every island/inline-object with NO listed view.
     if (inl.kind === "island") {
-      const view = byType.get(inl.islandType);
-      if (view) {
+      const listed = byType.get(inl.islandType);
+      if (listed) {
         openAnchor = undefined; // an island can't sit inside a coalesced link/decoration run
         openLink = undefined;
         openSpan = undefined;
@@ -380,12 +403,13 @@ export const captureInline = (
         } else {
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
-          const drawn = { done: false };
+          const drawn: { done: boolean; el?: HTMLElement } = { done: false };
           try {
-            islandEl = view.render(inl, islandRenderCtx(byType, inl, memo, drawn));
+            islandEl = listed.view.render(inl, islandRenderCtx(byType, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }
+          drawn.el = islandEl;
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's
           islandEl.setAttribute("contenteditable", "false"); // core's too: an island shell is never itself editable
           islandSeen.set(islandEl, memo);

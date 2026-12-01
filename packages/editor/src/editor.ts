@@ -1,8 +1,8 @@
-import { createAllocator, findIslandAt, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, setIslandAttr, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type Island } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
-import { isImageWidth, figure, file } from "@zettel/island-figure";
+import { figure, file } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -406,16 +406,6 @@ export const createEditor = (opts?: {
     return out;
   };
 
-  const resizeImage = (event: Event): void => {
-    const { islandId, width } = (event as CustomEvent).detail ?? {};
-    if (!isImageWidth(width) || !islandId) return;
-    const path = need().activeSelection()?.path;
-    const hit = findIslandAt(need().getDoc(), path, islandId);
-    if (hit?.island.islandType !== "figure") return;
-    need().dispatchRoot(setIslandAttr(islandId, "width", width, alloc.alloc(1)[0]!, path));
-    rootEl?.dispatchEvent(new Event("input", { bubbles: true }));
-  };
-
   const editor: Editor = {
     get peer() { return peer; },
     get schema() { return schema; },
@@ -446,7 +436,6 @@ export const createEditor = (opts?: {
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
-      el.addEventListener("zettel-image-resize", resizeImage);
       return editor;
     },
     type(text) { need().insertText(text); },
@@ -513,7 +502,7 @@ export const createEditor = (opts?: {
     resolveBlockHandle(token) {
       return resolveBlock(need().getDoc(), parsePositionId(token));
     },
-    destroy() { rootEl?.removeEventListener("zettel-image-resize", resizeImage); handle?.destroy(); handle = null; },
+    destroy() { handle?.destroy(); handle = null; },
     decorate(blockType, tokenize) { tokenizers.set(blockType, tokenize); },
     retokenized() { return retokenizedCount; },
     escapes() { return need().escapes(); },

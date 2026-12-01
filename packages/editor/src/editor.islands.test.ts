@@ -232,7 +232,7 @@ test("editorSchema is the default schema's vocabulary: same name, version, text 
 const assetFigureDoc =(): Doc =>
   doc(marker(pid("image", 0), "paragraph"), island(pid("image", 1), "figure", { asset: `assets/${"a".repeat(64)}.png` }, {}));
 
-test("the resize handle of a top-level figure changes the drawn width, keeps focus on the new handle, and undo restores automatic width", () => {
+test("ArrowRight on a top-level figure's resize handle stores the width and draws it, keeps focus on the new handle, and one undo restores automatic width", () => {
   const el = document.createElement("div");
   document.body.append(el);
   const editor = createEditor({ doc: assetFigureDoc() }).mount(el);
@@ -240,10 +240,12 @@ test("the resize handle of a top-level figure changes the drawn width, keeps foc
     const figure = el.querySelector<HTMLElement>("figure")!;
     Object.defineProperty(figure, "clientWidth", { value: 600 });
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
-    figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-    expect(el.querySelector("img")!.style.width).toBe("190px");
+    figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(widthAttr(editor.doc)).toBe(210);
+    expect(el.querySelector("img")!.style.width).toBe("210px");
     expect(document.activeElement === el.querySelector(".figure-resize")).toBe(true);
     editor.undo();
+    expect(widthAttr(editor.doc)).toBeUndefined();
     expect(el.querySelector("img")!.style.width).toBe("");
   } finally { editor.destroy(); el.remove(); }
 });

@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 // The figure island — a fixed TWO-slot shape (a read-only `media` slot + an editable
-// `caption` slot) and one declared attribute (`width`, a mark). It registers nothing: core
+// `caption` slot) and one declared attribute (`width`, a mark, which the view's resize handle
+// changes with `ctx.setAttr`). It registers nothing: core
 // reads it like any island type, every stored slot under its key. The package exports one
 // value, `figure` (its definition, its view and its paste reader), which a host lists in
 // `islands`, and caption editing "just works": the view declares the caption with `ctx.slot`
@@ -17,7 +18,7 @@ import type { PositionId, SlotId, Doc, IslandRun } from "@zettel/model";
 import type { IslandNode } from "@zettel/projection";
 import type { Island, IslandRenderCtx } from "@zettel/view-dom/island-view";
 
-export const isImageWidth = (width: unknown): width is number =>
+const isImageWidth = (width: unknown): width is number =>
   typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 10000;
 
 // A figure has exactly two named slots. `media` is read-only
@@ -108,9 +109,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
       if (!el.isConnected) return;
       const root = el.parentElement;
       selectFigure();
-      el.dispatchEvent(new CustomEvent("zettel-image-resize", {
-        bubbles: true, detail: { islandId: node.id, width },
-      }));
+      ctx.setAttr("width", width);
       // A width change rebuilds the shell; keyboard resizing keeps its focus.
       for (const next of root?.querySelectorAll<HTMLElement>("figure[data-z-island]") ?? []) {
         if (next.dataset["zIsland"] === islandZid) next.querySelector<HTMLElement>(".figure-resize")?.focus();

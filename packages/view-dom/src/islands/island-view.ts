@@ -4,6 +4,7 @@
 // The VIEW of an island type: how a projected IslandNode becomes its DOM shell
 // (a table's `<table>`). A view declares each editable region (a table's cells) with
 // `ctx.slot` while it draws, which paints the slot's blocks into it; the mount binds what was declared.
+// After drawing, the view's own handlers change the island's declared attributes with `ctx.setAttr`.
 //
 // This is the CORE view seam — it stays in `@zettel/view-dom` and ships as the frozen
 // public `@zettel/view-dom/island-view` subpath (see view-dom's package.json `exports`).
@@ -18,7 +19,8 @@ import type { IslandNode } from "@zettel/projection";
 
 // What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
 // internal (Pin 1 — the reference module never escapes its package): the `data-z` key
-// format and `slot`, through which core paints a slot's blocks, handed in by render.ts (the sole caller).
+// format, `slot`, through which core paints a slot's blocks, `blocks`, and `setAttr`, handed in
+// by render.ts (the sole caller).
 export interface IslandRenderCtx {
   readonly zid: (id: PositionId) => string; // the `data-z` key format (peer:counter)
   /** Paints slot `key` into `el`, replacing its children. By default `el` also becomes the slot's
@@ -33,6 +35,12 @@ export interface IslandRenderCtx {
    *  The island's element is rebuilt when an answer this returned would now be different. Call
    *  during `render`; a later call answers []. */
   readonly blocks: (key: string) => readonly PositionId[];
+  /** Changes one declared attribute of this island: one local change, one undo step. Call it after
+   *  `render` has returned, from the view's own handlers; a call while drawing throws. Throws for a
+   *  name the island's definition does not declare. Does nothing where there is no mount to change
+   *  (`render`, `renderInert`, bare `reconcile`), and nothing once this element has left the
+   *  mount (rebuilt, or the island deleted). Inside another change it runs after that change. */
+  readonly setAttr: (name: string, value: string | number | boolean) => void;
 }
 
 export interface IslandView {

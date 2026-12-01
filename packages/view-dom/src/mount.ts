@@ -1,14 +1,14 @@
-import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
+import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { CARD_PART_ATTR, zid, islandRegions, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { CARD_PART_ATTR, zid, islandRegions, slotPath, viewsByType, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
-import type { Island, IslandView } from "./islands/island-view.js";
+import type { Island } from "./islands/island-view.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
@@ -475,13 +475,17 @@ export const mount = (
 ): MountHandle => {
   const { schema = defaultSchema, islands = [] } = opts ?? {};
   // mount names no island type and imports nothing from any island package; islands arrive in `islands`.
-  const byType = new Map<string, IslandView>();
-  for (const { definition: { name, attrs }, view } of islands) {
+  islands.forEach(({ definition: { name, attrs } }, i) => {
     if (!Object.hasOwn(schema.data.islands, name)) throw new Error(`mount: island "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of islands`);
     if (canonicalJson(schema.data.islands[name]!.attrs) !== canonicalJson(attrs)) throw new Error(`mount: island "${name}" is declared differently in the schema`);
-    if (byType.has(name)) throw new Error(`mount: island "${name}" is listed twice`);
-    byType.set(name, view);
-  }
+    if (islands.findIndex((other) => other.definition.name === name) !== i) throw new Error(`mount: island "${name}" is listed twice`);
+  });
+  // A view's `ctx.setAttr`: a root commit at the island's path, read from where its element sits.
+  // An element no longer under this root (rebuilt, or its island deleted) changes nothing.
+  const byType = viewsByType(islands, (islandEl, id, name, value) => loop.runExclusive(() => {
+    const path = slotPath(islandEl, rootEl);
+    if (path !== undefined) rootBinding.dispatch(setIslandAttr(id, name, value, alloc.alloc(1)[0]!, path));
+  }));
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
   // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
   // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
