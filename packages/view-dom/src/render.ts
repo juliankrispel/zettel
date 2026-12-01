@@ -1,4 +1,4 @@
-import { canonicalJson, liveBlockIds, serializePositionId, type Doc, type PositionId, type Attrs, type IslandStep, type Path } from "@zettel/model";
+import { canonicalJson, liveBlockIds, serializePositionId, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type Doc, type PositionId, type Attrs, type IslandStep, type Path, type Props } from "@zettel/model";
 import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
 import type { InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
 import { defaultViews } from "./default-views.js";
@@ -11,20 +11,30 @@ import { defaultViews } from "./default-views.js";
 export type SetAttr = (islandEl: HTMLElement, islandId: PositionId, name: string, value: string | number | boolean) => void;
 export interface ViewsByType {
   readonly islands: ReadonlyMap<string, Island>;
-  readonly objects: ReadonlyMap<string, InlineObject>;
+  readonly objects: ReadonlyMap<string, (props: Props) => HTMLElement | null>;
   readonly valued: readonly Mark[];
   readonly plain: readonly Mark[];
   readonly setAttr?: SetAttr | undefined;
 }
+// Of `values`, those a view may be handed: each name `declared` declares, where its value fits.
+const fitting = (values: Readonly<Record<string, unknown>>, declared: AttrTypes): AttrValues<AttrTypes> =>
+  Object.fromEntries(Object.entries(declared).flatMap(([name, type]) => {
+    const value = values[name];
+    return attrFits(value, type) ? [[name, value] as const] : [];
+  }));
 export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr): ViewsByType => {
   const islands = new Map<string, Island>();
-  const objects = new Map<string, InlineObject>();
+  const objects = new Map<string, (props: Props) => HTMLElement | null>();
   const valued: Mark[] = [];
   const plain: Mark[] = [];
   for (const v of views) {
     switch (v.definition.kind) {
       case "island": islands.set(v.definition.name, v as Island); break;
-      case "inline-object": objects.set(v.definition.name, v as InlineObject); break;
+      case "inline-object": {
+        const object = v as InlineObject;
+        objects.set(object.definition.name, (props) => object.view(fitting(props, object.definition.props)));
+        break;
+      }
       case "mark": (v.definition.value === undefined ? plain : valued).push(v as Mark); break;
     }
   }
@@ -32,7 +42,7 @@ export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: Set
 };
 
 // A mark view's element is empty: core puts the text inside it.
-const markElement = ({ definition: { name }, view }: Mark, value: unknown): HTMLElement => {
+const markElement = ({ definition: { name }, view }: Mark, value: AttrValue<AttrType>): HTMLElement => {
   const el = view(value);
   if (el.hasChildNodes()) throw new Error(`mark view "${name}" must return an empty element`);
   return el;
@@ -153,8 +163,10 @@ const wrapSuggest = (core: Node, attrs: Attrs): Node => {
 
 // Reads a run's value for a mark that declares one, or undefined when it is absent, empty or not
 // of the declared type: such a run draws no element for the mark.
-const valueOf = (attrs: Attrs, { definition: { name, value } }: Mark): unknown =>
-  attrs[name] !== "" && attrFits(attrs[name], value!) ? attrs[name] : undefined;
+const valueOf = (attrs: Attrs, { definition: { name, value } }: Mark): AttrValue<AttrType> | undefined => {
+  const v = attrs[name];
+  return v !== "" && attrFits(v, value!) ? v : undefined;
+};
 
 // Reads a run's `class` attr value (decoration overlay, Task 1-2), or undefined when
 // absent/empty/non-string.
@@ -399,7 +411,8 @@ export const captureInline = (
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: { done: boolean; el?: HTMLElement } = { done: false };
           try {
-            islandEl = listed.view(inl, islandRenderCtx(byType, inl, memo, drawn));
+            // The reading keeps only attributes its schema declares, with values that fit.
+            islandEl = listed.view(inl as Parameters<Island["view"]>[0], islandRenderCtx(byType, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }
@@ -416,7 +429,7 @@ export const captureInline = (
       }
     }
     // An inline object's listed view draws it as one non-editable position, built fresh each time.
-    const object = inl.kind === "inline-object" ? byType.objects.get(inl.objectType)?.view(inl.props) ?? null : null;
+    const object = inl.kind === "inline-object" ? byType.objects.get(inl.objectType)?.(inl.props) ?? null : null;
     if (object !== null) {
       open.length = 0;
       object.setAttribute("contenteditable", "false");

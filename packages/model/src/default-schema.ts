@@ -4,39 +4,46 @@ import { createSchema, defineBlock, defineInlineObject, defineMark, type Definit
 
 const HEADINGS = ["heading", "heading-2", "heading-3"] as const;
 
-export const defaultDefinitions: readonly Definition[] = [
-  defineBlock("paragraph"),
-  defineBlock("heading"),
-  defineBlock("heading-2"),
-  defineBlock("heading-3"),
-  defineBlock("code", { attrs: { lang: "string" } }),
-  defineBlock("list", { text: false, contains: ["list-item"] }),
-  defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" } }),
-  defineBlock("list-item", {
+// Each default definition by name, keeping what it declares; `code` is both a block and a mark.
+export const defaultBlocks = {
+  paragraph: defineBlock("paragraph"),
+  heading: defineBlock("heading"),
+  "heading-2": defineBlock("heading-2"),
+  "heading-3": defineBlock("heading-3"),
+  code: defineBlock("code", { attrs: { lang: "string" } }),
+  list: defineBlock("list", { text: false, contains: ["list-item"] }),
+  "ordered-list": defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" } }),
+  "list-item": defineBlock("list-item", {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "code"],
     attrs: { checked: "boolean" },
     defaultContainer: "list",
   }),
-  defineBlock("blockquote", { contains: ["paragraph", ...HEADINGS, "list", "ordered-list"] }),
-  defineBlock("details", {
+  blockquote: defineBlock("blockquote", { contains: ["paragraph", ...HEADINGS, "list", "ordered-list"] }),
+  details: defineBlock("details", {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "blockquote", "code", "details"],
   }),
-
-  defineMark("bold", { expands: true }),
-  defineMark("italic", { expands: true }),
-  defineMark("underline", { expands: true }),
-  defineMark("strikethrough", { expands: true }),
-  defineMark("link", { expands: false, value: "string" }),
-  defineMark("code", { expands: false }),
+};
+export const defaultMarks = {
+  bold: defineMark("bold", { expands: true }),
+  italic: defineMark("italic", { expands: true }),
+  underline: defineMark("underline", { expands: true }),
+  strikethrough: defineMark("strikethrough", { expands: true }),
+  link: defineMark("link", { expands: false, value: "string" }),
+  code: defineMark("code", { expands: false }),
   // A reference to one block, not a style. Expanding, a mark over an empty block's marker ends
   // at the doc's end and swallows whatever is appended next; non-expanding keeps both ends on
   // the marker itself.
-  defineMark("in-reply-to", { expands: false }),
+  "in-reply-to": defineMark("in-reply-to", { expands: false }),
   // A proposal's span: typing at either edge must not grow what the proposal covers.
-  defineMark("suggest-insert", { expands: false }),
-  defineMark("suggest-delete", { expands: false }),
+  "suggest-insert": defineMark("suggest-insert", { expands: false }),
+  "suggest-delete": defineMark("suggest-delete", { expands: false }),
+};
+export const defaultInlineObjects = {
+  mention: defineInlineObject("mention", { props: { seat: "string" } }),
+};
 
-  defineInlineObject("mention", { props: { seat: "string" } }),
+export const defaultDefinitions: readonly Definition[] = [
+  ...Object.values(defaultBlocks), ...Object.values(defaultMarks), ...Object.values(defaultInlineObjects),
 ];
 
 export const defaultSchema: Schema = createSchema({

@@ -1,4 +1,4 @@
-import { attrsEqual, defaultSchema, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
+import { attrsEqual, defaultSchema, isDeleted, offsetOf, type AttrType, type AttrValue, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -122,7 +122,7 @@ export const declaredAttrs = (
 
 const NO_ISLAND_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
 
-export const attrFits = (value: unknown, type: AttrType): boolean =>
+export const attrFits = (value: unknown, type: AttrType): value is AttrValue<AttrType> =>
   typeof type === "string"
     ? type === "number" ? typeof value === "number" && Number.isFinite(value) : typeof value === type
     : type.some((member) => member === value);

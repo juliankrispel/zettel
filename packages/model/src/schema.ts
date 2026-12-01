@@ -4,18 +4,28 @@ import type { Bias } from "./anchor.js";
 import type { MarkTypeConfig } from "./marks.js";
 
 export type AttrType = "string" | "number" | "boolean" | readonly (string | number | boolean)[];
+// What a definition declares, name by name, and the values that fit it: an enum declares its members.
+export type AttrTypes = Readonly<Record<string, AttrType>>;
+export type AttrValue<T extends AttrType> =
+  T extends "string" ? string : T extends "number" ? number : T extends "boolean" ? boolean : T extends readonly (infer M)[] ? M : never;
+export type AttrValues<A extends AttrTypes> = { readonly [K in keyof A]?: AttrValue<A[K]> };
 
-export interface BlockDef {
+// Each definition remembers what it declares: `defineBlock("p")` is a `BlockDef<{}>`, and
+// `defineMark("bold", { expands: true })` a `MarkDef<undefined>`. The default type arguments hold
+// any definition of the kind.
+export interface BlockDef<A extends AttrTypes = AttrTypes> {
   readonly kind: "block"; readonly name: string;
   readonly group?: string;
   readonly text: boolean;
   readonly contains: readonly string[];
-  readonly attrs: Readonly<Record<string, AttrType>>;
+  readonly attrs: A;
   readonly defaultContainer?: string;
 }
-export interface MarkDef { readonly kind: "mark"; readonly name: string; readonly expands: boolean; readonly value?: "string" | "number" | "boolean" }
-export interface InlineObjectDef { readonly kind: "inline-object"; readonly name: string; readonly props: Readonly<Record<string, AttrType>> }
-export interface IslandDef { readonly kind: "island"; readonly name: string; readonly attrs: Readonly<Record<string, AttrType>> }
+export interface MarkDef<V extends "string" | "number" | "boolean" | undefined = "string" | "number" | "boolean" | undefined> {
+  readonly kind: "mark"; readonly name: string; readonly expands: boolean; readonly value?: V;
+}
+export interface InlineObjectDef<P extends AttrTypes = AttrTypes> { readonly kind: "inline-object"; readonly name: string; readonly props: P }
+export interface IslandDef<A extends AttrTypes = AttrTypes> { readonly kind: "island"; readonly name: string; readonly attrs: A }
 export type Definition = BlockDef | MarkDef | InlineObjectDef | IslandDef;
 export type Definitions = Definition | readonly Definitions[];
 
@@ -28,36 +38,40 @@ const deepFreeze = <T>(v: T): T => {
 };
 
 const copyType = (t: AttrType): AttrType => (typeof t === "string" ? t : [...t]);
-const copyTypes = (r: Readonly<Record<string, AttrType>>): Record<string, AttrType> =>
-  Object.fromEntries(Object.entries(r).map(([k, t]) => [k, copyType(t)]));
+// Left out, a record is empty.
+const copyTypes = <A extends AttrTypes>(r: A | undefined): A =>
+  Object.fromEntries(Object.entries<AttrType>(r ?? {}).map(([k, t]) => [k, copyType(t)])) as A;
 
 // Each `define*` returns plain frozen data built from copies of the caller's arrays and records,
 // so neither a later change to what the caller passed nor a write to the result can change a
 // definition.
-export const defineBlock = (name: string, spec: Partial<Omit<BlockDef, "kind" | "name">> = {}): BlockDef => deepFreeze({
+export const defineBlock = <const A extends AttrTypes = {}>(name: string, spec: {
+  readonly group?: string; readonly text?: boolean; readonly contains?: readonly string[];
+  readonly attrs?: A; readonly defaultContainer?: string;
+} = {}): BlockDef<A> => deepFreeze({
   kind: "block",
   name,
   ...(spec.group !== undefined ? { group: spec.group } : {}),
   text: spec.text ?? true,
   contains: [...(spec.contains ?? [])],
-  attrs: copyTypes(spec.attrs ?? {}),
+  attrs: copyTypes(spec.attrs),
   ...(spec.defaultContainer !== undefined ? { defaultContainer: spec.defaultContainer } : {}),
 });
-export const defineMark = (name: string, spec: { expands: boolean; value?: MarkDef["value"] }): MarkDef => deepFreeze({
+export const defineMark = <const V extends MarkDef["value"] = undefined>(name: string, spec: { readonly expands: boolean; readonly value?: V }): MarkDef<V> => deepFreeze({
   kind: "mark",
   name,
   expands: spec.expands,
   ...(spec.value !== undefined ? { value: spec.value } : {}),
 });
-export const defineInlineObject = (name: string, spec: { props?: InlineObjectDef["props"] } = {}): InlineObjectDef => deepFreeze({
+export const defineInlineObject = <const P extends AttrTypes = {}>(name: string, spec: { readonly props?: P } = {}): InlineObjectDef<P> => deepFreeze({
   kind: "inline-object",
   name,
-  props: copyTypes(spec.props ?? {}),
+  props: copyTypes(spec.props),
 });
-export const defineIsland = (name: string, spec: { attrs?: IslandDef["attrs"] } = {}): IslandDef => deepFreeze({
+export const defineIsland = <const A extends AttrTypes = {}>(name: string, spec: { readonly attrs?: A } = {}): IslandDef<A> => deepFreeze({
   kind: "island",
   name,
-  attrs: copyTypes(spec.attrs ?? {}),
+  attrs: copyTypes(spec.attrs),
 });
 
 // Names the model itself writes; a host vocabulary may not reuse them.
