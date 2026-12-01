@@ -822,7 +822,7 @@ Limits and things not established:
 - The second-signal rule uses one shared flag: a bound key arriving in the same microtask as any
   other handled gesture is prevented without a command being asked. Not seen in a browser.
 - `markIntentOf`, the `"mark"` kind of `Intent` and its `planEdit` branch are deleted.
-- Source outside tests: 367 lines added, 323 removed.
+- Source outside tests: 369 lines added, 322 removed.
 - Browser suites on rebuilt bundles: Chromium 97 of 97, WebKit 38 of 38. No browser test
   exercises a host keymap; the existing ones exercise the default keys.
 
