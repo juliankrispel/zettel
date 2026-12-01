@@ -29,7 +29,8 @@ export interface Editor {
   // toggleList). A host can bind Cmd/Ctrl+E to it.
   code(): void;
   link(url: string | null): void;
-  /** Applies `command` to the live selection; whether it returned an edit. */
+  /** Applies `command` to the live selection; whether it returned an edit. Called from inside
+   *  another change (an `onCommit` listener), it runs after that change and returns false. */
   run(command: Command): boolean;
   toggleList(): void;
   todoList(): void;

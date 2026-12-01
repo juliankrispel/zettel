@@ -1,4 +1,4 @@
-import { apply, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
+import { apply, spliceAt, text, marker, tx, positionCount, addMark, attributesAt, turnInto, indent, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
 import { claimed, htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
@@ -67,8 +67,7 @@ export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; container?: SplitContainer; tail?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste; into?: PositionId }
   | { kind: "delete"; lo: number; hi: number }
-  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
-  | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
+  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer };
 
 const markdownPaste = (source: string): MarkdownPaste | undefined => {
   // Unsupported constructs stay on the old literal path; partial conversion would lose data.
@@ -236,15 +235,14 @@ export const planEdit = (
   clock: number,
   schema: Schema = defaultSchema,
   islands: readonly Island[] = [],
-): { txn: Transaction; caretAfter: number; selAfter?: { lo: number; hi: number } } | null => {
+): { txn: Transaction; caretAfter: number } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
   const count = positionCount(doc);
   const { lo, hi } = intent as { lo: number; hi: number };
   if (lo < 0 || hi < lo || hi > count) return null;
   const del = hi - lo;
-  // livenessId required iff deleting -- the mark branch never splices, so it
-  // must not consume an allocation for an id it will never use.
-  const lid = del > 0 && intent.kind !== "mark" ? alloc.alloc(1)[0]! : undefined;
+  // livenessId required iff deleting.
+  const lid = del > 0 ? alloc.alloc(1)[0]! : undefined;
 
   // THE CARVE (hidden-span.ts). `spans` arrives ONLY from a view that hides whole top-level
   // blocks (mount's `showBlock`) AND has found one lying inside this edit's range. Every other
@@ -432,18 +430,6 @@ export const planEdit = (
       for (const child of intent.adopt ?? []) ops.push(indent(doc, child, newMarkerId, alloc.alloc(1)[0]!));
       return { txn: tx(meta, ...ops), caretAfter: lo + 1 };
     }
-    case "mark": {
-      if (del === 0) return null; // collapsed selection -> no-op, caller bails
-      const id = alloc.alloc(1)[0]!;
-      const change = intent.action === "add"
-        ? addMark(doc, lo, hi, intent.markType, id, intent.value, undefined, schema)
-        : removeMark(doc, lo, hi, intent.markType, id, undefined, schema);
-      // A mark op restores the RANGE it was applied to, not a collapsed
-      // caret -- caretAfter is unused by the mark call site but kept
-      // populated (as hi, the range's end) so the field stays meaningful if
-      // any future caller reads it without checking selAfter first.
-      return { txn: tx(meta, change), caretAfter: hi, selAfter: { lo, hi } };
-    }
   }
 };
 
@@ -527,22 +513,6 @@ export const rangeFullyMarked = (doc: Doc, lo: number, hi: number, markType: str
     if (attributesAt(doc, o)[markType] !== true) return false;
   }
   return true;
-};
-
-// Maps a boolean-mark gesture (beforeinput inputType OR a synthesized keydown from mount) to a
-// mark Intent. Unlike intentOf, this needs `doc` to decide add vs remove:
-// action is "remove" iff the WHOLE [lo,hi) range is already that mark,
-// otherwise "add" (make the whole range that mark). A collapsed selection
-// has nothing to toggle -> null, same bail contract as intentOf.
-export const markIntentOf = (
-  doc: Doc,
-  markType: ToggleMark,
-  lo: number,
-  hi: number,
-): Extract<Intent, { kind: "mark" }> | null => {
-  if (lo === hi) return null;
-  const action = rangeFullyMarked(doc, lo, hi, markType) ? "remove" : "add";
-  return { kind: "mark", markType, action, lo, hi };
 };
 
 // The single link value covering [lo,hi), or undefined if the range is unlinked or

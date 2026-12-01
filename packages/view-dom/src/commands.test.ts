@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  attributesAt, createSchema, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, marker, materialize, pid, text,
+  addMark, applyOp, attributesAt, createSchema, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, marker, materialize, pid, spliceAt, text,
   type Doc, type Skip,
 } from "@zettel/model";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
@@ -10,6 +10,7 @@ import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
 import { keymap, setMark, toggleMark, type Command, type EditorState, type Keymap } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
+import { offsetAt } from "./index.js";
 
 const highlight = view(defineMark("highlight", { expands: true }), () => document.createElement("mark"));
 const schema = createSchema({ name: "keys", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight.definition] });
@@ -192,16 +193,20 @@ test("a host keymap listed first wins the key; listed after defaultKeys it loses
   expect([marksAt(1)["highlight"], marksAt(1)["bold"]]).toEqual([undefined, true]);
 });
 
-test("a command returning {} claims the key: prevented, no commit, no undo entry", () => {
+test("a command returning {} claims the key: prevented, no commit, no undo entry", async () => {
   start(oneBlock("hello"), { keys: [keymap({ "Mod-b": [() => ({})] }), ...defaultKeys] });
-  select(0, 5);
+  select(5);
+  input("insertText", "x");
+  await tick();
+  select(0, 6);
   let commits = 0;
   h().onCommit(() => { commits++; });
   const before = h().getDoc();
   expect(press("b").defaultPrevented).toBe(true);
-  h().undo();
   expect(commits).toBe(0);
   expect(h().getDoc()).toBe(before);
+  h().undo();
+  expect(materialize(h().getDoc())).toBe(" hello");
   expect(marksAt(1)["bold"]).toBeUndefined();
 });
 
@@ -285,4 +290,153 @@ test("a command sees a cursor as kind \"cursor\" with the block's type, text and
   expect([s.start.block.type, s.start.offset, s.end.block.type, s.end.offset]).toEqual(["paragraph", 2, "heading", 3]);
   expect(s.anchor).toBe(s.end);
   expect(s.focus).toBe(s.start);
+});
+
+test("an unclaimed formatBold over a selected island is prevented and changes nothing", () => {
+  const skips: Skip[] = [];
+  const ISLAND = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AB"));
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW], [COL], { [cellKey(ROW, COL)]: cell })), {
+    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, onSkip: (s) => skips.push(s),
+  });
+  const range = document.createRange();
+  range.selectNode(root.querySelector("table[data-z-island]")!);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  const before = h().getDoc(), bailed = h().bailed();
+  expect(press("b").defaultPrevented).toBe(false);
+  expect(input("formatBold").defaultPrevented).toBe(true);
+  expect(h().getDoc()).toBe(before);
+  expect(h().bailed()).toBe(bailed + 1);
+  expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
+});
+
+const withMark = (d: Doc, lo: number, hi: number, name: string, n: number): Doc => applyOp(d, addMark(d, lo, hi, name, pid("k", n), true, undefined, schema));
+// Arms bold at the model offset `at` and types one character there.
+const boldThenType = async (d: Doc, at: number): Promise<void> => {
+  start(d);
+  h().debugWriteSelection({ lo: at, hi: at });
+  press("b");
+  await tick();
+  input("insertText", "x");
+};
+
+test("a toggle at a caret beside a proposal does not arm the proposal's mark", async () => {
+  const proposal = withMark(oneBlock("abcdef"), 3, 5, "suggest-insert", 0);
+  const two = withMark(withMark(oneBlock("abcdef"), 3, 5, "suggest-insert", 0), 5, 7, "suggest-insert", 1);
+  for (const [d, at] of [[proposal, 3], [proposal, 5], [two, 5]] as const) {
+    await boldThenType(d, at);
+    expect(materialize(h().getDoc()), `${at}`).toBe(` ${"abcdef".slice(0, at - 1)}x${"abcdef".slice(at - 1)}`);
+    expect([marksAt(at)["bold"], marksAt(at)["suggest-insert"]], `${at}`).toEqual([true, undefined]);
+  }
+});
+
+test("a toggle at the end of a block does not arm the next block's in-reply-to", async () => {
+  const reply = (d: Doc, at: number, n: number): Doc => withMark(d, at, at + 1, "in-reply-to", n);
+  const next = reply(doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab"), marker(pid("b", 0), "paragraph"), text(pid("b", 1), "cd")), 3, 0);
+  await boldThenType(next, 3);
+  expect(materialize(h().getDoc())).toBe(" abx cd");
+  expect([marksAt(3)["bold"], marksAt(3)["in-reply-to"]]).toEqual([true, undefined]);
+
+  const empty = reply(reply(doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab"), marker(pid("b", 0), "paragraph"), marker(pid("c", 0), "paragraph"), text(pid("c", 1), "cd")), 3, 0), 4, 1);
+  await boldThenType(empty, 4);
+  expect(materialize(h().getDoc())).toBe(" ab x cd");
+  expect([marksAt(4)["bold"], marksAt(4)["in-reply-to"]]).toEqual([true, undefined]);
+});
+
+test("a toggle inside bold text keeps bold armed", async () => {
+  start(withMark(oneBlock("hello"), 1, 6, "bold", 0));
+  select(2);
+  press("i");
+  await tick();
+  input("insertText", "x");
+  expect(materialize(h().getDoc())).toBe(" hexllo");
+  expect([marksAt(3)["bold"], marksAt(3)["italic"]]).toEqual([true, true]);
+});
+
+test("an edit whose ops shrink the document leaves a valid caret and one undo step", () => {
+  start(oneBlock("hello"));
+  select(0, 5);
+  const cut: Command = (s) => {
+    if (s.selection.kind !== "range") return null;
+    const lo = offsetAt(s.doc, s.selection.start);
+    return { ops: [spliceAt(s.doc, lo, offsetAt(s.doc, s.selection.end) - lo, undefined, undefined, undefined, s.id())] };
+  };
+  expect(h().run(cut)).toBe(true);
+  expect(materialize(h().getDoc())).toBe(" ");
+  expect(h().selectionOffsets()).toEqual({ from: 1, to: 1 });
+  h().undo();
+  expect(materialize(h().getDoc())).toBe(" hello");
+  expect(h().selectionOffsets()).toEqual({ from: 1, to: 6 });
+});
+
+test("the second signal of a gesture runs no command", () => {
+  let calls = 0;
+  const count: Command = () => { calls++; return {}; };
+  start(oneBlock("hello"), { keys: [keymap({ "Mod-b": [count], "input:formatBold": [count] })] });
+  select(0, 5);
+  expect([press("b").defaultPrevented, input("formatBold").defaultPrevented, calls]).toEqual([true, true, 1]);
+
+  let runs = 0;
+  const once: Command = () => (runs++ === 0 ? {} : null);
+  start(oneBlock("hello"), { keys: [keymap({ "Mod-b": [once], "input:formatBold": [once] })] });
+  select(0, 5);
+  expect([press("b").defaultPrevented, input("formatBold").defaultPrevented, runs]).toEqual([true, true, 1]);
+});
+
+test("a bound key pressed during a composition runs no command", () => {
+  let calls = 0;
+  start(oneBlock("hello"), { keys: [keymap({ "Mod-b": [() => { calls++; return {}; }] })] });
+  select(0, 5);
+  const e = new KeyboardEvent("keydown", { key: "b", ctrlKey: true, isComposing: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  expect([e.defaultPrevented, calls]).toEqual([false, 0]);
+
+  root.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  expect([press("b").defaultPrevented, calls]).toEqual([false, 0]);
+});
+
+test("mount refuses a key this slice cannot dispatch", () => {
+  const c: Command = () => null;
+  const refused = ["Tab", "Shift-Tab", "Backspace", "Shift-Backspace", "Delete", "Shift-Delete", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo"];
+  for (const key of refused) {
+    expect(() => start(oneBlock("hello"), { keys: [keymap({ [key]: [c] })] }), key).toThrow(`mount: the key "${key}" cannot be bound yet`);
+  }
+  let calls = 0;
+  start(oneBlock("hello"), { keys: [keymap({ "Mod-k": [() => { calls++; return {}; }], "Alt-Backspace": [c], "Enter": [c], "ArrowLeft": [c], "Mod-ArrowDown": [c], "input:formatBold": [c] })] });
+  select(0, 5);
+  expect([press("k").defaultPrevented, calls]).toEqual([true, 1]);
+});
+
+test("nextMarks naming a valued or undeclared mark is ignored", async () => {
+  start(oneBlock("hello"), { keys: [keymap({ "Mod-b": [() => ({ nextMarks: new Set(["link", "nope", "bold"]) })] })] });
+  select(5);
+  press("b");
+  await tick();
+  input("insertText", "x");
+  expect(materialize(h().getDoc())).toBe(" hellox");
+  expect([marksAt(6)["bold"], marksAt(6)["link"], marksAt(6)["nope"]]).toEqual([true, undefined, undefined]);
+});
+
+test("an edit with only a selection moves the caret", () => {
+  start(oneBlock("hello"));
+  select(4);
+  let commits = 0;
+  h().onCommit(() => { commits++; });
+  const before = h().getDoc();
+  expect(h().run((s) => (s.selection.kind === "cursor" ? { selection: { ...s.selection, offset: 1 } } : null))).toBe(true);
+  expect(h().selectionOffsets()).toEqual({ from: 2, to: 2 });
+  h().undo();
+  expect([commits, h().getDoc()]).toEqual([0, before]);
+});
+
+test("Mod-k on a schema without link does not prompt", () => {
+  let prompts = 0;
+  const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
+  start(oneBlock("hello"), { schema: bare, views: [], promptFor: () => { prompts++; return "https://x"; } });
+  select(0, 5);
+  const before = h().getDoc();
+  expect(press("k").defaultPrevented).toBe(true);
+  expect(prompts).toBe(0);
+  expect(h().getDoc()).toBe(before);
 });

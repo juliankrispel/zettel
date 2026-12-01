@@ -7,7 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { keyOf, offsetsOf, setMark, toggleMark, type Command, type Edit, type EditorState, type Keymap, type Point, type Selection } from "./commands.js";
+import { keyOf, offsetsOf, setMark, toggleMark, type Command, type Edit, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -482,11 +482,19 @@ export const mount = (
     views?: readonly View[] | undefined;
     // What each key does, for every editing surface of this mount: for a key, the commands of
     // each keymap in list order, then in array order; the first to return an edit wins. A key
-    // nothing claims does what it always did. Omitted -> `defaultKeys`.
+    // nothing claims does what it always did. Omitted -> `defaultKeys`. A key the surface takes
+    // before asking any keymap, or an `input:` type other than `format…`, throws.
+    // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
+    // keyboard produces: `Alt-å`, `Shift-!`.
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
   const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
+  // What onKeyDown takes before it asks a keymap.
+  const undispatched = new Set(["Tab", "Shift-Tab", "Backspace", "Shift-Backspace", "Delete", "Shift-Delete", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
+  for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
+    if (key.startsWith("input:") ? !key.startsWith("input:format") : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
+  }
   const boundTo = (key: string): readonly Command[] => keys.flatMap((k) => Object.hasOwn(k.bindings, key) ? k.bindings[key] ?? [] : []);
   // A schema's own definition of a mark, when it declares the mark's value as `value`.
   const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
@@ -1724,7 +1732,7 @@ export const mount = (
     };
 
     // The selection `r` as a command reads it, or null when it names no block.
-    const selectionAt = (doc: Doc, r: Sel): Selection | null => {
+    const selectionAt = (doc: Doc, r: Sel): EditorSelection | null => {
       if (r.hi === r.lo + 1) {
         for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
           if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType } };
@@ -1761,23 +1769,32 @@ export const mount = (
       return null;
     };
 
+    // `s` with both ends inside the live document.
+    const clampSel = (s: Sel): Sel => {
+      const count = positionCount(ctx.getDoc());
+      return { ...s, lo: Math.max(0, Math.min(s.lo, count)), hi: Math.max(0, Math.min(s.hi, count)) };
+    };
+
     // Applies a command's edit to the selection `before` it was computed for. Ops are their OWN
     // undo unit: a fresh group, never joined to a typing burst, and `resetBurst()` after so a
     // later keystroke cannot continue into it. Undo restores `before`, direction included.
-    // `nextMarks` with no ops arms the marks the next typed text gets, at `before`'s caret.
+    // `nextMarks` alone arms the schema's plain marks it names for the next typed text, at `before`'s caret.
     const applyEdit = (before: Sel, edit: Edit): void => {
       if (edit.ops !== undefined && edit.ops.length > 0) {
         if (pendingCaret !== -1) clearPending();
         const group = `group-${groupSeq++}`;
         ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
         syncDom();
-        const selAfter = edit.selection === undefined ? before : offsetsOf(ctx.getDoc(), edit.selection);
+        const selAfter = clampSel(edit.selection === undefined ? before : offsetsOf(ctx.getDoc(), edit.selection));
         writeSelection(selAfter);
         pushUndo({ group, selBefore: before, selAfter });
         redoStack = [];
         resetBurst();
+      } else if (edit.selection !== undefined) {
+        writeSelection(clampSel(offsetsOf(ctx.getDoc(), edit.selection)));
       } else if (edit.nextMarks !== undefined) {
-        pendingMarks = edit.nextMarks.size > 0 ? edit.nextMarks : null;
+        const plain = [...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined));
+        pendingMarks = plain.length > 0 ? new Set(plain) : null;
         pendingCaret = before.lo;
         // A selectionchange that fires here still sees the caret at this offset and keeps pending.
         pendingExpectedCaret = before.lo;
@@ -1786,15 +1803,18 @@ export const mount = (
     };
 
     // A gesture's commands, claimed or not. A claimed gesture is prevented; its edit is applied
-    // once, by whichever of a keydown and its beforeinput arrives first (`handled`).
+    // once, by whichever of a keydown and its beforeinput arrives first (`handled`); the second
+    // is prevented without asking any command.
     const claim = (e: Event, r: Sel | null, commands: readonly Command[], key: string): boolean => {
+      if (handled) {
+        e.preventDefault();
+        return true;
+      }
       const edit = r === null ? null : editAt(r, commands, key);
       if (r === null || edit === null) return false;
       e.preventDefault();
-      if (!handled) {
-        markHandled();
-        loop.runExclusive(() => applyEdit(r, edit));
-      }
+      markHandled();
+      loop.runExclusive(() => applyEdit(r, edit));
       return true;
     };
 
@@ -2001,8 +2021,6 @@ export const mount = (
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "dispatch");
       syncDom();
-      const count = positionCount(ctx.getDoc());
-      const clamp = (n: number): number => Math.max(0, Math.min(n, count));
       // `opts.select` is the caller SAYING where the caret belongs, in post-commit
       // offsets. The preserve-or-clamp fallback below is a guess, and once an op
       // changes how many positions precede the caret that guess is only right by
@@ -2011,13 +2029,8 @@ export const mount = (
       // real record 2026-08-01 — a `> ` conversion left the caret one position past
       // where the author was typing, a ```fence five. A caller composing a
       // structural op knows where the caret belongs; nothing in here can.
-      // Pin 1's headline site: a conditional where only ONE arm was lossy is the hardest
-      // shape to see. `opts.select` and the clamp fallback both reconstruct from scalars;
-      // spread the source Sel instead so `backward` rides along in every arm, not just the
-      // "preserve `before` verbatim" one that already happened to pass it through.
-      const selAfter: Sel = opts?.select
-        ? { ...opts.select, lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }
-        : (before.lo <= count && before.hi <= count) ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) };
+      // Pin 1's headline site: `clampSel` spreads its source, so `backward` rides along.
+      const selAfter = clampSel(opts?.select ?? before);
       writeSelection(selAfter);
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
@@ -2032,12 +2045,12 @@ export const mount = (
     // selection is not provably the one the user meant.
     const tryLink = (): boolean => {
       const r = resolveRange();
-      if (r === null || r.hi <= r.lo) return false; // collapsed -> bail (counted by caller)
+      const mark = schema.mark("link");
+      if (r === null || r.hi <= r.lo || !valued(mark, "string")) return false; // collapsed or no link -> bail (counted by caller)
       if (handled) return true; // other signal already handled it
       markHandled();
       const url = promptFor(uniformLinkValue(ctx.getDoc(), r.lo, r.hi));
-      const mark = schema.mark("link");
-      const edit = url === null || !valued(mark, "string") ? null : editAt(r, [setMark(mark, url || null)], "Mod-k");
+      const edit = url === null ? null : editAt(r, [setMark(mark, url || null)], "Mod-k");
       // Re-entrancy guard: Ctrl+K is a native gesture, never routed through the
       // already-wrapped `link` MountHandle entry.
       if (edit !== null) loop.runExclusive(() => applyEdit(r, edit));
@@ -3107,7 +3120,7 @@ export const mount = (
       // KeyboardEvent has no getTargetRanges() -- the live Selection is the only span source
       // on this signal.
       const name = keyOf(e);
-      const commands = boundTo(name);
+      const commands = e.isComposing || gate.composing() ? [] : boundTo(name);
       if (commands.length > 0 && claim(e, resolveRange(), commands, name)) return;
       if (mod && key === "k") {
         // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
@@ -3174,17 +3187,17 @@ export const mount = (
       }
       // A bound format type: resolved via the SAME valve (getTargetRanges + getSelection
       // fallback) the typing edit path below uses, but never part of a typing burst. An
-      // unbound one falls through and is refused below like any inputType nothing models.
+      // unbound or unclaimed one falls through and is refused below like any inputType nothing models.
       const formatCommands = e.inputType.startsWith("format") ? boundTo(`input:${e.inputType}`) : [];
       if (formatCommands.length > 0) {
         const targetRanges: readonly StaticRangeLike[] =
           typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
         const { range, source } = chooseRange(targetRanges, readSelectionRange());
-        if (source === "fallback") fallbacks++;
-        else if (source === "multi-first") multiRange++;
-        // Nothing claimed it -- no-op, browser default stays uncontrolled.
-        if (!claim(e, selOfRange(range), formatCommands, `input:${e.inputType}`)) bailed++;
-        return;
+        if (claim(e, selOfRange(range), formatCommands, `input:${e.inputType}`)) {
+          if (source === "fallback") fallbacks++;
+          else if (source === "multi-first") multiRange++;
+          return;
+        }
       }
       // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format) can be
       // accompanied by a residual NATIVE beforeinput for the same physical gesture -- most

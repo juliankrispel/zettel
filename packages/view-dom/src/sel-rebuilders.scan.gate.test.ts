@@ -129,7 +129,7 @@ const objectLiterals = (rhs: string): string[] => {
 // The preserving shape: a spread (carries whatever fields -- including `backward` -- the
 // spread-from value has) or the literal identifier `backward` (a direct, explicit carry, always
 // paired in this file with a sibling ternary arm that omits it for the correct-by-definition
-// forward case -- see doMark/resolveRange/onInput's `cond ? { ..., backward: true } : { ... }`
+// forward case -- see resolveRange/onInput's `cond ? { ..., backward: true } : { ... }`
 // idiom). A ternary's two arms are two SEPARATE object literals inside one RHS capture, and the
 // rule below requires only ONE of them to carry the marker -- which is exactly what that idiom
 // is: one arm IS the "direction present" case, the other IS the "no direction" case, and asking

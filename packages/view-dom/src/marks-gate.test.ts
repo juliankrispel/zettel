@@ -153,7 +153,7 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 
   // Second format gesture: select the WHOLE range "abcdefgh" (model [1,9)) --
   // NOT entirely bold (only "abc" is), so this ADDS bold across the whole
-  // span rather than removing it (input.ts's markIntentOf: entirely-marked ->
+  // span rather than removing it (commands.ts's toggleMark: entirely-marked ->
   // remove, else -> add).
   selectWholeBlock(root.querySelector("p")!);
   fireFormatBeforeInput("formatBold");

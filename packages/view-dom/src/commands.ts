@@ -1,4 +1,4 @@
-import { addMark, attributesAt, offsetOf, removeMark, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, offsetOf, removeMark, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -8,7 +8,7 @@ export type Command = (state: EditorState) => Edit | null;
 export interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
-  readonly selection: Selection;
+  readonly selection: EditorSelection;
   /** Set only after a mark was toggled at this cursor: the marks the next typed text gets. */
   readonly nextMarks?: ReadonlySet<string>;
   /** A fresh id for an op. One left unused leaves a harmless gap. */
@@ -28,17 +28,17 @@ export interface BlockHandle {
 export interface Point { readonly block: BlockHandle; readonly offset: number }
 // `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
 // user selected them, which is what a command passes back to keep the direction.
-export type Selection =
+export type EditorSelection =
   | { readonly kind: "cursor"; readonly block: BlockHandle; readonly offset: number }
   | { readonly kind: "range"; readonly anchor: Point; readonly focus: Point; readonly start: Point; readonly end: Point }
   | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string } };
 
 // What a command asks for. Ops are one undo step, and `selection` is where the selection goes
-// after them (omitted: it stays as the state had it). Without ops, `nextMarks` arms the marks the
-// next typed text gets. In this slice `selection` is read only with ops, `nextMarks` only without.
+// after them (omitted: it stays as the state had it); without ops, `selection` only moves it.
+// With neither, `nextMarks` arms the schema's plain marks it names for the next typed text.
 export interface Edit {
   readonly ops?: readonly Op[];
-  readonly selection?: Selection;
+  readonly selection?: EditorSelection;
   readonly nextMarks?: ReadonlySet<string>;
 }
 
@@ -60,10 +60,10 @@ const spell = (key: string): string => {
 };
 
 export const keymap = (bindings: Record<string, readonly Command[]>): Keymap => {
-  const out: Record<string, readonly Command[]> = {};
+  const out: Record<string, readonly Command[]> = Object.create(null);
   for (const [key, commands] of Object.entries(bindings)) {
     const k = spell(key);
-    out[k] = [...(Object.hasOwn(out, k) ? out[k] ?? [] : []), ...commands];
+    out[k] = [...(out[k] ?? []), ...commands];
   }
   return { bindings: Object.freeze(out) };
 };
@@ -82,7 +82,7 @@ const at = (doc: Doc, id: PositionId): number => {
 export const offsetAt = (doc: Doc, p: Point): number => at(doc, p.block.id) + 1 + p.offset;
 
 // A selection as document offsets, `backward` when the focus is before the anchor.
-export const offsetsOf = (doc: Doc, s: Selection): { lo: number; hi: number; backward?: boolean } => {
+export const offsetsOf = (doc: Doc, s: EditorSelection): { lo: number; hi: number; backward?: boolean } => {
   if (s.kind === "island") {
     const lo = at(doc, s.island.id);
     return { lo, hi: lo + 1 };
@@ -101,8 +101,10 @@ export const toggleMark = (mark: MarkDef<undefined>): Command => (state) => {
   const { doc, schema, selection: s } = state;
   if (s.kind === "island") return null;
   if (s.kind === "cursor") {
-    const on = attributesAt(doc, offsetAt(doc, s));
-    const next = new Set(state.nextMarks ?? Object.keys(schema.data.marks).filter((name) => schema.data.marks[name]?.value === undefined && on[name] === true));
+    // The marks a character typed at the caret would get anyway, read off one typed in a copy.
+    const at = offsetAt(doc, s);
+    const typed = attributesAt(applyOp(doc, spliceAt(doc, at, 0, [text(state.id(), "x")])), at);
+    const next = new Set(state.nextMarks ?? Object.keys(schema.data.marks).filter((name) => schema.data.marks[name]?.value === undefined && typed[name] === true));
     if (!next.delete(mark.name)) next.add(mark.name);
     return { nextMarks: next };
   }
