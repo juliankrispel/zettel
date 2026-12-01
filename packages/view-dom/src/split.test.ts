@@ -357,6 +357,13 @@ test("a keymap without splitInQuote and splitQuote leaves a quote flat on Enter,
   expect([shape(), newBlock()]).toEqual(['blockquote\n  paragraph "quoted"\nparagraph "out"', { type: "paragraph", parent: "root" }]);
 });
 
+test("keys: [] and Enter in a details child", () => {
+  start(doc(marker(D, "details"), text(pid("d", 1), "Why"), marker(pid("p", 0), "paragraph", {}, D), text(pid("p", 1), "ab")), { keys: [] });
+  select(6);
+  expect(enter().defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['details "Why"\n  paragraph "a"\nparagraph "b"', { from: 7, to: 7 }, { type: "paragraph", parent: "root" }]);
+});
+
 test("Enter in a list inside a table cell splits in that cell", () => {
   const T = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
   const path = [{ islandId: T, slotId: cellKey(ROW, COL) }];

@@ -99,6 +99,13 @@ export const splitQuote: Command = (state) => {
   };
 };
 
+// Enter in a block inside a details makes a paragraph in that details.
+export const splitInDetails: Command = (state) => {
+  const block = startBlock(state.selection);
+  const details = block?.parent;
+  return details?.type === "details" && block?.type !== "details" ? split(state, { block: defaultBlocks.paragraph, parent: details }) : null;
+};
+
 // The keys a surface has when its host passes none.
 export const defaultKeys: readonly Keymap[] = [keymap({
   "Mod-b": [bold],
@@ -113,5 +120,5 @@ export const defaultKeys: readonly Keymap[] = [keymap({
   "Shift-Backspace": [joinListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
-  Enter: [splitListItem, leaveQuote, splitInQuote, splitQuote],
+  Enter: [splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
 })];

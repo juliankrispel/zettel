@@ -3246,22 +3246,11 @@ export const mount = (
         intent = { kind: "paste", lo, hi, text: intent.text };
       }
 
-      // Context-aware split (Task 2 of the m3.1c-list-input slice): intentOf
-      // (above) has no `doc` to consult, so it always hands back the bare
-      // `{kind:"split", lo, hi}` shape -- here, where `blockInfo`/`doc` already
-      // live, is where the CURRENT block's context (read against `doc` as it
-      // stands BEFORE this edit applies -- exactly what "the current block" at
-      // the caret means) gets folded in as `sibling`/`emptyExit` before
-      // planEdit ever sees it. Every other intent kind passes through
-      // untouched. A list-item's parent is always a real marker id, never
-      // "root" (see toggleList's identical comment above) -- the `!== "root"`
-      // guard is defensive/type-narrowing, not an expected-false branch.
-      // The fence's own context fold, the sibling of the list rule below. intentOf
-      // has already turned Enter-inside-a-fence into a newline (it is in the matrix,
+      // intentOf has already turned Enter-inside-a-fence into a newline (it is in the matrix,
       // where the whole truth about an inputType belongs); what it cannot see is
       // WHERE in the fence the caret is. On the empty last line the gesture means
-      // "leave", and a split over exactly that newline IS the exit: planEdit's split
-      // deletes [lo,hi) and puts a paragraph marker in its place, so the empty line
+      // "leave", and a split over exactly that newline IS the exit: the split
+      // deletes [lo,hi) and puts a marker in its place, so the empty line
       // becomes the new block's boundary. No new Intent vocabulary is needed for it.
       if (intent.kind === "replace" && intent.text === "\n" && lo === hi && onEmptyLastLine(lo)) {
         const bi = blockInfo(lo);
@@ -3301,7 +3290,7 @@ export const mount = (
           // ENTER ON AN EMPTY ITEM IS SHIFT+TAB. It leaves ONE level, in place: a nested item
           // becomes an item of the list above (its later siblings nest under it), and a top-level
           // item becomes a paragraph that splits its list in two (outdentOne). The old path
-          // (`emptyExit`) re-parented the item straight to the root and left its later
+          // re-parented the item straight to the root and left its later
           // siblings in the list it left -- so the list rendered whole and the new paragraph
           // appeared AFTER all of it, and a nested item skipped every level at once.
           e.preventDefault();
@@ -3316,9 +3305,6 @@ export const mount = (
           if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
           loop.runExclusive(() => applyEdit(selBefore, edit));
           return;
-        }
-        if (bi && bi.type !== "details" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "details") {
-          intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         }
       }
 

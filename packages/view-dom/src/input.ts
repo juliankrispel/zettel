@@ -1,4 +1,4 @@
-import { apply, spliceAt, text, marker, tx, positionCount, addMark, attributesAt, turnInto, indent, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
+import { apply, spliceAt, text, marker, tx, positionCount, addMark, attributesAt, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
 import { claimed, htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
@@ -11,37 +11,18 @@ import type { Island } from "./islands/island-view.js";
 // degenerate case lo === hi; a real selection, a double-click word delete, or
 // a triple-click line delete all show up as hi > lo with no inference needed
 // on the view's part.
-// The split intent is context-aware (Task 2 of the m3.1c-list-input slice):
-// `intentOf` itself has no `doc` to consult, so it always produces the bare
-// `{kind:"split", lo, hi}` shape (see below) -- the caller (mount.ts's
-// onInput, which HAS the doc via blockInfo) augments it with `sibling`/
-// `emptyExit` BEFORE handing it to planEdit, reading the CURRENT block's
-// context at split time. Both fields are optional and mutually exclusive:
-//  - `sibling` set: the current block is a NON-empty list-item -- planEdit
-//    inserts a new marker of `sibling.type` parented under `sibling.parent`
-//    (a same-type sibling; today always {type:"list-item", parent:<the
-//    list's marker id>}, but left general rather than a boolean so a future
-//    nested-list-type could reuse this without changing the shape again).
-//    `adopt`, when present, reparents the current item's direct children onto
-//    that new sibling, so splitting before a sub-list keeps document order.
-//  - `emptyExit` set: the current block is an EMPTY list-item -- planEdit
-//    does NOT insert a marker at all; instead it turns `emptyExit.markerId`
-//    itself into a root paragraph (turnInto + indent), exiting the list.
-//  - neither set: the existing, unchanged behavior -- a plain
-//    `marker(newId, "paragraph")` split (paragraph, heading, or any other
-//    non-list block; also intentOf's own bare-split output before mount.ts
-//    ever inspects it, and every pre-existing input.test.ts split fixture).
+// The split intent is the plain split; what Enter does in a list, a quote or a details is a
+// command (default-keys.ts).
 // The `paste` intent is `replace` plus block structure. Clipboard HTML carries the
 // browser's exact structure; recognized Markdown is the rich fallback when HTML is absent.
 // Ordinary text keeps the existing rule where a newline
-// means what pressing Enter there means -- a new BLOCK, never a literal "\n"
+// means a new BLOCK, never a literal "\n"
 // inside a text run (the model has no such character; a text run is intra-block by
-// construction). Plain paste therefore carries the same `sibling` context
-// `split` does, folded in by the same call site (mount.ts's
-// onInput) for the same reason: intentOf has no `doc` to read the current block
+// construction). Plain paste therefore carries a `sibling` context, folded in by mount.ts's
+// onInput because intentOf has no `doc` to read the current block
 // from. Set -> each new block is a same-type sibling (pasting two lines into a
 // list item yields two list items); unset -> plain paragraphs.
-// `checked`, when present, gives the new sibling a task checkbox in that state: Enter in a
+// `checked`, when present, gives the new sibling a task checkbox in that state, as Enter in a
 // todo item makes another (unchecked) todo item rather than a plain bullet.
 export interface SplitSibling { readonly type: string; readonly parent?: PositionId; readonly checked?: boolean }
 export interface SplitContainer {
@@ -67,7 +48,7 @@ export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; container?: SplitContainer; tail?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste; into?: PositionId }
   | { kind: "delete"; lo: number; hi: number }
-  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer };
+  | { kind: "split"; lo: number; hi: number };
 
 const markdownPaste = (source: string): MarkdownPaste | undefined => {
   // Unsupported constructs stay on the old literal path; partial conversion would lose data.
@@ -381,53 +362,11 @@ export const planEdit = (
       return { txn: tx(meta, spliceAt(doc, lo, del, undefined, undefined, undefined, lid)), caretAfter: lo };
     }
     case "split": {
-      if (intent.emptyExit) {
-        // Empty list-item -> EXIT the list: the item's OWN marker becomes a
-        // root paragraph (no new marker inserted, nothing spliced) -- caret
-        // stays put at `lo` (the marker's content boundary hasn't moved).
-        // Two mark ops, one tx: still a single undo unit.
-        const { markerId } = intent.emptyExit;
-        return {
-          txn: tx(
-            meta,
-            turnInto(doc, markerId, "paragraph", alloc.alloc(1)[0]!),
-            indent(doc, markerId, "root", alloc.alloc(1)[0]!),
-          ),
-          caretAfter: lo,
-        };
-      }
-      if (intent.container) {
-        const { markerId, contentStart, childType } = intent.container;
-        if (lo < contentStart) return null;
-        const [firstId, secondId] = alloc.alloc(2);
-        const first = marker(firstId!, childType, {}, markerId);
-        const second = marker(secondId!, childType, {}, markerId);
-        const ops: Op[] = lo === contentStart
-          ? [spliceAt(doc, lo, del, [first, second], undefined, undefined, lid)]
-          : [
-              spliceAt(doc, contentStart, 0, [first]),
-              spliceAt(doc, lo, del, [second], undefined, undefined, lid),
-            ];
-        return { txn: tx(meta, ...ops), caretAfter: lo + 2 };
-      }
-      // Non-empty list-item -> a new SAME-TYPE sibling marker (fields, not
-      // marks -- segment.ts reads markerType/parent straight off the run);
-      // any other block (no `sibling`, incl. intentOf's bare split output)
-      // -> the plain split, whose new block is the schema's text block. Direct child blocks
-      // follow the new sibling when `adopt` is present.
-      const newMarkerId = alloc.alloc(1)[0]!;
-      const newMarker = intent.sibling
-        ? marker(newMarkerId, intent.sibling.type, {}, intent.sibling.parent)
-        : marker(newMarkerId, schema.textBlock);
+      // The plain split: the new block is the schema's text block, at the top level.
+      const newMarker = marker(alloc.alloc(1)[0]!, schema.textBlock);
       const ops = carved
         ? carvedOps([newMarker])
         : [spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)];
-      if (intent.sibling?.checked !== undefined) {
-        // The marker is minted by this same transaction, so it has no pre-transaction offset
-        // for addMark(doc, ...) to address. Id anchors cover exactly the new marker.
-        ops.push(checkedMark(alloc, newMarkerId, intent.sibling.checked));
-      }
-      for (const child of intent.adopt ?? []) ops.push(indent(doc, child, newMarkerId, alloc.alloc(1)[0]!));
       return { txn: tx(meta, ...ops), caretAfter: lo + 1 };
     }
   }
