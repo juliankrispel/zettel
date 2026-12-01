@@ -2,7 +2,7 @@
 // The figure island — a fixed TWO-slot shape (a read-only `media` slot + an editable
 // `caption` slot) and one declared attribute (`width`, a mark). It registers nothing: core
 // reads it like any island type, every stored slot under its key. The package exports one
-// value, `figure` (its definition and its view), which a host lists in `islands`, and caption
+// value, `figure` (its definition, its view and its paste reader), which a host lists in `islands`, and caption
 // editing "just works": the view
 // declares the caption with `ctx.slot` and the mount binds it — the mount never names
 // `figure` or `caption`.
