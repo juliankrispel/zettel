@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach } from "vitest";
-import { doc, marker, island, pid, createSchema, defaultDefinitions, defaultSchema, defineIsland, type Doc } from "@zettel/model";
+import { doc, marker, island, inlineObject, text, pid, applyOp, addMark, createSchema, defaultDefinitions, defaultSchema, defineInlineObject, defineIsland, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { figure } from "@zettel/island-figure";
+import { table, testSchema } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
-import type { Island } from "./islands/island-view.js";
+import type { InlineObject, Island } from "./islands/island-view.js";
 
 // `views` is a value handed to each entry point. The island type below is declared only by the
 // test, so a view reaches the DOM only through the option.
@@ -118,6 +119,23 @@ test("mount throws when an island is listed twice", () => {
   expect(() => { handle = mount(root, noteDoc(), { views: [note, again], schema: noteSchema }); })
     .toThrow('mount: island "x-note" is listed twice');
   expect(root.outerHTML).toBe(before);
+});
+
+test("views: [table] draws no default view: bold text is plain, a mention is the placeholder, and nothing throws", () => {
+  let d = doc(marker(pid("p", 0), "paragraph"), text(pid("t", 0), "ab"), inlineObject(pid("o", 0), "mention", { seat: "nik" }));
+  d = applyOp(d, addMark(d, 1, 3, "bold", pid("m", 0), true));
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  expect(() => { handle = mount(root, d, { views: [table], schema: testSchema }); }).not.toThrow();
+  expect(root.querySelector("p")!.innerHTML).toBe("ab￼");
+  root.remove();
+});
+
+test("mount names the kind it refuses: an inline object the schema does not declare", () => {
+  const root = document.createElement("div");
+  const date: InlineObject = { definition: defineInlineObject("date"), view: () => document.createElement("time") };
+  expect(() => { handle = mount(root, noteDoc(), { views: [date], schema: noteSchema }); })
+    .toThrow('mount: inline-object "date" is listed but the schema does not declare it');
 });
 
 test("a schema island with no listed view is drawn as the placeholder", () => {

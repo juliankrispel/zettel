@@ -3,11 +3,11 @@
 // file), so an app using `@zettel/editor` gets working islands with no setup; a host's `views`
 // list replaces them. An UNKNOWN island type never crashes mount/render.
 import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, defaultSchema, defineIsland, type Doc } from "@zettel/model";
+import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, applyOp, addMark, defaultSchema, defineIsland, defineMark, type Doc } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, table } from "@zettel/island-table";
 import { file } from "@zettel/island-figure";
-import { createEditor, editorSchema, builtinViews, type Island, type IslandView } from "./index.js";
+import { createEditor, editorSchema, builtinViews, type Island, type IslandView, type Mark } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
 
 const widthAttr = (d: Doc): unknown =>
@@ -217,6 +217,35 @@ test("resizing a nested image dispatches into its caption and undo restores it",
     editor.undo();
     expect(widthAttr(caption())).toBeUndefined();
   } finally { editor.destroy(); el.remove(); }
+});
+
+const boldDoc = (): Doc => {
+  const d = doc(marker(pid("p", 0), "paragraph"), text(pid("a", 0), "ab"));
+  return applyOp(d, addMark(d, 1, 3, "bold", pid("m", 0), true));
+};
+const paragraphHtml = (opts: Parameters<typeof createEditor>[0]): string => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const editor = createEditor({ doc: boldDoc(), ...opts }).mount(el);
+  try { return el.querySelector("p")!.innerHTML; } finally { editor.destroy(); el.remove(); }
+};
+
+test("createEditor draws marks with the built-in views when given no option, and with the default views a host schema declares", () => {
+  expect(paragraphHtml({})).toBe("<strong>ab</strong>");
+  expect(paragraphHtml({ schema: defaultSchema })).toBe("<strong>ab</strong>");
+});
+
+test("createEditor with views and no schema draws exactly those: islands alone draw no bold", () => {
+  expect(paragraphHtml({ views: [callout] })).toBe("ab");
+});
+
+test("with no schema option a listed host mark is declared once beside the default definitions, even one named like a default", () => {
+  const highlight: Mark = { definition: defineMark("highlight", { expands: true }), view: () => document.createElement("mark") };
+  const bold: Mark = { definition: defineMark("bold", { expands: true }), view: () => document.createElement("b") };
+  const editor = createEditor({ views: [highlight, bold, ...builtinViews] });
+  expect(Object.keys(editor.schema.data.marks)).toContain("highlight");
+  expect(Object.keys(editor.schema.data.marks).filter((name) => name === "bold")).toHaveLength(1);
+  expect(paragraphHtml({ views: [bold, highlight] })).toBe("<b>ab</b>");
 });
 
 test("editorSchema is the default schema's vocabulary: same name, version, text block and root", () => {
