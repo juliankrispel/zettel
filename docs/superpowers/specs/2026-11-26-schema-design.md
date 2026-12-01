@@ -695,9 +695,15 @@ Limits and things not established:
 - **Dropped guarantee:** core no longer puts a checkbox back to the document's state when a
   script changed its `checked` property without changing the document. A click is cancelled and
   written, and the box is redrawn from the document.
-- **Focus after a check is not established.** The `<li>` and its `<input>` are replaced; whether
-  keyboard focus stays in the editor needs a browser. Keys aimed at any view-owned node are now
-  ignored by the mount (before: only the details toggle).
+- **Focus after a check.** The `<li>` and its `<input>` are replaced, and in jsdom
+  `document.activeElement` is then `<body>`: a keyboard user's next key goes nowhere until they
+  click back in. Not fixed; what a real browser does is not established. Keys aimed at a
+  view-owned node are ignored by the mount, EXCEPT a checkbox input, so undo by key aimed at the
+  box still works. That exception names a kind of control in core and is a stopgap.
+- With the caret elsewhere in the same surface, a click on a box leaves the caret where it was,
+  through undo and redo. With the caret in the root and the box in a table cell, the caret moves
+  into the cell, as it did before this slice (reasoned from the old code, not run).
+- A write the schema refuses throws at the view's call; typing afterwards still works.
 - A peer's change to `checked` during a composition in that item waits for the composition to
   end; then the item is replaced and the composing text node moves with its text and caret
   (pinned in jsdom; shown red against the deferral).
@@ -713,8 +719,11 @@ Limits and things not established:
 - Write routing inside nested slots covers one level (a cell); deeper paths go through the root
   as before.
 - The attribute order on a task `<li>` and an `<ol>` changed; nothing reads it.
-- Nothing was run in a browser. The fix commit (`40869ad`) was read by Claude only.
-- Source outside tests shrank: 202 lines added, 251 removed.
+- An island's `ctx.setAttr` from inside a cell: its caret test was green before the routing fix
+  too, so the fix is shown for blocks only.
+- Nothing was run in a browser. The two fix commits (`40869ad`, `79832eb`) were read by Claude
+  only.
+- Source outside tests shrank: 204 lines added, 251 removed.
 
 - The selection after a replacement is asserted, but it also held before; only the text node's
   identity tells the new behaviour from the old.
