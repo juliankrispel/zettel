@@ -470,7 +470,8 @@ export const mount = (
     // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
     // the schema does not declare, one listed twice, or one that declares a mark's value or an
     // attribute or prop with a different type than the schema does, throws before anything is
-    // drawn; a name only one side declares is fine. Omitted -> the entries of `defaultViews` the
+    // drawn; a name only one side declares is fine, except that the schema must declare every
+    // attribute of a listed island, whose view can write them. Omitted -> the entries of `defaultViews` the
     // schema declares without that disagreement.
     // A block with no listed view is a `<div data-block-type>`; a mark with none draws its text
     // unwrapped; an island or inline object with none is the one-character `￼` placeholder,
@@ -482,7 +483,8 @@ export const mount = (
 ): MountHandle => {
   const { schema = defaultSchema } = opts ?? {};
   // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
-  // the same mark value, and the same type for each attribute or prop both declare.
+  // the same mark value, and the same type for each attribute or prop both declare. An island's
+  // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them.
   const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(table, name) ? table[name] : undefined;
   const declares = (d: View["definition"]): boolean | undefined => {
     const { blocks, marks, islands, inlineObjects } = schema.data;
@@ -490,7 +492,7 @@ export const mount = (
     const [mine, theirs]: [AttrTypes, AttrTypes | undefined] = d.kind === "block" ? [d.attrs, own(blocks, d.name)?.attrs]
       : d.kind === "island" ? [d.attrs, own(islands, d.name)?.attrs]
       : [d.props, own(inlineObjects, d.name)?.props];
-    return theirs && Object.entries(mine).every(([name, type]) => !Object.hasOwn(theirs, name) || canonicalJson(theirs[name]) === canonicalJson(type));
+    return theirs && Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : d.kind !== "island");
   };
   const views = opts?.views ?? defaultViews.filter((v) => declares(v.definition) === true);
   // mount names no mark, inline-object or island type and imports nothing from any island

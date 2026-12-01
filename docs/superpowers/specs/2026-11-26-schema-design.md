@@ -628,8 +628,9 @@ mount(el, doc, { schema, views: [...defaultViews, callout] });
   node survives a change of type, which it did not before.
 - **When a listed view fits a schema (replaces slice 1's rule).** The schema declares the name,
   the same mark value, and no attribute or prop with a different type than the entry declares. A
-  name only one side declares is fine. With `views` omitted, `mount` uses the default views that
-  fit.
+  name only one side declares is fine, with one exception: the schema must declare every
+  attribute of a listed island, because an island's view can write them (`ctx.setAttr`). With
+  `views` omitted, `mount` uses the default views that fit.
 
 Limits and things not established:
 
@@ -642,11 +643,16 @@ Limits and things not established:
   property) never replaces the element. A view that is not deterministic is replaced every visit.
 - An inline object's element is still rebuilt on every redraw of its block.
 - 55 existing tests changed: 52 passed islands only and gained `...defaultViews` (a reviewer
-  sampled 6 of the 13 files, not all); 3 pin the `div` fallback under a passed list. One island
-  test was rewritten: an entry declaring an attribute the schema lacks now mounts.
+  sampled 6 of the 13 files, not all); 3 pin the `div` fallback under a passed list. About a
+  dozen tests still pass a list without the default views and so run on `div`s; their subjects
+  are the list itself or island drawing.
+- Each redraw of a block costs one view call and one element; shadow containers pay on every
+  pass. Not measured.
+- Commit `99200eb` does not typecheck on its own.
 - The selection after a replacement is asserted, but it also held before; only the text node's
   identity tells the new behaviour from the old.
-- Nothing was run in a browser. The fix commit (`c593897`) was read by Claude only.
+- Nothing was run in a browser. The fix commit (`c593897`) and the island exception after it
+  were read by Claude only.
 - Source outside tests grew: 296 lines added, 209 removed.
 
 ## Risks

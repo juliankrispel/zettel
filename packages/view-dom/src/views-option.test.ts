@@ -93,11 +93,11 @@ test("mount throws when a listed island is not in the schema", () => {
   expect(root.outerHTML).toBe(before);
 });
 
-test("mount accepts a listed island that declares an attribute the schema does not", () => {
+test("mount refuses a listed island that declares an attribute the schema does not: its view could write one nothing reads", () => {
   const root = document.createElement("div");
   const wide: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: note.view };
-  handle = mount(root, noteDoc(), { views: [wide], schema: noteSchema });
-  expect(root.querySelectorAll("aside").length).toBe(1);
+  expect(() => { handle = mount(root, noteDoc(), { views: [wide], schema: noteSchema }); })
+    .toThrow('mount: island "x-note" is declared differently in the schema');
 });
 
 const stringWidth = defineIsland("x-note", { attrs: { width: "string" } });
