@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, liveBlockIds, type IslandRun } from "@zettel/model";
-import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { test, expect, beforeEach, afterEach, vi } from "vitest";
+import { createSchema, defaultDefinitions, defineIsland, doc, island, marker, text, pid, materialize, liveBlockIds, type Doc, type IslandRun } from "@zettel/model";
+import { project, rootBlocks, type BlockNode } from "@zettel/projection";
+import { fromDoc, serialize } from "@zettel/markdown";
+import { builtinIslandsForTest, figure, table, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
+import type { Island, PasteCtx } from "./islands/island-view.js";
 
 // Paste, as a CONTROLLED edit. Before this file, `insertFromPaste` was not in
 // intentOf's matrix: onInput hit its `default: return null` arm, counted a bail,
@@ -228,6 +231,154 @@ test("a pasted table cell with an enormous rowspan does not hang and keeps its t
   expect(liveBlockIds(table.slots["rows"]!)).toHaveLength(1);
   expect(liveBlockIds(table.slots["columns"]!)).toHaveLength(2);
   expect([...root.querySelectorAll("table td")].map((td) => td.textContent)).toEqual(["A", "B"]);
+});
+
+// The document as indented lines: each block's type and its inline content, an island as [type].
+const shapeOf = (d: Doc): string[] => {
+  const out: string[] = [];
+  const walk = (b: BlockNode, depth: number): void => {
+    const inline = b.inline.map((i) => i.kind === "text" ? i.text : i.kind === "island" ? `[${i.islandType}]` : "?").join("");
+    out.push(`${"  ".repeat(depth)}${b.blockType} ${inline}`.trimEnd());
+    for (const child of b.children) walk(child, depth + 1);
+  };
+  for (const b of rootBlocks(project(d))) walk(b, 0);
+  return out;
+};
+const islandRuns = (d: Doc): IslandRun[] => [...d.store.runs()].filter((r): r is IslandRun => r.kind === "island");
+const builtinSchema = (...islands: Island[]) =>
+  createSchema({ name: "paste", version: 1, textBlock: "paragraph", use: [defaultDefinitions, ...islands.map((i) => i.definition)] });
+
+// A host's own island, claiming `<aside data-tone>` and `<my-callout>` with the content as its body.
+const claimsCallout = (el: HTMLElement, ctx: PasteCtx, type = "callout"): IslandRun | null =>
+  (el.tagName === "ASIDE" && el.hasAttribute("data-tone")) || el.tagName === "MY-CALLOUT"
+    ? island(ctx.alloc.alloc(1)[0]!, type, {}, { body: ctx.slot(el.childNodes) })
+    : null;
+const calloutView = { render: () => document.createElement("aside") };
+const callout: Island = { definition: defineIsland("callout"), view: calloutView, fromHtml: claimsCallout };
+const calloutSchema = builtinSchema(callout);
+
+test("a pasted table with no island listed reads each cell's content as its own block, in order", () => {
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste("A\tB\nC", root, `<table><tr><td rowspan="2">A</td><td><p>B</p><p>B2</p></td></tr><tr><td>C</td></tr></table>`);
+
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph A", "paragraph B", "paragraph B2", "paragraph C"]);
+  expect(islandRuns(handle.getDoc())).toEqual([]);
+});
+
+test("a figure inside a pasted table cell is a figure when the table and the figure are listed", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [table, figure], schema: builtinSchema(table, figure) });
+  caretInEmpty("p");
+  firePaste("A", root, `<table><tr><td><img src="${ASSET}" alt="diagram"></td><td>B</td></tr></table>`);
+
+  expect(root.querySelector("table td figure img")!.getAttribute("src")).toBe(ASSET);
+  expect(islandRuns(handle.getDoc()).map((r) => r.islandType)).toEqual(["table"]);
+});
+
+test("a figure inside a pasted list item stays a figure", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  caretInEmpty("p");
+  firePaste("one", root, `<ul><li>one<img src="${ASSET}" alt="diagram"></li></ul>`);
+
+  expect(islandRuns(handle.getDoc()).map((r) => [r.islandType, r.props])).toEqual([["figure", { asset: ASSET, alt: "diagram" }]]);
+  expect(root.querySelector("li figure img")!.getAttribute("src")).toBe(ASSET);
+});
+
+test("a host island claims a pasted <aside data-tone>: a host paragraph and the island, and its content is not also pasted as text", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [callout], schema: calloutSchema });
+  caretInEmpty("p");
+  firePaste("one\ninside\ntwo", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside><p>two</p>`);
+
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph one", "paragraph [callout]", "paragraph two"]);
+  expect(materialize(islandRuns(handle.getDoc())[0]!.slots["body"]!)).toBe(" inside");
+});
+
+test("a host island claims a pasted custom tag", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [callout], schema: calloutSchema });
+  caretInEmpty("p");
+  firePaste("one\ninside\ntwo", root, `<p>one</p><my-callout>inside</my-callout><p>two</p>`);
+
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph one", "paragraph [callout]", "paragraph two"]);
+  expect(materialize(islandRuns(handle.getDoc())[0]!.slots["body"]!)).toBe(" inside");
+});
+
+test("a host island claims a pasted <aside data-tone> with the caret in a list item", () => {
+  handle = mount(root, listDoc(), { islands: [callout], schema: calloutSchema });
+  caretIn("li", 0, 3);
+  firePaste("inside", root, `<aside data-tone="warn"><p>inside</p></aside>`);
+
+  expect(islandRuns(handle.getDoc()).map((r) => r.islandType)).toEqual(["callout"]);
+  expect(shapeOf(handle.getDoc()).filter((line) => line.includes("inside"))).toEqual([]);
+  expect(shapeOf(handle.getDoc())[1]).toBe("  list-item aaa");
+});
+
+test("when two listed islands claim the same element, the first in the list wins and the second is not asked", () => {
+  const second: Island = {
+    definition: defineIsland("callout-2"),
+    view: calloutView,
+    fromHtml: vi.fn((el: HTMLElement, ctx: PasteCtx) => claimsCallout(el, ctx, "callout-2")),
+  };
+  handle = mount(root, emptyParaDoc(), { islands: [callout, second], schema: builtinSchema(callout, second) });
+  caretInEmpty("p");
+  firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
+
+  expect(islandRuns(handle.getDoc()).map((r) => r.islandType)).toEqual(["callout"]);
+  expect(vi.mocked(second.fromHtml!).mock.calls.filter(([el]) => el.tagName === "ASIDE")).toEqual([]);
+});
+
+test("a paragraph holding only an asset image pastes as one figure with figure listed, and as its alt text without", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  caretInEmpty("p");
+  firePaste("", root, `<p><img src="${ASSET}" alt="diagram"></p>`);
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph [figure]"]);
+  handle.destroy();
+
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste("", root, `<p><img src="${ASSET}" alt="diagram"></p>`);
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph diagram"]);
+  expect(islandRuns(handle.getDoc())).toEqual([]);
+});
+
+test("a Markdown image pastes as the figure the HTML paste stores with figure listed, and as its alt text without", () => {
+  handle = mount(root, emptyParaDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  caretInEmpty("p");
+  firePaste(`![diagram](${ASSET})`);
+  const [run] = islandRuns(handle.getDoc());
+  expect(run!.islandType).toBe("figure");
+  expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
+  expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
+  handle.destroy();
+
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste(`![diagram](${ASSET})`);
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph diagram"]);
+  expect(islandRuns(handle.getDoc())).toEqual([]);
+});
+
+test("a Markdown image pasted into a list item is the same figure with figure listed, and its alt text without", () => {
+  handle = mount(root, listDoc(), { islands: [figure], schema: builtinSchema(figure) });
+  caretIn("li", 0, 3);
+  firePaste(`![diagram](${ASSET})`);
+  const [run] = islandRuns(handle.getDoc());
+  expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
+  expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
+  handle.destroy();
+
+  handle = mount(root, listDoc());
+  caretIn("li", 0, 3);
+  firePaste(`![diagram](${ASSET})`);
+  expect(islandRuns(handle.getDoc())).toEqual([]);
+  expect(shapeOf(handle.getDoc()).some((line) => line.endsWith(" diagram"))).toBe(true);
+});
+
+test("a pasted Markdown image exports back as the same Markdown line", () => {
+  const schema = builtinSchema(figure);
+  handle = mount(root, emptyParaDoc(), { islands: [figure], schema });
+  caretInEmpty("p");
+  firePaste(`![diagram](${ASSET})`);
+  expect(serialize(fromDoc(handle.getDoc(), undefined, schema))).toBe(`![diagram](${ASSET})\n`);
 });
 
 test("unsupported Markdown tables stay literal instead of being flattened", () => {

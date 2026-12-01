@@ -169,6 +169,23 @@ test("a table under a schema with no paragraph block still draws its rows and co
   expect(trs(host!).map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);
 });
 
+test("fromHtml places each cell at its grid position, a spanning cell at its top-left, and claims only a table with a cell", () => {
+  const ctx = {
+    alloc: createAllocator("p", 1),
+    slot: (nodes: Iterable<Node>): Doc => { const s = [...nodes].map((n) => n.textContent).join(""); return cell(`s${s}`, s); },
+  };
+  const el = (html: string): HTMLElement => new DOMParser().parseFromString(html, "text/html").body.firstElementChild as HTMLElement;
+  const run = table.fromHtml!(el(`<table><tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td></tr><tr><td colspan="2">D</td></tr></table>`), ctx)!;
+  const [rows, cols] = [liveBlockIds(run.slots["rows"]!), liveBlockIds(run.slots["columns"]!)];
+  expect([rows.length, cols.length]).toEqual([3, 2]);
+  const cells = Object.entries(run.slots).filter(([key]) => key !== "rows" && key !== "columns");
+  const textAt = (r: number, c: number): Doc | undefined => run.slots[cellKey(rows[r]!, cols[c]!)];
+  expect(cells).toHaveLength(4);
+  expect([textAt(0, 0), textAt(0, 1), textAt(1, 1), textAt(2, 0)]).toEqual([cell("sA", "A"), cell("sB", "B"), cell("sC", "C"), cell("sD", "D")]);
+  expect(table.fromHtml!(el(`<table></table>`), ctx)).toBeNull();
+  expect(table.fromHtml!(el(`<p>A</p>`), ctx)).toBeNull();
+});
+
 test("the table registers nothing", () => {
   const d = seed([r0, r1], [c0, c1, c2], { [cellKey(r1, c2)]: cell("w", "W") });
   const node = (project(d).children[0] as BlockNode).inline[0] as IslandNode;
