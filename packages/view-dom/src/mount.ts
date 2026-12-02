@@ -863,22 +863,30 @@ export const mount = (
   // ../e2e/table.e2e.ts: a cross-host Cmd+Z reverted TWO hosts).
   //
   // The dedupe is CONSUME-on-pair: the FIRST of a gesture's two signals does the
-  // undo/redo and arms `urHandled`; the SECOND (the paired keydown or
+  // undo/redo and arms `urArmed`; the SECOND (the paired keydown or
   // beforeinput -- a real browser fires BOTH per Cmd+Z) sees it armed and
-  // DISARMS it in place, skipping its own undo. Because the arming is cleared by
-  // the very next signal, a DISTINCT later keypress is never wrongly swallowed --
-  // no matter how fast it follows (the load-bearing property for the e2e's three
-  // rapid Cmd+Z's). The setTimeout(0) is only a SAFETY NET for a browser that
-  // fires just one of the two signals (menu Edit>Undo -> beforeinput only, or a
-  // keydown-only browser), so a never-paired arming can't linger and block the
-  // next gesture; it never gates the paired-signal case. Session-wide, same as
-  // `handled`, since the signals land on different hosts.
-  let urHandled = false;
-  const markUrHandled = (): void => {
-    urHandled = true;
+  // DISARMS it in place, skipping its own undo. A gesture's second signal is
+  // either the SAME event reaching a second binding (a cell's keydown bubbles to
+  // the root, whose host the undo has just moved the caret into) or the OTHER
+  // KIND of event. So the arming remembers its event: a second, distinct keydown
+  // (or beforeinput) is always a new gesture, however fast it follows. Most
+  // presses fire the keydown alone (its preventDefault suppresses the
+  // beforeinput), and an arming that forgot its event swallowed the next press
+  // whenever it beat the timer below. The setTimeout(0) only stops a never-paired
+  // arming from lingering. Session-wide, same as `handled`.
+  let urArmed: Event | null = null;
+  /** True when this signal belongs to a gesture already handled; otherwise arms and the caller acts. */
+  const urPaired = (e: Event): boolean => {
+    if (e === urArmed) return true;
+    if (urArmed !== null && urArmed.type !== e.type) {
+      urArmed = null;
+      return true;
+    }
+    urArmed = e;
     setTimeout(() => {
-      urHandled = false;
+      if (urArmed === e) urArmed = null;
     }, 0);
+    return false;
   };
 
   const subscribe = (listener: () => void): (() => void) => {
@@ -1587,10 +1595,10 @@ export const mount = (
     // with a live table), focus it first so the restored DOM Selection lands in
     // -- and keeps typing focus on -- that ce=true host, then the NEXT undo's
     // keydown naturally routes to the owning binding. The cross-host focus shift
-    // this causes mid-gesture is exactly why undo/redo dedupe on `urHandled`
+    // this causes mid-gesture is exactly why undo/redo dedupe on `urArmed`
     // (macrotask reset) rather than `handled`: the shift straddles a task
     // boundary and would otherwise let the paired historyUndo beforeinput
-    // double-unwind (see markUrHandled). For a single-binding (flat) doc
+    // double-unwind (see urPaired). For a single-binding (flat) doc
     // owner.host === hostEl always, so no focus() fires and owner.writeSelection
     // IS this binding's writeSelection -- byte-identical to the pre-fix call.
     const restoreSel = (owner: SelWriter, sel: Sel): void => {
@@ -2976,8 +2984,7 @@ export const mount = (
       const mod = e.metaKey || e.ctrlKey;
       if (mod && key === "z") {
         e.preventDefault();
-        if (urHandled) { urHandled = false; return; } // paired signal of this gesture -- consume + disarm
-        markUrHandled();
+        if (urPaired(e)) return; // paired signal of this gesture -- consume + disarm
         // Re-entrancy guard: a NATIVE Cmd+Z/Cmd+Shift+Z
         // reaches doUndo/doRedo directly (never through the already-wrapped
         // `undo`/`redo` MountHandle entries), so this call site is the guard's
@@ -3043,10 +3050,7 @@ export const mount = (
         // below (pin 4): an undo/redo has no model span of its own to compute,
         // and reading one from a stale/synthetic target range would be wrong.
         e.preventDefault();
-        if (urHandled) {
-          urHandled = false; // paired signal of this gesture -- consume + disarm
-        } else {
-          markUrHandled();
+        if (!urPaired(e)) {
           // Re-entrancy guard: same reasoning as
           // onKeyDown's Cmd+Z branch above -- this is the native beforeinput
           // counterpart, also unwrapped by any MountHandle entry.
@@ -3073,7 +3077,7 @@ export const mount = (
       // accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
       // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format branch
       // above already consults `handled` for its own inputTypes; the undo/redo (Ctrl+Z / z) path
-      // consults `urHandled` and returns EARLIER, before this gate. Any OTHER inputType arriving
+      // consults `urArmed` and returns EARLIER, before this gate. Any OTHER inputType arriving
       // while `handled` is set is such a residual native edit and must NOT be replayed as a model
       // edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
       if (handled) {

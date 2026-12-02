@@ -225,19 +225,40 @@ test("exactly-once: Cmd+Shift+Z redoes", async () => {
   fireBeforeInput(0, "insertText", "a");
   fireCmdZ();
   expect(materialize(handle.getDoc())).toBe(" ");
-  // The undo above and the redo below are TWO SEPARATE user gestures, not
-  // two signals of the same one. This test fires a BARE keydown (no paired
-  // beforeinput), so the exactly-once undo/redo guard (`urHandled`, see
-  // mount.ts) can only be cleared by its safety-net reset -- a MACROTASK
-  // (setTimeout 0), chosen so the guard survives the task boundary a real
-  // cross-host Cmd+Z's keydown/beforeinput pair straddles. Flush a macrotask
-  // between the two gestures, exactly as real time would separate two
-  // separately-dispatched browser keydowns. (A real Chromium Cmd+Z fires BOTH
-  // signals, so the pair consumes the guard immediately and this reset never
-  // even gates it -- see markUrHandled's doc comment.)
+  // Two separate gestures, a task apart.
   await new Promise((resolve) => setTimeout(resolve, 0));
   fireCmdZ(/* shiftKey */ true);
   expect(materialize(handle.getDoc())).toBe(" a");
+});
+
+// A second keydown is never the pair of a first one: a gesture's pair is the other KIND of signal.
+// Before, a bare keydown armed the guard until a timer fired, and a second press arriving before
+// that timer was swallowed (seen in the browser suites as an undo or redo press with no effect).
+test("exactly-once: two bare Cmd+Z keydowns in one task undo two units", () => {
+  handle = mount(root, oneBlockDoc());
+  fireBeforeInput(0, "insertText", "a");
+  fireBeforeInput(0, "insertText", "X"); // caret moved: a second unit
+  expect(materialize(handle.getDoc())).toBe(" Xa");
+  fireCmdZ();
+  fireCmdZ();
+  expect(materialize(handle.getDoc())).toBe(" ");
+});
+
+test("exactly-once: a bare Cmd+Z then a bare Cmd+Shift+Z in one task undoes and redoes", () => {
+  handle = mount(root, oneBlockDoc());
+  fireBeforeInput(0, "insertText", "a");
+  fireCmdZ();
+  fireCmdZ(true);
+  expect(materialize(handle.getDoc())).toBe(" a");
+});
+
+test("exactly-once: two historyUndo beforeinputs in one task undo two units", () => {
+  handle = mount(root, oneBlockDoc());
+  fireBeforeInput(0, "insertText", "a");
+  fireBeforeInput(0, "insertText", "X");
+  fireHistoryBeforeInput("historyUndo");
+  fireHistoryBeforeInput("historyUndo");
+  expect(materialize(handle.getDoc())).toBe(" ");
 });
 
 // ---------------------------------------------------------------------------
