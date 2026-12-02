@@ -1110,7 +1110,8 @@ A host with its own prompt passes `keymap({ "Mod-k": [promptLink(ask)] })` ahead
 `setBlockType(name)` and the rest as calls to `run`; a name its schema lacks does nothing.
 
 The documents are the old methods', op for op and id for id (reviewed branch by branch), one undo
-step each. `mount.ts`: 9 lines added, 421 removed; whole-record walks in it 4 → 2.
+step each. `mount.ts`: 23 lines added, 438 removed (comments included); `default-keys.ts`: 154
+added, 28 removed; whole-record walks in `mount.ts` 4 → 2.
 
 **Deliberate changes.**
 
@@ -1131,10 +1132,15 @@ step each. `mount.ts`: 9 lines added, 421 removed; whole-record walks in it 4 �
   through `after`; `setBlockType` otherwise only per later list item leaving a list (gated by a
   count).
 - Changing blocks to a type the surface hides (`showBlock`) commits, then the caret write throws
-  out of `run`, before an undo entry is made. The old methods did the same; pinned as carried
-  over. Over two or more list items the command is skipped and reported instead.
-- `createEditor({ keys })` replaces the default keys, so a host's own keys without `Mod-k` leave
-  Cmd+K to the browser.
+  out of `run`, before an undo entry is made. The old `setBlockType` had the same order (commit,
+  draw, write the selection, then the undo entry), by reading it at 3c0972b; it was not run there.
+  Pinned as carried over. Over two or more list items the command is skipped and reported instead.
+- A host passing its own `keys` without `Mod-k` (or `keys: []`) no longer gets Cmd+K; before this
+  slice core answered it whatever the keys. A change for such a host.
+- Not pinned by a test: a hidden block inside the selection being left alone; a pending mark being
+  dropped.
+- The test call sites were moved with exact-string replacement per file; a reviewer spot-checked 18
+  files. The new pins were proven red by the implementer, not by the reviewers.
 - `activeMarks`, `ToggleMark`, the ArrowLeft rule and the paste fold still name types in core.
 - Source outside tests: 217 lines added, 511 removed (demos included).
 - Browser suites: ten full runs (1350 test runs) after the fix round, all passed. The first run of
