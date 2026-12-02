@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, marker, offsetOf, positionCount, positionIdAt, removeMark, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, marker, offsetOf, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -39,7 +39,7 @@ export interface Point { readonly block: BlockHandle; readonly offset: number }
 export type EditorSelection =
   | { readonly kind: "cursor"; readonly block: BlockHandle; readonly offset: number }
   | { readonly kind: "range"; readonly anchor: Point; readonly focus: Point; readonly start: Point; readonly end: Point }
-  | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string } };
+  | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string }; readonly block: BlockHandle };
 
 // A place in the document after an edit, named by block so it can name a block the edit's ops
 // moved. `offset` counts positions in that block.
@@ -124,25 +124,28 @@ export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   };
 };
 
-// Splits at the selection: a range is deleted first, then what follows the caret in its block
-// moves into a new block, and the caret lands at that block's start. The new block is the
-// schema's text block at the top level unless `as` says otherwise: its definition, attributes and
-// parent, and whether the split block's children move under it. Null for an island selection.
+// Splits at the selection: a range, or a selected island, is deleted first, then what follows the
+// caret in its block moves into a new block, and the caret lands at that block's start. The new
+// block is the schema's text block at the top level unless `as` says otherwise: its definition,
+// attributes and parent, and whether the split block's children move under it. Null when the
+// schema does not let the parent hold the new block, or the new block hold those children.
 export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
   readonly block: BlockDef<A>;
-  readonly attrs?: Partial<AttrValues<A>>;
-  readonly parent?: BlockHandle;
-  readonly takeChildren?: boolean;
+  readonly attrs?: Partial<AttrValues<A>> | undefined;
+  readonly parent?: BlockHandle | undefined;
+  readonly takeChildren?: boolean | undefined;
 }): Edit | null => {
   const { doc, schema, selection: s } = state;
-  if (s.kind === "island") return null;
-  const [from, to] = s.kind === "cursor" ? [s, s] : [s.start, s.end];
-  const lo = offsetAt(doc, from), hi = offsetAt(doc, to);
+  const type = as?.block.name ?? schema.textBlock;
+  const children = as?.takeChildren === true ? (s.kind === "range" ? s.start.block : s.block).children : [];
+  if (!schema.canContain(as?.parent?.type ?? ROOT, type) || children.some((child) => !schema.canContain(type, child.type))) return null;
+  const lo = s.kind === "island" ? at(doc, s.island.id) : offsetAt(doc, s.kind === "range" ? s.start : s);
+  const hi = s.kind === "island" ? lo + 1 : s.kind === "range" ? offsetAt(doc, s.end) : lo;
   const lid = hi > lo ? state.id() : undefined;
   const id = state.id();
-  const ops: Op[] = [spliceAt(doc, lo, hi - lo, [marker(id, as?.block.name ?? schema.textBlock, {}, as?.parent?.id)], undefined, undefined, lid)];
-  for (const [name, value] of Object.entries(as?.attrs ?? {})) ops.push(setIslandAttr(id, name, value, state.id()));
-  if (as?.takeChildren === true) for (const child of from.block.children) ops.push(indent(doc, child.id, id, state.id()));
+  const ops: Op[] = [spliceAt(doc, lo, hi - lo, [marker(id, type, {}, as?.parent?.id)], undefined, undefined, lid)];
+  for (const [name, value] of Object.entries(as?.attrs ?? {})) if (value !== undefined) ops.push(setIslandAttr(id, name, value, state.id()));
+  for (const child of children) ops.push(indent(doc, child.id, id, state.id()));
   return { ops, selection: { anchor: { block: id, offset: 0 } } };
 };
 

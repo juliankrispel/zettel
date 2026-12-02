@@ -37,13 +37,15 @@ export const pullIntoListItem: Command = (state) => {
   return ["list-item", "paragraph", "heading"].includes(next.type) ? join(state, next) ?? {} : {};
 };
 
-// The block at the selection's start; undefined for an island.
-const startBlock = (s: EditorSelection): BlockHandle | undefined => (s.kind === "cursor" ? s.block : s.kind === "range" ? s.start.block : undefined);
+// The block at the selection's start.
+const startBlock = (s: EditorSelection): BlockHandle => (s.kind === "range" ? s.start.block : s.block);
+
+const paragraph = defaultBlocks.paragraph;
 
 // `block` becomes a top-level paragraph where it stands; nothing is deleted, and the caret goes to
 // its start.
 const leave = (state: EditorState, block: BlockHandle): Edit => ({
-  ops: [turnInto(state.doc, block.id, "paragraph", state.id()), indent(state.doc, block.id, "root", state.id())],
+  ops: [turnInto(state.doc, block.id, paragraph.name, state.id()), indent(state.doc, block.id, "root", state.id())],
   selection: { anchor: { block: block.id, offset: 0 } },
 });
 
@@ -52,7 +54,7 @@ const leave = (state: EditorState, block: BlockHandle): Edit => ({
 // left to the editor, which outdents it. An item drawn outside any list is left to the plain split.
 export const splitListItem: Command = (state) => {
   const block = startBlock(state.selection);
-  if (block?.type !== "list-item" || block.parent === undefined) return null;
+  if (block.type !== "list-item" || block.parent === undefined) return null;
   if (block.isEmpty) return state.selection.kind === "cursor" ? null : leave(state, block);
   return split(state, {
     block: defaultBlocks["list-item"], parent: block.parent, takeChildren: true,
@@ -60,14 +62,14 @@ export const splitListItem: Command = (state) => {
   });
 };
 
-const QUOTED = ["paragraph", "heading", "heading-2", "heading-3"];
+const QUOTED = [paragraph.name, "heading", "heading-2", "heading-3"];
 const quotedLine = (block: BlockHandle): boolean => QUOTED.includes(block.type) && block.parent?.type === "blockquote";
 
 // Enter at the start of an empty line in a quote, or in an empty quote with nothing inside it,
 // leaves the quote: the block becomes a top-level paragraph, and nothing is deleted.
 export const leaveQuote: Command = (state) => {
   const block = startBlock(state.selection);
-  if (block === undefined || !block.isEmpty) return null;
+  if (!block.isEmpty) return null;
   return quotedLine(block) || (block.type === "blockquote" && block.children.length === 0) ? leave(state, block) : null;
 };
 
@@ -75,35 +77,23 @@ export const leaveQuote: Command = (state) => {
 // line of its own.
 export const splitInQuote: Command = (state) => {
   const block = startBlock(state.selection);
-  if (block === undefined) return null;
-  if (block.type === "blockquote") return block.children.length > 0 ? split(state, { block: defaultBlocks.paragraph, parent: block }) : null;
-  const quote = block.parent;
-  return quote !== undefined && quotedLine(block) && !block.isEmpty ? split(state, { block: defaultBlocks.paragraph, parent: quote }) : null;
+  if (block.type === "blockquote") return block.children.length > 0 ? split(state, { block: paragraph, parent: block }) : null;
+  return quotedLine(block) && !block.isEmpty ? split(state, { block: paragraph, parent: block.parent }) : null;
 };
 
 // Enter in a quote that holds its own text turns it into a quote of two paragraphs: the text
 // before the caret, and the text after it, where the caret goes.
 export const splitQuote: Command = (state) => {
-  const { doc, selection: s } = state;
-  const block = startBlock(s);
-  if (s.kind === "island" || block?.type !== "blockquote" || block.isEmpty || block.children.length > 0) return null;
-  const [from, to] = s.kind === "cursor" ? [s, s] : [s.start, s.end];
-  const start = offsetAt(doc, { block, offset: 0 }), lo = offsetAt(doc, from), hi = offsetAt(doc, to);
-  const lid = hi > lo ? state.id() : undefined;
-  const first = marker(state.id(), "paragraph", {}, block.id), second = marker(state.id(), "paragraph", {}, block.id);
-  return {
-    ops: lo === start
-      ? [spliceAt(doc, lo, hi - lo, [first, second], undefined, undefined, lid)]
-      : [spliceAt(doc, start, 0, [first]), spliceAt(doc, lo, hi - lo, [second], undefined, undefined, lid)],
-    selection: { anchor: { block: second.id, offset: 0 } },
-  };
+  const block = startBlock(state.selection);
+  if (block.type !== "blockquote" || block.isEmpty || block.children.length > 0) return null;
+  const edit = split(state, { block: paragraph, parent: block });
+  return edit && { ...edit, ops: [spliceAt(state.doc, offsetAt(state.doc, { block, offset: 0 }), 0, [marker(state.id(), paragraph.name, {}, block.id)]), ...edit.ops!] };
 };
 
 // Enter in a block inside a details makes a paragraph in that details.
 export const splitInDetails: Command = (state) => {
   const block = startBlock(state.selection);
-  const details = block?.parent;
-  return details?.type === "details" && block?.type !== "details" ? split(state, { block: defaultBlocks.paragraph, parent: details }) : null;
+  return block.parent?.type === "details" && block.type !== "details" ? split(state, { block: paragraph, parent: block.parent }) : null;
 };
 
 // The keys a surface has when its host passes none.

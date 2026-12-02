@@ -470,8 +470,10 @@ export const mount = (
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
     // `Enter` runs on the input that splits a block, never on keydown, with the range that split
-    // covers; not over a range covering a block `showBlock` hides. In a code block Enter adds a
-    // line, so a command sees only Enter on its empty last line, as a range over that newline.
+    // covers, which may arrive as an IME composition ends; not over a range covering a block
+    // `showBlock` hides. Enter at a cursor in an empty list item outdents it and asks no command.
+    // In a code block Enter adds a line, so a command sees only Enter on its empty last line, as
+    // a range over that newline.
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
@@ -1287,23 +1289,15 @@ export const mount = (
     // own -- i.e. the marker run is immediately followed (in doc/run order,
     // skipping tombstones) by another marker, or by nothing at all (doc end).
     // A text/island/inline-object run right after it means real content, so
-    // it's non-empty. Used by onInput's split routing to decide list-item
-    // Enter's continue-vs-exit behavior.
+    // it's non-empty. Enter at a cursor in an empty list item outdents it.
     //
     // ── WHY THIS DOES NOT GO THROUGH `Reading.blockSpan` ────────────────────
     //
-    // `blockSpan(markerId).text === ""` is a DIFFERENT predicate, and the
-    // difference is not academic: `BlockSpan` carries the block's TEXT, and an
-    // island or inline-object occupies an offset while contributing no text
-    // (reading.ts's `spanFrom`, same rule as segment.ts). So a list item whose
-    // only content is a figure has `text === ""` -- "empty" -- while this
-    // predicate says it has content. The two answers route Enter to opposite
-    // branches, and the one `text === ""` picks is `emptyExit`, which RETIRES
-    // the item's marker: an Enter after an image would delete the block holding
-    // it. The old semantics are the contract; `blockSpan` is the wrong query
-    // for it, and `BlockSpan` has no field that would make it the right one
-    // (there is no position count on it -- see the v1 finding in this task's
-    // report).
+    // `blockSpan(markerId).text === ""` is a DIFFERENT predicate: an island or
+    // inline-object occupies an offset while contributing no text (reading.ts's
+    // `spanFrom`), so a list item whose only content is a figure has
+    // `text === ""` while this predicate says it has content. Enter after that
+    // image must split the item, not outdent it.
     //
     // What DID change is the door: `runsFrom(markerId)` (the bounded iterator
     // Reading itself is built on) starts at this marker's own run, so the walk
@@ -1752,20 +1746,21 @@ export const mount = (
 
     // The selection `r` as a command reads it, or null when it names no block.
     const selectionAt = (doc: Doc, r: Sel, handleOf: (id: PositionId) => BlockHandle | undefined): EditorSelection | null => {
-      if (r.hi === r.lo + 1) {
-        for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
-          if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType } };
-          break;
-        }
-      }
       const pointAt = (o: number): Point | null => {
         const bi = blockInfo(o);
         const block = bi === null ? undefined : handleOf(bi.markerId);
         return bi === null || block === undefined ? null : { block, offset: o - bi.off - 1 };
       };
       const start = pointAt(r.lo);
+      if (start === null) return null;
+      if (r.hi === r.lo + 1) {
+        for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
+          if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType }, block: start.block };
+          break;
+        }
+      }
       const end = r.hi === r.lo ? start : pointAt(r.hi);
-      if (start === null || end === null) return null;
+      if (end === null) return null;
       if (r.hi === r.lo) return { kind: "cursor", ...start };
       return r.backward === true ? { kind: "range", anchor: end, focus: start, start, end } : { kind: "range", anchor: start, focus: end, start, end };
     };
@@ -1844,15 +1839,17 @@ export const mount = (
     // A gesture's commands, claimed or not. A claimed gesture is prevented; its edit is applied
     // once, by whichever of a keydown and its beforeinput arrives first (`handled`); the second
     // is prevented without asking any command. A claim that asks for nothing counts as a bail.
-    const claim = (e: Event, r: Sel | null, commands: readonly Command[], key: string): boolean => {
+    // The commands are asked at `at`, and undo restores `r`; `once: false` leaves `handled` unset,
+    // for a gesture no second signal follows.
+    const claim = (e: Event, r: Sel | null, commands: readonly Command[], key: string, at = r, once = true): boolean => {
       if (handled) {
         e.preventDefault();
         return true;
       }
-      const edit = r === null ? null : editAt(r, commands, key);
+      const edit = at === null ? null : editAt(at, commands, key);
       if (r === null || edit === null) return false;
       e.preventDefault();
-      markHandled();
+      if (once) markHandled();
       if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
       loop.runExclusive(() => applyEdit(r, edit));
       return true;
@@ -3240,29 +3237,12 @@ export const mount = (
         if (bi && bi.type === "code") intent = { kind: "split", lo: lo - 1, hi: lo };
       }
 
-      // The DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore.
-      // Pin 1 (a site the original enumeration missed entirely): this is the NATIVE
-      // beforeinput path -- every real keystroke, not just the programmatic insertText/
-      // dispatch APIs -- so a dropped `backward` here is the single highest-traffic instance
-      // of the whole defect class.
-      //
-      // Review round 2 (Minor 6): the reason stated here previously -- that `selectionBackward()`
-      // reads "the exact" selection `lo`/`hi` were resolved from -- overclaims. It is not true on
-      // two of this function's own paths: `lo`/`hi` can come from the browser's own
-      // `getTargetRanges()` (the "target" arm above), which is a different object than the live
-      // Selection `selectionBackward()` reads and is not byte-identical by API contract, only
-      // conventionally so for an ordinary edit; and on the fallback-degradation arm (`source ===
-      // "fallback" && lo === hi`, ABOVE -- see FALLBACK-ARM DEGRADATION, pin 5) `lo`/`hi` were
-      // ALREADY synthesized +-1 BEFORE this line runs, so by the time they reach `planEdit` they
-      // no longer describe the same span `selectionBackward()` looked at when THIS line reads it.
-      //
-      // The real reason this is safe: `selectionBackward()` returns `true` ONLY when the live
-      // Selection is genuinely non-collapsed. The one arm whose `lo`/`hi` end up describing a
-      // DIFFERENT span than the live selection (the fallback-degradation synthesis) only ever
-      // fires when that live selection is COLLAPSED -- so `selectionBackward()` returns `false`
-      // for it regardless of when its own read happens to land relative to that earlier
-      // synthesis. A bogus flag on a synthesized span is structurally unreachable, not merely
-      // untested.
+      // The span this edit affects, pre-edit, with the selection's direction: what undo
+      // restores, for a claimed Enter and for the native edit alike. `lo`/`hi` may come from
+      // `getTargetRanges()` or be synthesized +-1 on the fallback arm, so they need not be the
+      // live Selection's span; the direction is still safe, because `selectionBackward()` is
+      // true only for a non-collapsed live Selection, and the fallback arm synthesizes only
+      // from a collapsed one.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
       const carve = carveFor(lo, hi);
 
@@ -3280,25 +3260,14 @@ export const mount = (
           return;
         }
         // A range over a region this surface hides is left to the plain split, which carves it.
-        const edit = carve === undefined ? editAt({ lo: intent.lo, hi: intent.hi }, boundTo("Enter"), "Enter") : null;
-        if (edit !== null) {
-          e.preventDefault();
-          if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
-          loop.runExclusive(() => applyEdit(selBefore, edit));
-          return;
-        }
+        if (carve === undefined && claim(e, selBefore, boundTo("Enter"), "Enter", { ...selBefore, lo: intent.lo, hi: intent.hi }, false)) return;
       }
 
-      // The same context fold for paste's own block boundaries (see the Intent
-      // comment in input.ts). A newline in pasted text must do what Enter does at
-      // that spot, so it reads the SAME `blockInfo(lo)` against the SAME pre-edit
-      // doc and hands planEdit the same `sibling` shape -- pasting three lines
-      // into a list item yields three list items, not an item followed by two
-      // paragraphs wedged inside the <ul>.
-      //
-      // There is deliberately no `emptyExit` counterpart: that gesture means "an
-      // Enter on an EMPTY item leaves the list", and a paste is not empty -- it
-      // has text to place, and the item it lands in stops being empty.
+      // The context fold for paste's block boundaries (see the Intent comment in input.ts): a
+      // newline in pasted text makes a block in the caret's context, read from `blockInfo(lo)` in
+      // the pre-edit doc and handed to planEdit as a `sibling` -- pasting
+      // three lines into a list item yields three list items, not an item followed by two
+      // paragraphs wedged inside the <ul>. A paste never leaves a list: it has text to place.
       //
       // DOOR 2 of 3 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
       // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure.
@@ -3512,11 +3481,13 @@ export const mount = (
       }
       redoStack = [];
 
-      lastGroup = group;
-      lastCaretAfter = clamped;
-      lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
       // Enter is always its own undo step: typing after it starts a new one.
       if (intent.kind === "split") resetBurst();
+      else {
+        lastGroup = group;
+        lastCaretAfter = clamped;
+        lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
+      }
       });
     };
 

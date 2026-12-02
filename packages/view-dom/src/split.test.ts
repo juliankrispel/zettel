@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defineBlock, doc, docAtPath, island, marker, pid, readingOf, setIslandAttr, text, type Doc, type Schema } from "@zettel/model";
+import { applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defineBlock, doc, docAtPath, island, marker, pid, readingOf, setIslandAttr, text, type Doc, type Run, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { keymap, split, type Command, type Edit, type EditorState } from "./commands.js";
+import { keymap, split, type Command, type Edit, type EditorSelection, type EditorState } from "./commands.js";
 import { defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
 
 let root: HTMLElement;
@@ -238,11 +238,52 @@ test("split sets the new block's type, parent and attributes from a definition",
     .toEqual(['callout "out"\n  callout "a"\n  callout "b"', { from: 7, to: 7 }, { type: "callout", parent: "o:0" }, "warn", undefined]);
   h().undo();
   expect([drawn(), h().selectionOffsets()]).toEqual([before, { from: 6, to: 6 }]);
-  h().undo();
-  expect(drawn()).toBe(before);
   h().redo();
   expect([drawn(), h().selectionOffsets()]).toEqual([after, { from: 7, to: 7 }]);
   expect(typeof typed).toBe("function");
+});
+
+test("split returns null when the parent cannot hold the new block", () => {
+  const seen: (Edit | null)[] = [];
+  start(twoItems(), { keys: [keymap({ Enter: [(s) => { const e = s.selection.kind === "cursor" && s.selection.block.parent !== undefined ? split(s, { block: defaultBlocks.paragraph, parent: s.selection.block.parent }) : null; seen.push(e); return e; }] })] });
+  select(3);
+  enter();
+  // A list holds only list items, so core's plain split ran.
+  expect([seen, shape()]).toEqual([[null], 'list\n  list-item "a"\n  list-item "de"\nparagraph "bc"']);
+});
+
+test("split returns null when the new block cannot hold the children", () => {
+  const seen: (Edit | null)[] = [];
+  const L2 = pid("l", 10);
+  start(doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"),
+    marker(L2, "list", {}, A),
+    marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
+  ), { keys: [keymap({ Enter: [(s) => { const e = split(s, { block: defaultBlocks.paragraph, takeChildren: true }); seen.push(e); return e; }] })] });
+  select(3);
+  enter();
+  expect(seen).toEqual([null]);
+});
+
+test("a backward range reaches an Enter command as backward", () => {
+  let seen: EditorSelection | undefined;
+  start(twoItems(), { keys: [keymap({ Enter: [(s) => { seen = s.selection; return null; }] })] });
+  h().debugWriteSelection({ lo: 2, hi: 4, backward: true });
+  enter();
+  expect(seen?.kind === "range" ? [seen.anchor.offset, seen.focus.offset] : seen).toEqual([2, 0]);
+});
+
+test("Enter, Backspace, then one undo restores the split", () => {
+  start(twoItems());
+  select(3);
+  enter();
+  const split = shape();
+  input("deleteContentBackward");
+  expect(shape()).toBe('list\n  list-item "abc"\n  list-item "de"');
+  h().undo();
+  // The fallback arm's Backspace spans the marker it deleted, and undo restores that span.
+  expect([shape(), h().selectionOffsets()]).toEqual([split, { from: 3, to: 4 }]);
 });
 
 test("split with takeChildren moves the split block's children under the new block", () => {
@@ -256,27 +297,52 @@ test("split with takeChildren moves the split block's children under the new blo
   expect([shape(), h().selectionOffsets()]).toEqual(['details "a"\ndetails "b"\n  paragraph "kid"', { from: 3, to: 3 }]);
 });
 
-test("split returns null for an island selection", () => {
-  let seen: Edit | null | undefined;
-  const F = pid("f", 0);
-  start(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"), island(F, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {})), {
-    keys: [keymap({ Enter: [(s) => (seen = split(s))] })],
+const figure = (): Run => island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {});
+
+test("split over a selected island deletes it and splits there", () => {
+  start(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"), figure(), text(pid("p", 10), "cd")), {
+    keys: [keymap({ Enter: [(s) => split(s)] })],
   });
   select(3, 4);
-  enter();
-  expect(seen).toBe(null);
+  expect(enter().defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "ab"\nparagraph "cd"', { from: 4, to: 4 }]);
 });
 
 test("Enter over a selected island in a list item", () => {
   start(doc(
     marker(L, "list"),
-    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"), island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"), figure(),
   ));
   select(4, 5);
   expect(enter().defaultPrevented).toBe(true);
-  // An island selection names no block, so no Enter command takes it and the plain split runs.
-  expect([shape(), newBlock()]).toEqual(['list\n  list-item "ab"\nparagraph', { type: "paragraph", parent: "root" }]);
+  expect([shape(), newBlock()]).toEqual(['list\n  list-item "ab"\n  list-item', { type: "list-item", parent: "l:0" }]);
 });
+
+for (const [where, d, at, before, after] of [
+  ["list item", doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"), figure(), text(pid("a", 10), "cd"),
+    marker(B, "list-item", {}, L), text(pid("b", 1), "ef"),
+  ), 4, 'list\n  list-item "ab[island]cd"\n  list-item "ef"', 'list\n  list-item "ab"\n  list-item "cd"\n  list-item "ef"'],
+  ["quoted paragraph", doc(
+    marker(pid("q", 0), "blockquote"),
+    marker(pid("q", 1), "paragraph", {}, pid("q", 0)), text(pid("q", 2), "ab"), figure(), text(pid("q", 10), "cd"),
+  ), 4, 'blockquote\n  paragraph "ab[island]cd"', 'blockquote\n  paragraph "ab"\n  paragraph "cd"'],
+  ["details child", doc(
+    marker(D, "details"), text(pid("d", 1), "W"),
+    marker(pid("p", 0), "paragraph", {}, D), text(pid("p", 1), "ab"), figure(), text(pid("p", 10), "cd"),
+  ), 5, 'details "W"\n  paragraph "ab[island]cd"', 'details "W"\n  paragraph "ab"\n  paragraph "cd"'],
+] as const) {
+  test(`Enter over a selected island mid-item makes the next item of that ${where}`, () => {
+    start(d);
+    expect(shape()).toBe(before);
+    select(at, at + 1);
+    expect(enter().defaultPrevented).toBe(true);
+    expect([shape(), h().selectionOffsets()]).toEqual([after, { from: at + 1, to: at + 1 }]);
+    h().undo();
+    expect([shape(), h().selectionOffsets()]).toEqual([before, { from: at, to: at + 1 }]);
+  });
+}
 
 test("a host keymap listed first takes Enter in a list item", () => {
   let calls = 0;
@@ -286,7 +352,7 @@ test("a host keymap listed first takes Enter in a list item", () => {
   expect([enter().defaultPrevented, calls, shape(), h().bailed()]).toEqual([true, 1, 'list\n  list-item "abc"\n  list-item "de"', 1]);
 });
 
-test("a bound Enter does not run on keydown, and not while composing", () => {
+test("a bound Enter does not run on keydown", () => {
   const c = counting();
   start(twoItems(), { keys: [keymap({ Enter: [c.command] })] });
   select(3);
@@ -343,6 +409,19 @@ test("keys: [] and Enter in a quoted paragraph", () => {
   // The plain split's top-level paragraph is stored between the quoted ones and drawn after the quote.
   expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  paragraph "quoted"\n  paragraph\nparagraph', { from: 9, to: 9 }, { type: "paragraph", parent: "root" }]);
 });
+
+for (const [where, lo, hi, after, caret] of [
+  ["at the start of", 1, 1, 'blockquote\n  paragraph\n  paragraph "quoted"', 3],
+  ["over a range in", 2, 4, 'blockquote\n  paragraph "q"\n  paragraph "oted"', 4],
+  ["over a selected island in", 3, 4, 'blockquote\n  paragraph "qu"\n  paragraph "oted"', 5],
+] as const) {
+  test(`Enter ${where} a quote's own text makes it a quote of two paragraphs`, () => {
+    start(doc(marker(Q, "blockquote"), text(pid("q", 1), "qu"), figure(), text(pid("q", 10), "oted")));
+    select(lo, hi);
+    expect(enter().defaultPrevented).toBe(true);
+    expect([shape().replace("[island]", ""), h().selectionOffsets()]).toEqual([after, { from: caret, to: caret }]);
+  });
+}
 
 test("a keymap without splitInQuote and splitQuote leaves a quote flat on Enter, and leaveQuote still leaves it", () => {
   const flat = [keymap({ Enter: [splitListItem, leaveQuote] })];
