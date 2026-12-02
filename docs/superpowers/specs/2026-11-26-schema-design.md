@@ -916,6 +916,87 @@ Limits and things kept on purpose:
   The cause is not known, and it was not compared against main.
 - The fix rounds were not independently re-reviewed.
 
+### Phase 3, slice 2b, as built (2026-12-02): Enter
+
+What Enter does in a list item, a quote and a details is commands in `defaultKeys`, built from
+one operation, `split`.
+
+```ts
+export const split: <A extends AttrTypes = {}>(state: EditorState, as?: {
+  readonly block: BlockDef<A>;
+  readonly attrs?: Partial<AttrValues<A>> | undefined;
+  readonly parent?: BlockHandle | undefined;
+  readonly takeChildren?: boolean | undefined;
+}) => Edit | null;
+
+// the island selection now names the block that holds the island
+| { readonly kind: "island"; readonly island: { id; type }; readonly block: BlockHandle }
+
+// default-keys.ts, bound to Enter in this order
+export const splitListItem: Command;
+export const leaveQuote: Command;
+export const splitInQuote: Command;
+export const splitQuote: Command;
+export const splitInDetails: Command;
+```
+
+- `split` deletes a range (or a selected island) first, then moves what follows the caret in
+  its block into a new block and puts the caret at that block's start. With no `as` the new
+  block is the schema's text block at the top level. `takeChildren` moves the split block's
+  children under the new block. It returns null when the schema does not let the parent hold
+  the new block, or the new block hold those children.
+- Leaving a quote needs no operation: `leaveQuote` uses the model's `turnInto` and `indent`.
+- `Enter` is bound like a key but is asked only on the input that would split a block, never on
+  keydown. In a code block that is only Enter on the empty last line, and the command sees a
+  range over that line's newline. An Enter command can be asked while an IME composition is
+  ending, as the built-in rules always were.
+- A claimed Enter is applied by `applyEdit`: one undo step, undo restores the real selection.
+
+What stays in core for Enter: the empty list item at a cursor outdents, before any keymap (until
+Tab is lifted in slice 3); Enter inside a code block; a range that covers a region the surface
+hides (`showBlock`) is split by core, which carves around it, without asking a keymap; the plain
+split as the last resort.
+
+Deliberate changes with the default keys:
+
+- Enter is always its own undo step. Before, typing straight after Enter joined the split, so
+  one undo removed both; on the path without browser target ranges a Backspace straight after
+  Enter joined it too.
+- Enter over a range that covers a hidden region makes a top-level text block. Before, it kept
+  the list item or quoted sibling.
+- A list item drawn in a made-up list gets a top-level text block. Before, it got a sibling
+  under the missing list.
+
+Removed from the public surface:
+
+- The mount capability `inheritQuoteContextOnSplit`. A host that wants Enter to leave quotes
+  flat passes a keymap without `splitInQuote` and `splitQuote` (`leaveQuote` stays). Not an
+  exact replacement: a leaf quote directly inside a details is then split by `splitInDetails`,
+  where the capability gave the plain split. Building such a keymap today means spreading
+  `defaultKeys[0].bindings` by hand.
+- `Intent`'s split fields `sibling`, `adopt`, `emptyExit`, `container`; `planEdit`'s split case
+  keeps only the plain split.
+
+Limits:
+
+- `splitQuote` at the very start of a quote's own text inserts its two paragraph markers with
+  two splices at one spot; their order comes from the model's tie-break for same-spot inserts.
+  Pinned for one peer; not examined under concurrent edits. The code it replaces used one
+  ordered splice.
+- With `keys: []`, Enter in a list item, a quoted paragraph or a details child makes a
+  top-level paragraph (pinned).
+- A host keymap never sees Enter in an empty list item at a cursor.
+- Source outside tests: 155 lines added, 227 removed.
+- Browser suites on rebuilt bundles after the fix round: ten full runs (1350 test runs), 1346
+  passed. The four failures were undo or redo key presses that had no effect, in three Chromium
+  tests (`undo seam (pin 4)` twice, `format toggle …`, `the undo gesture …`). The first of
+  these fails the same way on f6e94cb, the commit before any keys work (2 of 20 runs), so the
+  failure is older than phase 3. The other two were not seen in those 20 runs. Suspected, not
+  proven: the undo/redo de-duplication flag (`urHandled`, unchanged since the first commit) is
+  cleared by a zero-delay timer, and under load the next undo key can arrive first and be
+  consumed as the previous key's second signal.
+- The fix round was not independently re-reviewed.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
