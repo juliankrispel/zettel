@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { attributesAt, createSchema, defineBlock, defineMark, doc, marker, materialize, pid, text } from "@zettel/model";
+import { attributesAt, createSchema, defaultMarks, defineBlock, defineMark, doc, marker, materialize, pid, text } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleMark } from "./commands.js";
 
 // A mark toggled through the mount is written with the edge rule of the mount's schema. Under
 // the default schema bold expands, so typing at its end grows it; under `fixedBold` it does not.
@@ -54,7 +55,7 @@ const type = (data: string): void => {
 const toggleThenTypeAtEnd = (opts?: Parameters<typeof mount>[2]): { boldX: unknown; text: string } => {
   handle = mount(root, oneBlockDoc(), opts);
   select(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   expect(attributesAt(handle.getDoc(), 5)["bold"]).toBe(true);
   select(5, 5);
   type("x");

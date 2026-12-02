@@ -22,6 +22,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, readingOf, debugSetReadingFallbackSinkForTest, fallbackCollector } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -88,7 +89,7 @@ const buildFlatList = (n: number): void => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList();
+  handle.run(toggleList);
   for (let i = 1; i < n; i++) {
     const items = root.querySelectorAll("li");
     selectIn(items[i - 1]!, items[i - 1]!.textContent!.length);

@@ -7,10 +7,11 @@
 // 2026-07-24-mount-transaction-seam-design.md.
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  doc, marker, text, pid, addMark, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf,
+  doc, marker, text, pid, addMark, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf, defaultMarks,
   type Doc, type Transaction, type MarkChange,
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleMark } from "./commands.js";
 import { reconcileWith } from "./reconcile.js";
 import { tableIsland, cellKey, probeIsland, setFlag, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 
@@ -134,7 +135,7 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
   // one undo unit. The mount's own allocator (peer "user", starts at 1) mints
   // this mark op's id as {peer:"user", counter:1}.
   selectAt(p, 1, 4);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   const localMarkId = pid("user", 1);
   expect(materialize(handle.getDoc())).toBe(" hello"); // marks don't change text content
 

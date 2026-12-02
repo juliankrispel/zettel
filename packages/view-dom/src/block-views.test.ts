@@ -6,6 +6,7 @@ import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { defaultViews } from "./default-views.js";
 import { view, type Block, type Mark } from "./islands/island-view.js";
 import { mount, type MountHandle } from "./mount.js";
+import { setBlockType } from "./default-keys.js";
 import { render, renderInert } from "./render.js";
 
 // A block's element comes from a listed view: what the view puts inside it stays the view's, core
@@ -92,7 +93,7 @@ test("retyping a paragraph to a heading keeps the caret's text node and the sele
   const caretText = textIn(root.querySelector("p")!);
   caretAt(caretText, 3);
   const before = handle.selectionOffsets();
-  handle.setBlockType("heading");
+  handle.run(setBlockType(defaultBlocks.heading));
   const h1 = root.querySelector("h1")!;
   expect(root.querySelector("p")).toBeNull();
   expect(handle.selectionOffsets()).toEqual(before);
@@ -110,7 +111,7 @@ test("a checked task item turned into a paragraph leaves no checkbox, class or d
   expect(li.getAttribute("data-z-checked")).toBe("true");
   const caretText = textIn(li);
   caretAt(caretText, 2);
-  handle.setBlockType("paragraph");
+  handle.run(setBlockType(defaultBlocks.paragraph));
   const p = root.querySelector("p")!;
   expect(p.outerHTML).toBe(`<p data-z="t:0" id="${p.id}">todo</p>`);
   expect(root.querySelector("input")).toBeNull();
@@ -121,13 +122,13 @@ test("paragraph to details moves the text into the summary; details to paragraph
   handle = mount(root, doc(marker(P, "paragraph"), text(pid("p", 1), "hello")));
   const caretText = textIn(root.querySelector("p")!);
   caretAt(caretText, 1);
-  handle.setBlockType("details");
+  handle.run(setBlockType(defaultBlocks.details));
   const summary = root.querySelector("details > summary")!;
   expect(summary.textContent).toBe("hello");
   expect(summary.querySelectorAll("[data-z-details-toggle]").length).toBe(1);
   expect(Array.from(summary.childNodes).includes(caretText)).toBe(true);
   caretAt(caretText, 1);
-  handle.setBlockType("paragraph");
+  handle.run(setBlockType(defaultBlocks.paragraph));
   const p = root.querySelector("p")!;
   expect(root.querySelector("details, summary, [data-z-details-toggle]")).toBeNull();
   expect(p.childNodes.length).toBe(1);
@@ -141,7 +142,7 @@ test("details to paragraph carries an island in the summary across, element and 
   handle = mount(root, d, { views: [...defaultViews, table], schema: testSchema });
   const shell = root.querySelector("details > summary > table")!;
   caretAt(textIn(root.querySelector("summary")!), 1);
-  handle.setBlockType("paragraph");
+  handle.run(setBlockType(defaultBlocks.paragraph));
   expect(root.querySelector("p > table")).toBe(shell);
   expect(shell.textContent).toBe("A");
 });
@@ -250,7 +251,7 @@ test("two host block types whose views draw the same bare <section> do not share
   handle = mount(root, doc(marker(P, "one"), text(pid("p", 1), "hello")), { schema, views: [...defaultViews, one, two] });
   const before = root.querySelector("section")!;
   caretAt(textIn(before), 1);
-  handle.setBlockType("two");
+  handle.run(setBlockType(two.definition));
   expect(root.querySelector("section")).not.toBe(before);
 });
 
@@ -263,7 +264,7 @@ test("a details block's own text is not read from a child block whose view draws
   const kid = root.querySelector("summary[data-z]")!;
   const kidText = textIn(kid);
   caretAt(textIn(root.querySelector("div")!), 1);
-  handle.setBlockType("details");
+  handle.run(setBlockType(schema.block("details")!));
   const details = root.querySelector("details")!;
   expect(details.querySelector(":scope > summary:not([data-z])")!.textContent).toBe("own");
   expect(details.querySelector(":scope > summary[data-z]")).toBe(kid);

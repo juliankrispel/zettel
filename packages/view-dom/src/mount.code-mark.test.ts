@@ -11,8 +11,9 @@
 // does not consume them for bold either. Both harnesses are copied from
 // mount.pending.test.ts rather than reinvented.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt, defaultMarks } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleMark } from "./commands.js";
 
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 
@@ -67,7 +68,7 @@ const type = (data: string): void => {
 test("toggleMark('code') over a range marks it, and the DOM gets a <code>", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5); // "hello" -> model [1,6)
-  handle.toggleMark("code");
+  handle.run(toggleMark(defaultMarks.code));
   const d = handle.getDoc();
   expect(attributesAt(d, 1)["code"]).toBe(true);
   expect(attributesAt(d, 5)["code"]).toBe(true);
@@ -79,10 +80,10 @@ test("toggleMark('code') over a range marks it, and the DOM gets a <code>", () =
 test("toggleMark('code') twice removes it — the same add/remove contract as bold", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("code");
+  handle.run(toggleMark(defaultMarks.code));
   expect(root.querySelectorAll("code").length).toBe(1);
   selectRange(0, 5); // re-select through the <code> wrapper's own text node
-  handle.toggleMark("code");
+  handle.run(toggleMark(defaultMarks.code));
   expect(attributesAt(handle.getDoc(), 1)["code"]).toBeUndefined();
   expect(root.querySelectorAll("code").length).toBe(0);
 });
@@ -90,9 +91,9 @@ test("toggleMark('code') twice removes it — the same add/remove contract as bo
 test("code and bold coexist on one range, nested <strong><code>", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   selectRange(0, 5);
-  handle.toggleMark("code");
+  handle.run(toggleMark(defaultMarks.code));
   const strong = root.querySelector("strong");
   expect(strong).not.toBeNull();
   expect(strong!.querySelector("code")).not.toBeNull();
@@ -106,7 +107,7 @@ test("a COLLAPSED toggleMark('code') arms the pending mark, so the next TYPED ch
   // written in practice — you turn it on, type the identifier, turn it off.
   handle = mount(root, oneBlockDoc("ab"));
   selectRange(2, 2); // collapsed caret after "ab" -> model offset 3
-  handle.toggleMark("code");
+  handle.run(toggleMark(defaultMarks.code));
   expect(materialize(handle.getDoc())).toBe(" ab"); // Doc-purity: pending touches nothing yet
   type("x");
   expect(materialize(handle.getDoc())).toBe(" abx");
@@ -117,6 +118,6 @@ test("a COLLAPSED toggleMark('code') arms the pending mark, so the next TYPED ch
 test("activeMarks() reports a pending code toggle, so a toolbar can light up", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2);
-  handle.toggleMark("code");
+  handle.run(toggleMark(defaultMarks.code));
   expect(handle.activeMarks().code).toBe(true);
 });

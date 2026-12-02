@@ -7,8 +7,8 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
-import { defaultKeys, defaultKeysAsking, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./default-keys.js";
+import { keyOf, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
+import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -166,25 +166,13 @@ export interface MountHandle {
   removed(): number;
   undo(): void;
   redo(): void;
-  toggleMark(markType: ToggleMark): void;
-  link(url: string | null): void;
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
    *  another change (an `onCommit` listener), it runs after that change and returns false. */
   run(command: Command): boolean;
-  toggleList(): void;
-  todoList(): void;
-  /** Wrap the selected top-level blocks in one native details disclosure. */
-  details(): void;
-  // Turns the block at the current caret/selection into `type` (e.g.
-  // "paragraph" <-> "heading") -- the heading-keybinding
-  // seam. Same shape as toggleList/toggleMark: one compound transaction, one
-  // undo unit, a controlled no-op (never a throw) when there's no resolvable
-  // block at the caret.
-  setBlockType(type: string): void;
   insertText(text: string): void;
   // Commands IN (the mount transaction seam): commit an arbitrary,
   // caller-built op (or ops) through the SAME commit -> history -> render ->
-  // selection loop typing/toggleMark/toggleList use -- one compound
+  // selection loop typing and `run` use -- one compound
   // transaction, one undo unit. Unlike insertText/run, dispatch has no
   // planEdit-computed caretAfter (an arbitrary op doesn't come with one), so
   // its selection policy is documented at the call site (see `dispatch`
@@ -403,7 +391,6 @@ export const mount = (
   initialDoc: Doc,
   opts?: {
     peer?: string;
-    promptFor?: (current: string | undefined) => string | null;
     // Paint-decoration provider (editor's per-block tokenize memo, Task 4):
     // called with the CURRENT `doc` on every `p.project(doc, ...)` call below
     // (initial mount + each syncDom re-project), so it always sees
@@ -471,7 +458,7 @@ export const mount = (
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
-  const { schema = defaultSchema, keys = opts?.promptFor === undefined ? defaultKeys : defaultKeysAsking(opts.promptFor) } = opts ?? {};
+  const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
@@ -3672,19 +3659,7 @@ export const mount = (
     // site of every commit-producing path, native or API, not just here.
     undo: () => loop.runExclusive(() => rootBinding.undo()),
     redo: () => loop.runExclusive(() => rootBinding.redo()),
-    toggleMark: (markType) => {
-      const mark = schema.mark(markType);
-      if (valued(mark, undefined)) run(toggleMark(mark));
-    },
-    link: (url) => {
-      const mark = schema.mark("link");
-      if (valued(mark, "string")) run(setMark(mark, url || null));
-    },
     run,
-    toggleList: () => { run(toggleList); },
-    todoList: () => { run(toggleTodoList); },
-    details: () => { run(wrapInDetails); },
-    setBlockType: (type) => { const block = schema.block(type); if (block !== undefined) run(setBlockType(block)); },
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
     dispatchRoot: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),

@@ -2,6 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, isDeleted } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Task 1 of the m3.1c-list-input slice: toggleList() -- a paragraph <->
 // bullet-list toggle composed entirely from existing ops (turnInto + indent,
@@ -128,7 +129,7 @@ test("toggleList() on a single paragraph turns it into a new bullet list", () =>
   if (!p) throw new Error("expected a rendered <p>");
   selectIn(p, 1); // caret after 'a'
 
-  handle.toggleList();
+  handle.run(toggleList);
 
   // DOM: <ul><li>abc</li></ul>
   const ul = root.querySelector("ul");
@@ -164,14 +165,14 @@ test("toggleList() on a paragraph right after a list-item JOINS that list (one <
   handle = mount(root, twoBlockDoc("p1", "p2"));
   const firstP = root.querySelectorAll("p")[0]!;
   selectIn(firstP, 1);
-  handle.toggleList(); // p1 -> its own new list
+  handle.run(toggleList); // p1 -> its own new list
 
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect(root.querySelectorAll("p")).toHaveLength(1);
 
   const secondP = root.querySelector("p")!;
   selectIn(secondP, 1);
-  handle.toggleList(); // p2 -> joins p1's list, doesn't start its own
+  handle.run(toggleList); // p2 -> joins p1's list, doesn't start its own
 
   const uls = root.querySelectorAll("ul");
   expect(uls).toHaveLength(1); // ONE <ul>, not two
@@ -199,14 +200,14 @@ test("toggleList() between adjacent bullet lists coalesces them in the same undo
   ));
   let paragraphs = root.querySelectorAll("p");
   selectIn(paragraphs[0]!, 1);
-  handle.toggleList();
+  handle.run(toggleList);
   paragraphs = root.querySelectorAll("p");
   selectIn(paragraphs[1]!, 1);
-  handle.toggleList();
+  handle.run(toggleList);
   expect(root.querySelectorAll("ul")).toHaveLength(2);
 
   selectIn(root.querySelector("p")!, 1);
-  handle.toggleList();
+  handle.run(toggleList);
 
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect([...root.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["a", "b", "c"]);
@@ -223,7 +224,7 @@ test("toggleList() on a list-item toggles it back to a top-level paragraph", () 
   if (!li) throw new Error("expected a rendered <li>");
   selectIn(li, 1);
 
-  handle.toggleList();
+  handle.run(toggleList);
 
   // No more <li> -- the item is a top-level paragraph again. This was a
   // SINGLE-item list, so its now-childless `list` marker is ALSO spliced out
@@ -262,7 +263,7 @@ test("toggleList() on ONE item of a two-item list keeps the list (other item sta
   const firstLi = items[0]!;
   selectIn(firstLi, 1);
 
-  handle.toggleList(); // toggle OFF just the first item
+  handle.run(toggleList); // toggle OFF just the first item
 
   // The <ul> REMAINS -- the second item is still a live list-item inside it.
   const ul = root.querySelector("ul");
@@ -317,11 +318,11 @@ test("toggleList() OFF on one item of a JOINED (mark-parented) two-item list kee
   handle = mount(root, twoBlockDoc("p1", "p2"));
   const firstP = root.querySelectorAll("p")[0]!;
   selectIn(firstP, 1);
-  handle.toggleList(); // p1 -> new list (mark-parented list-item)
+  handle.run(toggleList); // p1 -> new list (mark-parented list-item)
 
   const secondP = root.querySelector("p")!;
   selectIn(secondP, 1);
-  handle.toggleList(); // p2 -> JOINS p1's list (also mark-parented)
+  handle.run(toggleList); // p2 -> JOINS p1's list (also mark-parented)
 
   // Sanity: one <ul>, two mark-parented <li>s before toggling anything off.
   expect(root.querySelectorAll("ul")).toHaveLength(1);
@@ -329,7 +330,7 @@ test("toggleList() OFF on one item of a JOINED (mark-parented) two-item list kee
 
   const firstLi = root.querySelectorAll("li")[0]!;
   selectIn(firstLi, 1);
-  handle.toggleList(); // toggle p1 OFF
+  handle.run(toggleList); // toggle p1 OFF
 
   // p1 is a root paragraph again.
   const ps = root.querySelectorAll("p");
@@ -359,7 +360,7 @@ test("toggleList() OFF on the second (Enter-created) item of a list keeps the fi
   handle = mount(root, oneBlockDoc("abc"));
   const p = root.querySelector("p")!;
   selectIn(p, 3);
-  handle.toggleList(); // -> new list, one MARK-parented item "abc"
+  handle.run(toggleList); // -> new list, one MARK-parented item "abc"
 
   const li = root.querySelector("li")!;
   selectIn(li, 3); // caret at the end of "abc"
@@ -369,7 +370,7 @@ test("toggleList() OFF on the second (Enter-created) item of a list keeps the fi
 
   const items = root.querySelectorAll("li");
   placeCaretIn(items[1]!, 0); // item 2 is empty (only a caret-filler <br>) -- element-addressed, like listWithEmptyLastItemDoc's test
-  handle.toggleList(); // toggle item 2 OFF
+  handle.run(toggleList); // toggle item 2 OFF
 
   // Item 1 ("abc") must STILL be a <li> inside a surviving <ul> -- not an
   // orphaned bare <li> at root, and the list must not have been destroyed

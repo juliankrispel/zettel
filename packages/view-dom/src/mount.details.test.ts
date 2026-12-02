@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { wrapInDetails } from "./default-keys.js";
 
 const detailsDoc = () => {
   const details = pid("a", 0);
@@ -139,7 +140,7 @@ test("Collapse selection can nest details inside details", () => {
   selection.removeAllRanges();
   selection.addRange(range);
 
-  handle!.details();
+  handle!.run(wrapInDetails);
 
   const outer = root.querySelector("details")!;
   const inner = outer.querySelector(":scope > details")!;

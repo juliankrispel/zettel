@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt, defaultMarks } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { setMark, toggleMark } from "./commands.js";
 
 // Task 1: the programmatic mark API (toggleMark/link/activeMarks/subscribe)
 // -- the headless command/query/subscribe surface a toolbar needs. Mirrors
@@ -23,6 +24,9 @@ afterEach(() => {
   handle = undefined;
   root.remove();
 });
+
+// Links the selection to `url`; an empty or null one removes the link.
+const link = (url: string | null): boolean => handle!.run(setMark(defaultMarks.link, url || null));
 
 // Resolves a character offset (within the <p>'s full text content, counting
 // across whatever mark-wrapper elements -- <strong>/<em>/<a> -- currently
@@ -84,7 +88,7 @@ test("toggleMark(bold) over a selection adds bold: attributesAt + <strong>", () 
   handle = mount(root, oneBlockDoc("hello"));
   // " hello" (leading marker char at model offset 0) -- select "hello" -> model [1,6)
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
 
   const d = handle.getDoc();
   expect(attributesAt(d, 1)["bold"]).toBe(true);
@@ -95,14 +99,14 @@ test("toggleMark(bold) over a selection adds bold: attributesAt + <strong>", () 
 test("toggleMark(bold) again over the now-fully-bold range removes bold", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   expect(root.querySelector("strong")).not.toBeNull();
 
   // Re-select the (now bold-wrapped) text -- entire range is bold, so this
   // second toggle must REMOVE the mark.
   selectRange(0, 5);
 
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
 
   const d = handle.getDoc();
   expect(attributesAt(d, 1)["bold"]).toBeUndefined();
@@ -113,7 +117,7 @@ test("toggleMark(bold) with a collapsed selection is a no-op", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2); // collapsed
   const before = materialize(handle.getDoc());
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
 
   expect(materialize(handle.getDoc())).toBe(before);
 });
@@ -121,7 +125,7 @@ test("toggleMark(bold) with a collapsed selection is a no-op", () => {
 test("equivalence: toggleMark(bold) produces the same doc as a Ctrl+B keydown gesture", async () => {
   const viaApi = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  viaApi.toggleMark("bold");
+  viaApi.run(toggleMark(defaultMarks.bold));
   const apiDoc = materialize(viaApi.getDoc());
   const apiAttrs = [1, 2, 3, 4, 5].map((o) => attributesAt(viaApi.getDoc(), o)["bold"]);
   viaApi.destroy();
@@ -149,7 +153,7 @@ test("equivalence: toggleMark(bold) produces the same doc as a Ctrl+B keydown ge
 test("link(url) over a selection adds a link: attributesAt + <a href>", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.link("https://x");
+  link("https://x");
 
   const d = handle.getDoc();
   expect(attributesAt(d, 1)["link"]).toBe("https://x");
@@ -161,12 +165,12 @@ test("link(url) over a selection adds a link: attributesAt + <a href>", () => {
 test("link('') removes an existing link", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.link("https://x");
+  link("https://x");
   expect(root.querySelector("a")).not.toBeNull();
 
   selectRange(0, 5);
 
-  handle.link("");
+  link("");
 
   expect(attributesAt(handle.getDoc(), 1)["link"]).toBeUndefined();
   expect(root.querySelector("a")).toBeNull();
@@ -175,12 +179,12 @@ test("link('') removes an existing link", () => {
 test("link(null) removes an existing link", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.link("https://x");
+  link("https://x");
   expect(root.querySelector("a")).not.toBeNull();
 
   selectRange(0, 5);
 
-  handle.link(null);
+  link(null);
 
   expect(attributesAt(handle.getDoc(), 1)["link"]).toBeUndefined();
   expect(root.querySelector("a")).toBeNull();
@@ -190,7 +194,7 @@ test("link(url) with a collapsed selection is a no-op", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2); // collapsed
   const before = materialize(handle.getDoc());
-  handle.link("https://x");
+  link("https://x");
 
   expect(materialize(handle.getDoc())).toBe(before);
   expect(root.querySelector("a")).toBeNull();
@@ -201,7 +205,7 @@ test("link(url) with a collapsed selection is a no-op", () => {
 test("activeMarks: an all-bold range reports {bold:true}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   selectRange(0, 5);
 
   expect(handle.activeMarks()).toEqual({ bold: true });
@@ -210,7 +214,7 @@ test("activeMarks: an all-bold range reports {bold:true}", () => {
 test("activeMarks: a partially-bold range omits bold", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 3); // bold only "hel"
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   selectRange(0, 5); // full range, only partially bold
 
   expect(handle.activeMarks().bold).toBeUndefined();
@@ -219,7 +223,7 @@ test("activeMarks: a partially-bold range omits bold", () => {
 test("activeMarks: a uniformly-linked range reports {link:url}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.link("https://x");
+  link("https://x");
   selectRange(0, 5);
 
   expect(handle.activeMarks()).toEqual({ link: "https://x" });
@@ -228,7 +232,7 @@ test("activeMarks: a uniformly-linked range reports {link:url}", () => {
 test("activeMarks: a mixed-link range omits link", () => {
   handle = mount(root, oneBlockDoc("hello world"));
   selectRange(0, 5); // "hello"
-  handle.link("https://x");
+  link("https://x");
   selectRange(0, 11); // "hello world" -- only part linked
 
   expect(handle.activeMarks().link).toBeUndefined();
@@ -237,7 +241,7 @@ test("activeMarks: a mixed-link range omits link", () => {
 test("activeMarks: a collapsed caret inside a bold run reports {bold:true}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   selectRange(2, 2); // collapsed, inside the bold run
 
   expect(handle.activeMarks()).toEqual({ bold: true });
@@ -260,7 +264,7 @@ test("subscribe: listener fires once after a toggleMark", () => {
   });
 
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
 
   expect(calls).toBe(1);
 });
@@ -273,13 +277,13 @@ test("subscribe: the returned unsubscribe stops further calls", () => {
   });
 
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   expect(calls).toBe(1);
 
   unsubscribe();
 
   selectRange(0, 5);
-  handle.toggleMark("bold"); // removes bold -- should NOT notify the unsubscribed listener
+  handle.run(toggleMark(defaultMarks.bold)); // removes bold -- should NOT notify the unsubscribed listener
 
   expect(calls).toBe(1);
 });
@@ -292,7 +296,7 @@ test("subscribe: no further calls after destroy()", () => {
   });
 
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   expect(calls).toBe(1);
 
   const h = handle;
@@ -312,7 +316,7 @@ test("subscribe: listener sees the post-edit DOC (getDoc() is authoritative insi
   });
 
   selectRange(0, 5);
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
   expect(seenAttrBold).toBe(true);
   // NB (ordering): notify() fires at the end of syncDom, BEFORE the mutating path's
   // trailing writeSelection restores the range. So `subscribe` is a DOC-change signal;

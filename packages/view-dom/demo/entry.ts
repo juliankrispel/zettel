@@ -1,5 +1,5 @@
 import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
-import { mount } from "../src/index.js";
+import { defaultKeys, keymap, mount, promptLink } from "../src/index.js";
 
 // Demo/tracer harness: mounts the model-authoritative contenteditable loop on
 // a real DOM element and exposes instrumentation on `window` for the
@@ -63,13 +63,13 @@ const host = document.getElementById("editor")!;
 // window.prompt() never opens a dialog in Playwright's headless Chromium
 // (it would hang the test), so the e2e stages an answer on
 // window.__nextPromptResult before dispatching the gesture; `undefined`
-// (nothing staged) reads back as `null`, matching promptFor's own
-// "null = cancel" contract (see mount.ts's tryLink).
+// (nothing staged) reads back as `null`, matching promptLink's own
+// "null = cancel" contract (see default-keys.ts).
 const handle = mount(host as HTMLElement, start, {
-  promptFor: () => {
+  keys: [keymap({ "Mod-k": [promptLink(() => {
     const v = (window as any).__nextPromptResult;
     return v === undefined ? null : v;
-  },
+  })] }), ...defaultKeys],
 });
 
 (window as any).__editor = handle;

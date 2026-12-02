@@ -2,6 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, materialize, type Doc, type PositionId } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Task 1 of the m3.1c-list-depth slice: Tab indents the current list-item
 // under its previous sibling (create/join a sub-list) -- composed from
@@ -95,7 +96,7 @@ const fireTab = (shiftKey = false, opts?: { ctrlKey?: boolean; metaKey?: boolean
 const buildTwoItemList = (): void => {
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length); // caret at end of "a", BEFORE toggling
-  handle!.toggleList(); // "a" -> new list, item1 mark-parented
+  handle!.run(toggleList); // "a" -> new list, item1 mark-parented
   const li = root.querySelector("li")!;
   selectIn(li, 1); // caret at end of "a"
   fireEnter(); // adds item2, empty, same list
@@ -325,7 +326,7 @@ test("Shift+Tab on a lone top-level list-item outdents to a paragraph and remove
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, 1);
-  handle.toggleList(); // "a" -> a ONE-item list
+  handle.run(toggleList); // "a" -> a ONE-item list
 
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect(root.querySelectorAll("li")).toHaveLength(1);

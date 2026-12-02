@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize } from "@zettel/model";
+import { doc, marker, text, pid, materialize, defaultMarks } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleMark } from "./commands.js";
 
 // Task 1 (m3.2b-pending-format): pending STATE + activeMarks() reflection only
 // -- NO typing-consumption yet (that's Task 2). A collapsed Ctrl+B/I (keyboard
@@ -116,7 +117,7 @@ test("pressing collapsed Ctrl+B again clears the pending mark", async () => {
 test("init-from-caret: caret inside an existing bold run, collapsed Ctrl+B toggles it OFF", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("bold"); // real (non-collapsed) toggle -- bolds the whole word in the Doc
+  handle.run(toggleMark(defaultMarks.bold)); // real (non-collapsed) toggle -- bolds the whole word in the Doc
   expect(root.querySelector("strong")).not.toBeNull();
 
   selectRange(2, 2); // collapsed, inside the bold run
@@ -180,7 +181,7 @@ test("programmatic parity: toggleMark('bold') with a collapsed selection sets pe
   selectRange(2, 2);
   const before = handle.getDoc();
 
-  handle.toggleMark("bold");
+  handle.run(toggleMark(defaultMarks.bold));
 
   expect(handle.activeMarks()).toEqual({ bold: true });
   expect(handle.getDoc()).toBe(before); // no doc mutation from a collapsed toggleMark either
@@ -338,7 +339,7 @@ test("a non-insert edit clears pending: collapsed Ctrl+B, then Backspace", async
 test("clearPending resets pendingCaret: toggling bold OFF inside a bold run, then a caret move, still reports {bold:true} at that run", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
-  handle.toggleMark("bold"); // real (non-collapsed) toggle -- bolds the whole word in the Doc
+  handle.run(toggleMark(defaultMarks.bold)); // real (non-collapsed) toggle -- bolds the whole word in the Doc
   expect(root.querySelector("strong")).not.toBeNull();
 
   selectRange(2, 2); // collapsed, inside the bold run
@@ -385,7 +386,7 @@ test("Fix 1: a non-collapsed toggleMark explicitly clears an unrelated armed pen
   // assumption at offset 0 below -- untouched) and apply a DIFFERENT mark
   // via the programmatic (non-collapsed) toggleMark path.
   selectRange(3, 5); // "lo"
-  handle.toggleMark("italic");
+  handle.run(toggleMark(defaultMarks.italic));
   expect(root.querySelector("em")?.textContent).toBe("lo"); // the range toggle itself took effect
 
   // The stale pending toggle at offset 0 must be gone: activeMarks() back at

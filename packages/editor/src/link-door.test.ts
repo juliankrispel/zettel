@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-// M2.5 follow-up — the link door. Cmd/Ctrl+K is bound inside view-dom's mount
-// (mount.ts's onKeyDown, beside Tab), so every surface that mounts an editor has
-// inherited it since M1. That inheritance was ASSUMED here rather than shown, and
+// M2.5 follow-up — the link door. Cmd/Ctrl+K is a default key (`promptLink` in
+// view-dom's default-keys.ts), so every surface that mounts an editor inherits it. That inheritance was ASSUMED here rather than shown, and
 // an assumed door is how an earlier finding happened; these walk it.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt } from "@zettel/model";
 import { createEditor, type Editor } from "./editor.js";
+import { defaultKeys, keymap, promptLink } from "./index.js";
+
+// The default keys with Cmd+K asking `ask`.
+const asking = (ask: (current: string | undefined) => string | null) => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...defaultKeys] });
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -19,7 +22,7 @@ const cmdK = () => {
 
 test("Cmd+K over a selection links it — the door is real, not assumed", () => {
   const asked: (string | undefined)[] = [];
-  editor = createEditor({ promptFor: (current) => { asked.push(current); return "https://example.com"; } });
+  editor = createEditor(asking((current) => { asked.push(current); return "https://example.com"; }));
   editor.mount(el);
   editor.type("hello");
   editor.selectAll();
@@ -34,7 +37,7 @@ test("Cmd+K over a selection links it — the door is real, not assumed", () => 
 test("Cmd+K on an already-linked range PREFILLS it, and an empty answer unlinks", async () => {
   const asked: (string | undefined)[] = [];
   let answer = "https://example.com";
-  editor = createEditor({ promptFor: (current) => { asked.push(current); return answer; } });
+  editor = createEditor(asking((current) => { asked.push(current); return answer; }));
   editor.mount(el);
   editor.type("hello");
   editor.selectAll();
@@ -52,7 +55,7 @@ test("Cmd+K on an already-linked range PREFILLS it, and an empty answer unlinks"
 });
 
 test("a cancelled prompt changes nothing", () => {
-  editor = createEditor({ promptFor: () => null });
+  editor = createEditor(asking(() => null));
   editor.mount(el);
   editor.type("hello");
   editor.selectAll();
@@ -62,7 +65,7 @@ test("a cancelled prompt changes nothing", () => {
 });
 
 test("a dangerous scheme never reaches the DOM as an href", () => {
-  editor = createEditor({ promptFor: () => "javascript:alert(1)" });
+  editor = createEditor(asking(() => "javascript:alert(1)"));
   editor.mount(el);
   editor.type("hello");
   editor.selectAll();

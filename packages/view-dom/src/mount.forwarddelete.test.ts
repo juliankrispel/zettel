@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Slice: forward Delete at a list-item's content END pulls the NEXT content
 // block up into it (reparent its children onto the caret's item, delete its
@@ -52,7 +53,7 @@ const fireDelete = (mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boole
 // [one, two] via gestures (mark-parented).
 const buildTwoItemList = (): void => {
   const p = root.querySelector("p")!; selectIn(p, p.textContent!.length);
-  handle!.toggleList();
+  handle!.run(toggleList);
   const li = root.querySelector("li")!; selectIn(li, li.textContent!.length);
   fireEnter(); fireInsertText("two");
 };
@@ -150,7 +151,7 @@ test("container-next is a CONTROLLED no-op (deferred): item owns a sub-list", ()
   handle = mount(root, oneBlockDoc("one"));
   // [one > (child)] : "one" -> list, add "child" as a 2nd item, Tab it under "one".
   const p = root.querySelector("p")!; selectIn(p, p.textContent!.length);
-  handle.toggleList();
+  handle.run(toggleList);
   const li = root.querySelector("li")!; selectIn(li, li.textContent!.length);
   fireEnter(); fireInsertText("child");
   const items = root.querySelectorAll("li");

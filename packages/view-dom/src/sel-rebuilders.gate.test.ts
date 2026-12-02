@@ -59,9 +59,11 @@
 //    only in shape. New row below drives it via `setBlockType()`, whose guard means any
 //    non-collapsed selection -- no multi-block fixture needed -- already takes that branch.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
-import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
+import { defaultBlocks, defaultMarks, doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleMark } from "./commands.js";
+import { setBlockType, toggleList } from "./default-keys.js";
 
 const baseDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
 
@@ -140,7 +142,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
   },
   {
     site: "mount.ts toggleMark() (doMark): undo restores selBefore",
-    drive: (h) => { h.toggleMark("bold"); h.undo(); },
+    drive: (h) => { h.run(toggleMark(defaultMarks.bold)); h.undo(); },
   },
   {
     // Renamed (review round 2, Important 1): the old name ("toggleList(): undo restores
@@ -151,7 +153,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // (`pushUndo`'s selBefore vs. the immediate `writeSelection(selAfter)`), and this row can
     // only speak for the former.
     site: "mount.ts toggleList(): POST-UNDO state only -- undo restores selBefore",
-    drive: (h) => { h.toggleList(); h.undo(); },
+    drive: (h) => { h.run(toggleList); h.undo(); },
   },
   {
     // NEW (review round 2, Important 1). Representative of the five list-structure commands
@@ -162,7 +164,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // single-item selection. Proven red before the fix: mount, `setBaseAndExtent(t,6,t,2)`,
     // `toggleList()` -> live selection came back forward.
     site: "mount.ts toggleList(): the LIVE post-gesture write preserves backward",
-    drive: (h) => { h.toggleList(); },
+    drive: (h) => { h.run(toggleList); },
   },
   {
     // NEW (review round 3, PROMOTED FROM DEFERRED). The multi-root/non-collapsed "else" branch
@@ -177,7 +179,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // what this row drives. Proven red before the fix: this exact drive left the live selection
     // forward.
     site: "mount.ts setBlockType(): the LIVE multi-root/expansion selAfter preserves backward",
-    drive: (h) => { h.setBlockType("heading"); },
+    drive: (h) => { h.run(setBlockType(defaultBlocks.heading)); },
   },
   {
     site: "mount.ts dispatch(): opts.select arm preserves backward",

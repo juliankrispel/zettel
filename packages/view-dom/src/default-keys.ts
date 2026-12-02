@@ -331,5 +331,3 @@ export const defaultBindings = {
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];
-// The default keys with Cmd+K asking `ask`: mount's `promptFor` until it goes.
-export const defaultKeysAsking = (ask: (current: string | undefined) => string | null): readonly Keymap[] => [keymap({ ...defaultBindings, "Mod-k": [promptLink(ask)] })];

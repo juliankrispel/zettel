@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text,
 // nested (copied from mount.backspace.test.ts -- that file doesn't export it).
@@ -81,7 +82,7 @@ const buildAWithNestedBAndC = async (): Promise<void> => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "a" -> list, item1
+  handle.run(toggleList); // "a" -> list, item1
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter();
@@ -145,7 +146,7 @@ test("Outdent a MIDDLE child of three: earlier sibling stays put, trailing follo
   handle = mount(root, oneBlockDoc("x"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "x" -> list, item1
+  handle.run(toggleList); // "x" -> list, item1
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter();

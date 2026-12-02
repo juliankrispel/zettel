@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text,
 // nested -- exactly the "equal projected forest" the spec's Shift+Tab-parity
@@ -95,7 +96,7 @@ const fireBackspace = (mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: bo
 const buildTwoItemList = (): void => {
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle!.toggleList(); // "one" -> list, item1 mark-parented
+  handle!.run(toggleList); // "one" -> list, item1 mark-parented
   const li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter(); // item2 empty
@@ -182,7 +183,7 @@ test("Backspace at start of a first item that OWNS a child sub-list outdents (pa
   const buildParentWithChild = (h: MountHandle, r: HTMLElement): void => {
     const p = r.querySelector("p")!;
     selectIn(p, p.textContent!.length);
-    h.toggleList();
+    h.run(toggleList);
     const li = r.querySelector("li")!;
     selectIn(li, li.textContent!.length);
     fireEnterOn(r); fireInsertTextOn(r, "two");
@@ -280,7 +281,7 @@ test("Backspace at start of an EMPTY later item dissolves the bullet, caret to p
   handle = mount(root, oneBlockDoc("one"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // list with "one"
+  handle.run(toggleList); // list with "one"
   const li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter(); // item2 EMPTY, left as ""
@@ -313,7 +314,7 @@ test("Backspace-merge targets the visually-preceding block, not the previous SIB
   handle = mount(root, oneBlockDoc("one"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "one" -> list item1
+  handle.run(toggleList); // "one" -> list item1
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter();
@@ -429,7 +430,7 @@ test("Backspace at start of an EMPTY first (only) item outdents to a paragraph",
   handle = mount(root, oneBlockDoc(""));
   const p = root.querySelector("p")!;
   placeCaretIn(p, 0);
-  handle.toggleList(); // a single empty list-item
+  handle.run(toggleList); // a single empty list-item
   const li = root.querySelector("li")!;
   placeCaretIn(li, 0); // caret in the empty first item
 
@@ -448,7 +449,7 @@ test("Backspace at start of an EMPTY first (only) item outdents to a paragraph",
 const buildItemWithChildSublist = (): void => {
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle!.toggleList(); // "one"
+  handle!.run(toggleList); // "one"
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter(); fireInsertText("two");
@@ -513,7 +514,7 @@ test("Case B: both items have children -> text merges into the visually-precedin
   // build [one, aaa, two, bee] flat, then Tab "aaa" under "one" and "bee" under "two".
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList();
+  handle.run(toggleList);
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter(); fireInsertText("aaa");

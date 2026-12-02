@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { defaultBlocks, doc, marker, text, pid } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
+import { setBlockType } from "./default-keys.js";
 
 // The production "current selection as model offsets" accessor (the seam gap the
 // mount-transaction-seam slice surfaced -- see the verdict's
@@ -121,7 +122,7 @@ test("public block commands route to the table-cell binding that owns the select
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
   selectRangeIn(td.querySelector("p")!, 1, 1);
 
-  handle.setBlockType("heading-2");
+  handle.run(setBlockType(defaultBlocks["heading-2"]));
 
   expect(td.querySelector("h2")?.textContent).toBe("AA");
   expect(root.querySelector("table")?.closest("p")).not.toBeNull();

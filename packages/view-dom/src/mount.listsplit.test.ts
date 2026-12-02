@@ -2,6 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Bug-fix slice: un-listing a list-item (Shift+Tab on a top-level item, or
 // toggleList() off) used to TELEPORT the item to the bottom, below the rest
@@ -93,7 +94,7 @@ const fireTab = (shiftKey = false): void => {
 const buildThreeItemList = (): void => {
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length); // caret at end of "first"
-  handle!.toggleList(); // "first" -> new list, item1 mark-parented
+  handle!.run(toggleList); // "first" -> new list, item1 mark-parented
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter(); // item2, empty
@@ -204,7 +205,7 @@ test("Shift+Tab on a SINGLE-item list outdents it to a bare paragraph, no <ul> r
   handle = mount(root, oneBlockDoc("solo"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "solo" -> one-item list
+  handle.run(toggleList); // "solo" -> one-item list
 
   expect(root.querySelectorAll("li")).toHaveLength(1);
   const li = root.querySelector("li")!;
@@ -230,7 +231,7 @@ test("toggleList()-off on the FIRST item of a 3-item list splits the list the sa
   const items = root.querySelectorAll("li");
   selectIn(items[0]!, 1); // caret in "first"
 
-  handle.toggleList(); // toggle OFF the FIRST item
+  handle.run(toggleList); // toggle OFF the FIRST item
 
   const rootChildren = [...root.children];
   const pIdx = rootChildren.findIndex((c) => c.tagName === "P" && c.textContent === "first");
@@ -306,7 +307,7 @@ test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list -- trailing 
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, 1);
-  handle.toggleList(); // "a" -> new list, item1 "a"
+  handle.run(toggleList); // "a" -> new list, item1 "a"
   const li = root.querySelector("li")!;
   selectIn(li, 1);
   fireEnter(); // item2, empty, sibling of item1

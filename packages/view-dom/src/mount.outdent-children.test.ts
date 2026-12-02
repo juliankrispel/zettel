@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project as proj } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // CHARACTERIZATION (not a bug report): the outdent-split slice's final review
 // noted, out of scope, that outdenting a TOP-LEVEL list-item that itself OWNS a
@@ -40,7 +41,7 @@ const fireTab = (shift = false): void => { root.dispatchEvent(new KeyboardEvent(
 // Builds [one > (sub-b)] via real gestures (mark-parented).
 const buildItemOwningSubList = (): void => {
   const p = root.querySelector("p")!; selectIn(p, p.textContent!.length);
-  handle!.toggleList(); // "one"
+  handle!.run(toggleList); // "one"
   const li = root.querySelector("li")!; selectIn(li, li.textContent!.length);
   fireEnter(); fireInsertText("sub-b");
   const items = root.querySelectorAll("li");

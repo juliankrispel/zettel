@@ -1,5 +1,5 @@
-import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
-import { mount, defaultViews, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
+import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
+import { mount, defaultViews, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
@@ -36,11 +36,8 @@ export interface Editor {
   todoList(): void;
   /** Wrap the selected blocks in one native details disclosure. */
   details(): void;
-  // Turns the block at the current caret/selection into `type` (e.g.
-  // "paragraph", "heading", "heading-2") -- delegates to MountHandle's
-  // own setBlockType (which owns the compound turnInto tx end-to-end,
-  // same runExclusive+commit shape as toggleList). The
-  // heading-keybinding seam (matchHeadingBinding -> editor.setBlockType).
+  // Turns the selected blocks into the schema's block `type` (e.g. "paragraph", "heading",
+  // "heading-2") through the `setBlockType` command; nothing for a name the schema does not hold.
   setBlockType(type: string): void;
   selectAll(): void;
   undo(): void;
@@ -309,11 +306,6 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
 export const createEditor = (opts?: {
   peer?: string;
   doc?: Doc;
-  // How the link gesture (Cmd/Ctrl+K, bound inside view-dom's mount) asks for a URL.
-  // Forwarded rather than left to mount's `window.prompt` default because a native
-  // dialog is stock browser chrome on a page that has none elsewhere — this is the
-  // seam a surface replaces it through, without either of them reaching into mount.
-  promptFor?: (current: string | undefined) => string | null;
   // The loop observes its starting doc into whichever allocator it holds. Pass one only to share
   // it between sibling editors under one peer name; inserted ids must come from it.
   alloc?: Allocator;
@@ -376,6 +368,13 @@ export const createEditor = (opts?: {
     if (handle === null) throw new Error("@zettel/editor: call editor.mount(el) before editing");
     return handle;
   };
+  // The schema's own definition of a mark, when it declares the mark's value as `value`.
+  const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
+  // Toggles the schema's plain mark `name`; nothing when the schema declares none.
+  const toggle = (name: string): void => {
+    const h = need(), mark = schema.mark(name);
+    if (valued(mark, undefined)) h.run(toggleMark(mark));
+  };
 
   // `decorate()`'s registry -- effective blockType -> tokenize. Callable
   // before OR after mount (see the Editor.decorate doc comment); the
@@ -437,7 +436,6 @@ export const createEditor = (opts?: {
         alloc?: Allocator;
         showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
-        promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
         schema: Schema;
         views: readonly View[] | undefined;
@@ -446,7 +444,6 @@ export const createEditor = (opts?: {
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
-      if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
       if (opts?.keys !== undefined) mountOpts.keys = opts.keys;
       handle = mount(el, seed, mountOpts);
@@ -454,17 +451,17 @@ export const createEditor = (opts?: {
       return editor;
     },
     type(text) { need().insertText(text); },
-    bold() { need().toggleMark("bold"); },
-    italic() { need().toggleMark("italic"); },
-    underline() { need().toggleMark("underline"); },
-    strikethrough() { need().toggleMark("strikethrough"); },
-    code() { need().toggleMark("code"); },
-    link(url) { need().link(url); },
+    bold() { toggle("bold"); },
+    italic() { toggle("italic"); },
+    underline() { toggle("underline"); },
+    strikethrough() { toggle("strikethrough"); },
+    code() { toggle("code"); },
+    link(url) { const h = need(), mark = schema.mark("link"); if (valued(mark, "string")) h.run(setMark(mark, url || null)); },
     run(command) { return need().run(command); },
-    toggleList() { need().toggleList(); },
-    todoList() { need().todoList(); },
-    details() { need().details(); },
-    setBlockType(type) { need().setBlockType(type); },
+    toggleList() { need().run(toggleList); },
+    todoList() { need().run(toggleTodoList); },
+    details() { need().run(wrapInDetails); },
+    setBlockType(type) { const h = need(), block = schema.block(type); if (block !== undefined) h.run(setBlockType(block)); },
     selectAll() {
       need();
       const el = rootEl!;

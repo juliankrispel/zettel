@@ -4,6 +4,7 @@ import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleList } from "./default-keys.js";
 
 // Multi-item list indent/outdent: Tab/Shift+Tab on a selection spanning
 // several list-items batches indentListItem/outdentListItem (default-keys.ts)
@@ -93,7 +94,7 @@ const buildThreeItemList = (): void => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "a" -> list, item1
+  handle.run(toggleList); // "a" -> list, item1
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter();
@@ -110,7 +111,7 @@ const buildAWithNestedBAndC = async (): Promise<void> => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "a" -> list, item1
+  handle.run(toggleList); // "a" -> list, item1
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter();
@@ -130,7 +131,7 @@ const buildWThenXWithNestedY = (): void => {
   handle = mount(root, oneBlockDoc("w"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
-  handle.toggleList(); // "w" -> list, item1
+  handle.run(toggleList); // "w" -> list, item1
   let li = root.querySelector("li")!;
   selectIn(li, li.textContent!.length);
   fireEnter();
@@ -297,10 +298,10 @@ const buildTwoSeparateFirstItems = (): void => {
   handle = mount(root, d);
   let ps = root.querySelectorAll("p");
   selectIn(ps[0]!, ps[0]!.textContent!.length); // "a"
-  handle.toggleList(); // "a" -> its own new list (sole/first item)
+  handle.run(toggleList); // "a" -> its own new list (sole/first item)
   ps = root.querySelectorAll("p"); // now just "b" and "c"
   selectIn(ps[1]!, ps[1]!.textContent!.length); // "c"
-  handle.toggleList(); // "c" -> a SEPARATE new list ("b" in between isn't a list-item)
+  handle.run(toggleList); // "c" -> a SEPARATE new list ("b" in between isn't a list-item)
 };
 
 test("multi-root full-bail: selecting two items that are each first-in-their-own-list makes Tab a no-op", () => {

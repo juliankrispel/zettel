@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { addMark, applyOp, attributesAt, blockTypeAt, doc, marker, offsetOf, parentAt, pid, text } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { toggleTodoList } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -75,7 +76,7 @@ test("todoList() turns the current paragraph into an unchecked task-list item", 
   handle = mount(root, doc(marker(itemId, "paragraph"), text(pid("a", 1), "open")));
   selectIn(root.querySelector("p")!, 2);
 
-  handle.todoList();
+  handle.run(toggleTodoList);
 
   expect(root.querySelectorAll("ul > li")).toHaveLength(1);
   const box = root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
@@ -101,7 +102,7 @@ test("todoList() turns every selected paragraph into unchecked task-list items",
   sel.removeAllRanges();
   sel.addRange(range);
 
-  handle.todoList();
+  handle.run(toggleTodoList);
 
   expect(root.querySelectorAll("ul > li")).toHaveLength(2);
   const d = handle.getDoc();
@@ -121,14 +122,14 @@ test("todoList() between adjacent checklists coalesces them without absorbing bu
   ));
   let paragraphs = root.querySelectorAll("p");
   selectIn(paragraphs[0]!, 1);
-  handle.todoList();
+  handle.run(toggleTodoList);
   paragraphs = root.querySelectorAll("p");
   selectIn(paragraphs[1]!, 1);
-  handle.todoList();
+  handle.run(toggleTodoList);
   expect(root.querySelectorAll("ul")).toHaveLength(2);
 
   selectIn(root.querySelector("p")!, 1);
-  handle.todoList();
+  handle.run(toggleTodoList);
 
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect(root.querySelectorAll('input[data-z-task-checkbox="true"]')).toHaveLength(3);

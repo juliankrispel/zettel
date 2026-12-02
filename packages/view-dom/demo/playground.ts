@@ -1,5 +1,5 @@
-import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, type Doc } from "@zettel/model";
-import { mount, render } from "../src/index.js";
+import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, defaultMarks, type Doc } from "@zettel/model";
+import { mount, promptLink, render, toggleList, toggleMark } from "../src/index.js";
 import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
@@ -236,14 +236,10 @@ const bList = document.getElementById("tb-list")!;
 // collapsed or wrong selection).
 for (const b of [bBold, bItalic, bLink, bList]) b.addEventListener("mousedown", (e) => e.preventDefault());
 
-bBold.addEventListener("click", () => handle.toggleMark("bold"));
-bItalic.addEventListener("click", () => handle.toggleMark("italic"));
-bLink.addEventListener("click", () => {
-  const active = handle.activeMarks();
-  const url = window.prompt("Link URL:", active.link ?? "");
-  if (url !== null) handle.link(url); // "" removes; null (cancel) is a no-op
-});
-bList.addEventListener("click", () => handle.toggleList());
+bBold.addEventListener("click", () => handle.run(toggleMark(defaultMarks.bold)));
+bItalic.addEventListener("click", () => handle.run(toggleMark(defaultMarks.italic)));
+bLink.addEventListener("click", () => handle.run(promptLink()));
+bList.addEventListener("click", () => handle.run(toggleList));
 
 const refresh = (): void => {
   const m = handle.activeMarks();

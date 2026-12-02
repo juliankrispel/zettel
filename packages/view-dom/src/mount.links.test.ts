@@ -2,11 +2,14 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
+import { keymap } from "./commands.js";
+import { defaultKeys, promptLink } from "./default-keys.js";
 
 // Task 2: Ctrl/Cmd+K prompt to add/edit/remove a link over a selected range,
 // with value-exact undo. Mirrors mount.marks.test.ts's mount + real-event
-// harness, injecting `promptFor` via the mount opts instead of stubbing
+// harness, injecting the prompt through a keymap with `promptLink` instead of stubbing
 // window.prompt.
+const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...defaultKeys] });
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 
 let root: HTMLElement;
@@ -51,7 +54,7 @@ const fireLinkKeydown = (opts?: { metaKey?: boolean; ctrlKey?: boolean }): void 
 };
 
 test("Ctrl+K over a range adds a link: attributesAt value + <a href> + selection stays a range", () => {
-  handle = mount(root, oneBlockDoc("hello"), { promptFor: () => "https://x" });
+  handle = mount(root, oneBlockDoc("hello"), asking(() => "https://x"));
   // " hello" (leading marker char at model offset 0) -- select "hello" -> model [1,6)
   selectRange(0, 5);
   fireLinkKeydown();
@@ -77,7 +80,7 @@ test("Ctrl+K over an already-linked range prefills current URL and edits it", as
     seen.push(current);
     return current === "https://x" ? "https://y" : "https://x";
   };
-  handle = mount(root, oneBlockDoc("hello"), { promptFor });
+  handle = mount(root, oneBlockDoc("hello"), asking(promptFor));
   selectRange(0, 5);
   fireLinkKeydown();
   expect(attributesAt(handle.getDoc(), 1)["link"]).toBe("https://x");
@@ -103,7 +106,7 @@ test("Ctrl+K over an already-linked range prefills current URL and edits it", as
 
 test("Ctrl+K with promptFor returning empty string removes the link", async () => {
   const promptFor = (current: string | undefined): string | null => (current === undefined ? "https://x" : "");
-  handle = mount(root, oneBlockDoc("hello"), { promptFor });
+  handle = mount(root, oneBlockDoc("hello"), asking(promptFor));
   selectRange(0, 5);
   fireLinkKeydown();
   expect(root.querySelector("a")).not.toBeNull();
@@ -127,7 +130,7 @@ test("Ctrl+K with promptFor returning empty string removes the link", async () =
 });
 
 test("Ctrl+K with promptFor returning null (cancel) is a no-op", () => {
-  handle = mount(root, oneBlockDoc("hello"), { promptFor: () => null });
+  handle = mount(root, oneBlockDoc("hello"), asking(() => null));
   selectRange(0, 5);
   const before = materialize(handle.getDoc());
   fireLinkKeydown();
@@ -138,12 +141,10 @@ test("Ctrl+K with promptFor returning null (cancel) is a no-op", () => {
 
 test("collapsed selection + Ctrl+K is a no-op and bailed() increments", () => {
   let called = false;
-  handle = mount(root, oneBlockDoc("hello"), {
-    promptFor: () => {
+  handle = mount(root, oneBlockDoc("hello"), asking(() => {
       called = true;
       return "https://x";
-    },
-  });
+    }));
   selectRange(2, 2); // collapsed
   const before = materialize(handle.getDoc());
   fireLinkKeydown();
@@ -160,7 +161,7 @@ test("Ctrl+K followed synchronously by a residual native deleteHardLineForward b
   // link gesture. That beforeinput must be suppressed, not replayed as a
   // model edit -- otherwise the link gesture silently deletes text instead
   // of (or in addition to) linking it.
-  handle = mount(root, oneBlockDoc("hello world"), { promptFor: () => "https://x" });
+  handle = mount(root, oneBlockDoc("hello world"), asking(() => "https://x"));
   // " hello world" (leading marker char at model offset 0) -- select "hello" -> model [1,6)
   selectRange(0, 5);
   fireLinkKeydown();
@@ -186,7 +187,7 @@ test("COLLAPSED Ctrl+K + residual native deleteHardLineForward (macOS kill-line)
   // residual native kill-line beforeinput -- otherwise a Ctrl+K with the caret in text would
   // silently delete a character forward on macOS. onKeyDown markHandled()s even on the bail so
   // onInput's guard catches the residual.
-  handle = mount(root, oneBlockDoc("hello world"), { promptFor: () => "https://x" });
+  handle = mount(root, oneBlockDoc("hello world"), asking(() => "https://x"));
   selectRange(2, 2); // collapsed caret (model offset ~3, inside "hello")
   fireLinkKeydown();
 
@@ -201,7 +202,7 @@ test("COLLAPSED Ctrl+K + residual native deleteHardLineForward (macOS kill-line)
 });
 
 test("add link then undo -- link gone (value-exact)", () => {
-  handle = mount(root, oneBlockDoc("hello"), { promptFor: () => "https://x" });
+  handle = mount(root, oneBlockDoc("hello"), asking(() => "https://x"));
   selectRange(0, 5);
   fireLinkKeydown();
   expect(attributesAt(handle.getDoc(), 1)["link"]).toBe("https://x");
@@ -215,7 +216,7 @@ test("add link then undo -- link gone (value-exact)", () => {
 test("edit link x -> y then undo -- back to x, not gone (value-exact)", async () => {
   const promptFor = (current: string | undefined): string | null =>
     current === "https://x" ? "https://y" : "https://x";
-  handle = mount(root, oneBlockDoc("hello"), { promptFor });
+  handle = mount(root, oneBlockDoc("hello"), asking(promptFor));
   selectRange(0, 5);
   fireLinkKeydown();
   expect(attributesAt(handle.getDoc(), 1)["link"]).toBe("https://x");
