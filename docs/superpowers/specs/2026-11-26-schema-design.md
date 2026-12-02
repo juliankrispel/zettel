@@ -1364,7 +1364,7 @@ B is the block the paste starts in, P its parent, T `schema.textBlock`.
   blocks of B's type under P; the first joins B.
 - **inside**: B holds text and holds T (a quote or `details` holding its own text; a host
   callout). Pasted blocks go under B, after its own text, which stays its own text.
-- **beside**: otherwise. Pasted blocks go under P.
+- **beside**: otherwise. Pasted blocks go under P when P holds T, else at the top level.
 
 Fitting each pasted block to that home: one the home can hold is kept. One it cannot hold, with
 children and no text of its own, is unwrapped, its children fitted in its place. Any other is
@@ -1395,6 +1395,12 @@ Differences from 4b:
 Limits:
 - `default-paste.ts` still names `checked`: the schema has no fact for a new sibling's box.
 - A pasted `<hr>` in a list item is an item reading "---", as at the top level (was dropped).
+- A leading `<br>` in a pasted paragraph is dropped by the trim (was an empty block before it).
+- Typing `> ` makes a quote holding its own text, so a block paste into a fresh quote leaves
+  that text as the quote's own with the blocks under it. Enter and Backspace were run on that
+  shape; nothing is lost.
+- A caret block of an unknown type under a list: pasted blocks land at the top level, but the
+  text after the caret stays in the list and so draws before them.
 - A range from outside a quote into its own text deletes the quote's marker, as before; what
   remains draws at the top level.
 - The markdown reader names the default vocabulary.
