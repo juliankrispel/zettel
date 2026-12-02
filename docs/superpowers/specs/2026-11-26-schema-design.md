@@ -1000,6 +1000,87 @@ Limits:
   consumed as the previous key's second signal.
 - The fix round was not independently re-reviewed.
 
+### The undo guard, fixed (2026-12-02)
+
+The suspicion above was proven with a unit test (two undo presses in one task undid one step) and
+fixed on its own branch, merged at 3223afc. The guard now holds every unpaired event: the same
+event reaching a second binding (a table cell's keydown bubbles to the root) or one event of the
+other kind is the pair; a distinct event of the same kind is a new press. Twenty full browser runs
+(2700 test runs) passed. The table case is covered by the browser suite only.
+
+### Phase 3, slice 3a, as built (2026-12-02): Tab, Shift-Tab and every outdent
+
+Slice 3 was approved as three merges: 3a (this), 3b (the handle's named methods and Cmd+K), 3c
+(markdown typing rules).
+
+**Surface added (`commands.ts`).**
+
+```ts
+interface EditorState { after(ops: readonly Op[]): EditorState }
+selectedBlocks(state): readonly BlockHandle[]
+const stay: Command            // claims a key, changes nothing
+```
+
+`after` is the state once `ops` are applied, with the same selection by block id and offset. It
+applies them as the editor's trial document always did (the commit's clock, hints recorded) and
+draws the result once, with the surface's own filter. It throws when a block of the selection is
+no longer drawn. It is called on the latest state of a chain.
+
+**Default keys (`default-keys.ts`).** `indentListItem`, `outdentListItem`, `outdentFirstListItem`,
+`leaveEmptyListItem`, and `defaultBindings`, the plain record `defaultKeys` is built from:
+
+```ts
+Tab:         [indentListItem, stay],
+"Shift-Tab": [outdentListItem, stay],
+Backspace:   [joinListItem, outdentFirstListItem, joinAfterDetails],
+Enter:       [leaveEmptyListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
+```
+
+A host drops a default key with `keymap({ ...defaultBindings, Tab: [], "Shift-Tab": [] })`.
+
+The commands read the drawn tree (`parent`, `children`); the three whole-record walks the old code
+made per item are gone (`store.runs()` in `mount.ts`: 7 to 4). A move of k items projects the
+document k − 1 times through `after`; one item, never (gated by a counted test).
+
+**Removed public surface.** `MountCapabilities.indent`. A surface with no nesting passes a keymap
+without Tab; the browser then moves focus.
+
+**Left core.** The Tab branch, `indentItem`, `outdentItem`, `indentOne`, `outdentOne`,
+`selectedRootItems`, `previousSiblingItem`, `subListChildOf`, the Backspace fallback and the
+empty-item Enter rule. Core's key handling no longer outdents anything.
+
+**Deliberate changes, with default keys.**
+
+- The selection after Tab or Shift-Tab is the one the person had, by block id. Over several items
+  it used to grow to the first item's start and the last item's end.
+- Tab during composition is not handled and not prevented (it used to indent).
+- A list item drawn in no list becomes a top-level paragraph on outdent. Shift-Tab there used to
+  commit and then throw. A following item of the same made-up list stays where it is (it used to
+  move into a new list).
+- A range across a list the surface hides moves only the drawn items.
+- On a surface that hides a block, Enter at a caret asks the keymaps. At cbd82bf it did not, so
+  Enter in a list item there was a plain split. Whether slice 2b introduced that was not checked.
+- Two presses of a claimed key in one task are both asked: the claim flag remembers the kind of
+  event that set it, and only a signal of the other kind is swallowed as its pair.
+
+**A change in core.** A delete of exactly one block's marker is refused when the block before it
+is one the schema says holds no text. Without it, a keymap lacking `outdentFirstListItem` let
+Backspace put a first item's text into its list.
+
+**Limits.**
+
+- A list inside a blockquote or details: outdenting an item takes it out of the quote to the root,
+  drawn in a made-up list. The old code did the same. Pinned as it is.
+- With `keys: []`, Delete at the end of a block before a list removes the list's marker and leaves
+  its items in a made-up list. Older than this slice. Pinned.
+- ArrowLeft at the start of a list item is still a core rule naming `list-item`.
+- `toggleList`, `todoList`, `setBlockType`, `details` are still in `mount.ts` (slice 3b).
+- A claimed Tab swallows a `beforeinput` dispatched in the same task, as every claimed key does.
+  Eight older tests gained one microtask wait after Tab for this.
+- Source outside tests: 230 lines added, 428 removed.
+- Browser suites after the fix round: ten full runs (1350 test runs), all passed.
+- The fix round was not independently re-reviewed.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
