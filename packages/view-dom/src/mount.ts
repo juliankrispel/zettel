@@ -868,24 +868,24 @@ export const mount = (
   // DISARMS it in place, skipping its own undo. A gesture's second signal is
   // either the SAME event reaching a second binding (a cell's keydown bubbles to
   // the root, whose host the undo has just moved the caret into) or the OTHER
-  // KIND of event. So the arming remembers its event: a second, distinct keydown
-  // (or beforeinput) is always a new gesture, however fast it follows. Most
-  // presses fire the keydown alone (its preventDefault suppresses the
-  // beforeinput), and an arming that forgot its event swallowed the next press
-  // whenever it beat the timer below. The setTimeout(0) only stops a never-paired
-  // arming from lingering. Session-wide, same as `handled`.
-  let urArmed: Event | null = null;
+  // KIND of event. So the arming remembers its events: a second, distinct keydown
+  // (or beforeinput) is always a new gesture, however fast it follows, and each
+  // late signal of the other kind consumes one of them. Most presses fire the
+  // keydown alone (its preventDefault suppresses the beforeinput), and an arming
+  // that forgot its event swallowed the next press whenever it beat the timer
+  // below. The setTimeout(0) only stops a never-paired arming from lingering.
+  // Session-wide, same as `handled`.
+  const urArmed = new Set<Event>();
   /** True when this signal belongs to a gesture already handled; otherwise arms and the caller acts. */
   const urPaired = (e: Event): boolean => {
-    if (e === urArmed) return true;
-    if (urArmed !== null && urArmed.type !== e.type) {
-      urArmed = null;
+    if (urArmed.has(e)) return true;
+    for (const armed of urArmed) {
+      if (armed.type === e.type) continue;
+      urArmed.delete(armed);
       return true;
     }
-    urArmed = e;
-    setTimeout(() => {
-      if (urArmed === e) urArmed = null;
-    }, 0);
+    urArmed.add(e);
+    setTimeout(() => urArmed.delete(e), 0);
     return false;
   };
 

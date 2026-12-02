@@ -252,6 +252,19 @@ test("exactly-once: a bare Cmd+Z then a bare Cmd+Shift+Z in one task undoes and 
   expect(materialize(handle.getDoc())).toBe(" a");
 });
 
+test("exactly-once: two presses whose beforeinputs both arrive late undo two units, not three", () => {
+  handle = mount(root, oneBlockDoc());
+  fireBeforeInput(0, "insertText", "a");
+  fireBeforeInput(0, "insertText", "X");
+  fireBeforeInput(0, "insertText", "Y");
+  expect(materialize(handle.getDoc())).toBe(" YXa");
+  fireCmdZ();
+  fireCmdZ();
+  fireHistoryBeforeInput("historyUndo");
+  fireHistoryBeforeInput("historyUndo");
+  expect(materialize(handle.getDoc())).toBe(" a");
+});
+
 test("exactly-once: two historyUndo beforeinputs in one task undo two units", () => {
   handle = mount(root, oneBlockDoc());
   fireBeforeInput(0, "insertText", "a");
