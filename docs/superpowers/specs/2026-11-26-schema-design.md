@@ -1346,6 +1346,59 @@ Limits:
 - `insertFromPasteAsQuotation` is an ordinary paste; a handler cannot tell them apart.
 - `pnpm-lock.yaml` was edited by hand for the moved dependency; `pnpm install` has not been run.
 
+### Paste slice 4c, as built (2026-12-02): where pasted blocks land, from the schema
+
+Approved by Julian on 2026-12-02: the full rule, and "a block the place cannot hold becomes the
+block that place holds". This supersedes 4b's `landPaste` signature and its limit about
+`blockquote` / `list-item`.
+
+```ts
+landPaste(state, block, build: (alloc, at, parent) => { content: Run[]; marks: PasteMark[] } | null): Edit | null
+```
+
+`ListLanding` is gone. A reader builds plain blocks under `parent`; `landPaste` fits them.
+
+B is the block the paste starts in, P its parent, T `schema.textBlock`.
+
+- **siblings**: P holds B's type but not T (a list item; a host `step`). Pasted blocks are
+  blocks of B's type under P; the first joins B.
+- **inside**: B holds text and holds T (a quote or `details` holding its own text; a host
+  callout). Pasted blocks go under B, after its own text, which stays its own text.
+- **beside**: otherwise. Pasted blocks go under P.
+
+Fitting each pasted block to that home: one the home can hold is kept. One it cannot hold, with
+children and no text of its own, is unwrapped, its children fitted in its place. Any other is
+retyped (B's type among siblings, else T), keeps the attributes and children its new type
+allows, and the rest follow it in order. A block that kept its newlines (code) and is retyped is
+one block per line. An island's host block is retyped but never joins B.
+
+The text after a range is a T under the range's last block when that block is an "inside" one,
+else a block of the last block's type beside it.
+
+Plain lines: `defaultPaste` claims them inside an "inside" block (they are its T children),
+among siblings with indentation to trim, and in a todo item.
+
+Differences from 4b:
+- `details` and a host container holding their own text take pasted blocks inside (they were
+  split in two, the blocks between the halves at the top level). Plain lines stay inside too.
+- A quote holding its own text keeps that text as its own (it was moved into a new paragraph).
+- A block the home cannot hold loses its type where it used to be written under a parent that
+  cannot hold it and drawn out of order: a code block or host callout pasted into a quote is a
+  paragraph there; a heading or list pasted into a container of paragraphs is paragraphs.
+- In a list item: a pasted island is its own item (was a paragraph after the list); an image's
+  alt text with no figure view joins the item; a pasted `details` is an item with its body
+  under it.
+- Padded HTML (`<p>\n  one\n</p>`) reads as "one" everywhere; at the top level it used to keep
+  the padding and make empty blocks.
+- Every item a paste makes in a todo's list starts unchecked, the tail item included.
+
+Limits:
+- `default-paste.ts` still names `checked`: the schema has no fact for a new sibling's box.
+- A pasted `<hr>` in a list item is an item reading "---", as at the top level (was dropped).
+- A range from outside a quote into its own text deletes the quote's marker, as before; what
+  remains draws at the top level.
+- The markdown reader names the default vocabulary.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
