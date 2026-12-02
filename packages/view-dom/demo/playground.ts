@@ -1,5 +1,5 @@
 import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, defaultMarks, type Doc } from "@zettel/model";
-import { mount, promptLink, render, toggleList, toggleMark } from "../src/index.js";
+import { mount, promptLink, render, toggleList, toggleMark, toggleTodoList } from "../src/index.js";
 import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
@@ -177,7 +177,8 @@ const handle = mount(host as HTMLElement, start, { decorations: decorationsProvi
 // Editor API, which this raw-mount playground doesn't use -- so the hand
 // -written provider's own counter is exposed here instead, same shape:
 // `window.__editor.retokenized()`).
-const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount });
+// `todoList` is here for the e2e too: a page script cannot be handed a command.
+const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount, todoList: (): void => { handle.run(toggleTodoList); } });
 (window as unknown as { __editor: typeof editorHandle }).__editor = editorHandle; // for the e2e
 
 // Model-side legs of the nested-selection e2e's DOM/model agreement check
