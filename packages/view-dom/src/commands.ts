@@ -16,7 +16,9 @@ export interface EditorState {
   /** A fresh id for an op. One left unused leaves a harmless gap. */
   id(): PositionId;
   /** This state once `ops` are applied: the same selection, by block id and offset. A command
-   *  that moves several blocks builds each move against the result of the last. Throws when a
+   *  that moves several blocks builds each move against the result of the last, calling `after`
+   *  on the latest state of the chain (two calls on one state are correct, but each rebuilds the
+   *  reading). Throws when a
    *  block of the selection is no longer drawn. */
   after(ops: readonly Op[]): EditorState;
 }

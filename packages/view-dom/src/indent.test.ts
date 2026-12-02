@@ -293,6 +293,46 @@ test("Shift-Tab on a list item in a made-up list makes it a paragraph where it s
   expect([prevented, shape(), h().selectionOffsets(), h().bailed()]).toEqual([true, 'paragraph "aa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
 });
 
+test("Backspace at the start of a made-up list's first item", () => {
+  const Z = pid("z", 9);
+  start(doc(marker(P, "paragraph"), text(pid("p", 1), "x"), ...item(A, "aa", Z), ...item(B, "bb", Z)));
+  // x 1..2, aa 3..5, bb 6..8.
+  select(3);
+  let prevented: boolean | undefined;
+  expect(errorsDuring(() => { prevented = key("Backspace").defaultPrevented; })).toEqual([]);
+  // joinListItem takes it: the item's text joins the paragraph before it.
+  expect([prevented, shape(), h().selectionOffsets(), h().bailed()]).toEqual([true, 'paragraph "xaa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
+});
+
+test("Tab over a range across a list the surface hides moves only the drawn items", () => {
+  const O = pid("o", 0), L3 = pid("l", 20), E = pid("e", 0), F = pid("f", 0);
+  start(doc(
+    marker(L, "list"), ...item(A, "aa"), ...item(B, "bb"),
+    marker(O, "ordered-list"), ...item(C, "cc", O), ...item(D, "dd", O),
+    marker(L3, "list"), ...item(E, "ee", L3), ...item(F, "ff", L3),
+  ), { showBlock: (t) => t !== "ordered-list" });
+  // aa 2..4, bb 5..7, cc 9..11, dd 12..14, ee 16..18, ff 19..21.
+  select(6, 20);
+  expect(errorsDuring(() => tab())).toEqual([]);
+  // At cbd82bf, by its code (selectedRootItems took every list-item marker in the range, drawn or
+  // not), "dd" went under "cc" too.
+  expect([shape(), h().selectionOffsets()]).toEqual([
+    'list\n  list-item "aa"\n    list\n      list-item "bb"\nordered-list\n  list-item "cc"\n  list-item "dd"\nlist\n  list-item "ee"\n    list\n      list-item "ff"',
+    { from: 7, to: 22 },
+  ]);
+});
+
+test("Shift-Tab on an item of a list in a blockquote: what it does today", () => {
+  const Q = pid("q", 0);
+  start(doc(marker(Q, "blockquote"), marker(L, "list", {}, Q), ...item(A, "aa"), ...item(B, "bb")));
+  // aa 3..5, bb 6..8.
+  select(7);
+  expect(errorsDuring(() => shiftTab())).toEqual([]);
+  // A known limit, carried over from the old code: the item leaves the quote for the root as a
+  // list item with no list, rather than becoming a paragraph in the quote.
+  expect([shape(), h().selectionOffsets()]).toEqual(['blockquote\n  list\n    list-item "aa"\nlist\n  list-item "bb"', { from: 7, to: 7 }]);
+});
+
 test("Tab and Shift-Tab beside a hidden block", () => {
   start(doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(L, "list"), ...item(A, "aa"), ...item(B, "bb"), marker(pid("h", 2), "heading-3"), text(pid("h", 3), "j")), { showBlock: (t) => t !== "heading-3" });
   // h 1..2, aa 4..6, bb 7..9.

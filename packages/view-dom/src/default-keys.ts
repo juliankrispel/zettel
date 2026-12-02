@@ -209,5 +209,5 @@ export const defaultBindings = {
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
   Enter: [leaveEmptyListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
-} satisfies Record<string, readonly Command[]>;
+} as const satisfies Record<string, readonly Command[]>;
 export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];

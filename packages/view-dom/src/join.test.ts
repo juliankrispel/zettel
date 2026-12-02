@@ -382,14 +382,28 @@ test("a claimed Backspace prevents its deleteContentBackward", () => {
   expect([h().getDoc(), shape(), h().selectionOffsets()]).toEqual([after, 'list\n  list-item "ab"', { from: 3, to: 3 }]);
 });
 
-test("keys: [] leaves Backspace at a list's first item to the input that follows", () => {
+test("keys: [] and Backspace at a list's first item: core refuses to join its text onto the list", () => {
   const d = twoItems();
   start(d, { keys: [] });
   caretAt(2);
   expect([key("Backspace").defaultPrevented, h().getDoc()]).toEqual([false, d]);
-  expect(deleteBackward().defaultPrevented).toBe(true);
-  // The plain delete joins the item's text onto its list.
-  expect([shape(), h().selectionOffsets()]).toEqual(['list "a"\n  list-item "b"', { from: 1, to: 1 }]);
+  expect([deleteBackward().defaultPrevented, h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([true, d, { from: 2, to: 2 }, 1]);
+});
+
+test("keys: [] and Delete at the end of a paragraph before a list", () => {
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(pid("i", 0), "list"),
+    marker(pid("i", 10), "list-item", {}, pid("i", 0)), text(pid("i", 11), "a"),
+  );
+  start(d, { keys: [] });
+  caretAt(2);
+  expect([key("Delete").defaultPrevented, deleteForward().defaultPrevented]).toEqual([false, true]);
+  // No text lands in a block that holds none: the plain delete removes the list's marker, and the
+  // item, still naming it, is drawn in a list as before.
+  const runs = [...h().getDoc().store.runs()];
+  expect([runs.map((r) => r.kind === "marker" ? `${r.markerType}${r.deleted ? " deleted" : ""}` : r.kind), shape(), h().selectionOffsets(), h().bailed()])
+    .toEqual([["paragraph", "text", "list deleted", "list-item", "text"], 'paragraph "p"\nlist\n  list-item "a"', { from: 2, to: 2 }, 0]);
 });
 
 test("Backspace at a first list item while composing outdents nothing", () => {

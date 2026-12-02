@@ -294,9 +294,9 @@ test("Undo after outdenting the first item restores the original single 3-item l
 // as BUG B: it strands trailing siblings under the wrong ancestor and renders
 // the promoted item BELOW them, in document order, rather than above -- an
 // outliner regression, not correct behavior (Notion/Workflowy: outdenting an
-// item takes its own trailing children WITH it). The `outdentItem` sub-list
-// branch now calls `unlistSplitOps` (generalized with a `newListParent` param)
-// exactly like the top-level branch, so trailing siblings follow the
+// item takes its own trailing children WITH it). `outdentListItem`
+// (default-keys.ts) moves a sub-list item's trailing siblings exactly as it
+// does a top-level item's, so trailing siblings follow the
 // outdented item as ITS OWN children instead of staying put. Containment
 // (`list-item -> [paragraph, list]`) is respected the same way the top-level
 // fix respects it: the new sub-list is parented via a mark ("list", parent =

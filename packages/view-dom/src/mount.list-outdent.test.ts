@@ -15,11 +15,11 @@ const forestShape = (d: ReturnType<MountHandle["getDoc"]>): string => {
   return walk(project(d) as any, 0);
 };
 
-// Slice: Shift+Tab (outdentItem) on a SUB-LIST item whose sub-list still has
+// Slice: Shift+Tab (outdentListItem) on a SUB-LIST item whose sub-list still has
 // TRAILING same-sublist siblings. The item leaves its sub-list to become a
 // sibling of its old list's own parent (LP) -- but any siblings that came
 // AFTER it in that sub-list must follow it as ITS OWN children (mirroring
-// unlistSplitOps' top-level behavior), otherwise they strand under the
+// the top-level behavior), otherwise they strand under the
 // grandparent and render ABOVE the outdented item (BUG B).
 
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));

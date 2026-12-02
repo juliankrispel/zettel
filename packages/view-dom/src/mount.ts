@@ -377,9 +377,10 @@ interface BindingCtx {
 export interface MountCapabilities {
   // Whether a pasted block inherits the CARET'S block context (its parent). `false` -> every
   // pasted block boundary mints a flat root-level `paragraph` marker (input.ts's own default),
-  // whatever the caret is standing in. This is a SECOND door onto the same nesting: it needs no
-  // Tab at all, because a caret inside a blockquote (or a nested list item) is enough for the
-  // inherited parent to arrive with the paste.
+  // whatever the caret is standing in. Nesting that Tab builds is the keymap's to give or withhold
+  // (`keys`); this is a door onto the same nesting that needs no key at all, because a caret
+  // inside a blockquote (or a nested list item) is enough for the inherited parent to arrive with
+  // the paste.
   readonly inheritBlockContextOnPaste?: boolean;
   // Whether block Markdown may include headings or images, and whether it may carry explicit
   // nested lists. These are separate from the plain-paste context fold above: Markdown can
@@ -1300,7 +1301,7 @@ export const mount = (
     // own -- i.e. the marker run is immediately followed (in doc/run order,
     // skipping tombstones) by another marker, or by nothing at all (doc end).
     // A text/island/inline-object run right after it means real content, so
-    // it's non-empty. Enter at a cursor in an empty list item outdents it.
+    // it's non-empty.
     //
     // ── WHY THIS DOES NOT GO THROUGH `Reading.blockSpan` ────────────────────
     //
@@ -1353,7 +1354,7 @@ export const mount = (
     // immediately before it is a literal "\n", and nothing but the block's own end
     // follows. That is the one Enter inside a fence that means "let me out" rather
     // than "give me another line" — the fence equivalent of an empty list-item's
-    // Enter exiting the list (isBlockEmpty, above, answers that one).
+    // Enter exiting the list (default-keys.ts's leaveEmptyListItem answers that one).
     //
     // Read off the caret's OWN block rather than by walking the record to
     // offset `caret`: `blockSpanAt` arrives at the block in O(log n) and its
@@ -1715,7 +1716,7 @@ export const mount = (
     // be drawn (the caret's), `block` for any id, undefined unless drawn. Where blocks are drawn is
     // indexed from `drawn`, in one pass, the first time it is asked; a drawn container with no id
     // (a shadow) is skipped.
-    const blockHandles = (doc: Doc, drawnTree: () => ProjTree) => {
+    const blockHandles = (doc: Doc, drawn: ProjTree) => {
       const made = new Map<string, BlockHandle | undefined>();
       let placed: Map<string, { node: BlockNode; parent: BlockNode | undefined }> | undefined;
       const placeOf = (id: PositionId): { node: BlockNode; parent: BlockNode | undefined } | undefined => {
@@ -1727,7 +1728,7 @@ export const mount = (
               visit(n.children, n.kind === "block" ? n : parent);
             }
           };
-          visit(drawnTree().children, undefined);
+          visit(drawn.children, undefined);
           placed = index;
         }
         return placed.get(serializePositionId(id));
@@ -1775,19 +1776,17 @@ export const mount = (
       return r.backward === true ? { kind: "range", anchor: end, focus: start, start, end } : { kind: "range", anchor: start, focus: end, start, end };
     };
 
-    // `doc` as a command reads it, drawn as `drawnTree` draws it, with the selection `selectionIn`
-    // reads from its handles. `after` draws its result as this host would, when first asked.
-    const stateOf = (doc: Doc, drawnTree: () => ProjTree, selectionIn: (handles: ReturnType<typeof blockHandles>) => EditorSelection | null): EditorState | null => {
-      const handles = blockHandles(doc, drawnTree);
+    // `doc` as a command reads it, drawn as `drawn`, with the selection `selectionIn` reads from
+    // its handles. `after` draws its result as this host would.
+    const stateOf = (doc: Doc, drawn: ProjTree, selectionIn: (handles: ReturnType<typeof blockHandles>) => EditorSelection | null): EditorState | null => {
+      const handles = blockHandles(doc, drawn);
       const selection = selectionIn(handles);
       if (selection === null) return null;
       return {
         doc, schema, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]!,
         after: (ops) => {
           const next = advanceProbe(doc, ops);
-          let drawn: ProjTree | undefined;
-          const draw = (): ProjTree => (drawn ??= ctx.pathPrefix.length > 0 ? project(next, undefined, { schema }) : drawnRoot(next));
-          return stateOf(next, draw, ({ block }) => {
+          return stateOf(next, ctx.pathPrefix.length > 0 ? project(next, undefined, { schema }) : drawnRoot(next), ({ block }) => {
             const kept = (p: Point): Point => {
               const moved = block(p.block.id);
               if (moved === undefined) throw new Error(`after: the selection's block ${p.block.id.peer}:${p.block.id.counter} is no longer drawn`);
@@ -1805,8 +1804,7 @@ export const mount = (
 
     const stateAt = (r: Sel): EditorState | null => {
       const doc = ctx.getDoc();
-      const drawn = tree;
-      return stateOf(doc, () => drawn, ({ handleOf }) => selectionAt(doc, r, handleOf));
+      return stateOf(doc, tree, ({ handleOf }) => selectionAt(doc, r, handleOf));
     };
 
     // The first edit `commands` return for the selection `r`. A command that throws is skipped
@@ -2131,32 +2129,6 @@ export const mount = (
       return true;
     };
 
-    // Turns the current block into a bullet list, joins it onto a PRECEDING
-    // list-item's list, or toggles a list-item back to a top-level paragraph --
-    // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
-    // brand-new list marker), committed as ONE compound transaction and its own
-    // undo unit (fresh group, resetBurst -- same shape as applyEdit). Anchors for
-    // the turnInto/indent MarkChange ops below are built against the PRE-splice
-    // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
-    // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
-    // itself is never touched by the splice (a splice only ever inserts NEW
-    // positions or tombstones existing ones), so those anchors still resolve
-    // correctly once `apply` has run the splice first. Tried and verified
-    // empirically (see mount.list.test.ts's new-list/join-preceding gates): the
-    // single-tx form is sound, no need for an apply-splice-then-mark split.
-    // True iff NO OTHER live list-item is parented (effectively) to `listId` --
-    // i.e. removing `excludeId` would leave `listId` childless. Counted by
-    // EFFECTIVE type/parent (mark ?? field, via infoForMarker) -- NOT the run's
-    // own `markerType` field. toggleList's toggle-ON path builds a list-item
-    // via turnInto/indent, which are pure MARK ops: the underlying run keeps
-    // `markerType: "paragraph"`, and "list-item" exists only as a blockType
-    // MARK. Gating on `r.markerType` here would silently exclude every sibling
-    // actually produced by toggleList() itself (new-list or join-preceding)
-    // from this count, making a list with live mark-parented children look
-    // childless and get spliced out from under them (post-review FINDING; see
-    // the task report -- regression tests in mount.list.test.ts reproduce this
-    // via the real gesture, not a field-parented fixture). Excludes
-    // `excludeId` by id and skips tombstones.
     // A block's DIRECT child blocks: live markers whose EFFECTIVE parent
     // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
     // skipping tombstones. A list-item may own a sub-list and/or (per the default schema,
@@ -2237,6 +2209,19 @@ export const mount = (
       return { ops, caretShift };
     };
 
+    // Turns the current block into a bullet list, joins it onto a PRECEDING
+    // list-item's list, or toggles a list-item back to a top-level paragraph --
+    // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
+    // brand-new list marker), committed as ONE compound transaction and its own
+    // undo unit (fresh group, resetBurst -- same shape as applyEdit). Anchors for
+    // the turnInto/indent MarkChange ops below are built against the PRE-splice
+    // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
+    // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
+    // itself is never touched by the splice (a splice only ever inserts NEW
+    // positions or tombstones existing ones), so those anchors still resolve
+    // correctly once `apply` has run the splice first. Tried and verified
+    // empirically (see mount.list.test.ts's new-list/join-preceding gates): the
+    // single-tx form is sound, no need for an apply-splice-then-mark split.
     const toggleList = (): void => {
       const doc = ctx.getDoc();
       const r = resolveRange();
@@ -2963,13 +2948,12 @@ export const mount = (
       // three lines into a list item yields three list items, not an item followed by two
       // paragraphs wedged inside the <ul>. A paste never leaves a list: it has text to place.
       //
-      // DOOR 2 of 3 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
-      // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure.
+      // DOOR 2 of 3 (see MountCapabilities; doors 1 and 3, Tab and Enter, are keymaps). Every branch below hands planEdit a `sibling`
+      // with a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure.
       // Paragraphs follow the existing containment vocabulary instead of naming each container
       // here; lists and leaf blockquotes retain their specialised branches. `inheritBlockContextOnPaste:
       // false` skips the whole fold, leaving input.ts's own default: a flat root `paragraph`
-      // marker per line. It is a SEPARATE option from `indent` because it is a separate door:
-      // closing one has never closed the other.
+      // marker per line. Taking Tab out of the keymap does not close it: it is a separate door.
       if (intent.kind === "paste" && opts?.capabilities?.inheritBlockContextOnPaste !== false) {
         const bi = blockInfo(lo);
         if (bi && bi.type === "blockquote") {
@@ -3043,6 +3027,13 @@ export const mount = (
       // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
       // the gesture to the browser either.
       e.preventDefault();
+      // A delete of exactly one block's marker joins that block's text onto the block before it;
+      // where the schema says that block holds no text, it is refused.
+      const joinsOnto = intent.kind === "delete" && hi - lo === 1 && blockInfo(hi)?.off === lo ? blockInfo(lo) : null;
+      if (joinsOnto !== null && schema.block(joinsOnto.type)?.text === false) {
+        bailed++;
+        return;
+      }
       const plan = planEdit(doc, alloc, intent, group, carve, loop.nextClock(), schema, [...byType.islands.values()]);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read

@@ -6,11 +6,11 @@ import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
 // Multi-item list indent/outdent: Tab/Shift+Tab on a selection spanning
-// several list-items now batches indentOne/outdentOne (mount.ts) over every
-// SELECTED ROOT item -- siblings both nest/lift together as ONE undo unit,
-// in document order (indent) / reverse (outdent), and a descendant swept
+// several list-items batches indentListItem/outdentListItem (default-keys.ts)
+// over every SELECTED ROOT item -- siblings both nest/lift together as ONE undo
+// unit, in document order (indent) / reverse (outdent), and a descendant swept
 // into the selection alongside its own ancestor follows automatically
-// (dropped from the root set, per selectedRootItems' reduction) rather than
+// (dropped from the root set, per selectedItems' reduction) rather than
 // being moved a second time.
 
 // Id-agnostic structural dump of the projected forest (copied from the
@@ -253,7 +253,7 @@ test("repeated Tab keeps indenting the same selected blocks (selection restorati
   expect(materialize(handle!.getDoc())).toMatch(/^\s*a\s+b\s+c\s*$/);
 });
 
-// REGRESSION (code review, Important): selectedRootItems' upper bound used to
+// REGRESSION (code review, Important): the selected-items upper bound used to
 // collect a marker sitting exactly at `hi` -- but `hi` is the EXCLUSIVE
 // content boundary, so a marker AT `hi` is the NEXT sibling with ZERO of its
 // content selected. Selecting only item "b"'s full text in flat ["a","b","c"]
@@ -286,7 +286,7 @@ test("selection-exact boundary: selecting ONLY item b's full text indents b alon
 // a plain paragraph (not a list-item), "c" starts a SEPARATE new list of its
 // own rather than joining "a"'s (see the "JOINS that list" test above for the
 // adjacent-join case this deliberately avoids) -- so "c" is also first in its
-// own list. Neither can indent (indentOne requires a PRECEDING sibling item
+// own list. Neither can indent (indentListItem requires a PRECEDING sibling item
 // in the SAME list to nest under).
 const buildTwoSeparateFirstItems = (): void => {
   const d: Doc = doc(
