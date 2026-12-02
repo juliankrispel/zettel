@@ -1,0 +1,211 @@
+// @vitest-environment jsdom
+// The `paste` list (slice 4b): handlers asked in order as a key's commands are, `defaultPaste()`
+// the default, and core's own plain text when none claims.
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { apply, createSchema, defaultDefinitions, defineMark, doc, marker, pid, setIslandAttr, text, tx, materialize, type Doc, type Skip } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { cellKey, table, tableIsland } from "@zettel/test-islands";
+import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
+import { defaultPaste } from "./default-paste.js";
+import { view } from "./islands/island-view.js";
+import type { PasteHandler } from "./commands.js";
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+let skips: Skip[];
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  skips = [];
+});
+afterEach(() => {
+  handle?.destroy();
+  handle = undefined;
+  root.remove();
+});
+
+const forestShape = (d: Doc): string => {
+  const walk = (n: any, depth: number): string => {
+    const own = (n.inline ?? []).map((c: any) => c.text ?? "").join("");
+    const head = "  ".repeat(depth) + (n.blockType ?? n.kind) + (own ? ` "${own}"` : "");
+    return [head, ...(n.children ?? []).map((c: any) => walk(c, depth + 1))].join("\n");
+  };
+  return walk(project(d) as any, 0);
+};
+
+const firePaste = (plain: string, html = "", host: HTMLElement = root): boolean => {
+  const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
+  Object.defineProperty(event, "dataTransfer", {
+    value: { getData: (type: string) => type === "text/plain" ? plain : type === "text/html" ? html : "" },
+  });
+  return host.dispatchEvent(event);
+};
+
+const caretIn = (el: Element, offset: number): void => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const t = walker.nextNode();
+  const range = document.createRange();
+  if (t === null) range.setStart(el, 0);
+  else range.setStart(t, offset);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+};
+const selectIn = (el: Element, from: number, to: number): void => {
+  const t = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!;
+  const range = document.createRange();
+  range.setStart(t, from);
+  range.setEnd(t, to);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+};
+
+const drawn = (el: Element = root): string => {
+  const copy = el.cloneNode(true) as Element;
+  for (const node of copy.querySelectorAll("*")) {
+    for (const name of [...node.getAttributeNames()]) if (name.startsWith("data-z") || name === "contenteditable" || name === "id") node.removeAttribute(name);
+  }
+  return copy.innerHTML;
+};
+
+const paraDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
+// A todo list of one unchecked item "aaa".
+const todoDoc = (): Doc => {
+  const d = doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "aaa"));
+  return apply(d, tx({ origin: "seed", peer: "s" }, setIslandAttr(pid("a", 1), "checked", false, pid("s", 0))));
+};
+
+test("a host handler listed first claims the paste; the default is not asked", () => {
+  const asked: string[] = [];
+  const mine: PasteHandler = (clipboard) => { asked.push(clipboard.text); return { selection: { anchor: { block: pid("a", 0), offset: 0 } } }; };
+  handle = mount(root, paraDoc(), { paste: [mine, defaultPaste()] });
+  caretIn(root.querySelector("p")!, 5);
+  expect(firePaste("**b**", "<b>b</b>")).toBe(false);
+  expect(asked).toEqual(["**b**"]);
+  expect(materialize(handle.getDoc())).toBe(" hello");
+});
+
+test("a host handler listed after the default is asked only when the default returns null", () => {
+  const asked: string[] = [];
+  const mine: PasteHandler = (clipboard) => { asked.push(clipboard.text); return null; };
+  handle = mount(root, paraDoc(), { paste: [defaultPaste(), mine] });
+  caretIn(root.querySelector("p")!, 5);
+  firePaste("b", "<b>b</b>");
+  expect(drawn()).toBe("<p>hello<strong>b</strong></p>");
+  expect(asked).toEqual([]);
+  firePaste(" plain");
+  expect(asked).toEqual([" plain"]);
+  expect(materialize(handle.getDoc())).toBe(" hellob plain");
+});
+
+test("`paste: []` lands plain text only: three lines in a todo item are three items, with no box and no trim", () => {
+  handle = mount(root, todoDoc(), { paste: [] });
+  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+  caretIn(root.querySelector("li")!, 3);
+  firePaste("\nbbb\n  ccc", "<ul><li><b>bbb</b></li></ul>");
+  expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "aaa"\n    list-item "bbb"\n    list-item "  ccc"');
+  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+  expect(root.querySelector("strong")).toBeNull();
+});
+
+test("CONTROL: the default gives the same lines boxes and trims them", () => {
+  handle = mount(root, todoDoc());
+  caretIn(root.querySelector("li")!, 3);
+  firePaste("\nbbb\n  ccc");
+  expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "aaa"\n    list-item "bbb"\n    list-item "ccc"');
+  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
+});
+
+test("a handler that throws is reported, the next is asked, and one undo takes the paste back", () => {
+  const asked: string[] = [];
+  const throws: PasteHandler = () => { throw new Error("mine threw"); };
+  const next: PasteHandler = () => { asked.push("next"); return null; };
+  handle = mount(root, paraDoc(), { paste: [throws, next], onSkip: (skip) => skips.push(skip) });
+  caretIn(root.querySelector("p")!, 5);
+  firePaste(" one\ntwo");
+  expect(skips.map((s) => s.code)).toEqual(["hook-threw"]);
+  expect(skips[0]!.detail).toContain("mine threw");
+  expect(asked).toEqual(["next"]);
+  expect([...root.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["hello one", "two"]);
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" hello");
+});
+
+test("a handler returning {} claims the paste, changes nothing, and counts a bail", () => {
+  handle = mount(root, paraDoc(), { paste: [() => ({})] });
+  caretIn(root.querySelector("p")!, 5);
+  expect(firePaste("x")).toBe(false);
+  expect(materialize(handle.getDoc())).toBe(" hello");
+  expect(handle.bailed()).toBe(1);
+});
+
+test("an empty clipboard asks no handler: an unsupported-input skip that says so, and a bail", () => {
+  const asked: string[] = [];
+  handle = mount(root, paraDoc(), { paste: [(c) => { asked.push(c.text); return null; }], onSkip: (skip) => skips.push(skip) });
+  caretIn(root.querySelector("p")!, 5);
+  firePaste("");
+  expect(asked).toEqual([]);
+  expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
+  expect(skips[0]!.detail).toContain("clipboard");
+  expect(handle.bailed()).toBe(1);
+});
+
+test("HTML with no text and a view that throws reading it: the throw is reported, then the empty text", () => {
+  const highlight = defineMark("highlight", { expands: true });
+  const throws = view(highlight, () => document.createElement("mark"), { fromHtml: () => { throw new Error("view threw"); } });
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight] });
+  handle = mount(root, paraDoc(), { schema, views: [...defaultViews, throws], onSkip: (skip) => skips.push(skip) });
+  caretIn(root.querySelector("p")!, 5);
+  expect(firePaste("", "<mark>b</mark>")).toBe(false);
+  expect(skips.map((s) => s.code)).toEqual(["hook-threw", "unsupported-input"]);
+  expect(skips[0]!.detail).toContain("view threw");
+  expect(materialize(handle.getDoc())).toBe(" hello");
+  expect(handle.bailed()).toBe(1);
+});
+
+test("a paste over a range covering a hidden block asks no handler", () => {
+  const asked: string[] = [];
+  handle = mount(root, doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
+    marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
+  ), { showBlock: (type) => type !== "heading", paste: [(c) => { asked.push(c.text); return null; }] });
+  const ps = root.querySelectorAll("p");
+  const range = document.createRange();
+  range.setStart(ps[0]!.firstChild!, 2);
+  range.setEnd(ps[1]!.firstChild!, 3);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  firePaste("X");
+  expect(asked).toEqual([]);
+  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "heX"\n  heading "hidden"\n  paragraph "ld"');
+});
+
+// ---------------------------------------------------------------- the default in a table cell
+
+const cellSchema = createSchema({ name: "cells", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
+const cellDoc = (): Doc => {
+  const row = pid("r", 0);
+  const col = pid("c", 0);
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "cell"));
+  return doc(marker(pid("p", 0), "paragraph"), tableIsland(pid("t", 0), [row], [col], { [cellKey(row, col)]: cell }));
+};
+const OL = `<ol start="3"><li><b>x</b></li></ol>`;
+
+test("a rich paste in a table cell lands with its mark and its block attribute on the right text", () => {
+  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: cellSchema });
+  const td = root.querySelector<HTMLElement>("td")!;
+  caretIn(td.querySelector("p")!, 4);
+  firePaste("x", OL, td);
+  expect(drawn(td)).toBe(`<p>cell</p><ol start="3"><li><strong>x</strong></li></ol>`);
+});
+
+test("the same over a range inside the cell", () => {
+  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: cellSchema });
+  const td = root.querySelector<HTMLElement>("td")!;
+  selectIn(td.querySelector("p")!, 1, 3);
+  firePaste("x", OL, td);
+  expect(drawn(td)).toBe(`<p>c</p><ol start="3"><li><strong>x</strong></li></ol><p>l</p>`);
+});

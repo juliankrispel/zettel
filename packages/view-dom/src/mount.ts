@@ -1,14 +1,14 @@
-import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
+import { apply, canonicalJson, defaultSchema, ROOT, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, plainPaste, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
-import { ViewThrew } from "./clipboard-html.js";
+import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
+import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { keyOf, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
+import { keyOf, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type PasteHandler, type Point, type EditorSelection } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -349,38 +349,6 @@ interface BindingCtx {
 // to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
 // surface, so they belong with the loop, not the DOM mount.
 
-// WHAT THIS SURFACE MAY BUILD -- plain booleans, and deliberately nothing richer.
-//
-// A surface whose format cannot KEEP a structure must not be able to BUILD it. That is not a
-// statement about lists or quotes; it is the general shape of a defect this repo has already
-// paid for once ("it gains the gestures, and the record cannot hold the result"): a gesture the
-// surface itself offers manufactures something the write path then refuses, so the refusal fires
-// on the author's behalf against the author's own screen.
-//
-// EVERY FIELD DEFAULTS TO TODAY'S BEHAVIOUR (absent === true). A capability is a way to say LESS
-// than the editor does by default, never more -- so every existing caller is untouched by
-// construction, and the only surfaces that change are the ones that opt out on purpose.
-//
-// These are BOOLEANS, not a vocabulary. view-dom knows nothing of any consumer's feature table
-// (a host's feature table is a newer concept than this package, which must
-// not learn its name): the consumer derives these booleans from whatever it uses to describe a
-// surface, and hands down the answer, not the question.
-export interface MountCapabilities {
-  // Whether a pasted block inherits the CARET'S block context (its parent). `false` -> every
-  // pasted block boundary mints a flat root-level `paragraph` marker (input.ts's own default),
-  // whatever the caret is standing in. Nesting that Tab builds is the keymap's to give or withhold
-  // (`keys`); this is a door onto the same nesting that needs no key at all, because a caret
-  // inside a blockquote (or a nested list item) is enough for the inherited parent to arrive with
-  // the paste.
-  readonly inheritBlockContextOnPaste?: boolean;
-  // Whether block Markdown may include headings or images, and whether it may carry explicit
-  // nested lists. These are separate from the plain-paste context fold above: Markdown can
-  // spell these shapes directly without inheriting anything from the caret.
-  readonly markdownHeadings?: boolean;
-  readonly markdownImages?: boolean;
-  readonly nestedMarkdown?: boolean;
-}
-
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
 // is then made to match the new doc via reconcile — the browser's own
@@ -424,10 +392,6 @@ export const mount = (
     // The consumer supplies the rule (for example, a predicate that
     // keeps body-text blocks and leaves out a side region).
     showBlock?: (blockType: string) => boolean;
-    // What this surface may BUILD -- see MountCapabilities above. Omitted (or any field
-    // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
-    // therefore untouched by this option's existence.
-    capabilities?: MountCapabilities;
     // The vocabulary this surface reads and edits against. Reading (the projector and every
     // island slot's reading), the rendering of structure, split, repair, plain paste and mark
     // edge rules follow this schema. Some key gestures still write the default vocabulary's type
@@ -463,9 +427,16 @@ export const mount = (
     // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
     // Like Enter, it is not asked over a range covering a block `showBlock` hides.
     keys?: readonly Keymap[];
+    // What a paste does: each handler in order, as a key's commands are, with the clipboard and
+    // the selection the paste replaces; the first to return an edit wins, and that edit is one
+    // undo step. Not asked over a range covering a block `showBlock` hides, nor for an empty
+    // clipboard. Unclaimed, the plain text lands: each further line a block of the schema's text
+    // block under the caret block's parent when that parent (or the top level) can hold it, else
+    // of the caret block's own type there. Omitted -> `[defaultPaste()]`.
+    paste?: readonly PasteHandler[];
   },
 ): MountHandle => {
-  const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
+  const { schema = defaultSchema, keys = defaultKeys, paste = [defaultPaste()] } = opts ?? {};
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
@@ -501,17 +472,6 @@ export const mount = (
     if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
     listed.add(`${kind} ${name}`);
   }
-  // A view's own paste code that throws (a `fromHtml`, an island's builder) costs the paste its
-  // rich reading, not the paste: reported, and the paste lands as its plain text. Core's own
-  // refusals still throw.
-  const pasteContained = <T>(read: () => T, plain: () => T): T => {
-    try { return read(); }
-    catch (e) {
-      if (!(e instanceof ViewThrew)) throw e;
-      opts?.onSkip?.({ code: "hook-threw", detail: `a view's paste reading threw, so the paste landed as plain text: ${e.message}` });
-      return plain();
-    }
-  };
   // A view's `ctx.setAttr`: a commit through the binding that owns the element, at the block's or
   // island's path in it (a cell's binding adds its own prefix). A block's attribute is a mark over
   // its marker, the same op `setIslandAttr` writes from an island's id. An element no longer under
@@ -1786,7 +1746,7 @@ export const mount = (
       const selection = selectionIn(handles);
       if (selection === null) return null;
       return {
-        doc, schema, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: (count) => alloc.alloc(count ?? 1)[0]!,
+        doc, schema, views, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: (count) => alloc.alloc(count ?? 1)[0]!,
         after: (ops) => {
           const next = advanceProbe(doc, ops);
           return stateOf(next, ctx.pathPrefix.length > 0 ? project(next, undefined, { schema }) : drawnRoot(next), ({ block }) => {
@@ -2113,55 +2073,6 @@ export const mount = (
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
       resetBurst();
-    };
-
-    // A block's DIRECT child blocks: live markers whose EFFECTIVE parent
-    // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
-    // skipping tombstones. A list-item may own a sub-list and/or (per the default schema,
-    // list-item->[paragraph,list]) a child paragraph.
-    const childBlocksOf = (itemId: PositionId): PositionId[] => {
-      const doc = ctx.getDoc();
-      const out: { id: PositionId; off: number }[] = [];
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const info = infoForMarker(rr.id);
-        if (info === null || info.parent === "root" || !pidEquals(info.parent, itemId)) continue;
-        out.push({ id: rr.id, off: info.off });
-      }
-      out.sort((a, b) => a.off - b.off);
-      return out.map((x) => x.id);
-    };
-
-    // The next block after the caret: the live marker with the SMALLEST offset
-    // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
-    // (EFFECTIVE type/parent). At the END of a block this is the marker that
-    // follows its content (off === caretOff); mid-text it's farther (off >
-    // caretOff); at doc end it's null.
-    const nextMarkerAt = (caretOff: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-      const doc = ctx.getDoc();
-      let bestId: PositionId | null = null;
-      let bestOff = Infinity;
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const off = offsetOf(doc, rr.id);
-        if (off === null || off < caretOff) continue;
-        if (off < bestOff) { bestOff = off; bestId = rr.id; }
-      }
-      return bestId === null ? null : infoForMarker(bestId);
-    };
-
-    // The offset just past `markerId`'s OWN inline content (its content-end):
-    // the next live marker's own offset (a block's content is exactly the run
-    // of positions between its marker and the next one, whatever that next
-    // marker is -- a child block or the next sibling; see selection.ts's
-    // OffsetMap construction), or positionCount(doc) at the very end of the
-    // document.
-    const contentEndOf = (markerId: PositionId): number => {
-      const doc = ctx.getDoc();
-      const off = offsetOf(doc, markerId);
-      if (off === null) return positionCount(doc);
-      const next = nextMarkerAt(off + 1);
-      return next ? next.off : positionCount(doc);
     };
 
     const activeMarks = (): ActiveMarks => {
@@ -2510,7 +2421,26 @@ export const mount = (
       // key it really was.
       const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
       plainEnterPending = false;
-      let intent = pasteContained((): Intent | null => intentOf(inputType, payload, lo, hi, caretBlockType, htmlPayload, views), (): Intent | null => payload ? { kind: "paste", lo, hi, text: payload } : null);
+      let intent = intentOf(inputType, payload, lo, hi, caretBlockType);
+      const pasting = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation";
+
+      // The span this edit affects, pre-edit, with the selection's direction: what undo
+      // restores, for a claimed Enter or paste and for the native edit alike. `lo`/`hi` may come from
+      // `getTargetRanges()` or be synthesized +-1 on the fallback arm, so they need not be the
+      // live Selection's span; the direction is still safe, because `selectionBackward()` is
+      // true only for a non-collapsed live Selection, and the fallback arm synthesizes only
+      // from a collapsed one.
+      const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
+      const carve = carveFor(lo, hi);
+
+      // A paste asks the `paste` handlers, as Enter asks its commands: not for an empty clipboard,
+      // and not over a range covering a region this surface hides, which the plain edit carves.
+      if (pasting) {
+        const clipboard = { text: payload ?? "", html: htmlPayload ?? "" };
+        const handlers = (clipboard.text === "" && clipboard.html === "") || (carve !== undefined && lo !== hi)
+          ? [] : paste.map((handler): Command => (state) => handler(clipboard, state));
+        if (handlers.length > 0 && claim(e, selBefore, handlers, "paste", selBefore, false)) return;
+      }
       if (!intent) {
         // REFUSED, not declined. An inputType we cannot model is cancelled here,
         // so the browser's default never runs and the DOM cannot acquire content
@@ -2530,16 +2460,13 @@ export const mount = (
         // cannot be.
         e.preventDefault();
         bailed++;
-        opts?.onSkip?.({ code: "unsupported-input", detail: `beforeinput inputType "${e.inputType}" is not modelled by this surface; the gesture was cancelled` });
+        opts?.onSkip?.({
+          code: "unsupported-input",
+          detail: pasting
+            ? `the clipboard held no text to paste, and no paste handler claimed it; the gesture was cancelled`
+            : `beforeinput inputType "${e.inputType}" is not modelled by this surface; the gesture was cancelled`,
+        });
         return;
-      }
-
-      const structuredPaste = intent.kind === "paste" ? intent.html ?? intent.markdown : undefined;
-      if (intent.kind === "paste" && structuredPaste &&
-        ((structuredPaste.headings && opts?.capabilities?.markdownHeadings === false) ||
-          (structuredPaste.images && opts?.capabilities?.markdownImages === false) ||
-          (structuredPaste.nested && opts?.capabilities?.nestedMarkdown === false))) {
-        intent = { kind: "paste", lo, hi, text: intent.text };
       }
 
       // intentOf has already turned Enter-inside-a-fence into a newline (it is in the matrix,
@@ -2553,15 +2480,6 @@ export const mount = (
         if (bi && bi.type === "code") intent = { kind: "split", lo: lo - 1, hi: lo };
       }
 
-      // The span this edit affects, pre-edit, with the selection's direction: what undo
-      // restores, for a claimed Enter and for the native edit alike. `lo`/`hi` may come from
-      // `getTargetRanges()` or be synthesized +-1 on the fallback arm, so they need not be the
-      // live Selection's span; the direction is still safe, because `selectionBackward()` is
-      // true only for a non-collapsed live Selection, and the fallback arm synthesizes only
-      // from a collapsed one.
-      const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
-      const carve = carveFor(lo, hi);
-
       // Enter and typed text ask their keymaps outside a composition (the DOM is then ahead of the
       // model), and not over a range covering a region this surface hides: the plain edit carves
       // it. No second signal follows a beforeinput, so a claim leaves the next keystroke alone.
@@ -2569,47 +2487,16 @@ export const mount = (
       const commands = asked === undefined || e.isComposing || gate.composing() || (carve !== undefined && lo !== hi) ? [] : boundTo(asked);
       if (asked !== undefined && commands.length > 0 && claim(e, selBefore, commands, asked, intent.kind === "split" ? { ...selBefore, lo: intent.lo, hi: intent.hi } : selBefore, false)) return;
 
-      // The context fold for paste's block boundaries (see the Intent comment in input.ts): a
-      // newline in pasted text makes a block in the caret's context, read from `blockInfo(lo)` in
-      // the pre-edit doc and handed to planEdit as a `sibling` -- pasting
-      // three lines into a list item yields three list items, not an item followed by two
-      // paragraphs wedged inside the <ul>. A paste never leaves a list: it has text to place.
-      //
-      // DOOR 2 of 3 (see MountCapabilities; doors 1 and 3, Tab and Enter, are keymaps). Every branch below hands planEdit a `sibling`
-      // with a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure.
-      // Paragraphs follow the existing containment vocabulary instead of naming each container
-      // here; lists and leaf blockquotes retain their specialised branches. `inheritBlockContextOnPaste:
-      // false` skips the whole fold, leaving input.ts's own default: a flat root `paragraph`
-      // marker per line. Taking Tab out of the keymap does not close it: it is a separate door.
-      if (intent.kind === "paste" && opts?.capabilities?.inheritBlockContextOnPaste !== false) {
+      // A paste no handler claimed lands as its plain text, a newline making a block: of the
+      // schema's text block under the caret block's parent when that parent (or the top level)
+      // can hold one, else of the caret block's own type there -- three lines in a list item are
+      // three items, since a list holds no paragraph.
+      if (intent.kind === "paste") {
         const bi = blockInfo(lo);
-        if (bi && bi.type === "blockquote") {
-          intent = { ...intent, sibling: { type: "paragraph", parent: bi.markerId } };
-        } else if (bi && bi.type === "list-item" && bi.parent !== "root") {
-          // `into`: the item a block paste's first block joins (input.ts's ListLanding).
-          const box = typeof attributesAt(ctx.getDoc(), bi.off)["checked"] === "boolean" ? { checked: false } : {};
-          intent = { ...intent, sibling: { type: "list-item", parent: bi.parent, ...box }, into: bi.markerId };
-        } else if (bi && bi.parent !== "root" && schema.canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
-          intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
-        }
-      }
-
-      if (intent.kind === "paste" && (intent.html ?? intent.markdown)?.block) {
-        const bi = blockInfo(lo);
-        const quote = bi?.type === "blockquote" && opts?.capabilities?.inheritBlockContextOnPaste !== false;
-        if (bi && quote) {
-          intent = { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
-        }
-        const endBlock = blockInfo(hi);
-        if (endBlock && hi < contentEndOf(endBlock.markerId)) {
-          const endQuote = endBlock.type === "blockquote";
-          const parent = endQuote ? endBlock.markerId : endBlock.parent;
-          intent = { ...intent, tail: { type: endQuote ? "paragraph" : endBlock.type, ...(parent === "root" ? {} : { parent }) } };
-        }
-        if (bi && !quote && lo === hi && isBlockEmpty(bi) && childBlocksOf(bi.markerId).length === 0) {
-          intent = intent.html
-            ? { ...intent, html: { ...intent.html, replaceEmptyAt: bi.off } }
-            : { ...intent, markdown: { ...intent.markdown!, replaceEmptyAt: bi.off } };
+        if (bi) {
+          const parent = bi.parent === "root" ? undefined : bi.parent;
+          const holds = schema.canContain(parent === undefined ? ROOT : infoForMarker(parent)?.type ?? "", schema.textBlock);
+          intent = { ...intent, sibling: { type: holds ? schema.textBlock : bi.type, ...(parent === undefined ? {} : { parent }) } };
         }
       }
 
@@ -2651,8 +2538,6 @@ export const mount = (
       const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent && tailOwnedByMe;
       const group = continues ? lastGroup! : `group-${groupSeq++}`;
 
-      // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
-      // the gesture to the browser either.
       e.preventDefault();
       // A delete of exactly one block's marker joins that block's text onto the block before it.
       // It is refused where the schema says either block holds no text: the block before would
@@ -2662,9 +2547,7 @@ export const mount = (
         bailed++;
         return;
       }
-      const planned = (edit: Intent): ReturnType<typeof planEdit> => planEdit(doc, alloc, edit, group, carve, loop.nextClock(), schema, views);
-      const edit = intent;
-      const plan = pasteContained(() => planned(edit), () => planned(edit.kind === "paste" ? plainPaste(edit) : edit));
+      const plan = planEdit(doc, alloc, intent, group, carve, loop.nextClock(), schema);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
@@ -2796,8 +2679,8 @@ export const mount = (
       }
       redoStack = [];
 
-      // Enter is always its own undo step: typing after it starts a new one.
-      if (intent.kind === "split") resetBurst();
+      // Enter and paste are always their own undo step: typing after one starts a new one.
+      if (intent.kind === "split" || intent.kind === "paste") resetBurst();
       else {
         lastGroup = group;
         lastCaretAfter = clamped;

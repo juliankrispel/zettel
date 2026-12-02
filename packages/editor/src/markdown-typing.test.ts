@@ -448,13 +448,8 @@ test("a host listing markdownTyping itself gets the rules; a host keymap before 
   expect(shape()).toBe('paragraph "#"');
 });
 
-test("typing is not governed by capabilities: markdownHeadings: false still types a heading; keys without markdownTyping do not", () => {
-  start(undefined, { capabilities: { markdownHeadings: false, nestedMarkdown: false } });
-  caret(0);
-  type("# ");
-  expect(shape()).toBe("heading");
-
-  start(undefined, { capabilities: { markdownHeadings: false }, keys: defaultKeys });
+test("keys without markdownTyping do not convert typed markdown", () => {
+  start(undefined, { keys: defaultKeys });
   caret(0);
   type("# ");
   expect(shape()).toBe('paragraph "# "');

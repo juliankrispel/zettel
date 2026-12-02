@@ -1,35 +1,46 @@
 // @vitest-environment jsdom
-// Two view-side trial applies resolve registers at the clock the commit will carry: the paste
-// planner's post-paste trial (input.ts, where the pasted marks are placed) and the mount's probe
+// Two view-side trial applies resolve registers at the clock the commit will carry: the default
+// paste's post-paste trial (default-paste.ts, where the pasted marks are placed) and the mount's probe
 // chain (`advanceProbe`, where a multi-root batch lets each root see the roots before it). Each
 // test sets up registers the engine already stamped, so a trial at clock 0 would lose to them and
 // plan against a document the commit never produces.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  addMark, apply, doc, highClock, marker, materialize, offsetOf, pid, spliceAt, text, tx,
+  addMark, apply, doc, highClock, marker, materialize, offsetOf, pid, text, tx,
   type MarkChange, type Op,
 } from "@zettel/model";
-import { createTxnLoop } from "@zettel/editor-core";
 import { project } from "@zettel/projection";
-import { intentOf, planEdit } from "./input.js";
+import { defaultPaste } from "./default-paste.js";
+import type { EditorState } from "./commands.js";
 import { mount, type MountHandle } from "./mount.js";
 
 test("a paste over text that was deleted and undone anchors its marks on the document the commit produces", () => {
-  const loop = createTxnLoop(doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello world")), { peer: "user" });
+  handle = mount(root, doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello world")), { peer: "user" });
+  const selectWorld = (): void => {
+    const range = document.createRange();
+    range.setStart(root.querySelector("p")!.firstChild!, 6);
+    range.setEnd(root.querySelector("p")!.firstChild!, 11);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  };
   // Delete "world" and undo: its liveness register now holds the undo's clocked stamp.
-  loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(loop.getDoc(), 7, 5, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
-  loop.undoRedo("undo");
-  expect(materialize(loop.getDoc())).toBe(" hello world");
-  expect(highClock(loop.getDoc())).toBeGreaterThan(1);
+  selectWorld();
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+  expect(materialize(handle.getDoc())).toBe(" hello ");
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" hello world");
+  expect(highClock(handle.getDoc())).toBeGreaterThan(1);
 
-  const before = loop.getDoc();
-  const intent = intentOf("insertFromPaste", "**X**", 7, 12, "paragraph");
-  expect(intent).toMatchObject({ kind: "paste", markdown: expect.anything() });
-  const clock = loop.nextClock();
-  const plan = planEdit(before, loop.alloc, intent!, undefined, undefined, clock);
-  if (plan === null) throw new Error("paste planned nothing");
-  const splices = plan.txn.ops.filter((op): op is Exclude<Op, MarkChange> => op.op !== "mark");
-  const marks = plan.txn.ops.filter((op): op is MarkChange => op.op === "mark");
+  // The edit `defaultPaste` makes for "**X**" over "world", read at the live selection.
+  selectWorld();
+  let state: EditorState | undefined;
+  handle.run((s) => { state = s; return null; });
+  const before = handle.getDoc();
+  const edit = defaultPaste()({ text: "**X**", html: "" }, state!);
+  if (edit?.ops === undefined) throw new Error("paste planned nothing");
+  const clock = highClock(before) + 1;
+  const splices = edit.ops.filter((op): op is Exclude<Op, MarkChange> => op.op !== "mark");
+  const marks = edit.ops.filter((op): op is MarkChange => op.op === "mark");
   expect(marks).toHaveLength(1);
 
   // The oracle: the pasted text applied at the commit's clock, and the bold placed over the "X"
@@ -45,9 +56,18 @@ test("a paste over text that was deleted and undone anchors its marks on the doc
   expect(planned.type).toBe("bold");
   expect(marks[0]).toEqual(addMark(committedText, xOff, xOff + 1, "bold", planned.id, planned.value));
 
-  loop.commit(plan.txn, "edit");
-  expect(materialize(loop.getDoc())).toBe(" hello X");
+  // And through the surface, the same paste lands bold.
+  selectWorld();
+  firePaste("**X**");
+  expect(root.innerHTML.replace(/ data-z="[^"]*"/g, "")).toContain("hello <strong>X</strong>");
+  expect(materialize(handle.getDoc())).toBe(" hello X");
 });
+
+const firePaste = (plain: string): void => {
+  const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
+  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? plain : "" } });
+  root.dispatchEvent(event);
+};
 
 // ── the probe chain ───────────────────────────────────────────────────────────────────────────
 

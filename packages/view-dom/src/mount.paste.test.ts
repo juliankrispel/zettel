@@ -312,23 +312,23 @@ test("loose inline text before a claimed element is its own paragraph, before th
   expect(root.querySelector("strong")!.textContent).toBe("x");
 });
 
-test("a listed island whose builder answers with another type is refused: the paste throws and the document is untouched", () => {
+test("a listed island whose builder answers with another type is refused: reported, and the plain text lands", () => {
   const rogue: Island = { ...callout, fromHtml: (el) => claimsCallout(el, "undeclared") };
-  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, rogue], schema: calloutSchema });
+  const skips: string[] = [];
+  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, rogue], schema: calloutSchema, onSkip: (skip) => skips.push(skip.detail) });
   caretInEmpty("p");
-  const before = handle.getDoc();
   const errors: string[] = [];
   const onError = (e: ErrorEvent): void => { errors.push(e.message); e.preventDefault(); };
   window.addEventListener("error", onError);
   const leftToBrowser = firePaste("one\ninside", root, `<p>one</p><aside data-tone="warn"><p>inside</p></aside>`);
   window.removeEventListener("error", onError);
 
-  expect(errors).toEqual([`paste: island "callout" built a "undeclared"`]);
+  expect(errors).toEqual([]);
   expect(leftToBrowser).toBe(false);
-  expect(handle.getDoc()).toBe(before);
-
-  firePaste("after");
-  expect(shapeOf(handle.getDoc())).toEqual(["paragraph after"]);
+  expect(skips).toHaveLength(1);
+  expect(skips[0]).toContain(`paste: island "callout" built a "undeclared"`);
+  expect(shapeOf(handle.getDoc())).toEqual(["paragraph one", "paragraph inside"]);
+  expect(islandRuns(handle.getDoc())).toEqual([]);
 });
 
 test("an island that passes leaves the pasted text exactly as with no islands listed", () => {

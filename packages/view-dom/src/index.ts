@@ -1,8 +1,9 @@
 export const VIEW_DOM = "0.0.0";
 
-export { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
+export { mount, type MountHandle, type CommitOrigin, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
-export { keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap } from "./commands.js";
+export { keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler } from "./commands.js";
+export { defaultPaste } from "./default-paste.js";
 export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList } from "./default-keys.js";
 export { render, renderInert } from "./render.js";
 export { defaultViews, safeHref } from "./default-views.js";

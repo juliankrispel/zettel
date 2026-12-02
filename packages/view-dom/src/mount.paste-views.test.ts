@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, apply, createAllocator, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
+import { addMark, apply, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
 import { project, rootBlocks } from "@zettel/projection";
 import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { intentOf, planEdit } from "./input.js";
+import { defaultPaste } from "./default-paste.js";
+import type { EditorState } from "./commands.js";
 import { view, type Island, type View } from "./islands/island-view.js";
 
 // A host's own block and mark read back from pasted HTML by the views that draw them (paste slice
@@ -305,15 +306,15 @@ for (const [what, thrower, plain, html, lands] of throwers) {
   });
 }
 
-test("core's own refusal of what an island built is not contained: it still escapes, and nothing is written", () => {
+test("core's own refusal of what an island built is contained as a view's throw is: one skip, and the plain text lands", () => {
   const rogue = noteView((el) => el.tagName === "ASIDE" ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "undeclared", {}, {}) : null);
   handle = mountPage(xDoc(), [...defaultViews, rogue]);
-  const before = handle.getDoc();
   caretIn(root.querySelector("p")!, 1);
 
-  expect(throwing(() => firePaste("two", "<aside>two</aside>"))).toEqual({ errors: [`paste: island "note" built a "undeclared"`], leftToBrowser: false });
-  expect(handle.getDoc()).toBe(before);
-  expect(skips).toEqual([]);
+  expect(throwing(() => firePaste("two", "<aside>two</aside>"))).toEqual({ errors: [], leftToBrowser: false });
+  expect(drawn()).toBe("<p>xtwo</p>");
+  expect(skips.map((skip) => skip.code)).toEqual(["hook-threw"]);
+  expect(skips[0]!.detail).toContain(`paste: island "note" built a "undeclared"`);
 });
 
 // ---------------------------------------------------------------- what the schema does not declare
@@ -340,11 +341,18 @@ test("with a schema that has no heading, a pasted <h1> and a pasted `# x` are te
 // The default views read a heading, a code block, bold and a language; a schema of paragraphs
 // alone declares none of them, so what they read is rewritten after reading.
 test("what the views read but the schema does not declare: an unknown block is the text block, an undeclared mark or attribute is not written", () => {
-  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x"));
+  // A mount can list only views its schema declares, so the state is read off one and handed to
+  // `defaultPaste` with the default views.
   const written = (plain: string, html: string): { markers: string[]; marks: string[] } => {
-    const intent = intentOf("insertFromPaste", plain, 2, 2, "paragraph", html, defaultViews);
-    const plan = planEdit(d, createAllocator("user", 5), intent!, undefined, undefined, 1, paragraphsOnly, defaultViews);
-    return { markers: markerTypes(apply(d, plan!.txn)), marks: plan!.txn.ops.flatMap((op) => op.op === "mark" ? [op.markOp.type] : []) };
+    handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x")), { schema: paragraphsOnly });
+    caretIn(root.querySelector("p")!, 1);
+    let state: EditorState | undefined;
+    handle.run((s) => { state = s; return null; });
+    const ops = defaultPaste()({ text: plain, html }, { ...state!, views: defaultViews })!.ops!;
+    const d = handle.getDoc();
+    handle.destroy();
+    handle = undefined;
+    return { markers: markerTypes(apply(d, tx({ origin: "user", peer: "user" }, ...ops))), marks: ops.flatMap((op) => op.op === "mark" ? [op.markOp.type] : []) };
   };
   expect(written("b", "<b>b</b>")).toEqual({ markers: ["paragraph"], marks: [] });
   expect(written("c", `<pre><code class="language-js">c</code></pre>`)).toEqual({ markers: ["paragraph", "paragraph"], marks: [] });

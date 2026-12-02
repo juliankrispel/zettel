@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, defaultViews, defaultKeys, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
+import { mount, defaultViews, defaultKeys, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
@@ -330,14 +330,9 @@ export const createEditor = (opts?: {
   // no caret, and its model offsets are untouched (block offsets come from each block's own
   // marker id, never from tree order). Omitted -> every block renders, unchanged.
   showBlock?: (blockType: string) => boolean;
-  // Pass-through to core view-dom `mount`'s own `capabilities` option (see MountCapabilities in
-  // mount.ts) -- NOT a new view-dom surface, just re-exposing the existing one at this layer.
-  // Plain booleans naming what this surface may BUILD; every field defaults to today's behaviour,
-  // so omitting it (as every caller before this did) changes nothing. A consumer with a richer
-  // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
-  // neither this layer nor view-dom learns the question. `markdownHeadings`, `markdownImages`
-  // and `nestedMarkdown` govern a paste only; typed markdown is `keys` (see below).
-  capabilities?: MountCapabilities;
+  // Pass-through to core view-dom `mount`'s own `paste` option: the handlers a paste asks, in
+  // order. Omitted -> `mount`'s default.
+  paste?: readonly PasteHandler[];
   // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
   // edge rules follow it; some key gestures (the Enter and Backspace rules, block insertion)
@@ -354,8 +349,7 @@ export const createEditor = (opts?: {
   // built-ins.
   views?: readonly View[] | undefined;
   // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `markdownTyping`, then
-  // `defaultKeys`. Passed -> exactly these: keys without `markdownTyping` close the typing rules,
-  // which `capabilities` does not govern.
+  // `defaultKeys`. Passed -> exactly these: keys without `markdownTyping` close the typing rules.
   keys?: readonly Keymap[];
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
@@ -441,7 +435,7 @@ export const createEditor = (opts?: {
         alloc?: Allocator;
         showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
-        capabilities?: MountCapabilities;
+        paste?: readonly PasteHandler[];
         schema: Schema;
         views: readonly View[] | undefined;
         keys: readonly Keymap[];
@@ -449,7 +443,7 @@ export const createEditor = (opts?: {
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
-      if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
+      if (opts?.paste !== undefined) mountOpts.paste = opts.paste;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;

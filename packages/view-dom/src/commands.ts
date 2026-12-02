@@ -1,13 +1,21 @@
 import { addMark, applyOp, attributesAt, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
+import type { View } from "./islands/island-view.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
 export type Command = (state: EditorState) => Edit | null;
+
+// What a paste carries: its plain text and its HTML, each "" when the clipboard holds none.
+export interface Clipboard { readonly text: string; readonly html: string }
+// What a host lists to handle a paste, asked as a command is: null passes to the next.
+export type PasteHandler = (clipboard: Clipboard, state: EditorState) => Edit | null;
 
 // What a command is handed: one surface's document, read at the moment the key arrived.
 export interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
+  /** The views this surface draws and reads with. */
+  readonly views: readonly View[];
   readonly selection: EditorSelection;
   /** A handle for a block the surface draws; undefined for any other id, a hidden block's included. */
   block(id: PositionId): BlockHandle | undefined;

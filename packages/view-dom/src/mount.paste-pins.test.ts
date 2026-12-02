@@ -74,22 +74,27 @@ const cellDoc = (): Doc => {
 
 // ---------------------------------------------------------------- undo
 
-test("PIN: typing right after a plain paste joins the paste's undo step", () => {
+// Flipped by slice 4b: on the base the typing joined the paste's step.
+test("typing right after a plain paste starts its own undo step", () => {
   handle = mount(root, paraDoc());
   caretIn(root.querySelector("p")!, 5);
   firePaste(" world");
   fireType("!");
   expect(materialize(handle.getDoc())).toBe(" hello world!");
   handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" hello world");
+  handle.undo();
   expect(materialize(handle.getDoc())).toBe(" hello");
 });
 
-test("PIN: typing right after a rich paste joins the paste's undo step", () => {
+test("typing right after a rich paste starts its own undo step", () => {
   handle = mount(root, paraDoc());
   caretIn(root.querySelector("p")!, 5);
   firePaste("bold", "<b>bold</b>");
   fireType("!");
   expect(drawn()).toBe("<p>hello<strong>bold!</strong></p>");
+  handle.undo();
+  expect(drawn()).toBe("<p>hello<strong>bold</strong></p>");
   handle.undo();
   expect(materialize(handle.getDoc())).toBe(" hello");
 });
@@ -132,7 +137,9 @@ test("PIN: lines pasted in a code block become text blocks", () => {
 
 // ---------------------------------------------------------------- a range over a hidden block
 
-test("PIN: a rich paste over a range covering a hidden block lands rich, the hidden block untouched", () => {
+// Flipped by slice 4b: the handlers are not asked over a hidden block, so the plain text lands,
+// carved around it. On the base the paste landed rich, with a stray empty paragraph.
+test("a rich paste over a range covering a hidden block lands as its plain text, the hidden block untouched", () => {
   handle = mount(root, doc(
     marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
     marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
@@ -145,8 +152,8 @@ test("PIN: a rich paste over a range covering a hidden block lands rich, the hid
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
   firePaste("X", "<p><b>X</b></p>");
-  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "he"\n  paragraph "X"\n  paragraph\n  heading "hidden"\n  paragraph "ld"');
-  expect(drawn()).toBe("<p>he</p><p><strong>X</strong></p><p><br></p><p>ld</p>");
+  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "heX"\n  heading "hidden"\n  paragraph "ld"');
+  expect(drawn()).toBe("<p>heX</p><p>ld</p>");
 });
 
 // ---------------------------------------------------------------- markdown through bare mount

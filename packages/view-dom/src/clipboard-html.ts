@@ -7,10 +7,6 @@ export interface HtmlPaste {
   readonly source: string;
   readonly plain: string;
   readonly block: boolean;
-  readonly headings: boolean;
-  readonly images: boolean;
-  readonly nested: boolean;
-  readonly replaceEmptyAt?: number;
 }
 
 export interface PasteMark {
@@ -31,14 +27,6 @@ const boundary = (el: HTMLElement): boolean =>
 const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
 const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
-
-/** A throw from a view's own paste code (`fromHtml`, an island's builder). mount contains it: the
- *  paste lands as its plain text. Any other throw is core's, and escapes. */
-export class ViewThrew extends Error {}
-const asked = <T>(ask: () => T): T => {
-  try { return ask(); }
-  catch (e) { throw e instanceof ViewThrew ? e : new ViewThrew(e instanceof Error ? e.message : String(e)); }
-};
 
 const parsedBody = (source: string): HTMLElement | null => {
   try { return new DOMParser().parseFromString(source, "text/html").body; }
@@ -87,7 +75,7 @@ class Reader {
     if (found !== undefined) return found;
     found = null;
     for (const { definition, fromHtml } of this.blockViews) {
-      const answer = asked(() => fromHtml!(el));
+      const answer = fromHtml!(el);
       if (!answer) continue; // null, and from an untyped host undefined or false, passes
       const attrs = Object.entries(definition.attrs).filter(([name, type]) => attrFits(answer[name], type));
       found = { definition, attrs: Object.fromEntries(attrs.map(([name]) => [name, answer[name]])) };
@@ -103,7 +91,7 @@ class Reader {
     if (found !== undefined) return found;
     found = null;
     for (const island of this.islands) {
-      const build = asked(() => island.fromHtml?.(el));
+      const build = island.fromHtml?.(el);
       if (build) { found = { island, build }; break; } // null, and from an untyped host undefined or false, passes
     }
     this.builds.set(el, found);
@@ -115,7 +103,7 @@ class Reader {
     let found = this.marked.get(el);
     if (found !== undefined) return found;
     found = this.markViews.flatMap(({ definition: { name, value: type }, fromHtml }) => {
-      const answer = asked(() => fromHtml!(el));
+      const answer = fromHtml!(el);
       if (type === undefined) return answer === true ? [{ type: name }] : [];
       // false passes here too, as it does for a block or an island, even for a boolean value.
       return answer !== "" && answer !== false && attrFits(answer, type) ? [{ type: name, value: answer }] : [];
@@ -187,14 +175,7 @@ export const htmlPasteOf = (source: string, plain: string, views: readonly View[
   // paste is block content even when no block element carries it ("one<br>two").
   const breaks = [...body.querySelectorAll("br")].some((br) => br.closest("pre") === null);
   const block = breaks || top.some((node) => reader.blockLevel(node) || reader.wrapsBlocks(node));
-  return {
-    source,
-    plain,
-    block,
-    headings: body.querySelector("h1,h2,h3,h4,h5,h6") !== null,
-    images: body.querySelector("figure,img") !== null,
-    nested: body.querySelector("li ul,li ol,blockquote > p,details > :not(summary)") !== null,
-  };
+  return { source, plain, block };
 };
 
 // Leading and trailing whitespace inside a pasted block is source formatting (indentation,
@@ -277,7 +258,7 @@ const claimedBy = (el: HTMLElement, reader: Reader, alloc: Allocator, schema: Sc
   const { island: { definition }, build } = found;
   before();
   const host = alloc.alloc(1)[0]!;
-  const run = asked(() => build(pasteCtx(alloc, schema, reader)));
+  const run = build(pasteCtx(alloc, schema, reader));
   if (run.islandType !== definition.name) throw new Error(`paste: island "${definition.name}" built a "${run.islandType}"`);
   return { host, run };
 };
