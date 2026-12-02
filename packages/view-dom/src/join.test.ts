@@ -399,11 +399,8 @@ test("keys: [] and Delete at the end of a paragraph before a list", () => {
   start(d, { keys: [] });
   caretAt(2);
   expect([key("Delete").defaultPrevented, deleteForward().defaultPrevented]).toEqual([false, true]);
-  // No text lands in a block that holds none: the plain delete removes the list's marker, and the
-  // item, still naming it, is drawn in a list as before.
-  const runs = [...h().getDoc().store.runs()];
-  expect([runs.map((r) => r.kind === "marker" ? `${r.markerType}${r.deleted ? " deleted" : ""}` : r.kind), shape(), h().selectionOffsets(), h().bailed()])
-    .toEqual([["paragraph", "text", "list deleted", "list-item", "text"], 'paragraph "p"\nlist\n  list-item "a"', { from: 2, to: 2 }, 0]);
+  // Core refuses: deleting the list's marker alone would orphan its items.
+  expect([h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
 });
 
 test("default keys and Delete at the end of a paragraph before a two-item list", () => {
@@ -415,17 +412,10 @@ test("default keys and Delete at the end of a paragraph before a two-item list",
   );
   start(d);
   caretAt(2);
-  const keyPrevented = key("Delete").defaultPrevented;
-  const inputPrevented = deleteForward().defaultPrevented;
-  const runs = [...h().getDoc().store.runs()];
-  // No default command claims it, so the plain delete runs as with `keys: []`: the list's marker
-  // is deleted and both items, still naming it, are drawn in a list the reading makes up.
-  const listId = (x: Doc): unknown => {
-    const list = project(x, undefined, { schema: testSchema }).children[1]!;
-    return "id" in list ? list.id : "no id";
-  };
-  expect([keyPrevented, inputPrevented, runs.map((r) => r.kind === "marker" ? `${r.markerType}${r.deleted ? " deleted" : ""}` : r.kind), shape(), listId(d), listId(h().getDoc()), h().selectionOffsets(), h().bailed()])
-    .toEqual([false, true, ["paragraph", "text", "list deleted", "list-item", "text", "list-item", "text"], 'paragraph "p"\nlist\n  list-item "a"\n  list-item "b"', pid("i", 0), "no id", { from: 2, to: 2 }, 0]);
+  // No default command claims it, so the plain delete is asked, and core refuses it as with
+  // `keys: []`: deleting the list's marker alone would orphan its items.
+  expect([key("Delete").defaultPrevented, deleteForward().defaultPrevented]).toEqual([false, true]);
+  expect([h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
 });
 
 test("Backspace at a first list item while composing outdents nothing", () => {
@@ -521,19 +511,18 @@ test("Delete at the end of a list item before a nested list changes nothing and 
 
 test("keys: [] and Delete at the end of a list item before a nested list", () => {
   const L = pid("l", 0), A = pid("a", 0), L2 = pid("l", 10);
-  start(doc(
+  const d = doc(
     marker(L, "list"),
     marker(A, "list-item", {}, L), text(pid("a", 1), "a"),
     marker(L2, "list", {}, A),
     marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
-  ), { keys: [] });
+  );
+  start(d, { keys: [] });
   caretAt(3);
   expect(key("Delete").defaultPrevented).toBe(false);
   expect(deleteForward().defaultPrevented).toBe(true);
-  // The generic delete removes the nested list's marker; its item, stored under that list, is drawn
-  // in a list at the top level, its text kept.
-  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "a"\nlist\n  list-item "c"', { from: 3, to: 3 }]);
-  expect(liveMarkers(h().getDoc()).map((m) => `${m.peer}:${m.counter}`)).toEqual(["l:0", "a:0", "c:0"]);
+  // Core refuses: deleting the nested list's marker alone would orphan its item.
+  expect([h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([d, { from: 3, to: 3 }, 1]);
 });
 
 for (const hidden of ["paragraph", "blockquote"]) {

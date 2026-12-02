@@ -3027,10 +3027,11 @@ export const mount = (
       // Cancelled before planning: a plan that throws (an island's paste builder) must not leave
       // the gesture to the browser either.
       e.preventDefault();
-      // A delete of exactly one block's marker joins that block's text onto the block before it;
-      // where the schema says that block holds no text, it is refused.
-      const joinsOnto = intent.kind === "delete" && hi - lo === 1 && blockInfo(hi)?.off === lo ? blockInfo(lo) : null;
-      if (joinsOnto !== null && schema.block(joinsOnto.type)?.text === false) {
+      // A delete of exactly one block's marker joins that block's text onto the block before it.
+      // It is refused where the schema says either block holds no text: the block before would
+      // take text it cannot hold, and the block deleted would orphan what it holds.
+      const textless = (bi: BlockInfo | null): boolean => bi !== null && schema.block(bi.type)?.text === false;
+      if (intent.kind === "delete" && hi - lo === 1 && blockInfo(hi)?.off === lo && (textless(blockInfo(lo)) || textless(blockInfo(hi)))) {
         bailed++;
         return;
       }
