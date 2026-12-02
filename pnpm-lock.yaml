@@ -121,6 +121,12 @@ importers:
         specifier: workspace:*
         version: link:../test-islands
 
+  packages/outsider-probe:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+
   packages/projection:
     dependencies:
       '@zettel/model':

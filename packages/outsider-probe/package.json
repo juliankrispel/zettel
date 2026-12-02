@@ -1,0 +1,9 @@
+{
+  "name": "@zettel/outsider-probe",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "dependencies": { "@zettel/editor": "workspace:*" }
+}

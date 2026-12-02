@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+// What the public surface does at the edges of the probe: serialising, error messages, and the
+// defaults that surprised.
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { builtinViews, createEditor, deserialize, serialize, view, type Editor } from "@zettel/editor";
+import { callout, calloutDef, createCalloutEditor, highlight } from "./index.js";
+import { caret, drawn, firePaste, press, select, shape, type } from "./harness.js";
+
+let el: HTMLElement;
+let editor: Editor | undefined;
+beforeEach(() => { el = document.body.appendChild(document.createElement("div")); });
+afterEach(() => { editor?.destroy(); editor = undefined; el.remove(); window.getSelection()?.removeAllRanges(); });
+
+const start = (opts: Parameters<typeof createEditor>[0] = {}): Editor => {
+  editor?.destroy();
+  el.replaceChildren();
+  editor = createCalloutEditor({ peer: "me", ...opts }).mount(el);
+  caret(el.querySelector("p")!, 0);
+  return editor;
+};
+const ed = (): Editor => editor!;
+
+// A callout holding "note", with a paragraph "inner" inside it, tone warn and "inner" highlighted.
+const sample = async (): Promise<void> => {
+  start();
+  type(el, "note");
+  await press(el, "c", { mod: true, shift: true });
+  caret(el.querySelector("aside")!, "info".length + 4);
+  await press(el, "Enter");
+  type(el, "inner");
+  el.querySelector<HTMLButtonElement>("button.callout-tone")!.click();
+  select(el.querySelector("aside p")!, 0, 5);
+  await press(el, "h", { mod: true, shift: true });
+};
+
+test("serialize/deserialize carry the callout, its tone and the highlight into a new editor", async () => {
+  await sample();
+  expect(shape(ed())).toBe('callout[tone=warn] "note"\n  paragraph "inner"');
+  const saved = serialize(ed().doc);
+  start({ doc: deserialize(saved) });
+  expect(shape(ed())).toBe('callout[tone=warn] "note"\n  paragraph "inner"');
+  expect(drawn(el)).toBe('<aside class="callout" data-tone="warn"><button type="button" class="callout-tone">warn</button>note<p><mark data-color="yellow">inner</mark></p></aside>');
+});
+
+// MISSING EXPORT: nothing in @zettel/editor turns a Doc into HTML. view-dom's `renderInert` is
+// not re-exported, so the only HTML an outsider can get is a mounted editor's live DOM, which
+// carries the mount's data-z/contenteditable bookkeeping and the views' own controls.
+test.skip("the document as HTML -- needs `renderInert` (view-dom) re-exported from @zettel/editor", () => {});
+
+// MISSING EXPORT: nothing in @zettel/editor turns a Doc into Markdown. @zettel/markdown's
+// `fromDoc`/`serialize` are not re-exported, and they take no per-block or per-mark writer, so a
+// callout and a highlight would have no Markdown spelling even if they were.
+test.skip("the document as Markdown -- needs @zettel/markdown's `fromDoc` + `serialize`, with a hook for custom blocks and marks", () => {});
+
+// MISSING EXPORT: a block attribute can only be changed from inside its own view (`ctx.setAttr`).
+// No exported command or op sets one (view-dom's commands use model's `setIslandAttr`), so a
+// "set tone" key or toolbar button outside the callout cannot be written.
+test.skip("a command that sets the callout's tone -- needs a `setAttr(block, name, value)` command or model's `setIslandAttr`", () => {});
+
+test("a pasted tone outside the enum is dropped, not refused: the callout has no tone", () => {
+  start();
+  firePaste(el, "x", '<aside class="callout" data-tone="danger"><p>x</p></aside>');
+  expect(shape(ed())).toBe('callout\n  paragraph "x"');
+});
+
+test("a definition that contains a name no block provides is refused when the editor is created", () => {
+  const bad = view({ ...calloutDef, contains: ["paragraf"] }, () => document.createElement("aside"));
+  expect(() => createEditor({ views: [...builtinViews, bad] })).toThrow('schema: "callout" contains "paragraf", which no block or group provides');
+});
+
+test("a mark named like a default one but declared differently is refused, telling you to pass a schema you cannot build", () => {
+  const bold = view({ kind: "mark", name: "bold", expands: false } as const, () => document.createElement("b"));
+  expect(() => createEditor({ views: [...builtinViews, bold] })).toThrow('createEditor: mark "bold" is declared differently from the default: pass a schema');
+});
+
+test("passing `views` without `builtinViews` silently drops bold, lists' views, and every other default view", async () => {
+  editor = createEditor({ peer: "me", views: [callout, highlight] }).mount(el);
+  caret(el.firstElementChild!, 0);
+  type(el, "hi");
+  select(el.firstElementChild!, 0, 2);
+  await press(el, "b", { mod: true });
+  // The paragraph is a bare div, and bold is written but not drawn.
+  expect(drawn(el)).toBe('<div data-block-type="paragraph">hi</div>');
+  expect(serialize(ed().doc)).toContain('"bold"');
+});
+
+test("turning a callout that holds a paragraph back into a paragraph: the paragraph cannot hold it, so it is drawn beside", async () => {
+  start();
+  type(el, "note");
+  await press(el, "c", { mod: true, shift: true });
+  caret(el.querySelector("aside")!, "info".length + 4);
+  await press(el, "Enter");
+  type(el, "inner");
+  caret(el.querySelector("aside")!, "info".length + 1);
+  await press(el, "c", { mod: true, shift: true });
+  expect(shape(ed())).toBe('paragraph "note"\nparagraph "inner"');
+});
+
+test("Mod-Shift-h at a collapsed caret does nothing: a valued mark cannot be armed for the next typed text", async () => {
+  start();
+  type(el, "ab");
+  await press(el, "h", { mod: true, shift: true });
+  type(el, "c");
+  expect(drawn(el)).toBe("<p>abc</p>");
+});
+
+test("editor.activeMarks() never reports the highlight, even over highlighted text", async () => {
+  start();
+  type(el, "hello");
+  select(el.querySelector("p")!, 0, 5);
+  await press(el, "h", { mod: true, shift: true });
+  select(el.querySelector("p")!, 0, 5);
+  expect(el.querySelector("mark")).not.toBeNull();
+  expect(ed().activeMarks()).toEqual({});
+});

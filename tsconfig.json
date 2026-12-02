@@ -27,6 +27,7 @@
     { "path": "packages/island-table" },
     { "path": "packages/island-figure" },
     { "path": "packages/markdown" },
-    { "path": "packages/editor" }
+    { "path": "packages/editor" },
+    { "path": "packages/outsider-probe" }
   ]
 }
