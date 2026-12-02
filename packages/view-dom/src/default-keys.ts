@@ -1,4 +1,4 @@
-import { defaultBlocks, defaultMarks, indent, marker, pidEquals, spliceAt, turnInto, type Op } from "@zettel/model";
+import { defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, spliceAt, turnInto, type Op } from "@zettel/model";
 import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, selectedBlocks, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 
 const bold = toggleMark(defaultMarks.bold);
@@ -106,12 +106,19 @@ const moveItems = (state: EditorState, order: (items: readonly BlockHandle[]) =>
     last = now === undefined ? [] : move(at, now) ?? [];
     ops.push(...last);
   }
-  return ops.length === 0 ? {} : { ops, ...kept(state.selection) };
+  return ops.length === 0 ? {} : { ops, ...kept(state) };
 };
 
-// The selection as an edit names it, by block id and offset; none for a selected island.
-const kept = (s: EditorSelection): Pick<Edit, "selection"> => {
-  if (s.kind === "island") return {};
+// The selection as an edit names it, by block id and offset; a selected island is the one position
+// it holds in its block.
+const kept = (state: EditorState): Pick<Edit, "selection"> => {
+  const s = state.selection;
+  if (s.kind === "island") {
+    const at = offsetOf(state.doc, s.island.id);
+    if (at === null) return {};
+    const k = at - offsetAt(state.doc, { block: s.block, offset: 0 });
+    return { selection: { anchor: { block: s.block.id, offset: k }, focus: { block: s.block.id, offset: k + 1 } } };
+  }
   if (s.kind === "cursor") return { selection: { anchor: { block: s.block.id, offset: s.offset } } };
   return { selection: { anchor: { block: s.anchor.block.id, offset: s.anchor.offset }, focus: { block: s.focus.block.id, offset: s.focus.offset } } };
 };
@@ -128,13 +135,13 @@ export const outdentFirstListItem: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.type !== "list-item" || s.block.parent === undefined) return null;
   const before = blockBefore(state, s.block);
-  return before !== undefined && pidEquals(before.id, s.block.parent.id) ? { ops: outdentOps(state, s.block), ...kept(s) } : null;
+  return before !== undefined && pidEquals(before.id, s.block.parent.id) ? { ops: outdentOps(state, s.block), ...kept(state) } : null;
 };
 
 // Enter at a cursor in an empty list item moves it one level out.
 export const leaveEmptyListItem: Command = (state) => {
   const s = state.selection;
-  return s.kind === "cursor" && s.block.type === "list-item" && s.block.isEmpty ? { ops: outdentOps(state, s.block), ...kept(s) } : null;
+  return s.kind === "cursor" && s.block.type === "list-item" && s.block.isEmpty ? { ops: outdentOps(state, s.block), ...kept(state) } : null;
 };
 
 // Enter in a list item makes another item of its list, unchecked in a todo list, and the item's

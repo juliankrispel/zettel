@@ -106,7 +106,7 @@ const buildThreeItemList = (): void => {
 
 // a / (b, c both nested under a) -- copied from mount.list-outdent.test.ts's
 // buildAWithNestedBAndC (not exported).
-const buildAWithNestedBAndC = (): void => {
+const buildAWithNestedBAndC = async (): Promise<void> => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
@@ -118,6 +118,7 @@ const buildAWithNestedBAndC = (): void => {
   let items = root.querySelectorAll("li");
   selectIn(items[1]!, items[1]!.textContent!.length);
   fireTab(); // nest "b" under "a"
+  await Promise.resolve();
   items = root.querySelectorAll("li");
   selectIn(items[1]!, items[1]!.textContent!.length); // "b" (now nested)
   fireEnter();
@@ -174,8 +175,8 @@ test("multi-indent: selecting sibling items indents them together as one undo un
   );
 });
 
-test("multi-outdent: Shift+Tab on a multi-item selection outdents them together", () => {
-  buildAWithNestedBAndC(); // a / (b, c nested under a)
+test("multi-outdent: Shift+Tab on a multi-item selection outdents them together", async () => {
+  await buildAWithNestedBAndC(); // a / (b, c nested under a)
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n        list-item "c"'
   );

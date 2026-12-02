@@ -302,7 +302,7 @@ test("Undo after outdenting the first item restores the original single 3-item l
 // fix respects it: the new sub-list is parented via a mark ("list", parent =
 // the outdented item's id), not spliced as a nested `list`-under-`list`. This
 // test now locks in the CORRECTED behavior.
-test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list -- trailing sibling follows as its own child (BUG B, fixed)", () => {
+test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list -- trailing sibling follows as its own child (BUG B, fixed)", async () => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, 1);
@@ -314,6 +314,7 @@ test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list -- trailing 
   let items = root.querySelectorAll("li");
   selectIn(items[1]!, 1); // caret in item2 ("b")
   fireTab(); // nest item2 under item1: item1 has sub-list L containing item2 ("b")
+  await Promise.resolve();
 
   // Add item3 ("c") as a SIBLING of item2 within the sub-list (Enter at end of nested item2).
   const innerLiBefore = root.querySelector("ul")!.children[0]!.querySelector("ul")!.children[0]!;

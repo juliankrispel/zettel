@@ -174,13 +174,14 @@ test("Tab inside an ordered list creates an ordered sub-list, not a bullet sub-l
   expect(effectiveInfo(handle.getDoc(), item2Info.parent as PositionId).type).toBe("ordered-list");
 });
 
-test("Enter before an item's sub-list puts the new sibling before that sub-list", () => {
+test("Enter before an item's sub-list puts the new sibling before that sub-list", async () => {
   handle = mount(root, oneBlockDoc("a"));
   buildTwoItemList();
 
   let items = root.querySelectorAll("li");
   selectIn(items[1]!, 1);
   fireTab(); // a > b
+  await Promise.resolve();
 
   const parent = root.querySelector("ul")!.children[0]!;
   const ownText = parent.childNodes[0]! as Text;

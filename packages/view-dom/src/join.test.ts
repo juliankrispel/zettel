@@ -382,11 +382,14 @@ test("a claimed Backspace prevents its deleteContentBackward", () => {
   expect([h().getDoc(), shape(), h().selectionOffsets()]).toEqual([after, 'list\n  list-item "ab"', { from: 3, to: 3 }]);
 });
 
-test("keys: [] leaves Backspace at a list item's start to core", () => {
-  start(twoItems(), { keys: [] });
+test("keys: [] leaves Backspace at a list's first item to the input that follows", () => {
+  const d = twoItems();
+  start(d, { keys: [] });
   caretAt(2);
-  expect(key("Backspace").defaultPrevented).toBe(true);
-  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "a"\nlist\n  list-item "b"', { from: 1, to: 1 }]);
+  expect([key("Backspace").defaultPrevented, h().getDoc()]).toEqual([false, d]);
+  expect(deleteBackward().defaultPrevented).toBe(true);
+  // The plain delete joins the item's text onto its list.
+  expect([shape(), h().selectionOffsets()]).toEqual(['list "a"\n  list-item "b"', { from: 1, to: 1 }]);
 });
 
 test("Backspace at a first list item while composing outdents nothing", () => {

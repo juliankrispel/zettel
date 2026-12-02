@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, marker, pid, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { keymap, type Command, type EditorState } from "./commands.js";
@@ -155,6 +155,18 @@ test("Enter at a cursor in an empty list item in a made-up list", () => {
   let prevented: boolean | undefined;
   expect(errorsDuring(() => { prevented = enter().defaultPrevented; })).toEqual([]);
   expect([prevented, h().getDoc() === d, shape(), h().bailed()]).toEqual([true, false, 'list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', 0]);
+  // Exactly: no run is added or removed, and the item alone becomes a top-level paragraph, so
+  // "cc" stays in the made-up list (at cbd82bf it moved into a new list of its own).
+  const after = h().getDoc();
+  expect([...after.store.runs()]).toEqual([...d.store.runs()]);
+  expect(after.markOps.map((m) => [m.action, m.type, m.value, m.start.ref, m.end.ref])).toEqual([["add", "blockType", "paragraph", B, B], ["add", "parent", "root", B, B]]);
+});
+
+test("Enter at a cursor in an empty list item stored with no parent", () => {
+  start(doc(...item(A, "aa", pid("z", 9)), marker(B, "list-item"), ...item(C, "cc", pid("z", 9))));
+  select(4);
+  expect(enter().defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', { from: 4, to: 4 }]);
 });
 
 // A heading-3 the surface hides, then `rest`: "h" is 1..2, so `rest` starts at 2.
@@ -309,6 +321,17 @@ test("a Tab or Shift-Tab over k items builds on at most k - 1 later documents", 
     afterCalls(outdentListItem, "Tab", true, [7, 7], nested()),
     afterCalls(outdentListItem, "Tab", true, [7, 13], nested()),
   ]).toEqual([0, 2, 2, 0, 2]);
+});
+
+test("a selected island in a list item stays selected after Tab and after Shift-Tab", () => {
+  const FIG = pid("f", 0);
+  // list [ "aa", "b" then a figure ]: "b" is 5, the figure 6.
+  start(doc(marker(L, "list"), ...item(A, "aa"), ...item(B, "b"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))));
+  select(6, 7);
+  tab();
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\n    list\n      list-item "b[island]"', { from: 7, to: 8 }]);
+  shiftTab();
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\n  list-item "b[island]"', { from: 6, to: 7 }]);
 });
 
 test("two Tabs in one tick are two presses", () => {

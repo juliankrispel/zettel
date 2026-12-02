@@ -77,7 +77,7 @@ const fireTab = (shiftKey = false): void => {
 // Enter + type "b" (b becomes a's sibling); Tab b under a (b's true and
 // immediately-preceding sibling is "a" -- unaffected by BUG A); Enter + type
 // "c" (c becomes b's sibling in a's new sub-list).
-const buildAWithNestedBAndC = (): void => {
+const buildAWithNestedBAndC = async (): Promise<void> => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, p.textContent!.length);
@@ -89,21 +89,22 @@ const buildAWithNestedBAndC = (): void => {
   let items = root.querySelectorAll("li");
   selectIn(items[1]!, items[1]!.textContent!.length);
   fireTab(); // nest "b" under "a"
+  await Promise.resolve();
   items = root.querySelectorAll("li");
   selectIn(items[1]!, items[1]!.textContent!.length); // "b" (now nested)
   fireEnter();
   fireInsertText("c"); // item3 "c", sibling of "b" in a's sub-list
 };
 
-test("BUG B pre-state: a / (b, c both nested under a)", () => {
-  buildAWithNestedBAndC();
+test("BUG B pre-state: a / (b, c both nested under a)", async () => {
+  await buildAWithNestedBAndC();
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n        list-item "c"'
   );
 });
 
-test("BUG B: Shift+Tab on a sub-list item carries its trailing siblings as children", () => {
-  buildAWithNestedBAndC();
+test("BUG B: Shift+Tab on a sub-list item carries its trailing siblings as children", async () => {
+  await buildAWithNestedBAndC();
   // pre-state, proven above -- re-assert here so this test stands alone.
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n        list-item "c"'
@@ -122,10 +123,10 @@ test("BUG B: Shift+Tab on a sub-list item carries its trailing siblings as child
   expect(materialize(handle!.getDoc())).toMatch(/^\s*a\s+b\s+c\s*$/);
 });
 
-test("Outdent the FIRST child of two: trailing follows, old sub-list removed (childless)", () => {
+test("Outdent the FIRST child of two: trailing follows, old sub-list removed (childless)", async () => {
   // a / (b, c nested under a); outdent "b" (the FIRST child) -- identical to
   // the main BUG B repro above, just phrased explicitly as the FIRST-child case.
-  buildAWithNestedBAndC();
+  await buildAWithNestedBAndC();
   const items = root.querySelectorAll("li");
   const bLi = [...items].find((li) => li.textContent === "b")!;
   selectIn(bLi, 1);
@@ -137,7 +138,7 @@ test("Outdent the FIRST child of two: trailing follows, old sub-list removed (ch
   expect(materialize(handle!.getDoc())).toMatch(/^\s*a\s+b\s+c\s*$/);
 });
 
-test("Outdent a MIDDLE child of three: earlier sibling stays put, trailing follows, sub-list kept", () => {
+test("Outdent a MIDDLE child of three: earlier sibling stays put, trailing follows, sub-list kept", async () => {
   // Build x / (b, c, d nested under x): x's sub-list has THREE items. Outdent
   // "c" (the middle one) -- "b" stays behind (a pre-item, so x's sub-list is
   // NOT childless and is kept); "d" (trailing) follows "c" as its own child.
@@ -152,6 +153,7 @@ test("Outdent a MIDDLE child of three: earlier sibling stays put, trailing follo
   let items = root.querySelectorAll("li");
   selectIn(items[1]!, items[1]!.textContent!.length);
   fireTab(); // nest "b" under "x"
+  await Promise.resolve();
   items = root.querySelectorAll("li");
   selectIn(items[1]!, items[1]!.textContent!.length); // "b" (nested)
   fireEnter();
@@ -176,10 +178,10 @@ test("Outdent a MIDDLE child of three: earlier sibling stays put, trailing follo
   expect(materialize(handle.getDoc())).toMatch(/^\s*x\s+b\s+c\s+d\s*$/);
 });
 
-test("Outdent the LAST child: no trailing siblings, existing childless-removal path unaffected", () => {
+test("Outdent the LAST child: no trailing siblings, existing childless-removal path unaffected", async () => {
   // a / (b, c nested under a); outdent "c" (the LAST child) -- no trailing
   // siblings to relocate, but "b" is a pre-item so a's sub-list is kept.
-  buildAWithNestedBAndC();
+  await buildAWithNestedBAndC();
   const items = root.querySelectorAll("li");
   const cLi = [...items].find((li) => li.textContent === "c")!;
   selectIn(cLi, 1);
