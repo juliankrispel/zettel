@@ -2,7 +2,7 @@
 // The `paste` list (slice 4b): handlers asked in order as a key's commands are, `defaultPaste()`
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, apply, createSchema, defaultDefinitions, defineMark, doc, highClock, marker, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
+import { addMark, apply, createSchema, defaultDefinitions, defineBlock, defineMark, doc, highClock, marker, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
@@ -163,6 +163,40 @@ test("HTML with no text and a view that throws reading it: the throw is reported
   expect(skips[0]!.detail).toContain("view threw");
   expect(materialize(handle.getDoc())).toBe(" hello");
   expect(handle.bailed()).toBe(1);
+});
+
+test("empty text beside rich HTML that builds nothing lands nothing: an unsupported-input skip and a bail", () => {
+  handle = mount(root, paraDoc(), { onSkip: (skip) => skips.push(skip) });
+  caretIn(root.querySelector("p")!, 5);
+  expect(firePaste("", "<b></b>")).toBe(false);
+  expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
+  expect(materialize(handle.getDoc())).toBe(" hello");
+  expect(handle.bailed()).toBe(1);
+});
+
+// The base landed these lines as text blocks at the top level, out of the deck.
+test("plain lines pasted in a block whose parent cannot hold the text block and is not a list item are blocks of the caret's own type under that parent", () => {
+  const schema = createSchema({
+    name: "deck", version: 1, textBlock: "paragraph",
+    use: [defineBlock("paragraph"), defineBlock("deck", { text: false, contains: ["slide"] }), defineBlock("slide", { defaultContainer: "deck" })],
+  });
+  handle = mount(root, doc(marker(pid("d", 0), "deck"), marker(pid("s", 0), "slide", {}, pid("d", 0)), text(pid("s", 1), "one")), { schema });
+  caretIn(root.querySelector('[data-block-type="slide"]')!, 3);
+  firePaste("\ntwo");
+  expect(forestShape(handle.getDoc())).toBe('root\n  deck\n    slide "one"\n    slide "two"');
+});
+
+// Whether an empty block has children is read from the blocks drawn inside it, not the blocks
+// stored under it. The base read the stored child and kept the empty paragraph.
+test("a block paste into an empty paragraph replaces it when its stored child is drawn beside it, not inside", () => {
+  handle = mount(root, doc(
+    marker(pid("p", 0), "paragraph"),
+    marker(pid("k", 0), "paragraph", {}, pid("p", 0)), text(pid("k", 1), "kid"),
+  ));
+  expect(drawn()).toBe("<p><br></p><p>kid</p>");
+  caretIn(root.querySelector("p")!, 0);
+  firePaste("X\nY", "<p>X</p><p>Y</p>");
+  expect(drawn()).toBe("<p>X</p><p>Y</p><p>kid</p>");
 });
 
 test("a paste over a range covering a hidden block asks no handler", () => {
