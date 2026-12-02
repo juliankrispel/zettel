@@ -35,17 +35,12 @@ export type Intent =
 // `group`, when given, tags the transaction's undoGroup (coalescing burst
 // policy is a later task); omitted it's a single-event undo step, same as
 // before.
-//
-// `clock` is the clock the engine will stamp this transaction with when it is committed (the txn
-// loop's `nextClock()`). No case reads it now: rich paste, the one trial apply, left for
-// `defaultPaste`.
 export const planEdit = (
   doc: Doc,
   alloc: Allocator,
   intent: Intent,
   group: string | undefined,
   spans: readonly Span[] | undefined,
-  _clock: number,
   schema: Schema = defaultSchema,
 ): { txn: Transaction; caretAfter: number } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };

@@ -87,7 +87,7 @@ const plain = (
   if (lines.length < 2 || !(quote || box || trims)) return null;
   const sibling = quote ? { type: "paragraph", parent: first.id } : { type: "list-item", parent: list!.id };
   const text = list === undefined ? lines.join("\n") : lines.map((line, i) => i > 0 ? line.trimStart() : line).join("\n");
-  const plan = planEdit(state.doc, alloc, { kind: "paste", lo, hi, text, sibling }, undefined, undefined, 0, state.schema);
+  const plan = planEdit(state.doc, alloc, { kind: "paste", lo, hi, text, sibling }, undefined, undefined, state.schema);
   if (plan === null) return null;
   const content = plan.txn.ops.flatMap((op) => op.op === "splice" ? op.insert?.content ?? [] : []);
   // A todo's pasted lines are todos, as Enter there makes one: each new item gets an empty box.

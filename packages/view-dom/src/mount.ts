@@ -1930,7 +1930,7 @@ export const mount = (
     const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
       const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
-      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi), loop.nextClock(), schema); // no group: commitOps mints its own
+      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi), schema); // no group: commitOps mints its own
       if (!plan) return false;
       return commitOps(plan.txn.ops, plan.caretAfter, range);
     };
@@ -1944,7 +1944,7 @@ export const mount = (
     const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi), loop.nextClock(), schema);
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi), schema);
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -2547,7 +2547,7 @@ export const mount = (
         bailed++;
         return;
       }
-      const plan = planEdit(doc, alloc, intent, group, carve, loop.nextClock(), schema);
+      const plan = planEdit(doc, alloc, intent, group, carve, schema);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
