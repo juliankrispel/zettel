@@ -198,6 +198,21 @@ const caretInPara = (p: HTMLParagraphElement, charOffset: number): void => {
 const slotText = (h: MountHandle, rowCol: string): string =>
   materialize(docAtPath(h.getDoc(), [{ islandId: ISLAND, slotId: rowCol }]));
 
+test("Mod-b over a range in a cell, dispatched at the cell host, bolds the text once", () => {
+  handle = mount(root, twoCellTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
+  const tn = selectInCell(td, 0);
+  window.getSelection()!.getRangeAt(0).setEnd(tn, 2); // "AA" selected
+  const e = new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true });
+  td.dispatchEvent(e);
+  const slot = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL0) }]);
+  // The event bubbles to the root host too; it still makes one mark op, not an add and a remove.
+  // Not red-proven: it stays green with the root's `handled`, `isForeign` and view-owned guards
+  // each disabled, so what keeps the root from acting a second time is not yet named.
+  expect([e.defaultPrevented, slot.markOps.map((m) => [m.action, m.type]), [...td.querySelectorAll("strong")].map((s) => s.textContent), handle.bailed()])
+    .toEqual([true, [["add", "bold"]], ["AA"], 0]);
+});
+
 test("cross-host undo restores the caret into the OWNING host: type in cell A, outer, cell B; undo x3 unwinds B/outer/A with the caret in the right host each time", () => {
   handle = mount(root, undoSeamDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;

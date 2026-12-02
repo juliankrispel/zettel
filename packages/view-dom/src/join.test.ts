@@ -406,6 +406,28 @@ test("keys: [] and Delete at the end of a paragraph before a list", () => {
     .toEqual([["paragraph", "text", "list deleted", "list-item", "text"], 'paragraph "p"\nlist\n  list-item "a"', { from: 2, to: 2 }, 0]);
 });
 
+test("default keys and Delete at the end of a paragraph before a two-item list", () => {
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(pid("i", 0), "list"),
+    marker(pid("i", 10), "list-item", {}, pid("i", 0)), text(pid("i", 11), "a"),
+    marker(pid("i", 20), "list-item", {}, pid("i", 0)), text(pid("i", 21), "b"),
+  );
+  start(d);
+  caretAt(2);
+  const keyPrevented = key("Delete").defaultPrevented;
+  const inputPrevented = deleteForward().defaultPrevented;
+  const runs = [...h().getDoc().store.runs()];
+  // No default command claims it, so the plain delete runs as with `keys: []`: the list's marker
+  // is deleted and both items, still naming it, are drawn in a list the reading makes up.
+  const listId = (x: Doc): unknown => {
+    const list = project(x, undefined, { schema: testSchema }).children[1]!;
+    return "id" in list ? list.id : "no id";
+  };
+  expect([keyPrevented, inputPrevented, runs.map((r) => r.kind === "marker" ? `${r.markerType}${r.deleted ? " deleted" : ""}` : r.kind), shape(), listId(d), listId(h().getDoc()), h().selectionOffsets(), h().bailed()])
+    .toEqual([false, true, ["paragraph", "text", "list deleted", "list-item", "text", "list-item", "text"], 'paragraph "p"\nlist\n  list-item "a"\n  list-item "b"', pid("i", 0), "no id", { from: 2, to: 2 }, 0]);
+});
+
 test("Backspace at a first list item while composing outdents nothing", () => {
   const d = twoItems();
   start(d);
