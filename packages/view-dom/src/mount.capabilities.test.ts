@@ -128,10 +128,10 @@ const fireInsertText = (data: string): void => {
 // Clipboard text arrives on `dataTransfer` with `data` null, as a real browser delivers it;
 // jsdom's DataTransfer is not constructible, so the property is defined onto the event (the
 // same shape mount.paste.test.ts uses).
-const firePaste = (clipboard: string): void => {
+const firePaste = (clipboard: string, html = ""): void => {
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
   Object.defineProperty(event, "dataTransfer", {
-    value: { getData: (type: string) => (type === "text/plain" ? clipboard : "") },
+    value: { getData: (type: string) => (type === "text/plain" ? clipboard : type === "text/html" ? html : "") },
   });
   root.dispatchEvent(event);
 };
@@ -463,6 +463,40 @@ test("CONTROL: both exits are byte-identical with the default keys -- the flat k
   expect(forestShape(handle.getDoc())).toBe(
     'root\n  blockquote\n    paragraph "quoted"\n  paragraph "outside"',
   );
+});
+
+// ---------------------------------------------------------------- the three markdown fields
+// Each closes a rich paste that carries what it names, HTML or markdown alike: the whole paste
+// lands as its plain text instead. A rich paste without it is untouched.
+const pastedWith = (capabilities: MountCapabilities, plain: string, html = ""): string => {
+  handle = mountWith(doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x")), capabilities);
+  caretIn("p", 0, 1);
+  firePaste(plain, html);
+  const shape = forestShape(handle.getDoc());
+  handle.destroy();
+  handle = undefined;
+  return shape;
+};
+
+test("markdownHeadings=false: an HTML or markdown paste holding a heading lands as its plain text", () => {
+  const closed = { markdownHeadings: false };
+  expect(pastedWith(closed, "T\nb", "<h1>T</h1><p><b>b</b></p>")).toBe('root\n  paragraph "xT"\n  paragraph "b"');
+  expect(pastedWith(closed, "# T\n\n**b**")).toBe('root\n  paragraph "x# T"\n  paragraph\n  paragraph "**b**"');
+  // Without a heading the same field leaves a rich paste rich: it lands as a block.
+  expect(pastedWith(closed, "b", "<p><b>b</b></p>")).toBe('root\n  paragraph "x"\n  paragraph "b"');
+});
+
+const ASSET = `assets/${"a".repeat(64)}.png`;
+test("markdownImages=false: an HTML or markdown paste holding an image lands as its plain text", () => {
+  const closed = { markdownImages: false };
+  expect(pastedWith(closed, "a\npic", `<p>a</p><img src="${ASSET}" alt="pic">`)).toBe('root\n  paragraph "xa"\n  paragraph "pic"');
+  expect(pastedWith(closed, `a\n\n![pic](${ASSET})`)).toBe(`root\n  paragraph "xa"\n  paragraph\n  paragraph "![pic](${ASSET})"`);
+});
+
+test("nestedMarkdown=false: an HTML or markdown paste holding a nested list lands as its plain text", () => {
+  const closed = { nestedMarkdown: false };
+  expect(pastedWith(closed, "a\nb", "<ul><li>a<ul><li>b</li></ul></li></ul>")).toBe('root\n  paragraph "xa"\n  paragraph "b"');
+  expect(pastedWith(closed, "- a\n  - b")).toBe('root\n  paragraph "x- a"\n  paragraph "  - b"');
 });
 
 test("inheritBlockContextOnPaste=false leaves a flat paste in a plain paragraph untouched", () => {
