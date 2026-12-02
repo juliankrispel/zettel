@@ -130,7 +130,7 @@ test("Enter at a cursor in an empty list item on a surface hiding a block outden
 test("Enter at a cursor on a surface hiding a block asks no keymap", () => {
   const asked: number[] = [];
   const keys = [keymap({ Enter: [() => { asked.push(1); return null; }] })];
-  // Nothing hidden: "aa" 2..4. A heading-3 hidden before the list: "aa" 5..7.
+  // Nothing hidden: "aa" 2..4. A heading-3 hidden before the list: "aa" 4..6.
   start(doc(marker(L, "list"), ...item(A, "aa")), { showBlock: (t) => t !== "heading-3", keys });
   select(3);
   enter();
@@ -138,7 +138,22 @@ test("Enter at a cursor on a surface hiding a block asks no keymap", () => {
   start(doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(L, "list"), ...item(A, "aa")), { showBlock: (t) => t !== "heading-3", keys });
   select(6);
   enter();
-  expect([shown, asked.length - shown]).toEqual([1, 0]);
+  const atCursor = asked.length - shown;
+  // A range inside the item is asked.
+  select(5, 6);
+  enter();
+  expect([shown, atCursor, asked.length - shown - atCursor]).toEqual([1, 0, 1]);
+});
+
+test("Enter at a cursor in an empty list item in a made-up list", () => {
+  const Z = pid("z", 9);
+  const d = doc(...item(A, "aa", Z), ...item(B, "", Z), ...item(C, "cc", Z));
+  start(d);
+  // aa 1..3, the empty item 4, cc 5..7.
+  select(4);
+  let prevented: boolean | undefined;
+  expect(errorsDuring(() => { prevented = enter().defaultPrevented; })).toEqual([]);
+  expect([prevented, h().getDoc() === d, shape(), h().bailed()]).toEqual([true, false, 'list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', 0]);
 });
 
 test("Tab over a range from a paragraph into a list moves only the list items", () => {
