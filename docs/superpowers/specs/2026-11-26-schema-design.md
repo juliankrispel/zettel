@@ -1210,6 +1210,75 @@ written in a different order; the documents are the same.
 - Fix round 2 (two tests, comments, three name literals) was not re-reviewed. Not proven red:
   the pending-mark, redo, containment-shape and figure-caption tests.
 
+### Paste slice 4a, as built (2026-12-02): views read their own HTML
+
+The per-definition paste part this spec left undesigned ("Paste", above). The `paste` handler
+list is slice 4b; where pasted blocks land is slice 4c, not designed.
+
+```ts
+view(callout, draw, { fromHtml: (el) => el.matches("aside.callout") ? { tone: el.dataset["tone"] } : null });
+view(highlight, () => document.createElement("mark"), { fromHtml: (el) => el.tagName === "MARK" });
+```
+
+- `Block.fromHtml` answers the block's attributes, named by the declaration's keys and typed
+  loosely as values (they come from untrusted HTML); core writes each that fits the declared
+  type and drops the rest. `Mark.fromHtml` answers `boolean` for a mark with no value, else the
+  value or null. Null, and from an untyped host `undefined` or `false`, passes.
+- For a pasted element at block level the reader asks islands, then block views, in list order;
+  the first answer wins. `mount` refuses two views of one definition, so the order is between
+  definitions; a host replaces a default view by leaving it out. For an inline element every mark
+  view is asked and each that answers contributes.
+- A claimed block's content follows its definition: with `text`, its direct inline nodes are its
+  text, and its block-level children are its children when `contains` is not empty, else the
+  blocks after it. Without `text`, every child node is read as a child.
+- The default vocabulary's rules (`h1`, `strong`, a bold `font-weight`, `li` with its box, `ol
+  start`, `pre` with its language, and the rest) live in `default-views.ts`. `clipboard-html.ts`
+  names no mark. A surface whose `views` leave out a default view no longer reads it: its
+  elements read as text blocks, one per HTML block boundary.
+- The default `pre` view writes `data-lang`, and reads it back, else an inner `code.language-…`.
+- After either reader, `planEdit` writes a block type the schema does not know as
+  `schema.textBlock` and drops a mark or attribute it does not declare.
+- A throw from a view's `fromHtml` or an island's builder is contained: one `hook-threw` skip,
+  and the paste lands as its plain text.
+- `planEdit`'s last parameter is `views` (default `defaultViews`), not islands; `intentOf` and
+  `htmlPasteOf` take `views` too.
+
+Measured in Chromium (`e2e/paste-views.e2e.ts`): a block round-trips only when the selection
+crosses its edge (a selection inside it, even of all its text, copies no block element); text
+copied from wholly inside a mark arrives as a styled `span` with no mark element, so a host mark
+survives that only if its `fromHtml` also reads the style.
+
+Different from the proposal:
+- "In place of its built-in tag table" holds for type names and attributes only. How structure
+  is read stays in the reader, keyed by tag: `pre` verbatim, `details` taking its text from
+  `summary`, the `ul`/`ol`/`li` nesting, a `p` holding only an image, and the fallbacks for an
+  unclaimed `figure`, `img`, `table` and `hr`.
+- "A host lists its own views first to override a default" was wrong (see above).
+
+Differences from before, for the default vocabulary:
+- A block-level child of a paragraph or heading becomes a block after it: `<h1>a<div>b</div></h1>`
+  is a heading "a" and a paragraph "b" (was a heading "ab"); an `img` there contributes its alt
+  text as a paragraph (was dropped). Pinned as a known limit.
+- `<details>` with no `<summary>` no longer writes its text twice; `<ol start="abc">` writes no
+  start (was `NaN`).
+- A sole-image `<p>` is offered to islands as its `<img>` only; a `<ul>` directly under a `<ul>`
+  is now offered to islands.
+
+Limits:
+- The reader still names `list-item` and `checked` for items it makes itself and in the list
+  landing code; `markdownContent` names the whole default vocabulary. Markdown paste is not
+  opened to views.
+- A host block pasted where the schema cannot hold it (in a quote, in a pasted list item) is
+  written there and reads after the container. Before, an unread `<aside>` in a quote stayed in
+  it as a paragraph. Landing is slice 4c.
+- A markdown list pasted under a schema without lists lands as an empty text block with its
+  items parented to it.
+- A core error thrown inside an island's builder (from `ctx.slot`) is reported as the view's.
+- An HTML-only clipboard whose view throws reports two skips.
+- `capabilities.markdownHeadings`, `markdownImages` and `nestedMarkdown` are unchanged and now
+  have paste tests: each, when false, turns a paste that holds the construct into plain text,
+  HTML and markdown alike.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
