@@ -20,11 +20,16 @@ export interface PasteMark {
   readonly value?: unknown;
 }
 
-// The tags that are block boundaries in HTML, whether or not a view claims them: an item or a
-// summary no view claims still ends where it ends, rather than gluing onto its neighbour.
-const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "LI", "OL", "P", "PRE", "SECTION", "SUMMARY", "TABLE", "UL"]);
+// The tags that are block boundaries in HTML, whether or not a view claims them.
+const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "OL", "P", "PRE", "SECTION", "TABLE", "UL"]);
+// An item in a list, or a summary in a details, that no view claims still ends where it ends,
+// rather than gluing onto its neighbour. Elsewhere they are inline.
+const boundary = (el: HTMLElement): boolean =>
+  BLOCK_TAGS.has(el.tagName) ||
+  (el.tagName === "LI" && el.parentElement?.matches("ul,ol") === true) ||
+  (el.tagName === "SUMMARY" && el.parentElement?.tagName === "DETAILS");
 const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
-const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "SUMMARY"]);
+const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
 
 /** A throw from a view's own paste code (`fromHtml`, an island's builder). mount contains it: the
@@ -55,6 +60,7 @@ interface InlineContent {
 }
 
 interface BlockClaim { readonly definition: BlockDef; readonly attrs: Readonly<Record<string, unknown>> }
+interface IslandClaim { readonly island: Island; readonly build: (ctx: PasteCtx) => IslandRun }
 
 /**
  * The listed views, read the way paste asks them, and the one answer to "is this element a block":
@@ -65,6 +71,7 @@ class Reader {
   private readonly blockViews: readonly Block[];
   private readonly markViews: readonly Mark[];
   private readonly claims = new WeakMap<Element, BlockClaim | null>();
+  private readonly builds = new WeakMap<Element, IslandClaim | null>();
   private readonly marked = new WeakMap<Element, readonly { type: string; value?: unknown }[]>();
 
   constructor(views: readonly View[]) {
@@ -90,6 +97,19 @@ class Reader {
     return found;
   }
 
+  /** The first island, in list order, to decide to build for `el`, and its builder. */
+  island(el: HTMLElement): IslandClaim | null {
+    let found = this.builds.get(el);
+    if (found !== undefined) return found;
+    found = null;
+    for (const island of this.islands) {
+      const build = asked(() => island.fromHtml?.(el));
+      if (build) { found = { island, build }; break; } // null, and from an untyped host undefined or false, passes
+    }
+    this.builds.set(el, found);
+    return found;
+  }
+
   /** Every mark a listed mark view puts on `el`'s text. */
   marks(el: HTMLElement): readonly { type: string; value?: unknown }[] {
     let found = this.marked.get(el);
@@ -105,7 +125,7 @@ class Reader {
   }
 
   blockLevel(node: Node): boolean {
-    return node instanceof HTMLElement && (BLOCK_TAGS.has(node.tagName) || this.block(node) !== null);
+    return node instanceof HTMLElement && (boundary(node) || this.block(node) !== null);
   }
 
   holdsBlocks(el: Element): boolean {
@@ -252,16 +272,14 @@ const pasteCtx = (alloc: Allocator, schema: Schema, reader: Reader): PasteCtx =>
  *  order, so once an island decides, `before` places what precedes it, the host's id is minted,
  *  and only then does the island's builder allocate. */
 const claimedBy = (el: HTMLElement, reader: Reader, alloc: Allocator, schema: Schema, before: () => void): { host: PositionId; run: IslandRun } | null => {
-  for (const { definition, fromHtml } of reader.islands) {
-    const build = asked(() => fromHtml?.(el) ?? null);
-    if (!build) continue;
-    before();
-    const host = alloc.alloc(1)[0]!;
-    const run = asked(() => build(pasteCtx(alloc, schema, reader)));
-    if (run.islandType !== definition.name) throw new Error(`paste: island "${definition.name}" built a "${run.islandType}"`);
-    return { host, run };
-  }
-  return null;
+  const found = reader.island(el);
+  if (found === null) return null;
+  const { island: { definition }, build } = found;
+  before();
+  const host = alloc.alloc(1)[0]!;
+  const run = asked(() => build(pasteCtx(alloc, schema, reader)));
+  if (run.islandType !== definition.name) throw new Error(`paste: island "${definition.name}" built a "${run.islandType}"`);
+  return { host, run };
 };
 
 export const claimed = (el: HTMLElement, views: readonly View[], alloc: Allocator, schema: Schema, before = (): void => {}): { host: PositionId; run: IslandRun } | null =>
@@ -284,11 +302,12 @@ class Builder {
     return true;
   }
 
-  /** Asks the block views for `el`. A claimed block that holds text takes `el`'s inline nodes as
-   *  its own; its block-level children are its children when it may contain any, else the blocks
-   *  after it. One that holds no text reads every child node as its children. Whichever view
-   *  claims them, a <pre> is read verbatim, a list by its items, and a <details> takes its text
-   *  from its <summary>. */
+  /** Asks the block views for `el`. A claimed block that holds text and may contain no blocks
+   *  reads every child inline, except a child an island or block view claims, which is a block
+   *  after it; one that may contain blocks takes its inline nodes as its own text and its
+   *  block-level children as its children. One that holds no text reads every child node as its
+   *  children. Whichever view claims them, a <pre> is read verbatim, a list by its items, and a
+   *  <details> takes its text from its <summary>. */
   private claimBlock(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
     const found = this.r.block(el);
     if (found === null) return false;
@@ -297,7 +316,11 @@ class Builder {
     if (el.tagName === "PRE") { this.block(name, { text: el.textContent ?? "", marks: [] }, parent, attrs, true); return true; }
     if (el.tagName === "UL" || el.tagName === "OL") { this.listChildren(el, this.block(name, undefined, parent, attrs)); return true; }
     const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
-    const own = summary ? [...summary.childNodes] : text ? this.r.directInlineNodes(el) : [];
+    const viewClaims = (node: Node): boolean => node instanceof HTMLElement && (this.r.island(node) !== null || this.r.block(node) !== null);
+    const own = summary ? [...summary.childNodes]
+      : !text ? []
+      : contains.length === 0 ? [...el.childNodes].filter((node) => !viewClaims(node))
+      : this.r.directInlineNodes(el);
     const id = this.block(name, this.r.blockInline(own), parent, attrs);
     const rest = [...el.childNodes].filter((node) => node !== summary && !own.includes(node));
     this.blocks(rest, !text || contains.length > 0 ? id : parent);

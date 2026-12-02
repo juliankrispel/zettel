@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { addMark, apply, createAllocator, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
 import { project, rootBlocks } from "@zettel/projection";
-import { cellKey, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { intentOf, planEdit } from "./input.js";
@@ -455,14 +455,58 @@ test("a block fromHtml that throws while paste decides whether lone inline HTML 
 
 // ---------------------------------------------------------------- known limits (as built)
 
-test("KNOWN LIMIT: a block-level child of a heading becomes a block after it", () => {
+// ---------------------------------------------------------------- fix round 2: as on the base
+
+test("an unclaimed element inside a paragraph or heading reads inline, as on the base: a <div>'s text joins, an image is dropped", () => {
   expect(textBlocksAfterX(undefined, "<h1>a<div>b</div></h1>", "ab")).toEqual([
-    { type: "paragraph", text: "x" }, { type: "heading", text: "a" }, { type: "paragraph", text: "b" },
+    { type: "paragraph", text: "x" }, { type: "heading", text: "ab" },
   ]);
   handle!.destroy();
   expect(textBlocksAfterX(undefined, "<h2>a<img alt=z></h2>", "a")).toEqual([
-    { type: "paragraph", text: "x" }, { type: "heading-2", text: "a" }, { type: "paragraph", text: "z" },
+    { type: "paragraph", text: "x" }, { type: "heading-2", text: "a" },
   ]);
+});
+
+test("an inline image in a paragraph's text is dropped, as on the base", () => {
+  expect(textBlocksAfterX(undefined, `<p>hi <img alt="😀" src="https://example.com/e.png"> there</p>`, "hi 😀 there")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "paragraph", text: "hi  there" },
+  ]);
+});
+
+test("a child a block view claims, inside a heading, is a block after the heading", () => {
+  expect(textBlocksAfterX({ schema, views: readingViews }, `<h1>a<aside class="callout">b</aside>c</h1>`, "a\nb\nc")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "heading", text: "ac" }, { type: "callout", text: "b" },
+  ]);
+});
+
+const ASSET = `assets/${"a".repeat(64)}.png`;
+test("an asset image an island claims, inside a paragraph with text, is a figure after the paragraph (the base dropped it)", () => {
+  const figureSchema = createSchema({ name: "fig", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
+  expect(textBlocksAfterX({ schema: figureSchema, views: [...defaultViews, figure] }, `<p>a<img src="${ASSET}" alt="d">b</p>`, "ab")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "paragraph", text: "ab" }, { type: "paragraph", text: "" },
+  ]);
+  expect([...handle!.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : [])).toEqual(["figure"]);
+});
+
+test("pasted into a list item: bare <li>s read inline as on the base, a details' summary and body are two items", () => {
+  handle = mountPage(listDoc());
+  caretIn(root.querySelector("li")!, 3);
+  firePaste("a b\nc", "<li>a <b>b</b></li><li>c</li>");
+  expect(drawn()).toBe("<ul><li>aaaa <strong>b</strong>c</li></ul>");
+  handle.destroy();
+
+  handle = mountPage(listDoc());
+  caretIn(root.querySelector("li")!, 3);
+  firePaste("s\nt", "<details><summary>s</summary>t</details>");
+  expect(drawn()).toBe("<ul><li>aaas</li><li>t</li></ul>");
+});
+
+test("a rich <li> with no list around it, pasted mid-paragraph, reads inline as on the base", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello")));
+  caretIn(root.querySelector("p")!, 2);
+  firePaste("a b", "<li>a <b>b</b></li>");
+
+  expect(drawn()).toBe("<p>hea <strong>b</strong>llo</p>");
 });
 
 test("KNOWN LIMIT: a markdown list under a schema without lists is an empty text block holding the items", () => {
