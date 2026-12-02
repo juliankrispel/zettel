@@ -1059,27 +1059,35 @@ empty-item Enter rule. Core's key handling no longer outdents anything.
   move into a new list).
 - A range across a list the surface hides moves only the drawn items.
 - On a surface that hides a block, Enter at a caret asks the keymaps. At cbd82bf it did not, so
-  Enter in a list item there was a plain split. Whether slice 2b introduced that was not checked.
+  Enter in a list item there was a plain split. Slice 2b introduced that (commit 3e26424 deleted
+  the fold that ran before the carve check); its "every list, quote and details case gives the
+  same document" was wrong for this case.
 - Two presses of a claimed key in one task are both asked: the claim flag remembers the kind of
   event that set it, and only a signal of the other kind is swallowed as its pair.
 
-**A change in core.** A delete of exactly one block's marker is refused when the block before it
-is one the schema says holds no text. Without it, a keymap lacking `outdentFirstListItem` let
-Backspace put a first item's text into its list.
+**A change in core.** A delete of exactly one block's marker is refused when the schema says
+either block holds no text: the block before it (which would take the text) or the block deleted
+(which would orphan what it holds). In the default schema those are `list` and `ordered-list`.
+Without it, a keymap lacking `outdentFirstListItem` let Backspace put a first item's text into its
+list, and Delete at the end of a block before a list, with default keys too, removed the list's
+marker and left its items in a made-up list. The refusal counts in `bailed` and reports nothing
+else. Known dead ends: Backspace in a paragraph right after an empty list; Alt- and Mod-Backspace
+at a list's first item (plain Backspace outdents).
 
 **Limits.**
 
 - A list inside a blockquote or details: outdenting an item takes it out of the quote to the root,
   drawn in a made-up list. The old code did the same. Pinned as it is.
-- With `keys: []`, Delete at the end of a block before a list removes the list's marker and leaves
-  its items in a made-up list. Older than this slice. Pinned.
+- A claimed key pressed inside a table cell is applied once (pinned), but the pin stayed green
+  with each root guard disabled in turn, so what prevents a second application is not identified.
 - ArrowLeft at the start of a list item is still a core rule naming `list-item`.
 - `toggleList`, `todoList`, `setBlockType`, `details` are still in `mount.ts` (slice 3b).
 - A claimed Tab swallows a `beforeinput` dispatched in the same task, as every claimed key does.
   Eight older tests gained one microtask wait after Tab for this.
-- Source outside tests: 230 lines added, 428 removed.
-- Browser suites after the fix round: ten full runs (1350 test runs), all passed.
-- The fix round was not independently re-reviewed.
+- Source outside tests: 231 lines added, 428 removed.
+- Browser suites after the last fix round: ten full runs (1350 test runs), all passed.
+- Fix round 1 was independently re-reviewed (Ready). Fix round 2 (the second half of the refusal,
+  one condition) was not.
 
 ## Risks
 
