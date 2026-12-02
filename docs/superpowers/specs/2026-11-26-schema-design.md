@@ -1282,6 +1282,70 @@ Limits:
   have paste tests: each, when false, turns a paste that holds the construct into plain text,
   HTML and markdown alike.
 
+### Paste slice 4b, as built (2026-12-02): the `paste` list; capabilities and markdown leave core
+
+Decided by Julian on 2026-12-02 ("the capabilities sound like more product code, markdown should
+not be in core right?"). This supersedes the two `capabilities` lines above (3c and 4a limits).
+
+```ts
+// @zettel/view-dom
+export interface Clipboard { readonly text: string; readonly html: string }
+export type PasteHandler = (clipboard: Clipboard, state: EditorState) => Edit | null;
+mount(host, { paste?: readonly PasteHandler[] })       // omitted: [defaultPaste()]
+// @zettel/editor
+createEditor({ paste?: readonly PasteHandler[] })      // omitted: [markdownPaste, defaultPaste()]
+```
+
+- Handlers are asked in order on a paste, as key commands are on a key: null passes, an `Edit` is
+  one undo step, `{}` claims and changes nothing, a throw is one `hook-threw` skip and the next
+  handler is asked. `state.views` is the surface's views.
+- Core's last resort, when no handler claims, names no type: the plain text, each further line a
+  block of `schema.textBlock` under the caret block's parent when that parent can contain one,
+  else a block of the caret block's own type there.
+- `defaultPaste()` (`default-paste.ts`) reads HTML through the views and claims plain text only
+  where a name decides it: lines in a quote are its text blocks, lines in a todo item get a box,
+  a line's leading indentation in a list item is dropped.
+- `markdownPaste` (`@zettel/editor`) reads recognised markdown from the text and passes when the
+  HTML is rich (`richHtml(clipboard, state)`). It is listed FIRST by default: `defaultPaste()`
+  claims multi-line text in a quote or todo item, so listed second markdown would never be asked
+  there. The preference is unchanged: rich HTML, then markdown, then plain.
+- Both land through one exported function, which a host's own reader can call:
+  `landPaste(state, block, build: (alloc, at, parent, landing) => { content, marks } | null): Edit | null`.
+- `capabilities` and `MountCapabilities` are deleted, not moved. What a surface may hold is what
+  its schema declares; a host that wants other paste behaviour lists a handler.
+- `@zettel/view-dom` no longer depends on `@zettel/markdown`; a bare `mount` pastes markdown as
+  its literal text. `mount.ts` and `input.ts` name no block type on a paste path, and
+  `mount.ts` walks no whole record (the `store.runs()` allowlist row went from 2 to 0).
+- `planEdit`'s paste intent is the plain form only, and it lost its `clock` and `views`
+  parameters; `intentOf` lost `html` and `views`.
+
+Different from the details shown before building:
+- The default order is `[markdownPaste, defaultPaste()]`, not the reverse.
+- The four capabilities were to become options of `defaultPaste`; they were deleted instead.
+
+Differences from before:
+- Every paste is its own undo step; typing after it starts a new one (it joined the paste's).
+- Any throw inside a handler is contained, core's own refusal of a wrongly built island
+  included (it escaped before).
+- A rich paste over a range covering a hidden block lands as plain text (it landed rich, with a
+  stray empty block). Handlers are not asked there.
+- No text and HTML that builds nothing: a skip and a bail (before: silent, or with a selection,
+  the selection was deleted).
+- A caret block whose parent is not the root, cannot hold the text block, and is not a list
+  item: pasted lines are blocks of its own type there (before: text blocks at the root).
+- The empty-block replacement looks at drawn children, not stored ones.
+
+Limits:
+- A view or island whose reader throws while the caret is in a quote or a todo item: core's
+  last resort lands the lines, so they leave the quote or get no box. Before, they stayed. The
+  same for a plain multi-line paste over a hidden-block range that starts there. Pinned.
+- A throwing view reports two skips through `createEditor` (asked by `richHtml`, then by
+  `defaultPaste`).
+- `default-paste.ts` names `blockquote`, `list-item` and `checked`: where blocks land is still
+  the default vocabulary's rule, not the schema's (slice 4c).
+- `insertFromPasteAsQuotation` is an ordinary paste; a handler cannot tell them apart.
+- `pnpm-lock.yaml` was edited by hand for the moved dependency; `pnpm install` has not been run.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,
