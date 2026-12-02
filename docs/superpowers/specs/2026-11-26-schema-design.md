@@ -1201,7 +1201,14 @@ written in a different order; the documents are the same.
   empty task item with a child.
 - A host passing its own `keys` gets no rules unless it lists `markdownTyping`.
 - Browser tests: three, typed on a real keyboard in Chromium and WebKit, on a new demo page. No
-  mobile keyboard, no real IME.
+  mobile keyboard, no real IME: every composition case is simulated events.
+- Different from the proposal: it showed seven separate rules and two helpers (`textBefore`,
+  `convert`) for a host's own rule. As built there are three commands, none exported, and no
+  helpers; a host's rule reads `state.selection` itself and can call `intoList`. A host cannot
+  drop one rule, only a whole key (`keymap({ ...markdownTyping.bindings, Enter: [] })`).
+- `intoList`'s `attrs` is typed as any attribute values, not the list's declared ones.
+- Fix round 2 (two tests, comments, three name literals) was not re-reviewed. Not proven red:
+  the pending-mark, redo, containment-shape and figure-caption tests.
 
 ## Risks
 
