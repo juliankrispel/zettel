@@ -11,9 +11,10 @@ export const input = (on: Element, inputType: string, data: string | null = null
 export const type = (on: Element, s: string): void => { for (const ch of s) input(on, "insertText", ch); };
 
 // A key as a browser sends it: keydown, then (for Enter and Backspace, when nothing claimed the
-// keydown) the beforeinput the browser would follow it with. Async: FINDING -- a claimed key
-// makes the mount refuse every further event until a microtask has run, so two gestures fired in
-// one synchronous test silently drop the second.
+// keydown) the beforeinput the browser would follow it with. Async: FINDING -- a keydown a command
+// claims makes the mount swallow (preventDefault, no edit) the next claimable gesture until a
+// microtask has run, so a second key fired in the same synchronous test is silently dropped.
+// (insertText after a claimed `text: ` rule is not affected.)
 export const press = async (on: Element, key: string, mods: { mod?: boolean; shift?: boolean; alt?: boolean } = {}): Promise<void> => {
   const e = new KeyboardEvent("keydown", { key, metaKey: mods.mod === true, shiftKey: mods.shift === true, altKey: mods.alt === true, cancelable: true, bubbles: true });
   on.dispatchEvent(e);

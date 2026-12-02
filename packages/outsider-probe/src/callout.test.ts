@@ -42,11 +42,23 @@ test("Mod-Shift-c turns a paragraph into a callout drawn as an aside, and back",
 
 test("the tone button sets the tone attribute as one undo step", async () => {
   await calloutOf("hello");
+  // SURPRISE: core does not make a block view's own control non-editable (it does for an
+  // island's element and an inline object's); the view must set contenteditable=false itself.
+  expect(el.querySelector("button.callout-tone")!.closest('[contenteditable="false"]')).toBeNull();
   el.querySelector<HTMLButtonElement>("button.callout-tone")!.click();
   expect(shape(ed())).toBe('callout[tone=warn] "hello"');
   expect(el.querySelector("aside")!.dataset["tone"]).toBe("warn");
   ed().undo();
   expect(shape(ed())).toBe('callout "hello"');
+});
+
+// Yet a caret inside the editable label is read as a place in the block's text: no corruption,
+// though the text lands at the end of the block's text, not where the caret was drawn.
+test("typing with the caret inside the tone button's label writes into the callout's text, not the label", async () => {
+  await calloutOf("hello");
+  caret(el.querySelector("button")!, 2);
+  type(el, "x");
+  expect([shape(ed()), drawn(el)]).toEqual(['callout "hellox"', '<aside class="callout" data-tone="info"><button type="button" class="callout-tone">info</button>hellox</aside>']);
 });
 
 test("Enter in the callout's own text makes a paragraph inside it", async () => {
@@ -80,7 +92,9 @@ test("Enter in an empty last paragraph of a callout leaves the callout", async (
 test("Backspace at the start of an empty callout turns it back into a paragraph", async () => {
   await calloutOf("");
   expect(shape(ed())).toBe("callout");
-  caret(el.querySelector("aside")!, TONE);
+  const aside = el.querySelector("aside")!;
+  window.getSelection()!.setBaseAndExtent(aside, 1, aside, 1); // after the tone button
+  expect(ed().selectionOffsets()).toEqual({ from: 1, to: 1 });
   await press(el, "Backspace");
   expect(shape(ed())).toBe("paragraph");
 });
@@ -91,6 +105,65 @@ test("a list typed inside a callout stays inside it", async () => {
   await press(el, "Enter");
   type(el, "- one");
   expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"');
+});
+
+// A callout "hello" holding a list with items "one" and "two", the caret at the end of "two".
+const calloutWithList = async (): Promise<void> => {
+  await calloutOf("hello");
+  caret(el.querySelector("aside")!, TONE + 5);
+  await press(el, "Enter");
+  type(el, "- one");
+  await press(el, "Enter");
+  type(el, "two");
+};
+
+// SURPRISE: the default list keys assume a list's parent is a list item. Inside any other container
+// they move the item to the TOP LEVEL as a bare list-item, out of both the list and the callout.
+test("Enter on an empty list item inside a callout puts a bare list item at the top level", async () => {
+  await calloutWithList();
+  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n    list-item "two"');
+  await press(el, "Enter");
+  await press(el, "Enter");
+  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n    list-item "two"\nlist-item');
+  expect(drawn(el)).toBe('<aside class="callout" data-tone="info"><button type="button" class="callout-tone">info</button>hello<ul><li>one</li><li>two</li></ul></aside><ul><li><br></li></ul>');
+});
+
+test("Shift-Tab on a list item inside a callout puts it at the top level", async () => {
+  await calloutWithList();
+  await press(el, "Tab", { shift: true });
+  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\nlist-item "two"');
+});
+
+test("Backspace at the start of the first list item inside a callout puts it at the top level, with the rest of the list under it", async () => {
+  await calloutWithList();
+  caret(el.querySelector("aside li")!, 0);
+  await press(el, "Backspace");
+  expect(shape(ed())).toBe('callout "hello"\nlist-item "one"\n  list\n    list-item "two"');
+});
+
+// SURPRISE: none of the probe's Enter commands claims an empty paragraph that is not the last, and
+// core's own Enter makes a top-level paragraph, drawn AFTER the callout: the caret jumps out.
+test("Enter in an empty paragraph that is not the callout's last makes a paragraph after the callout", async () => {
+  await calloutOf("hello");
+  caret(el.querySelector("aside")!, TONE + 5);
+  await press(el, "Enter");
+  type(el, "a");
+  await press(el, "Enter");
+  type(el, "b");
+  caret(el.querySelector("aside p")!, 1);
+  await press(el, "Enter");
+  expect(shape(ed())).toBe('callout "hello"\n  paragraph "a"\n  paragraph\n  paragraph "b"');
+  await press(el, "Enter");
+  expect(shape(ed())).toBe('callout "hello"\n  paragraph "a"\n  paragraph\n  paragraph "b"\nparagraph');
+  expect(drawn(el)).toBe('<aside class="callout" data-tone="info"><button type="button" class="callout-tone">info</button>hello<p>a</p><p><br></p><p>b</p></aside><p><br></p>');
+});
+
+// SURPRISE: markdownTyping's block triggers turn the callout itself; the callout is gone.
+test("`# ` typed at the start of an empty callout's own text turns the callout into a heading", async () => {
+  await calloutOf("");
+  caret(el.querySelector("aside")!, TONE);
+  type(el, "# x");
+  expect(shape(ed())).toBe('heading "x"');
 });
 
 test("Mod-Shift-h highlights the selection, and again removes it", async () => {

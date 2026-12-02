@@ -48,13 +48,15 @@ test("serialize/deserialize carry the callout, its tone and the highlight into a
 test.skip("the document as HTML -- needs `renderInert` (view-dom) re-exported from @zettel/editor", () => {});
 
 // MISSING EXPORT: nothing in @zettel/editor turns a Doc into Markdown. @zettel/markdown's
-// `fromDoc`/`serialize` are not re-exported, and they take no per-block or per-mark writer, so a
-// callout and a highlight would have no Markdown spelling even if they were.
+// `fromDoc(doc, onSkip, schema)`/`serialize(blocks)` are not re-exported, and `fromDoc` builds a
+// CLOSED `Block` union (heading, paragraph, blockquote, code, image, list) with no writer hook, so
+// a callout and a highlight would have no Markdown spelling even if they were.
 test.skip("the document as Markdown -- needs @zettel/markdown's `fromDoc` + `serialize`, with a hook for custom blocks and marks", () => {});
 
-// MISSING EXPORT: a block attribute can only be changed from inside its own view (`ctx.setAttr`).
-// No exported command or op sets one (view-dom's commands use model's `setIslandAttr`), so a
-// "set tone" key or toolbar button outside the callout cannot be written.
+// MISSING EXPORT (found by reading the barrel and commands.ts, not by a failed attempt): a block
+// attribute can only be changed from inside its own view (`ctx.setAttr`). No exported command or op
+// sets one (`split`'s `attrs` sets them on a NEW block only; view-dom's commands use model's
+// `setIslandAttr`), so a "set tone" key or toolbar button outside the callout cannot be written.
 test.skip("a command that sets the callout's tone -- needs a `setAttr(block, name, value)` command or model's `setIslandAttr`", () => {});
 
 test("a pasted tone outside the enum is dropped, not refused: the callout has no tone", () => {

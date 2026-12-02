@@ -58,7 +58,8 @@ test("copy/paste round trip: the editor's own drawn HTML pastes back as the same
   type(el, "note");
   await press(el, "c", { mod: true, shift: true });
   el.querySelector<HTMLButtonElement>("button.callout-tone")!.click();
-  // Core writes no clipboard of its own: a browser's native copy carries the drawn DOM.
+  // Core writes no clipboard of its own, so a browser's native copy carries the drawn DOM; the
+  // surface's innerHTML stands in for that copy here (jsdom has no native copy).
   const copied = el.innerHTML;
   start();
   firePaste(el, "note", copied);

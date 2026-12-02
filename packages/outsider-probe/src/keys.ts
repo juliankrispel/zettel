@@ -30,7 +30,9 @@ export const leaveCallout: Command = (state) => {
   const s = state.selection;
   const parent = s.kind === "cursor" ? s.block.parent : undefined;
   if (s.kind !== "cursor" || !s.block.isEmpty || s.block.children.length > 0 || parent === undefined || !isCallout(parent)) return null;
-  if (parent.children[parent.children.length - 1]?.id !== s.block.id) return null;
+  // FINDING: core compares ids with model's `pidEquals`, which is not exported.
+  const last = parent.children[parent.children.length - 1]?.id;
+  if (last?.peer !== s.block.id.peer || last.counter !== s.block.id.counter) return null;
   const made = split(state);
   if (made?.ops === undefined) return null;
   const next = state.after(made.ops);
