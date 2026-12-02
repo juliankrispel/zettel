@@ -1,8 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 
 // M3.2b Task 2: the readable playground's toolbar (bold/italic/link) driven
-// end to end in a REAL Chromium, against Task 1's programmatic mark API
-// (toggleMark/link/activeMarks/subscribe -- see ../src/mount.ts) instead of
+// end to end in a REAL Chromium, against the handle's `run` with the
+// toggleMark/promptLink commands, and activeMarks/subscribe, instead of
 // the raw Ctrl+B/Ctrl+I/Ctrl+K keyboard gestures tracer.e2e.ts already
 // covers. The headline this file exists to prove: clicking a toolbar button
 // must NOT blur the contenteditable or collapse the Selection (the
@@ -18,8 +18,6 @@ declare global {
     __editor: {
       escapes(): number;
       bailed(): number;
-      toggleMark(markType: "bold" | "italic"): void;
-      link(url: string | null): void;
       activeMarks(): { bold?: boolean; italic?: boolean; link?: string };
       subscribe(listener: () => void): () => void;
     };

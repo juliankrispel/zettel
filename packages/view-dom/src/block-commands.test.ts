@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, defaultBlocks, defaultMarks, doc, docAtPath, marker, pid, text, type Doc } from "@zettel/model";
+import { addMark, applyOp, attributesAt, createSchema, defaultBlocks, defaultMarks, defineBlock, doc, docAtPath, marker, pid, text, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { keymap, setMark } from "./commands.js";
+import { keymap, setMark, type Command, type EditorState } from "./commands.js";
 import { defaultKeys, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./default-keys.js";
 
 // The default keys with Cmd+K asking `ask`.
@@ -296,21 +296,62 @@ test("setBlockType(heading) over a blockquote holding a paragraph", () => {
   expect([shape(), h().selectionOffsets()]).toEqual(['heading "qq"\nparagraph "pp"', { from: 2, to: 5 }]);
 });
 
-test("setBlockType to a type the surface hides: several blocks are skipped and reported, one block changes", () => {
+test("setBlockType to a type the surface hides, a limit carried over: the edit commits, then writing the caret throws", () => {
   const skips: string[] = [];
   const hide = { showBlock: (t: string) => t !== "heading-3", onSkip: (s: { code: string }) => { skips.push(s.code); } };
-  const d = mixed();
-  start(d, hide);
-  select(2, 6);
-  h().run(setBlockType(defaultBlocks["heading-3"]));
-  const several = [h().getDoc() === d, skips.length, skips[0], h().bailed()];
+  // A block, or a block and the first list item, need no later document, so the command does not
+  // throw: the change is committed, and then writing the caret into a block the surface now hides
+  // throws out of the handle. The old method did the same: its caret write followed its commit.
   start(mixed(), hide);
   select(2);
-  // One block needs no later document, so the command does not throw: "pp" becomes a heading-3
-  // and is committed, and then writing the caret into the block the surface now hides throws out
-  // of the handle (the old method did the same: its caret write followed its commit).
   expect(() => h().run(setBlockType(defaultBlocks["heading-3"]))).toThrow("offset 2 maps to no block");
-  expect([several, shape(), skips.length]).toEqual([[true, 1, "hook-threw", 0], 'heading-3 "pp"\nlist\n  list-item "aa"\n  list-item "bb"\nheading "hh"', 1]);
+  const one = shape();
+  start(mixed(), hide);
+  select(2, 6);
+  expect(() => h().run(setBlockType(defaultBlocks["heading-3"]))).toThrow("offset 2 maps to no block");
+  expect([one, shape(), skips]).toEqual([
+    'heading-3 "pp"\nlist\n  list-item "aa"\n  list-item "bb"\nheading "hh"',
+    'heading-3 "pp"\nheading-3 "aa"\nlist\n  list-item "bb"\nheading "hh"',
+    [],
+  ]);
+});
+
+test("setBlockType to a type the surface hides over two list items is skipped and reported", () => {
+  const skips: string[] = [];
+  const d = mixed();
+  start(d, { showBlock: (t: string) => t !== "heading-3", onSkip: (s: { code: string }) => { skips.push(s.code); } });
+  select(6, 9);
+  // The second item is built on the document the first left, which no longer draws the first.
+  h().run(setBlockType(defaultBlocks["heading-3"]));
+  expect([h().getDoc() === d, skips, h().bailed()]).toEqual([true, ["hook-threw"], 0]);
+});
+
+test("setBlockType on a schema without the block changes nothing and does not bail", () => {
+  const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
+  const d = doc(...para(P, "pp"));
+  start(d, { schema: bare, views: defaultViews.filter((v) => v.definition.name === "paragraph") });
+  select(1, 3);
+  expect([h().run(setBlockType(defaultBlocks.heading)), h().getDoc() === d, h().bailed()]).toEqual([false, true, 0]);
+});
+
+// The number of `after` calls `command` makes, run over [lo, hi) of `d`.
+const afterCalls = (command: Command, d: Doc, lo: number, hi: number): number => {
+  let calls = 0;
+  const counted = (s: EditorState): EditorState => ({ ...s, after: (ops) => { calls++; return counted(s.after(ops)); } });
+  start(d);
+  select(lo, hi);
+  h().run((s) => command(counted(s)));
+  return calls;
+};
+
+test("setBlockType builds on a later document only for list items leaving a list", () => {
+  // aa 1..3, bb 4..6, cc 7..9, dd 10..12, xx 13..15.
+  const five = doc(...para(A, "aa"), ...para(B, "bb"), ...para(C, "cc"), ...para(D, "dd"), ...para(X, "xx"));
+  expect([
+    afterCalls(setBlockType(defaultBlocks.heading), five, 1, 15),
+    afterCalls(setBlockType(defaultBlocks.heading), mixed(), 2, 10),
+  ]).toEqual([0, 1]);
+  expect(shape()).toBe('heading "pp"\nheading "aa"\nheading "bb"\nheading "hh"');
 });
 
 // ── details ──
@@ -449,6 +490,29 @@ test("promptLink bound by a host asks its own question", () => {
   start(linkDoc(), { keys: [keymap({ "Mod-k": [promptLink((current) => { asked.push(current); return "https://y"; })] })] });
   select(1, 6);
   expect([cmdK().defaultPrevented, asked, attributesAt(h().getDoc(), 1)["link"], h().selectionOffsets()]).toEqual([true, [undefined], "https://y", { from: 1, to: 6 }]);
+});
+
+test("Shift+Cmd+K and Alt+Cmd+K over a range are not claimed, not prevented, and ask nothing", () => {
+  let asked = 0;
+  const d = linkDoc();
+  start(d, asking(() => { asked++; return "https://x"; }));
+  select(1, 6);
+  const press = (extra: KeyboardEventInit): boolean => {
+    const e = new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true, bubbles: true, ...extra });
+    root.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  expect([press({ shiftKey: true }), press({ altKey: true }), asked, h().getDoc() === d, h().bailed()]).toEqual([false, false, 0, true, 0]);
+});
+
+test("Cmd+K during a composition is not claimed and not prevented", () => {
+  let asked = 0;
+  const d = linkDoc();
+  start(d, asking(() => { asked++; return "https://x"; }));
+  select(1, 6);
+  const e = new KeyboardEvent("keydown", { key: "k", metaKey: true, isComposing: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  expect([e.defaultPrevented, asked, h().getDoc() === d, h().bailed()]).toEqual([false, 0, true, 0]);
 });
 
 test("Cmd+K over a selected island asks nothing and counts a bail", () => {

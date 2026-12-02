@@ -53,7 +53,7 @@ declare global {
     // source (see ../demo/entry.ts) -- the e2e stages an answer here before
     // dispatching the gesture instead of a real window.prompt() dialog
     // (which would hang headless Chromium). undefined (nothing staged) reads
-    // back as a cancel (null), matching promptFor's own contract.
+    // back as a cancel (null), matching promptLink's own contract.
     __nextPromptResult: string | null | undefined;
   }
 }
@@ -391,11 +391,11 @@ test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exac
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
   await expect.poll(() => readModelCaret(page)).toBe(1); // start of "hello"
 
-  // --- stage the URL the injected promptFor() will return, then Ctrl+K.
+  // --- stage the URL the demo's promptLink will be given, then Ctrl+K.
   // Control+k (not Meta+k) is what drives it in real Chromium here -- same
-  // finding as the format-toggle test's Control+b/i below (mount.ts's
-  // onKeyDown checks `e.metaKey || e.ctrlKey`, so either modifier is
-  // accepted; Control is simply the one exercised across this platform). ---
+  // finding as the format-toggle test's Control+b/i below (the keymap's `Mod`
+  // is whichever of Cmd/Ctrl the platform reports; Control is the one this
+  // platform's Chromium reports). ---
   await page.evaluate(() => {
     window.__nextPromptResult = "https://example.com";
   });
@@ -411,14 +411,14 @@ test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exac
   await expect.poll(() => page.evaluate(() => window.__attributesAt(1)["link"])).toBe("https://example.com");
   await expect.poll(() => page.evaluate(() => window.__attributesAt(5)["link"])).toBe("https://example.com");
 
-  // --- caret/selection: still the whole word, not collapsed (doMark restores
-  // the range, mirroring the format-toggle gesture) ---
+  // --- caret/selection: still the whole word, not collapsed (the command
+  // keeps the range, mirroring the format-toggle gesture) ---
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.getRangeAt(0).collapsed)).toBe(false);
   await expect.poll(() => readModelCaret(page)).toBe(1);
 
-  // --- Ctrl+K again with an empty-string result: REMOVES the link (mount.ts's
-  // tryLink treats url.length === 0 as a remove, not an add of "") ---
+  // --- Ctrl+K again with an empty-string result: REMOVES the link (promptLink
+  // treats an empty answer as a remove, not an add of "") ---
   await page.evaluate(() => {
     window.__nextPromptResult = "";
   });
@@ -428,7 +428,7 @@ test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exac
   await expect.poll(() => page.evaluate(() => window.__attributesAt(1)["link"])).toBe(undefined);
   await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
 
-  // --- Ctrl+Z: each link op (add, remove) is its own undo unit (doMark's own
+  // --- Ctrl+Z: each link op (add, remove) is its own undo unit (one edit, one
   // group, same contract as the format-toggle marks) -- this reverts ONLY the
   // remove, restoring the link's ORIGINAL value, not just re-adding a link ---
   await page.keyboard.press("Control+z");
@@ -566,8 +566,8 @@ test("format toggle: select a word, Ctrl+B bolds it, Ctrl+I nests <em> inside <s
     .toEqual({ bold: true, italic: true });
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
 
-  // --- Ctrl+Z (1st): format ops are each their own undo unit (mount.ts's
-  // doMark / mount.marks.test.ts's "format op is its own undo unit" test) --
+  // --- Ctrl+Z (1st): format ops are each their own undo unit (one edit each;
+  // mount.marks.test.ts's "format op is its own undo unit" test) --
   // this reverts ONLY the last one, italic, leaving bold intact ---
   await page.keyboard.press("Control+z");
   await expect.poll(() => block1.locator("em").count()).toBe(0);

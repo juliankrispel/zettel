@@ -247,7 +247,7 @@ test("Tab in a non-list paragraph bails", () => {
 // placeholder test, which only asserted the temporary bail). item2 here is
 // TOP-LEVEL (flat 2-item list, not nested) and shares its list with item1 --
 // so item2 -> root paragraph, and the list marker survives (item1 still
-// lives there, so the list is not childless -- unlistSplitOps' !hasPre keeps it).
+// lives there, so the list is not childless -- splitListOps removes a list only for its first item).
 test("Shift+Tab on a top-level list-item outdents it to a root paragraph (list survives -- sibling still present)", () => {
   handle = mount(root, oneBlockDoc("a"));
   buildTwoItemList(); // item1 "a", item2 "b" -- both top-level, same list

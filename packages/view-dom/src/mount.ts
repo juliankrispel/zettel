@@ -812,9 +812,9 @@ export const mount = (
   // queue every commit site (`loop.commit`, `loop.undoRedo`) pushes onto instead of firing
   // listeners inline; `loop.runExclusive` is the re-entrancy queue EVERY commit-producing
   // entry point routes through -- both the MountHandle-level API entries at the bottom of
-  // this function (dispatch/undo/redo/toggleMark/...) AND every native DOM-event-driven
+  // this function (dispatch/undo/redo/run/...) AND every native DOM-event-driven
   // gesture's own commit -> syncDom -> pushUndo tail (onInput's main edit path,
-  // claim's/tryLink's `applyEdit` calls, onKeyDown's/onInput's undo-redo branches) at each of
+  // claim's `applyEdit` call, onKeyDown's/onInput's undo-redo branches) at each of
   // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
   // reaches back in through `onCommit`, which fires from EITHER kind of commit.
 
@@ -1169,10 +1169,9 @@ export const mount = (
 
     // ── THE PROBE CHAIN (Task 9) ────────────────────────────────────────────
     //
-    // The multi-item batches below (setBlockType, setSelectedListItems, and a
-    // command's `state.after`) build an evolving PROBE doc: `probe =
-    // apply(probe, tx(...))` once per selected root, so each root's own lookups
-    // see the previous roots' moves. Every one of those probes is a NEW store,
+    // A command's `state.after` builds an evolving PROBE doc: `probe =
+    // apply(probe, tx(...))` once per call, so a multi-item command's lookups for
+    // each root see the previous roots' moves. Every one of those probes is a NEW store,
     // and `readingOf` memoizes on the store object -- so before this, a Tab over
     // N selected items paid N-1 full `recomputeIndex` walks of the record, one
     // per probe generation, for a batch whose per-item change is a single mark.
@@ -1183,9 +1182,7 @@ export const mount = (
     // -- so the next `readingFor` FOLDS those txns onto the previous
     // generation's memoized index instead of rebuilding it.
     //
-    // Nothing else in this file changed: the surgery is `apply` -> `advanceProbe`
-    // at the four probe sites, and `readingOf` -> `readingFor` at the three read
-    // sites.
+    // `state.after` is the one probe site, and every read goes through `readingFor`.
     let pendingHints: HintLink[] = [];
 
     // The chain is handed to the next read and CLEARED, whether or not it was
@@ -1213,7 +1210,7 @@ export const mount = (
 
     // The ONE place a probe doc advances. Returns the next probe and records the
     // link, so "the loop has the txs" and "the reads get the txs" cannot drift
-    // apart the way they would if each of the four call sites did its own push.
+    // apart the way they would if a call site did its own push.
     //
     // Stamped with the loop's `nextClock()`, NOT `highClock(probe) + 1`: the whole batch commits
     // as ONE transaction at the loop's clock, so every probe step must resolve registers at that
@@ -1226,8 +1223,8 @@ export const mount = (
     };
 
     // Effective blockType/parent for a KNOWN marker id -- shared by `blockInfo`
-    // (below, which first has to FIND the marker) and toggleList's
-    // preceding-block lookup (which already has the marker id in hand).
+    // (below, which first has to FIND the marker) and the lookups that already
+    // have the marker id in hand.
     //
     // THE MARKER QUESTION -- "what is THIS marker's block" -- is
     // `Reading.blockInfo(markerId)`, which is what this function now is. Never
@@ -1244,8 +1241,8 @@ export const mount = (
     // top-level). `Reading.blockInfo` resolves exactly that, off the marker
     // index rather than by scanning the record.
     //
-    // `doc` defaults to THIS binding's live doc-view; a multi-item batch (setBlockType
-    // below, a command's `state.after`) passes an evolving PROBE doc
+    // `doc` defaults to THIS binding's live doc-view; a command's `state.after`
+    // passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
     // `doc` param -- never re-derive via ctx.getDoc() internally. `readingFor`
     // is a memo LOOKUP keyed on that doc's own store, so a probe doc reads
@@ -1800,7 +1797,7 @@ export const mount = (
           const edit = command(state);
           if (edit !== null) return edit;
         } catch (e) {
-          opts?.onSkip?.({ code: "hook-threw", detail: `a command for "${key}" threw, and the next one was asked: ${e instanceof Error ? e.message : String(e)}` });
+          opts?.onSkip?.({ code: "hook-threw", detail: `a command for "${key}" threw and was skipped: ${e instanceof Error ? e.message : String(e)}` });
         }
       }
       return null;
@@ -3650,7 +3647,7 @@ export const mount = (
     // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
     // triggered from a NATIVE gesture's `onCommit` firing exactly as easily as from
     // one of these API entries. Each native call site (onInput's main edit tail,
-    // claim/tryLink's `applyEdit` calls, onKeyDown/onInput's undo/redo branches) wraps
+    // claim's `applyEdit` call, onKeyDown/onInput's undo/redo branches) wraps
     // its OWN commit -> syncDom -> pushUndo tail in `loop.runExclusive` at its own
     // call site instead (see each site's own comment) -- calling `loop.runExclusive`
     // here, on top of an already-wrapped API entry like `run`/`undo` below,

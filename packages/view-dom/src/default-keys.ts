@@ -103,16 +103,19 @@ const listOps = (state: EditorState, block: BlockHandle, family: ListFamily): Op
   return ops;
 };
 
-// Builds each of `blocks` with `build`, against the document the last one left, as one list of
-// ops; a block no longer drawn is skipped.
-const chain = (state: EditorState, blocks: readonly BlockHandle[], build: (state: EditorState, block: BlockHandle) => readonly Op[]): Op[] => {
+// Builds each of `blocks` with `build`, against the document the others before it left, as one
+// list of ops; a block no longer drawn is skipped. A block `alone` takes is built against `state`,
+// and the blocks after it do not see its ops.
+const chain = (state: EditorState, blocks: readonly BlockHandle[], build: (state: EditorState, block: BlockHandle) => readonly Op[], alone = (_block: BlockHandle): boolean => false): Op[] => {
   const ops: Op[] = [];
-  let at = state, last: readonly Op[] = [];
+  let at = state, pending: Op[] = [];
   for (const block of blocks) {
-    if (last.length > 0) at = at.after(last);
+    if (alone(block)) { ops.push(...build(state, block)); continue; }
+    if (pending.length > 0) { at = at.after(pending); pending = []; }
     const now = at.block(block.id);
-    last = now === undefined ? [] : build(at, now);
-    ops.push(...last);
+    const built = now === undefined ? [] : build(at, now);
+    pending.push(...built);
+    ops.push(...built);
   }
   return ops;
 };
@@ -260,11 +263,14 @@ export const toggleList: Command = (state) => {
 export const toggleTodoList: Command = (state) => listEach(state, "task");
 
 // Each selected block that holds text becomes `block`; a list item leaves every list for the top
-// level. `list-item` makes bullet items.
+// level. `list-item` makes bullet items. Null on a schema without `block`. A plain type change
+// names its block by id, so only list items leaving a list are built on the ones before.
 export const setBlockType = <A extends AttrTypes>(block: BlockDef<A>): Command => (state) => {
+  if (state.schema.block(block.name) === undefined) return null;
   if (block.name === listItem.name) return listEach(state, "bullet");
   const ops = chain(state, selectedText(state), (at, b) =>
-    b.type === block.name ? [] : b.type === listItem.name ? unlistOps(at, b, block.name) : [turnInto(at.doc, b.id, block.name, at.id())]);
+    b.type === block.name ? [] : b.type === listItem.name ? unlistOps(at, b, block.name) : [turnInto(at.doc, b.id, block.name, at.id())],
+  (b) => b.type !== listItem.name);
   return ops.length === 0 ? null : { ops, ...kept(state) };
 };
 

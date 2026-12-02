@@ -1,7 +1,7 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
 
 // M3.1c Task 3: the playground's List toolbar button (../demo/playground.ts's
-// #tb-list, wired to handle.toggleList()) driven end to end in a REAL
+// #tb-list, wired to handle.run(toggleList)) driven end to end in a REAL
 // Chromium, against Tasks 1-2's list-editing core (toggleList/Enter-continue/
 // empty-Enter-exit -- see ../src/mount.list.test.ts for the jsdom-level
 // proof). jsdom cannot fire a genuine native `beforeinput`/Enter split, nor a
@@ -23,7 +23,6 @@ declare global {
     __editor: {
       escapes(): number;
       bailed(): number;
-      toggleList(): void;
       undo(): void;
       activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
     };
@@ -514,7 +513,7 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
 
 // M3.1c bug-fix slice ("list-outdent-split"): reproduces the EXACT reported
 // bug in a REAL browser and proves Task 1's fix (commit d9cc9fc,
-// unlistSplitOps in ../src/mount.ts) holds end to end. The bug: un-listing a
+// now splitListOps in ../src/default-keys.ts) holds end to end. The bug: un-listing a
 // TOP-LEVEL list-item (Shift+Tab on the first item -- no previous sibling to
 // indent under, so outdentItem un-lists it instead) used to TELEPORT the
 // resulting paragraph to the BOTTOM of the editor, below the remaining list

@@ -58,6 +58,12 @@
 //    the identical live-broken defect Important 1 found in the translation branches, differing
 //    only in shape. New row below drives it via `setBlockType()`, whose guard means any
 //    non-collapsed selection -- no multi-block fixture needed -- already takes that branch.
+//
+// KEYS SLICE 3b: toggleMark, toggleList and setBlockType are commands in commands.ts and
+// default-keys.ts now, run through `handle.run`; mount.ts's own versions, and doMark and
+// setSelectedListItems, are gone. A command names its selection by block id and offset (`kept`),
+// and `applyEdit` writes it back with its direction. The rows below name the commands, and their
+// notes are the history of the mount.ts code they replaced.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { defaultBlocks, defaultMarks, doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
@@ -141,7 +147,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     },
   },
   {
-    site: "mount.ts toggleMark() (doMark): undo restores selBefore",
+    site: "the toggleMark command: undo restores selBefore",
     drive: (h) => { h.run(toggleMark(defaultMarks.bold)); h.undo(); },
   },
   {
@@ -152,7 +158,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // the fix). Undo and the live write are two different code paths inside toggleList
     // (`pushUndo`'s selBefore vs. the immediate `writeSelection(selAfter)`), and this row can
     // only speak for the former.
-    site: "mount.ts toggleList(): POST-UNDO state only -- undo restores selBefore",
+    site: "the toggleList command: POST-UNDO state only -- undo restores selBefore",
     drive: (h) => { h.run(toggleList); h.undo(); },
   },
   {
@@ -163,7 +169,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // guard at all); indentItem's and outdentItem's were exposed for any real non-collapsed
     // single-item selection. Proven red before the fix: mount, `setBaseAndExtent(t,6,t,2)`,
     // `toggleList()` -> live selection came back forward.
-    site: "mount.ts toggleList(): the LIVE post-gesture write preserves backward",
+    site: "the toggleList command: the LIVE post-gesture write preserves backward",
     drive: (h) => { h.run(toggleList); },
   },
   {
@@ -178,7 +184,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // single-root one, no multi-block fixture needed -- already reaches this branch, which is
     // what this row drives. Proven red before the fix: this exact drive left the live selection
     // forward.
-    site: "mount.ts setBlockType(): the LIVE multi-root/expansion selAfter preserves backward",
+    site: "the setBlockType command: the LIVE write over a range preserves backward",
     drive: (h) => { h.run(setBlockType(defaultBlocks.heading)); },
   },
   {
