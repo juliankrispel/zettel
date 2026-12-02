@@ -484,18 +484,31 @@ test("padding inside pasted text blocks is source formatting: trimmed, at the to
     .toBe('list [list-item "aaaaone", list-item "two", list-item "three", list-item "four"]');
 });
 
-test("an unknown caret type under a list: the paste lands beside it as text blocks, never as its type", () => {
+test("an unknown caret type under a list: the paste lands beside it as text blocks at the top level, never as its type", () => {
   const weird = doc(marker(pid("l", 0), "list"), marker(pid("w", 0), "weird", {}, pid("l", 0)), text(pid("w", 1), "wwww"));
   handle = mount(root, weird);
   caretIn(root.querySelector('[data-block-type="weird"]')!, 2);
   firePaste("X\nY", "<p>X</p><p>Y</p>");
-  expect(writtenOf(handle.getDoc())).toBe('list, weird<list "ww", paragraph<list "X", paragraph<list "Y", weird<list "ww"');
+  expect(writtenOf(handle.getDoc())).toBe('list, weird<list "ww", paragraph "X", paragraph "Y", weird<list "ww"');
+  // The tail keeps the caret block's own place, in the list, so it still draws before the paste.
+  expect([...root.children].map((el) => `${el.tagName} ${el.textContent}`)).toEqual(["UL wwww", "P X", "P Y"]);
 });
 
 // KNOWN DIFFERENCE: the base dropped a pasted <hr> in a list item; it is now the text it is at the top level.
 test("KNOWN DIFFERENCE: a pasted <hr> into a list item is an item reading \"---\"", () => {
   expect(shapeOf((pin(itemDoc(), "li", 2, () => firePaste("x\ny", "<p>x</p><hr><p>y</p>")), handle!.getDoc())))
     .toBe('list [list-item "aax", list-item "---", list-item "y", list-item "aa"]');
+});
+
+// KNOWN DIFFERENCE: the trim takes a leading line break with the padding; before it, an empty block came first.
+test("KNOWN DIFFERENCE: a leading <br> in a pasted paragraph is dropped", () => {
+  expect(shapeOf((pin(paraDoc(), "p", 5, () => firePaste("\na", "<p><br>a</p>")), handle!.getDoc())))
+    .toBe('paragraph "hello", paragraph "a"');
+});
+
+test("an empty pasted paragraph between two is kept", () => {
+  expect(shapeOf((pin(paraDoc(), "p", 5, () => firePaste("a\n\nb", "<p>a</p><p><br></p><p>b</p>")), handle!.getDoc())))
+    .toBe('paragraph "hello", paragraph "a", paragraph, paragraph "b"');
 });
 
 test("the ids a paste inserts ascend in document order after fitting", () => {

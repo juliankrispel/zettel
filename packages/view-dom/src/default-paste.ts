@@ -48,7 +48,9 @@ export const landPaste = (
 
   const lid = replaceEmpty || hi > lo ? alloc.alloc(1)[0]! : undefined;
   const at = replaceEmpty ? offAt(first) : lo;
-  const home = inside ? first : first.parent;
+  // Beside the caret block, pasted blocks go under its parent only when that parent holds the text block.
+  const home = inside ? first
+    : mode === "siblings" || (first.parent !== undefined && schema.canContain(first.parent.type, schema.textBlock)) ? first.parent : undefined;
   const read = build(alloc, at, home?.id);
   const built = read && fit(declared(read, schema), at, schema, {
     home: home?.id, type: home?.type ?? ROOT, box,
