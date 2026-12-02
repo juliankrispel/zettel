@@ -65,7 +65,7 @@ export const mergeListIntoOps = (
   doc: Doc,
   source: PositionId,
   target: PositionId,
-  alloc: Allocator,
+  alloc: Pick<Allocator, "alloc">,
   schema: Schema = defaultSchema,
 ): Op[] => {
   const context = siblingContext(project(doc, undefined, { schema }).children, source);

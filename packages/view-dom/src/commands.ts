@@ -13,8 +13,9 @@ export interface EditorState {
   block(id: PositionId): BlockHandle | undefined;
   /** Set only after a mark was toggled at this cursor: the marks the next typed text gets. */
   readonly nextMarks?: ReadonlySet<string>;
-  /** A fresh id for an op. One left unused leaves a harmless gap. */
-  id(): PositionId;
+  /** A fresh id; with `count`, the first of that many consecutive ids, as inserted text needs.
+   *  One left unused leaves a harmless gap. */
+  id(count?: number): PositionId;
   /** This state once `ops` are applied: the same selection, by block id and offset. A command
    *  that moves several blocks builds each move against the result of the last, calling `after`
    *  on the latest state of the chain (two calls on one state are correct, but each rebuilds the

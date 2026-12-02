@@ -484,6 +484,16 @@ test("after: the handles read the applied ops, and the selection stays by block 
   expect(types([third.block(ITEM_A)!, third.block(ITEM_B)!])).toEqual(["paragraph", "paragraph"]);
 });
 
+test("id(count) is the first of count consecutive ids, and the next id follows them", () => {
+  start(oneBlock("hello"));
+  const state = stateAt(1);
+  const first = state.id(3), next = state.id();
+  expect([next.peer, next.counter - first.counter]).toEqual([first.peer, 3]);
+  // Text inserted with that id takes all three and applies.
+  const d = applyOp(state.doc, spliceAt(state.doc, 1, 0, [text(first, "abc")]));
+  expect(materialize(d)).toBe(" abchello");
+});
+
 test("after throws when a block of the selection is no longer drawn", () => {
   start(paragraphThenList());
   const state = stateAt(9);

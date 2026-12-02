@@ -1,5 +1,5 @@
-import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
-import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
+import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
+import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
@@ -8,7 +8,7 @@ import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
 import { keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
-import { defaultKeys } from "./default-keys.js";
+import { defaultKeys, defaultKeysAsking, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -471,7 +471,7 @@ export const mount = (
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
-  const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
+  const { schema = defaultSchema, keys = opts?.promptFor === undefined ? defaultKeys : defaultKeysAsking(opts.promptFor) } = opts ?? {};
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
@@ -604,10 +604,6 @@ export const mount = (
     const show = opts?.showBlock;
     return show === undefined ? t : { kind: "root", children: t.children.filter((b) => show(b.blockType)) };
   };
-  // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
-  // window.prompt (prefilled with the current link, if any), injectable so
-  // tests never touch a real prompt dialog.
-  const promptFor = opts?.promptFor ?? ((current: string | undefined) => window.prompt("Link URL:", current ?? ""));
   // One session projector() per mount() call: it caches per-chunk projection
   // state across every project(doc) call in this loop (initial mount +
   // every onInput edit below), preserving BlockNode reference identity for
@@ -1783,7 +1779,7 @@ export const mount = (
       const selection = selectionIn(handles);
       if (selection === null) return null;
       return {
-        doc, schema, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]!,
+        doc, schema, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: (count) => alloc.alloc(count ?? 1)[0]!,
         after: (ops) => {
           const next = advanceProbe(doc, ops);
           return stateOf(next, ctx.pathPrefix.length > 0 ? project(next, undefined, { schema }) : drawnRoot(next), ({ block }) => {
@@ -1847,6 +1843,7 @@ export const mount = (
     // undo unit: a fresh group, never joined to a typing burst, and `resetBurst()` after so a
     // later keystroke cannot continue into it. Undo restores `before`, direction included.
     // `nextMarks` alone arms the schema's plain marks it names for the next typed text, at `before`'s caret.
+    // An edit that asks for nothing counts as a bail.
     const applyEdit = (before: Sel, edit: Edit): void => {
       if (edit.ops !== undefined && edit.ops.length > 0) {
         if (pendingCaret !== -1) clearPending();
@@ -1867,6 +1864,8 @@ export const mount = (
         // A selectionchange that fires here still sees the caret at this offset and keeps pending.
         pendingExpectedCaret = before.lo;
         notify(); // refresh activeMarks-driven UI (the toolbar)
+      } else {
+        bailed++;
       }
     };
 
@@ -1885,7 +1884,6 @@ export const mount = (
       if (r === null || edit === null) return false;
       e.preventDefault();
       if (once) markHandled(e);
-      if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
       loop.runExclusive(() => applyEdit(r, edit));
       return true;
     };
@@ -2109,26 +2107,6 @@ export const mount = (
       resetBurst();
     };
 
-    // Ctrl/Cmd+K: prompt to add/edit/remove a link over the selected range.
-    // Keydown-only gesture: the live Selection is the only span source. Collapsed
-    // selection or no resolvable range -> false, a genuine bail the caller counts; a
-    // real range is always "handled" (even a cancel). The edit is built against `r`, the
-    // range read BEFORE the prompt: a blocking prompt leaves a gap in which the live
-    // selection is not provably the one the user meant.
-    const tryLink = (): boolean => {
-      const r = resolveRange();
-      const mark = schema.mark("link");
-      if (r === null || r.hi <= r.lo || !valued(mark, "string")) return false; // collapsed or no link -> bail (counted by caller)
-      if (handled) return true; // other signal already handled it
-      markHandled();
-      const url = promptFor(uniformLinkValue(ctx.getDoc(), r.lo, r.hi));
-      const edit = url === null ? null : editAt(r, [setMark(mark, url || null)], "Mod-k");
-      // Re-entrancy guard: Ctrl+K is a native gesture, never routed through the
-      // already-wrapped `link` MountHandle entry.
-      if (edit !== null) loop.runExclusive(() => applyEdit(r, edit));
-      return true;
-    };
-
     // A block's DIRECT child blocks: live markers whose EFFECTIVE parent
     // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
     // skipping tombstones. A list-item may own a sub-list and/or (per the default schema,
@@ -2164,365 +2142,18 @@ export const mount = (
       return bestId === null ? null : infoForMarker(bestId);
     };
 
-    // When a list-item leaves its list `L`: relocate the SAME-list siblings
-    // AFTER it into a NEW root `list` marker inserted just before the first of
-    // them, so document order = render order (buildForestFromCorrectedParents
-    // orders by marker position); and if `L` has NO items BEFORE the leaving
-    // one, remove `L` (now childless). Returns the extra ops to append to the
-    // un-list tx + the caret shift they contribute. All ops are id-anchored, so
-    // building them against the pre-tx `doc` is correct.
-    // `doc` (last param, defaulted like infoForMarker above) is the doc these
-    // ops get BUILT against -- the probe doc mid-batch, or ctx.getDoc() for a
-    // lone call.
-    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number, doc: Doc = ctx.getDoc()): { ops: Op[]; caretShift: number } => {
-      const trailing: { id: PositionId; off: number }[] = [];
-      let hasPre = false;
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        if (pidEquals(rr.id, leavingId)) continue;
-        const info = infoForMarker(rr.id, doc);
-        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
-        const off = offsetOf(doc, rr.id)!;
-        if (off > leavingOff) trailing.push({ id: rr.id, off });
-        else hasPre = true;
-      }
-      const ops: Op[] = [];
-      if (trailing.length > 0) {
-        trailing.sort((a, b) => a.off - b.off); // document order (runs() is already ordered; belt-and-suspenders)
-        const newListId = alloc.alloc(1)[0]!;
-        // new list, inserted just before the first trailing sibling -- i.e. after the leaving item's
-        // content, so it renders below the paragraph. This is AFTER the caret, so it contributes NO
-        // caret shift. The new list is top-level.
-        // The continuation keeps the list's own kind: splitting a numbered list must not turn its
-        // second half into bullets.
-        const kind = infoForMarker(listId, doc)?.type === "ordered-list" ? "ordered-list" : "list";
-        ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, kind)]));
-        for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
-      }
-      let caretShift = 0;
-      if (!hasPre) {
-        // `L` keeps only pre-items; there are none -> childless -> remove it. `L`'s marker sits BEFORE
-        // the leaving item's content, so removing it shifts the caret -1.
-        ops.push(spliceAt(doc, offsetOf(doc, listId)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-        caretShift = -1;
-      }
-      return { ops, caretShift };
-    };
-
-    // Turns the current block into a bullet list, joins it onto a PRECEDING
-    // list-item's list, or toggles a list-item back to a top-level paragraph --
-    // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
-    // brand-new list marker), committed as ONE compound transaction and its own
-    // undo unit (fresh group, resetBurst -- same shape as applyEdit). Anchors for
-    // the turnInto/indent MarkChange ops below are built against the PRE-splice
-    // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
-    // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
-    // itself is never touched by the splice (a splice only ever inserts NEW
-    // positions or tombstones existing ones), so those anchors still resolve
-    // correctly once `apply` has run the splice first. Tried and verified
-    // empirically (see mount.list.test.ts's new-list/join-preceding gates): the
-    // single-tx form is sound, no need for an apply-splice-then-mark split.
-    const toggleList = (): void => {
-      const doc = ctx.getDoc();
-      const r = resolveRange();
-      if (r === null) return;
-      const bi = blockInfo(r.lo);
-      if (bi === null) return;
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      let ops: Op[];
-      let caretShift = 0;
-      if (bi.type === "list-item") {
-        // toggle OFF: leave the list -> a root paragraph. Any SAME-list
-        // siblings that come AFTER this item (in document order) get relocated
-        // into a NEW list marker inserted just before them, so document order
-        // still matches render order (buildForestFromCorrectedParents orders
-        // siblings by marker position) -- otherwise the whole remaining list
-        // would render first, teleporting this item's paragraph below it (the
-        // reported bug; see unlistSplitOps above). If this item had no
-        // preceding same-list siblings, the original `list` marker is now
-        // childless and is ALSO spliced out in this SAME compound tx -- a
-        // childless `list` is NOT elided by the projection (segment.ts emits
-        // every marker regardless of children, render.ts renders `list` -> <ul>
-        // + a <br> filler), so leaving it behind strands a visible, empty
-        // <ul><br></ul> on screen (post-review FINDING; see the task report).
-        const listId = bi.parent; // a list-item's parent is always the list's marker id (never "root")
-        ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
-        if (listId !== "root") {
-          const un = unlistSplitOps(bi.markerId, listId, bi.off);
-          ops.push(...un.ops);
-          caretShift = un.caretShift;
-        }
-      } else {
-        // toggle ON: join a compatible preceding bullet list, else insert a new list marker.
-        // Any compatible list immediately after this paragraph is folded into the same target
-        // in this transaction, so removing the prose gap cannot strand adjacent <ul>s.
-        const neighbors = adjacentCompatibleLists(doc, bi.markerId, "bullet", schema);
-        let listId: PositionId;
-        if (neighbors.previous !== null) {
-          listId = neighbors.previous;
-          ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
-        } else {
-          listId = alloc.alloc(1)[0]!;
-          // insert a `list` container marker just before this block's marker; the marks below
-          // reference bi.markerId by ID (stable across the splice), so order is fine.
-          ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
-          caretShift = 1; // the inserted list marker shifts every later position +1
-        }
-        for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc, schema));
-      }
-      const txn = tx(meta, ...ops);
-      ctx.commit(txn, "edit");
-      syncDom();
-      // Pin 1 (review round 2, Important 1): this is a pure TRANSLATION of `r` -- same width,
-      // same which-end-is-anchor, just shifted by the structural caretShift -- so `backward`
-      // must ride along into the LIVE write, not just into the undo unit. Spreading `r` first
-      // means the override only ever touches `lo`/`hi`. Proven live-broken before this fix:
-      // mount a doc, `setBaseAndExtent(t,6,t,2)` (backward [2,6)), call toggleList() -> the live
-      // selection came back forward (anchorOffset < focusOffset), even though undo/redo already
-      // round-tripped `backward` correctly through `pushUndo`'s `selBefore: r`.
-      const selAfter: Sel = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
-      writeSelection(selAfter);
-      pushUndo({ group, selBefore: r, selAfter });
-      redoStack = [];
-      resetBurst();
-    };
-
-    // Turns the block at the current caret/selection into `type` (e.g.
-    // "paragraph" <-> "heading") -- the heading-keybinding
-    // seam. Same compound-single-tx shape as toggleList above (one
-    // `turnInto` MARK op, one group, one undo unit): resolveRange -> blockInfo
-    // -> tx -> ctx.commit -> syncDom -> writeSelection -> pushUndo -> clear
-    // redoStack -> resetBurst. No-op (bailed++) when there's no resolvable
-    // selection or no block owns it -- the same "controlled no-op, not a
-    // throw" discipline every other MountHandle entry point uses. Unlike
-    // toggleList, this never touches list containment (indent/unlist) -- the
-    // caller decides both directions (heading -> paragraph is just another
-    // `type` value, not a distinct code path here); the caret/selection is
-    // preserved verbatim (turnInto never changes positionCount, so no shift).
-    const setBlockType = (type: string): void => {
-      const r = resolveRange();
-      if (r === null) { bailed++; return; }
-      const roots = selectedBlocks(r.lo, r.hi);
-      if (roots.length === 0) { bailed++; return; }
-      if (type === "list-item") {
-        setSelectedListItems(r);
-        return;
-      }
-      let probe = ctx.getDoc();
-      const allOps: Op[] = [];
-      let caretShift = 0;
-      for (const id of roots) {
-        const info = infoForMarker(id, probe);
-        if (info === null || info.type === type) continue;
-        const ops: Op[] = [turnInto(probe, id, type, alloc.alloc(1)[0]!)];
-        if (info.type === "list-item") {
-          ops.push(indent(probe, id, "root", alloc.alloc(1)[0]!));
-          if (info.parent !== "root") {
-            const un = unlistSplitOps(id, info.parent, info.off, probe);
-            ops.push(...un.ops);
-            if (roots.length === 1) caretShift = un.caretShift;
-          }
-        }
-        allOps.push(...ops);
-        probe = advanceProbe(probe, ops);
-      }
-      if (allOps.length === 0) return; // already this type -- no-op, no empty tx
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, ...allOps);
-      ctx.commit(txn, "edit");
-      syncDom();
-      let selAfter: Sel;
-      if (roots.length === 1 && r.lo === r.hi) {
-        // This branch is collapsed-only (`r.lo === r.hi`), so `r` never carries `backward`
-        // here today -- spread anyway (Important 1, review round 2): uniform treatment across
-        // all five list-structure commands, not a per-branch reachability argument, and it
-        // costs nothing since the spread is a no-op when the field is absent.
-        selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
-      } else {
-        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
-        // of the first root to content-end of the last), not a translation of `r` -- but it is
-        // still the same user gesture, re-anchored after a structural batch, so `backward`
-        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
-        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
-        // caret (`r.lo` for both ends), correctly left without it.
-        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
-      }
-      writeSelection(selAfter);
-      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
-      pushUndo({ group, selBefore: r, selAfter });
-      redoStack = [];
-      resetBurst();
-    };
-
-    const selectedBlocks = (lo: number, hi: number): PositionId[] => {
-      const doc = ctx.getDoc();
-      const items: { id: PositionId; off: number }[] = [];
-      const seen = new Set<string>();
-      const key = (id: PositionId): string => `${id.peer}:${id.counter}`;
-      const add = (markerId: PositionId | null): void => {
-        if (markerId === null || seen.has(key(markerId))) return;
-        const info = infoForMarker(markerId, doc);
-        if (info === null || info.type === "list" || info.type === "ordered-list") return;
-        seen.add(key(markerId));
-        items.push({ id: markerId, off: info.off });
-      };
-      add(doc.store.blockAt(lo));
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const off = offsetOf(doc, rr.id);
-        if (off === null || off <= lo || off >= hi) continue;
-        add(rr.id);
-      }
-      items.sort((a, b) => a.off - b.off);
-      const idSet = new Set(items.map((it) => key(it.id)));
-      const hasSelectedAncestor = (id: PositionId): boolean => {
-        let cur = infoForMarker(id, doc);
-        for (;;) {
-          if (cur === null || cur.parent === "root") return false;
-          if (idSet.has(key(cur.parent))) return true;
-          cur = infoForMarker(cur.parent, doc);
-        }
-      };
-      return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
-    };
-
-    const details = (): void => {
-      const r = resolveRange();
-      if (r === null || r.lo === r.hi) { bailed++; return; }
-      const doc = ctx.getDoc();
-      const selected = selectedBlocks(r.lo, r.hi).map((id) => infoForMarker(id, doc));
-      if (selected.some((info) => info === null)) { bailed++; return; }
-      const blocks = selected as BlockInfo[];
-      const firstParent = blocks[0]?.parent;
-      if (firstParent === undefined) { bailed++; return; }
-      let parent: PositionId | "root" = firstParent;
-      const childUnder = (block: BlockInfo, candidate: PositionId | "root"): BlockInfo | null => {
-        let child = block;
-        while (candidate === "root"
-          ? child.parent !== "root"
-          : child.parent === "root" || !pidEquals(child.parent, candidate)) {
-          if (child.parent === "root") return null;
-          const next = infoForMarker(child.parent, doc);
-          if (next === null) return null;
-          child = next;
-        }
-        return child;
-      };
-      let roots = blocks.map((block) => childUnder(block, parent));
-      while (roots.some((root) => root === null)) {
-        if (parent === "root") { bailed++; return; }
-        const parentInfo = infoForMarker(parent, doc);
-        if (parentInfo === null) { bailed++; return; }
-        parent = parentInfo.parent;
-        roots = blocks.map((block) => childUnder(block, parent));
-      }
-      const parentType = parent === "root" ? "root" : infoForMarker(parent, doc)?.type;
-      const unique = [...new Map((roots as BlockInfo[]).map((root) => [`${root.markerId.peer}:${root.markerId.counter}`, root])).values()];
-      if (parentType === undefined || !schema.canContain(parentType, "details") || unique.some((info) => !schema.canContain("details", info.type))) {
-        bailed++;
-        return;
-      }
-      const ordered = unique.sort((a, b) => a.off - b.off);
-      const summary = "Details";
-      const detailsId = alloc.alloc(1)[0]!;
-      const summaryId = alloc.alloc(summary.length)[0]!;
-      const at = ordered[0]!.off;
-      dispatch([
-        spliceAt(doc, at, 0, [marker(detailsId, "details", {}, parent === "root" ? undefined : parent), text(summaryId, summary)]),
-        ...ordered.map((root) => indent(doc, root.markerId, detailsId, alloc.alloc(1)[0]!)),
-      ], { select: { lo: at + 1, hi: at + 1 + summary.length } });
-    };
-
     // The offset just past `markerId`'s OWN inline content (its content-end):
     // the next live marker's own offset (a block's content is exactly the run
     // of positions between its marker and the next one, whatever that next
     // marker is -- a child block or the next sibling; see selection.ts's
     // OffsetMap construction), or positionCount(doc) at the very end of the
-    // document. Used only for restoring a multi-item selection's `hi`
-    // endpoint after a batch (below) -- NOT on any single-item path.
+    // document.
     const contentEndOf = (markerId: PositionId): number => {
       const doc = ctx.getDoc();
       const off = offsetOf(doc, markerId);
       if (off === null) return positionCount(doc);
       const next = nextMarkerAt(off + 1);
       return next ? next.off : positionCount(doc);
-    };
-
-    // Pin 1 (second drop channel): typed `Sel`, not the structural `{ lo, hi }` its only two
-    // callers (setBlockType, todoList) used to pass -- both pass their own `resolveRange()`
-    // result straight through, so `r` already carries `backward` at runtime; the old
-    // structural type just hid it from anyone reading this signature.
-    const setSelectedListItems = (r: Sel, checked?: boolean): void => {
-      const roots = selectedBlocks(r.lo, r.hi);
-      if (roots.length === 0) { bailed++; return; }
-      let probe = ctx.getDoc();
-      const allOps: Op[] = [];
-      let caretShift = 0;
-      const family: ListFamily = checked === undefined ? "bullet" : "task";
-      for (const id of roots) {
-        const info = infoForMarker(id, probe);
-        if (info === null) continue;
-        const ops: Op[] = [];
-        if (info.type !== "list-item") {
-          const neighbors = adjacentCompatibleLists(probe, id, family, schema);
-          let listId = neighbors.previous;
-          if (listId !== null) {
-            ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
-            ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
-          }
-          if (ops.length === 0) {
-            listId = alloc.alloc(1)[0]!;
-            ops.push(spliceAt(probe, info.off, 0, [marker(listId, "list")]));
-            ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
-            ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
-            if (roots.length === 1) caretShift = 1;
-          }
-          for (const following of neighbors.following) ops.push(...mergeListIntoOps(probe, following, listId!, alloc, schema));
-        }
-        if (checked !== undefined) {
-          const currentInfo = infoForMarker(id, probe);
-          if (currentInfo !== null && typeof attributesAt(probe, currentInfo.off)["checked"] !== "boolean") {
-            ops.push(addMark(probe, currentInfo.off, currentInfo.off + 1, "checked", alloc.alloc(1)[0]!, checked, undefined, schema));
-          }
-        }
-        if (ops.length === 0) continue;
-        allOps.push(...ops);
-        probe = advanceProbe(probe, ops);
-      }
-      if (allOps.length === 0) return;
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, ...allOps);
-      ctx.commit(txn, "edit");
-      syncDom();
-      let selAfter: Sel;
-      if (roots.length === 1 && r.lo === r.hi) {
-        // Collapsed-only branch (`r.lo === r.hi`); see setBlockType's identical comment above.
-        selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
-      } else {
-        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
-        // of the first root to content-end of the last), not a translation of `r` -- but it is
-        // still the same user gesture, re-anchored after a structural batch, so `backward`
-        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
-        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
-        // caret (`r.lo` for both ends), correctly left without it.
-        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
-      }
-      writeSelection(selAfter);
-      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
-      pushUndo({ group, selBefore: r, selAfter });
-      redoStack = [];
-      resetBurst();
-    };
-
-    const todoList = (): void => {
-      const r = resolveRange();
-      if (r === null) { bailed++; return; }
-      setSelectedListItems(r, false);
     };
 
     const activeMarks = (): ActiveMarks => {
@@ -2686,20 +2317,6 @@ export const mount = (
       const name = keyOf(e);
       const commands = name === "Enter" || e.isComposing || gate.composing() ? [] : boundTo(name);
       if (commands.length > 0 && claim(e, resolveRange(), commands, name)) return;
-      if (mod && key === "k") {
-        // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
-        // (deleteHardLineForward) -- suppress it whether or not we end up linking.
-        e.preventDefault();
-        if (!tryLink()) {
-          // Collapsed/no-range: a genuine bail (a link needs a range in this slice). Still
-          // markHandled() so onInput's guard suppresses the RESIDUAL native kill-line
-          // beforeinput that can leak past this keydown's preventDefault -- otherwise a
-          // collapsed Ctrl+K would delete a character forward on macOS.
-          markHandled();
-          bailed++;
-        }
-        return;
-      }
     };
 
     // CHROMIUM DROPS THE HTML FROM A PASTE'S beforeinput. Its `paste` event carries both
@@ -3642,10 +3259,6 @@ export const mount = (
       undo: doUndo,
       redo: doRedo,
       run,
-      toggleList,
-      todoList,
-      details,
-      setBlockType,
       insertText,
       dispatch,
       // Materialise an implicit empty slot: committed and rendered like any edit, but
@@ -4068,10 +3681,10 @@ export const mount = (
       if (valued(mark, "string")) run(setMark(mark, url || null));
     },
     run,
-    toggleList: () => loop.runExclusive(() => activeBinding().binding.toggleList()),
-    todoList: () => loop.runExclusive(() => activeBinding().binding.todoList()),
-    details: () => loop.runExclusive(() => activeBinding().binding.details()),
-    setBlockType: (type) => loop.runExclusive(() => activeBinding().binding.setBlockType(type)),
+    toggleList: () => { run(toggleList); },
+    todoList: () => { run(toggleTodoList); },
+    details: () => { run(wrapInDetails); },
+    setBlockType: (type) => { const block = schema.block(type); if (block !== undefined) run(setBlockType(block)); },
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
     dispatchRoot: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),

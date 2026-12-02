@@ -1,5 +1,7 @@
-import { defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, spliceAt, turnInto, type Op } from "@zettel/model";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, selectedBlocks, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
+import { addMark, attributesAt, defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, ROOT, spliceAt, text, turnInto, type AttrTypes, type BlockDef, type Op, type PositionId } from "@zettel/model";
+import { adjacentCompatibleLists, mergeListIntoOps, type ListFamily } from "@zettel/projection";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, selectedBlocks, setMark, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
+import { uniformLinkValue } from "./input.js";
 
 const bold = toggleMark(defaultMarks.bold);
 const italic = toggleMark(defaultMarks.italic);
@@ -41,32 +43,77 @@ export const pullIntoListItem: Command = (state) => {
 const startBlock = (s: EditorSelection): BlockHandle => (s.kind === "range" ? s.start.block : s.block);
 
 const paragraph = defaultBlocks.paragraph;
+const listItem = defaultBlocks["list-item"];
+const details = defaultBlocks.details;
+const link = defaultMarks.link;
 
-// `block` becomes a top-level paragraph where it stands; nothing is deleted, and the caret goes to
+// `block` becomes a top-level `type` where it stands; nothing is deleted, and the caret goes to
 // its start.
-const leave = (state: EditorState, block: BlockHandle): Edit => ({
-  ops: [turnInto(state.doc, block.id, paragraph.name, state.id()), indent(state.doc, block.id, "root", state.id())],
+const leave = (state: EditorState, block: BlockHandle, type = paragraph.name): Edit => ({
+  ops: [turnInto(state.doc, block.id, type, state.id()), indent(state.doc, block.id, ROOT, state.id())],
   selection: { anchor: { block: block.id, offset: 0 } },
 });
+
+// The ops that end `item`'s place in its list: the items after it go to a new list after it, of
+// its list's kind, inside `under` (the top level when undefined), and a list left with no item
+// before it goes.
+const splitListOps = (state: EditorState, item: BlockHandle, list: BlockHandle, under: PositionId | undefined): Op[] => {
+  const { doc } = state;
+  const items = list.children.filter((child) => child.type === listItem.name);
+  const i = items.findIndex((child) => pidEquals(child.id, item.id));
+  const after = items.slice(i + 1);
+  const ops: Op[] = [];
+  if (after.length > 0) {
+    const id = state.id(), kind = list.type === "ordered-list" ? "ordered-list" : "list";
+    ops.push(spliceAt(doc, offsetAt(doc, { block: after[0]!, offset: 0 }) - 1, 0, [marker(id, kind, {}, under)]));
+    for (const next of after) ops.push(indent(doc, next.id, id, state.id()));
+  }
+  if (i === 0) ops.push(spliceAt(doc, offsetAt(doc, { block: list, offset: 0 }) - 1, 1, [], undefined, undefined, state.id()));
+  return ops;
+};
+
+// The ops that take `item` out of every list: it becomes a top-level `type` where it stands.
+const unlistOps = (state: EditorState, item: BlockHandle, type = paragraph.name): readonly Op[] =>
+  [...leave(state, item, type).ops!, ...(item.parent === undefined ? [] : splitListOps(state, item, item.parent, undefined))];
 
 // The ops that move `item` one level out: an item of a sub-list becomes an item of the list above,
 // and its later siblings its children; an item of a top-level list becomes a paragraph where it
 // stands, and its later siblings a list after it, numbered when its list was. A list left with no
 // item before it goes. An item drawn in no list becomes a paragraph where it stands.
 const outdentOps = (state: EditorState, item: BlockHandle): readonly Op[] => {
-  const { doc } = state;
   const list = item.parent;
-  if (list === undefined) return leave(state, item).ops!;
-  const ops: Op[] = list.parent === undefined ? [...leave(state, item).ops!] : [indent(doc, item.id, list.parent.parent?.id ?? "root", state.id())];
-  const items = list.children.filter((child) => child.type === "list-item");
-  const i = items.findIndex((child) => pidEquals(child.id, item.id));
-  const after = items.slice(i + 1);
-  if (after.length > 0) {
-    const id = state.id(), kind = list.type === "ordered-list" ? "ordered-list" : "list";
-    ops.push(spliceAt(doc, offsetAt(doc, { block: after[0]!, offset: 0 }) - 1, 0, [list.parent === undefined ? marker(id, kind) : marker(id, kind, {}, item.id)]));
-    for (const next of after) ops.push(indent(doc, next.id, id, state.id()));
+  if (list?.parent === undefined) return unlistOps(state, item);
+  return [indent(state.doc, item.id, list.parent.parent?.id ?? ROOT, state.id()), ...splitListOps(state, item, list, item.id)];
+};
+
+// The ops that make `block` an item of the list of `family` just before it, else of a new
+// top-level list, and fold the lists of that family just after it into the same list.
+const listOps = (state: EditorState, block: BlockHandle, family: ListFamily): Op[] => {
+  const { doc, schema } = state;
+  const near = adjacentCompatibleLists(doc, block.id, family, schema);
+  const ops: Op[] = [];
+  let list = near.previous;
+  if (list === null) {
+    list = state.id();
+    ops.push(spliceAt(doc, offsetAt(doc, { block, offset: 0 }) - 1, 0, [marker(list, "list")]));
   }
-  if (i === 0) ops.push(spliceAt(doc, offsetAt(doc, { block: list, offset: 0 }) - 1, 1, [], undefined, undefined, state.id()));
+  ops.push(turnInto(doc, block.id, listItem.name, state.id()), indent(doc, block.id, list, state.id()));
+  const ids = { alloc: (n: number) => Array.from({ length: n }, () => state.id()) };
+  for (const following of near.following) ops.push(...mergeListIntoOps(doc, following, list, ids, schema));
+  return ops;
+};
+
+// Builds each of `blocks` with `build`, against the document the last one left, as one list of
+// ops; a block no longer drawn is skipped.
+const chain = (state: EditorState, blocks: readonly BlockHandle[], build: (state: EditorState, block: BlockHandle) => readonly Op[]): Op[] => {
+  const ops: Op[] = [];
+  let at = state, last: readonly Op[] = [];
+  for (const block of blocks) {
+    if (last.length > 0) at = at.after(last);
+    const now = at.block(block.id);
+    last = now === undefined ? [] : build(at, now);
+    ops.push(...last);
+  }
   return ops;
 };
 
@@ -85,12 +132,15 @@ const indentOps = (state: EditorState, item: BlockHandle): readonly Op[] | null 
   return [spliceAt(state.doc, offsetAt(state.doc, { block: item, offset: 0 }) - 1, 0, [marker(id, kind, {}, prev.id)]), indent(state.doc, item.id, id, state.id())];
 };
 
-// The selected list items, in document order, less those inside another selected one.
-const selectedItems = (state: EditorState): readonly BlockHandle[] => {
-  const items = selectedBlocks(state).filter((block) => block.type === "list-item");
-  const inSelected = (block: BlockHandle): boolean => block.parent !== undefined && (items.some((item) => pidEquals(item.id, block.parent!.id)) || inSelected(block.parent));
-  return items.filter((item) => !inSelected(item));
+// The selected blocks `keep` takes, in document order, less those inside another one it takes.
+const selected = (state: EditorState, keep: (block: BlockHandle) => boolean): readonly BlockHandle[] => {
+  const blocks = selectedBlocks(state).filter(keep);
+  const inSelected = (block: BlockHandle): boolean => block.parent !== undefined && (blocks.some((b) => pidEquals(b.id, block.parent!.id)) || inSelected(block.parent));
+  return blocks.filter((block) => !inSelected(block));
 };
+const selectedItems = (state: EditorState): readonly BlockHandle[] => selected(state, (block) => block.type === listItem.name);
+// The selected blocks that hold text: a list's own block is left out.
+const selectedText = (state: EditorState): readonly BlockHandle[] => selected(state, (block) => state.schema.block(block.type)?.text !== false);
 
 // Moves each selected list item with `move`, in `order`, each against the document the last move
 // left, as one edit that keeps the selection. Null when no list item is selected; nothing changes
@@ -98,14 +148,7 @@ const selectedItems = (state: EditorState): readonly BlockHandle[] => {
 const moveItems = (state: EditorState, order: (items: readonly BlockHandle[]) => readonly BlockHandle[], move: (state: EditorState, item: BlockHandle) => readonly Op[] | null): Edit | null => {
   const items = selectedItems(state);
   if (items.length === 0) return null;
-  const ops: Op[] = [];
-  let at = state, last: readonly Op[] = [];
-  for (const item of order(items)) {
-    if (last.length > 0) at = at.after(last);
-    const now = at.block(item.id);
-    last = now === undefined ? [] : move(at, now) ?? [];
-    ops.push(...last);
-  }
+  const ops = chain(state, order(items), (at, item) => move(at, item) ?? []);
   return ops.length === 0 ? {} : { ops, ...kept(state) };
 };
 
@@ -191,6 +234,82 @@ export const splitInDetails: Command = (state) => {
   return block.parent?.type === "details" && block.type !== "details" ? split(state, { block: paragraph, parent: block.parent }) : null;
 };
 
+// Each selected block that holds text and is not a list item becomes an item of a list of
+// `family`; for a task list, each without a checked attribute gets an unchecked one. One edit that
+// keeps the selection; null when nothing changes.
+const listEach = (state: EditorState, family: "bullet" | "task"): Edit | null => {
+  const ops = chain(state, selectedText(state), (at, block) => {
+    const off = offsetAt(at.doc, { block, offset: 0 }) - 1;
+    const box = family === "task" && typeof attributesAt(at.doc, off)["checked"] !== "boolean";
+    return [
+      ...(block.type === listItem.name ? [] : listOps(at, block, family)),
+      ...(box ? [addMark(at.doc, off, off + 1, "checked", at.id(), false, undefined, at.schema)] : []),
+    ];
+  });
+  return ops.length === 0 ? null : { ops, ...kept(state) };
+};
+
+// A list item at the selection's start leaves every list for the top level, as a paragraph; any
+// other block becomes a bullet item.
+export const toggleList: Command = (state) => {
+  const block = startBlock(state.selection);
+  return { ops: block.type === listItem.name ? unlistOps(state, block) : listOps(state, block, "bullet"), ...kept(state) };
+};
+
+// The selected blocks become todo items, unchecked.
+export const toggleTodoList: Command = (state) => listEach(state, "task");
+
+// Each selected block that holds text becomes `block`; a list item leaves every list for the top
+// level. `list-item` makes bullet items.
+export const setBlockType = <A extends AttrTypes>(block: BlockDef<A>): Command => (state) => {
+  if (block.name === listItem.name) return listEach(state, "bullet");
+  const ops = chain(state, selectedText(state), (at, b) =>
+    b.type === block.name ? [] : b.type === listItem.name ? unlistOps(at, b, block.name) : [turnInto(at.doc, b.id, block.name, at.id())]);
+  return ops.length === 0 ? null : { ops, ...kept(state) };
+};
+
+// The selected blocks, under their common parent, go inside a new details whose summary reads
+// "Details", selected. Nothing changes at a cursor, or where the schema does not allow it.
+export const wrapInDetails: Command = (state) => {
+  const { doc, schema, selection } = state;
+  const blocks = selectedText(state);
+  if (selection.kind === "cursor" || blocks.length === 0) return {};
+  // `block`, or its ancestor drawn directly inside `parent` (undefined: the top level).
+  const under = (block: BlockHandle, parent: BlockHandle | undefined): BlockHandle | undefined => {
+    for (let b: BlockHandle | undefined = block; b !== undefined; b = b.parent) {
+      if (parent === undefined ? b.parent === undefined : b.parent !== undefined && pidEquals(b.parent.id, parent.id)) return b;
+    }
+    return undefined;
+  };
+  let parent = blocks[0]!.parent, roots = blocks.map((block) => under(block, parent));
+  while (parent !== undefined && roots.includes(undefined)) {
+    parent = parent.parent;
+    roots = blocks.map((block) => under(block, parent));
+  }
+  const at = (block: BlockHandle): number => offsetAt(doc, { block, offset: 0 }) - 1;
+  const wrapped = (roots as BlockHandle[]).filter((root, i) => roots.findIndex((r) => pidEquals(r!.id, root.id)) === i).sort((a, b) => at(a) - at(b));
+  if (!schema.canContain(parent?.type ?? ROOT, details.name) || wrapped.some((root) => !schema.canContain(details.name, root.type))) return {};
+  const summary = "Details";
+  const id = state.id();
+  return {
+    ops: [
+      spliceAt(doc, at(wrapped[0]!), 0, [marker(id, details.name, {}, parent?.id), text(state.id(summary.length), summary)]),
+      ...wrapped.map((root) => indent(doc, root.id, id, state.id())),
+    ],
+    selection: { anchor: { block: id, offset: 0 }, focus: { block: id, offset: summary.length } },
+  };
+};
+
+// Over a range, asks for a URL, showing the range's current one, and links the range to it; an
+// empty answer removes the link. Nothing changes when the person cancels, at a cursor or island,
+// or on a schema without the link mark.
+export const promptLink = (ask: (current: string | undefined) => string | null = (current) => window.prompt("Link URL:", current ?? "")): Command => (state) => {
+  const { doc, schema, selection: s } = state;
+  if (s.kind !== "range" || schema.mark(link.name)?.value !== "string") return {};
+  const url = ask(uniformLinkValue(doc, offsetAt(doc, s.start), offsetAt(doc, s.end)));
+  return url === null ? {} : setMark(link, url || null)(state);
+};
+
 // The keys a surface has when its host passes none. A host drops one with
 // `keymap({ ...defaultBindings, Tab: [], "Shift-Tab": [] })`.
 export const defaultBindings = {
@@ -209,5 +328,8 @@ export const defaultBindings = {
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
   Enter: [leaveEmptyListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
+  "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];
+// The default keys with Cmd+K asking `ask`: mount's `promptFor` until it goes.
+export const defaultKeysAsking = (ask: (current: string | undefined) => string | null): readonly Keymap[] => [keymap({ ...defaultBindings, "Mod-k": [promptLink(ask)] })];
