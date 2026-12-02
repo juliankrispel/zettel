@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  addMark, applyOp, attributesAt, createSchema, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, marker, materialize, pid, spliceAt, text,
+  addMark, applyOp, attributesAt, createSchema, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, indent, marker, materialize, offsetOf, pid, spliceAt, text, turnInto,
   type Doc, type Skip,
 } from "@zettel/model";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
-import { keymap, setMark, toggleMark, type Command, type EditorState, type Keymap } from "./commands.js";
+import { keymap, selectedBlocks, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { offsetAt } from "./index.js";
 
@@ -411,7 +411,7 @@ test("a bound key pressed during a composition runs no command", () => {
 
 test("mount refuses a key this slice cannot dispatch", () => {
   const c: Command = () => null;
-  const refused = ["Tab", "Shift-Tab", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo"];
+  const refused = ["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo"];
   for (const key of refused) {
     expect(() => start(oneBlock("hello"), { keys: [keymap({ [key]: [c] })] }), key).toThrow(`mount: the key "${key}" cannot be bound yet`);
   }
@@ -452,4 +452,74 @@ test("Mod-k on a schema without link does not prompt", () => {
   expect(press("k").defaultPrevented).toBe(true);
   expect(prompts).toBe(0);
   expect(h().getDoc()).toBe(before);
+});
+
+// The state a command is handed at the selection `lo`..`hi`.
+const stateAt = (lo: number, hi = lo, backward = false): EditorState => {
+  let state: EditorState | undefined;
+  h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
+  h().run((s) => { state = s; return null; });
+  if (state === undefined) throw new Error("no state");
+  return state;
+};
+const LIST = pid("l", 0), ITEM_A = pid("a", 0), ITEM_B = pid("b", 0), PARA = pid("p", 0);
+// paragraph "pp", list [ "aa", "bb" ]: pp 1..3, aa 5..7, bb 8..10.
+const paragraphThenList = (): Doc => doc(
+  marker(PARA, "paragraph"), text(pid("p", 1), "pp"),
+  marker(LIST, "list"), marker(ITEM_A, "list-item", {}, LIST), text(pid("a", 1), "aa"), marker(ITEM_B, "list-item", {}, LIST), text(pid("b", 1), "bb"),
+);
+const types = (blocks: readonly BlockHandle[]): string[] => blocks.map((b) => b.type);
+
+test("after: the handles read the applied ops, and the selection stays by block id and offset", () => {
+  const d = paragraphThenList();
+  start(d);
+  const state = stateAt(6, 9, true);
+  const next = state.after([turnInto(state.doc, ITEM_B, "paragraph", state.id()), indent(state.doc, ITEM_B, "root", state.id())]);
+  const b = next.block(ITEM_B)!;
+  expect([b.type, b.parent, types(next.block(LIST)!.children), state.block(ITEM_B)!.type, h().getDoc()]).toEqual(["paragraph", undefined, ["list-item"], "list-item", d]);
+  expect(next.selection.kind === "range" && [next.selection.anchor.block.id, next.selection.anchor.offset, next.selection.focus.block.id, next.selection.focus.offset, next.selection.anchor.block.type])
+    .toEqual([ITEM_B, 1, ITEM_A, 1, "paragraph"]);
+  // And again, from that state.
+  const third = next.after([turnInto(next.doc, ITEM_A, "paragraph", next.id()), indent(next.doc, ITEM_A, "root", next.id())]);
+  expect(types([third.block(ITEM_A)!, third.block(ITEM_B)!])).toEqual(["paragraph", "paragraph"]);
+});
+
+test("after throws when a block of the selection is no longer drawn", () => {
+  start(paragraphThenList());
+  const state = stateAt(9);
+  expect(() => state.after([spliceAt(state.doc, offsetOf(state.doc, ITEM_B)!, 1, [], undefined, undefined, state.id())])).toThrow("after: the selection's block b:0 is no longer drawn");
+});
+
+test("after draws what the surface draws: a block it hides has no handle", () => {
+  const H = pid("h", 0);
+  start(doc(marker(PARA, "paragraph"), text(pid("p", 1), "pp"), marker(H, "heading-3"), text(pid("h", 1), "h")), { schema: testSchema, views: [...defaultViews, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3" });
+  const state = stateAt(2);
+  const next = state.after([turnInto(state.doc, PARA, "heading", state.id())]);
+  expect([next.block(PARA)?.type, next.block(H)]).toEqual(["heading", undefined]);
+});
+
+test("selectedBlocks: a cursor, and a range inside one block", () => {
+  start(paragraphThenList());
+  expect([selectedBlocks(stateAt(6)).map((b) => b.id), selectedBlocks(stateAt(5, 7)).map((b) => b.id)]).toEqual([[ITEM_A], [ITEM_A]]);
+});
+
+test("selectedBlocks: a range from a paragraph into a list holds the list too, in document order", () => {
+  start(paragraphThenList());
+  expect([types(selectedBlocks(stateAt(2, 9))), types(selectedBlocks(stateAt(6, 9, true)))]).toEqual([["paragraph", "list", "list-item", "list-item"], ["list-item", "list-item"]]);
+});
+
+test("selectedBlocks: a selected island is its block", () => {
+  const FIG = pid("f", 0);
+  handle = mount(root, doc(marker(PARA, "paragraph"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), {
+    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+  });
+  const state = stateAt(1, 2);
+  expect([state.selection.kind, selectedBlocks(state).map((b) => b.id)]).toEqual(["island", [PARA]]);
+});
+
+test("stay claims a key and changes nothing", () => {
+  const d = oneBlock("hello");
+  start(d, { keys: [keymap({ "Mod-j": [stay] })] });
+  select(1);
+  expect([press("j").defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
 });

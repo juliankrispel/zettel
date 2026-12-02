@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, marker, offsetOf, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import { rangeFullyMarked } from "./input.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -15,6 +15,10 @@ export interface EditorState {
   readonly nextMarks?: ReadonlySet<string>;
   /** A fresh id for an op. One left unused leaves a harmless gap. */
   id(): PositionId;
+  /** This state once `ops` are applied: the same selection, by block id and offset. A command
+   *  that moves several blocks builds each move against the result of the last. Throws when a
+   *  block of the selection is no longer drawn. */
+  after(ops: readonly Op[]): EditorState;
 }
 
 // One block, as this state reads it. `text` reads an island or inline object as U+FFFC, so its
@@ -104,6 +108,23 @@ export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle 
   const next = at(state.doc, block.id) + 1 + block.length;
   return next < positionCount(state.doc) ? state.block(positionIdAt(state.doc, next)) : undefined;
 };
+
+// The blocks the selection touches, in document order, as drawn: the start block, then each block
+// after it up to and including the end block. Containers are included.
+export const selectedBlocks = (state: EditorState): readonly BlockHandle[] => {
+  const s = state.selection;
+  if (s.kind !== "range") return [s.block];
+  const out: BlockHandle[] = [];
+  for (let id: PositionId | null = s.end.block.id; id !== null; id = state.doc.store.blockAt(at(state.doc, id))) {
+    const block = state.block(id);
+    if (block !== undefined) out.push(block);
+    if (pidEquals(id, s.start.block.id)) break;
+  }
+  return out.reverse();
+};
+
+// Claims a key and changes nothing.
+export const stay: Command = () => ({});
 
 // A cursor at its block's first or last position.
 export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;

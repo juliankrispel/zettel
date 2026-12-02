@@ -7,7 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { defaultViews } from "./default-views.js";
-import { blockBefore, keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
+import { keyOf, setMark, toggleMark, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type Point, type EditorSelection } from "./commands.js";
 import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -375,13 +375,6 @@ interface BindingCtx {
 // not learn its name): the consumer derives these booleans from whatever it uses to describe a
 // surface, and hands down the answer, not the question.
 export interface MountCapabilities {
-  // Tab / Shift+Tab. ONE option for the GESTURE PAIR, not one per direction: an outdent on a
-  // surface that cannot indent is dead weight -- there is nothing for it to undo.
-  //
-  // `false` -> the branch DECLINES, without preventDefault. A bare Tab in a contenteditable
-  // moves focus out of the editor, and for a surface with no indent that is the correct browser
-  // behaviour: absence refuses, it never substitutes.
-  readonly indent?: boolean;
   // Whether a pasted block inherits the CARET'S block context (its parent). `false` -> every
   // pasted block boundary mints a flat root-level `paragraph` marker (input.ts's own default),
   // whatever the caret is standing in. This is a SECOND door onto the same nesting: it needs no
@@ -471,7 +464,7 @@ export const mount = (
     // keyboard produces: `Alt-å`, `Shift-!`.
     // `Enter` runs on the input that splits a block, never on keydown, with the range that split
     // covers, which may arrive as an IME composition ends; not over a range covering a block
-    // `showBlock` hides. Enter at a cursor in an empty list item outdents it and asks no command.
+    // `showBlock` hides. A Tab no command claims is not prevented, so the browser moves focus.
     // In a code block Enter adds a line, so a command sees only Enter on its empty last line, as
     // a range over that newline.
     keys?: readonly Keymap[];
@@ -479,7 +472,7 @@ export const mount = (
 ): MountHandle => {
   const { schema = defaultSchema, keys = defaultKeys } = opts ?? {};
   // What onKeyDown takes before it asks a keymap.
-  const undispatched = new Set(["Tab", "Shift-Tab", "Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
+  const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
     if (key.startsWith("input:") ? !key.startsWith("input:format") : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
   }
@@ -603,6 +596,12 @@ export const mount = (
     hiddenSpans = holes;
     topLevelStarts = starts;
     return { kind: "root", children: kept };
+  };
+  // `d` as the root host would draw it, for a document no host draws (a command's `after`).
+  const drawnRoot = (d: Doc): ProjTree => {
+    const t = project(d, undefined, { schema });
+    const show = opts?.showBlock;
+    return show === undefined ? t : { kind: "root", children: t.children.filter((b) => show(b.blockType)) };
   };
   // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
   // window.prompt (prefilled with the current link, if any), injectable so
@@ -831,8 +830,7 @@ export const mount = (
   // entry point routes through -- both the MountHandle-level API entries at the bottom of
   // this function (dispatch/undo/redo/toggleMark/...) AND every native DOM-event-driven
   // gesture's own commit -> syncDom -> pushUndo tail (onInput's main edit path,
-  // claim's/tryLink's `applyEdit` calls, onKeyDown's/onInput's undo-redo branches,
-  // indentItem/outdentItem) at each of
+  // claim's/tryLink's `applyEdit` calls, onKeyDown's/onInput's undo-redo branches) at each of
   // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
   // reaches back in through `onCommit`, which fires from EITHER kind of commit.
 
@@ -845,11 +843,16 @@ export const mount = (
   // the second signal still gets preventDefault()'d but does NOT call
   // History.undo/redo a second time. Session-wide (the two signals of one
   // physical gesture are dispatched at the document/root level).
+  // A claim also remembers its event: only the same event or one of the other kind is its pair,
+  // so a second keydown (or beforeinput) in the same tick is a new gesture (see `urPaired`).
   let handled = false;
-  const markHandled = (): void => {
+  let claimedBy: Event | null = null;
+  const markHandled = (by: Event | null = null): void => {
     handled = true;
+    claimedBy = by;
     queueMicrotask(() => {
       handled = false;
+      claimedBy = null;
     });
   };
 
@@ -1182,8 +1185,8 @@ export const mount = (
 
     // ── THE PROBE CHAIN (Task 9) ────────────────────────────────────────────
     //
-    // The multi-item batches below (setBlockType, setSelectedListItems,
-    // indentItem, outdentItem) build an evolving PROBE doc: `probe =
+    // The multi-item batches below (setBlockType, setSelectedListItems, and a
+    // command's `state.after`) build an evolving PROBE doc: `probe =
     // apply(probe, tx(...))` once per selected root, so each root's own lookups
     // see the previous roots' moves. Every one of those probes is a NEW store,
     // and `readingOf` memoizes on the store object -- so before this, a Tab over
@@ -1257,8 +1260,8 @@ export const mount = (
     // top-level). `Reading.blockInfo` resolves exactly that, off the marker
     // index rather than by scanning the record.
     //
-    // `doc` defaults to THIS binding's live doc-view; the multi-item indent/
-    // outdent batch (indentOne/outdentOne below) passes an evolving PROBE doc
+    // `doc` defaults to THIS binding's live doc-view; a multi-item batch (setBlockType
+    // below, a command's `state.after`) passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
     // `doc` param -- never re-derive via ctx.getDoc() internally. `readingFor`
     // is a memo LOOKUP keyed on that doc's own store, so a probe doc reads
@@ -1710,10 +1713,9 @@ export const mount = (
 
     // A handle for each block of `doc`, made when first asked for: `handleOf` for a block known to
     // be drawn (the caret's), `block` for any id, undefined unless drawn. Where blocks are drawn is
-    // indexed from the tree this host last drew, in one pass, the first time it is asked; a drawn
-    // container with no id (a shadow) is skipped.
-    const blockHandles = (doc: Doc) => {
-      const drawn = tree;
+    // indexed from `drawn`, in one pass, the first time it is asked; a drawn container with no id
+    // (a shadow) is skipped.
+    const blockHandles = (doc: Doc, drawnTree: () => ProjTree) => {
       const made = new Map<string, BlockHandle | undefined>();
       let placed: Map<string, { node: BlockNode; parent: BlockNode | undefined }> | undefined;
       const placeOf = (id: PositionId): { node: BlockNode; parent: BlockNode | undefined } | undefined => {
@@ -1725,7 +1727,7 @@ export const mount = (
               visit(n.children, n.kind === "block" ? n : parent);
             }
           };
-          visit(drawn.children, undefined);
+          visit(drawnTree().children, undefined);
           placed = index;
         }
         return placed.get(serializePositionId(id));
@@ -1773,12 +1775,38 @@ export const mount = (
       return r.backward === true ? { kind: "range", anchor: end, focus: start, start, end } : { kind: "range", anchor: start, focus: end, start, end };
     };
 
+    // `doc` as a command reads it, drawn as `drawnTree` draws it, with the selection `selectionIn`
+    // reads from its handles. `after` draws its result as this host would, when first asked.
+    const stateOf = (doc: Doc, drawnTree: () => ProjTree, selectionIn: (handles: ReturnType<typeof blockHandles>) => EditorSelection | null): EditorState | null => {
+      const handles = blockHandles(doc, drawnTree);
+      const selection = selectionIn(handles);
+      if (selection === null) return null;
+      return {
+        doc, schema, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]!,
+        after: (ops) => {
+          const next = advanceProbe(doc, ops);
+          let drawn: ProjTree | undefined;
+          const draw = (): ProjTree => (drawn ??= ctx.pathPrefix.length > 0 ? project(next, undefined, { schema }) : drawnRoot(next));
+          return stateOf(next, draw, ({ block }) => {
+            const kept = (p: Point): Point => {
+              const moved = block(p.block.id);
+              if (moved === undefined) throw new Error(`after: the selection's block ${p.block.id.peer}:${p.block.id.counter} is no longer drawn`);
+              return { block: moved, offset: p.offset };
+            };
+            const s = selection;
+            if (s.kind === "cursor") return { kind: "cursor", ...kept(s) };
+            if (s.kind === "island") return { ...s, block: kept({ block: s.block, offset: 0 }).block };
+            const start = kept(s.start), end = kept(s.end);
+            return s.anchor === s.start ? { kind: "range", anchor: start, focus: end, start, end } : { kind: "range", anchor: end, focus: start, start, end };
+          })!;
+        },
+      };
+    };
+
     const stateAt = (r: Sel): EditorState | null => {
       const doc = ctx.getDoc();
-      const { handleOf, block } = blockHandles(doc);
-      const selection = selectionAt(doc, r, handleOf);
-      if (selection === null) return null;
-      return { doc, schema, selection, block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: () => alloc.alloc(1)[0]! };
+      const drawn = tree;
+      return stateOf(doc, () => drawn, ({ handleOf }) => selectionAt(doc, r, handleOf));
     };
 
     // The first edit `commands` return for the selection `r`. A command that throws is skipped
@@ -1846,18 +1874,19 @@ export const mount = (
 
     // A gesture's commands, claimed or not. A claimed gesture is prevented; its edit is applied
     // once, by whichever of a keydown and its beforeinput arrives first (`handled`); the second
-    // is prevented without asking any command. A claim that asks for nothing counts as a bail.
+    // is prevented without asking any command. Another signal of the claiming one's kind is a new
+    // gesture and is asked. A claim that asks for nothing counts as a bail.
     // The commands are asked at `at`, and undo restores `r`; `once: false` leaves `handled` unset,
     // for a gesture no second signal follows.
     const claim = (e: Event, r: Sel | null, commands: readonly Command[], key: string, at = r, once = true): boolean => {
-      if (handled) {
+      if (handled && (claimedBy === null || claimedBy === e || claimedBy.type !== e.type)) {
         e.preventDefault();
         return true;
       }
       const edit = at === null ? null : editAt(at, commands, key);
       if (r === null || edit === null) return false;
       e.preventDefault();
-      if (once) markHandled();
+      if (once) markHandled(e);
       if (!edit.ops?.length && edit.selection === undefined && edit.nextMarks === undefined) bailed++;
       loop.runExclusive(() => applyEdit(r, edit));
       return true;
@@ -2128,17 +2157,6 @@ export const mount = (
     // the task report -- regression tests in mount.list.test.ts reproduce this
     // via the real gesture, not a field-parented fixture). Excludes
     // `excludeId` by id and skips tombstones.
-    // The list marker (effective type "list" or "ordered-list") whose effective parent is
-    // `itemId`, or null if `itemId` has no matching sub-list of its own yet.
-    const subListChildOf = (itemId: PositionId, listType: "list" | "ordered-list", doc: Doc = ctx.getDoc()): PositionId | null => {
-      for (const r of doc.store.runs()) {
-        if (r.kind !== "marker" || r.deleted === true) continue;
-        const info = infoForMarker(r.id, doc);
-        if (info !== null && info.type === listType && info.parent !== "root" && pidEquals(info.parent, itemId)) return r.id;
-      }
-      return null;
-    };
-
     // A block's DIRECT child blocks: live markers whose EFFECTIVE parent
     // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
     // skipping tombstones. A list-item may own a sub-list and/or (per the default schema,
@@ -2184,7 +2202,7 @@ export const mount = (
     // `doc` (last param, defaulted like infoForMarker above) is the doc these
     // ops get BUILT against -- the probe doc mid-batch, or ctx.getDoc() for a
     // lone call.
-    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number, newListParent?: PositionId, doc: Doc = ctx.getDoc()): { ops: Op[]; caretShift: number } => {
+    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number, doc: Doc = ctx.getDoc()): { ops: Op[]; caretShift: number } => {
       const trailing: { id: PositionId; off: number }[] = [];
       let hasPre = false;
       for (const rr of doc.store.runs()) {
@@ -2202,14 +2220,11 @@ export const mount = (
         const newListId = alloc.alloc(1)[0]!;
         // new list, inserted just before the first trailing sibling -- i.e. after the leaving item's
         // content, so it renders below the paragraph. This is AFTER the caret, so it contributes NO
-        // caret shift. `newListParent` defaults to root (unset parent field): the top-level outdent /
-        // toggleList-off case. Callers reparenting the leaving item itself (e.g. outdentItem's sub-list
-        // branch) pass `newListParent` = the leaving item's OWN id, so trailing siblings become ITS
-        // children instead of stranding at root.
+        // caret shift. The new list is top-level.
         // The continuation keeps the list's own kind: splitting a numbered list must not turn its
         // second half into bullets.
         const kind = infoForMarker(listId, doc)?.type === "ordered-list" ? "ordered-list" : "list";
-        ops.push(spliceAt(doc, trailing[0]!.off, 0, [newListParent ? marker(newListId, kind, {}, newListParent) : marker(newListId, kind)]));
+        ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, kind)]));
         for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
       }
       let caretShift = 0;
@@ -2220,24 +2235,6 @@ export const mount = (
         caretShift = -1;
       }
       return { ops, caretShift };
-    };
-
-    // The nearest PRECEDING list-item whose EFFECTIVE parent is `parentListId`
-    // -- the true previous sibling in the same list. NOT the block immediately
-    // before us (bi.off-1): a sub-list a cousin/earlier-sibling owns can sit
-    // immediately before us in document order while our real sibling is
-    // further back. null = no
-    // such sibling (we're the first item in our list). Used by indentItem
-    // below in place of the buggy `blockAt(bi.off - 1)` lookup.
-    const previousSiblingItem = (parentListId: PositionId, beforeOff: number, doc: Doc = ctx.getDoc()): PositionId | null => {
-      let best: { id: PositionId; off: number } | null = null;
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const info = infoForMarker(rr.id, doc);
-        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, parentListId)) continue;
-        if (info.off < beforeOff && (best === null || info.off > best.off)) best = { id: rr.id, off: info.off };
-      }
-      return best ? best.id : null;
     };
 
     const toggleList = (): void => {
@@ -2337,7 +2334,7 @@ export const mount = (
         if (info.type === "list-item") {
           ops.push(indent(probe, id, "root", alloc.alloc(1)[0]!));
           if (info.parent !== "root") {
-            const un = unlistSplitOps(id, info.parent, info.off, undefined, probe);
+            const un = unlistSplitOps(id, info.parent, info.off, probe);
             ops.push(...un.ops);
             if (roots.length === 1) caretShift = un.caretShift;
           }
@@ -2373,149 +2370,6 @@ export const mount = (
       pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
-    };
-
-    // Ops to indent list-item `markerId` ONE level, built against `doc` -- a
-    // probe doc mid-batch (indentItem below), or ctx.getDoc() for a lone call.
-    // PURE: never commits, just returns the ops (+ the caret shift they'd
-    // contribute if this were the only item moving). This is exactly the old
-    // indentItem's single-item body, parameterized on markerId/doc instead of
-    // closing over resolveRange()/blockInfo() directly -- nests the item into
-    // a SUB-LIST under its previous SIBLING (same effective parent list),
-    // either JOINING that sibling's existing sub-list or inserting a brand-new
-    // one (a `list-item` can't hold a `list-item` directly -- the default schema:
-    // list-item -> [paragraph, list]). null = can't indent: no previous
-    // sibling (this item is first in its list), or `markerId` isn't a live
-    // list-item at all.
-    const indentOne = (markerId: PositionId, doc: Doc): { ops: Op[]; caretShift: number } | null => {
-      const info = infoForMarker(markerId, doc);
-      if (info === null || info.type !== "list-item") return null;
-      // `info.parent` is never "root" here: a list-item's parent is always a
-      // real list marker (see outdentOne's own note below).
-      const prev = previousSiblingItem(info.parent as PositionId, info.off, doc);
-      if (prev === null) return null;
-      const parentList = info.parent === "root" ? null : infoForMarker(info.parent as PositionId, doc);
-      const listType = parentList?.type === "ordered-list" ? "ordered-list" : "list";
-      const existingSubList = subListChildOf(prev, listType, doc);
-      if (existingSubList !== null) {
-        return { ops: [indent(doc, markerId, existingSubList, alloc.alloc(1)[0]!)], caretShift: 0 }; // join prev's sub-list
-      }
-      const subListId = alloc.alloc(1)[0]!;
-      const ops = [spliceAt(doc, info.off, 0, [marker(subListId, listType, {}, prev)]), indent(doc, markerId, subListId, alloc.alloc(1)[0]!)];
-      return { ops, caretShift: 1 }; // inserted sub-list marker shifts later positions +1
-    };
-
-    // Ops to outdent list-item `markerId` ONE level, doc/id-parameterized
-    // mirror of indentOne above -- exactly the old outdentItem's single-item
-    // body. Two cases, told apart by the item's LIST's OWN parent (LP, via
-    // infoForMarker on L = the item's list marker):
-    //   - LP is a list-item (L is a SUB-list): reparent the item to LP's own
-    //     parent list (the grandparent), making it a SIBLING of LP -- pure
-    //     `indent`, no turnInto (it's still a list-item, just one level up).
-    //   - LP is "root" (L is a TOP-level list): same shape as toggleList's
-    //     toggle-OFF path -- item -> root paragraph (turnInto + indent("root")).
-    // Either way, any SAME-list siblings that come AFTER the item (in document
-    // order) are relocated via unlistSplitOps so document order still matches
-    // render order -- otherwise they'd strand behind and render ABOVE the
-    // outdented item (BUG B). The two cases differ only in WHERE those
-    // trailing siblings land: the sub-list case passes the outdented item's
-    // own id as `newListParent` (they become ITS children); the top-level case
-    // uses the default (a new root list, same as toggleList's OFF path). And
-    // if removing this item leaves `L` childless, unlistSplitOps' own `!hasPre`
-    // check splices the now-empty `L` marker out in the SAME compound tx so no
-    // orphaned empty <ul> is left on screen. null = `markerId` isn't a live
-    // list-item (defensive -- every reachable list-item has a real list
-    // parent, per infoForMarker's own invariant, so outdenting itself never
-    // otherwise fails).
-    const outdentOne = (markerId: PositionId, doc: Doc): { ops: Op[]; caretShift: number } | null => {
-      const info = infoForMarker(markerId, doc);
-      if (info === null || info.type !== "list-item" || info.parent === "root") return null;
-      const L = info.parent as PositionId; // the item's list marker id
-      const lInfo = infoForMarker(L, doc);
-      const LP = lInfo ? lInfo.parent : "root"; // the list's own parent: a list-item (sub-list) or root
-      let ops: Op[]; let caretShift = 0;
-      if (LP !== "root") {
-        // sub-list case: LP is a list-item; reparent item to LP's parent list (the grandparent list),
-        // becoming a sibling of LP. Same-sublist siblings that come AFTER the item (in document order)
-        // must follow it as ITS OWN children -- mirrors the top-level branch below via unlistSplitOps,
-        // passing the outdented item's own id as `newListParent` instead of the default (root). Without
-        // this, trailing siblings strand under LP and render ABOVE the outdented item (BUG B). The
-        // now-empty `L` (if the item was its only pre-child) is removed by unlistSplitOps' own
-        // `!hasPre` cleanup -- no separate childless-check needed.
-        const lpInfo = infoForMarker(LP, doc);
-        const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
-        ops = [indent(doc, markerId, grandparentList, alloc.alloc(1)[0]!)];
-        const un = unlistSplitOps(markerId, L, info.off, markerId, doc);
-        ops.push(...un.ops);
-        caretShift = un.caretShift;
-      } else {
-        // top-level: item -> root paragraph (same as toggleList off), splitting
-        // any SAME-list siblings that come AFTER it into a new list marker so
-        // document order still matches render order -- see unlistSplitOps.
-        ops = [turnInto(doc, markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, markerId, "root", alloc.alloc(1)[0]!)];
-        const un = unlistSplitOps(markerId, L, info.off, undefined, doc);
-        ops.push(...un.ops);
-        caretShift = un.caretShift;
-      }
-      return { ops, caretShift };
-    };
-
-    // The selected list-item markers in [lo,hi], reduced to their ROOTS. Two
-    // parts:
-    //  1. COLLECT: blockAt(lo)'s own block (blockAt's strictly-preceding
-    //     lookup -- exactly what the pre-batch single-item path used via
-    //     blockInfo(r.lo), so a collapsed caret mid-item still resolves to
-    //     THAT item even though the marker's own offset sits before `lo`),
-    //     plus every list-item marker positioned in (lo, hi) -- STRICTLY
-    //     inside the selection's exclusive content span (a later item the
-    //     selection's end has reached INTO). A marker sitting exactly at
-    //     off === hi is the NEXT sibling, none of whose content is selected,
-    //     so it is excluded, not collected.
-    //  2. REDUCE to roots: drop any collected item whose effective
-    //     parent-chain passes through ANOTHER collected item -- its
-    //     descendants follow automatically (indentOne/outdentOne move a
-    //     subtree as a unit via a single mark change on the subtree's own
-    //     root), so re-processing them separately would double-move them.
-    // Returned in document order.
-    const selectedRootItems = (lo: number, hi: number): PositionId[] => {
-      const doc = ctx.getDoc();
-      const items: { id: PositionId; off: number }[] = [];
-      const seen = new Set<string>();
-      const key = (id: PositionId): string => `${id.peer}:${id.counter}`;
-      const addIfListItem = (markerId: PositionId | null): void => {
-        if (markerId === null || seen.has(key(markerId))) return;
-        const info = infoForMarker(markerId, doc);
-        if (info === null || info.type !== "list-item") return;
-        seen.add(key(markerId));
-        items.push({ id: markerId, off: info.off });
-      };
-      addIfListItem(doc.store.blockAt(lo));
-      for (const rr of doc.store.runs()) {
-        if (rr.kind !== "marker" || rr.deleted === true) continue;
-        const off = offsetOf(doc, rr.id);
-        // `hi` is the EXCLUSIVE content boundary: a marker sitting exactly at
-        // off === hi is the NEXT sibling, none of whose content is selected
-        // (e.g. selecting only item b's full text in [a,b,c] yields hi === c's
-        // marker offset) -- so it must be excluded here, not just off > hi.
-        if (off === null || off <= lo || off >= hi) continue;
-        addIfListItem(rr.id);
-      }
-      items.sort((a, b) => a.off - b.off);
-      const idSet = new Set(items.map((it) => key(it.id)));
-      // True iff some ANCESTOR list-item of `id` (its list's effective
-      // parent, that list's effective parent, ...) is itself in `idSet`.
-      const hasSelectedAncestor = (id: PositionId): boolean => {
-        let cur = infoForMarker(id, doc);
-        for (;;) {
-          if (cur === null || cur.parent === "root") return false;
-          const listInfo = infoForMarker(cur.parent, doc); // the containing `list` marker
-          if (listInfo === null || listInfo.parent === "root") return false;
-          const ancestorItem = listInfo.parent as PositionId; // the list's own effective parent: a list-item
-          if (idSet.has(key(ancestorItem))) return true;
-          cur = infoForMarker(ancestorItem, doc);
-        }
-      };
-      return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
     };
 
     const selectedBlocks = (lo: number, hi: number): PositionId[] => {
@@ -2686,120 +2540,6 @@ export const mount = (
       setSelectedListItems(r, false);
     };
 
-    // Tab: indents the SELECTED list-item(s) one level each -- a lone caret is
-    // the degenerate 1-root case of the same batch, byte-identical to the old
-    // single-item path (same ops, same caret math). `roots` (selectedRootItems
-    // above) are processed in DOCUMENT order against an evolving PROBE doc, so
-    // e.g. indenting item 2 under item 1 is visible to item 3's own lookup
-    // (item 3 may then join item 1's now-existing sub-list, or nest under item
-    // 2 if item 2 became its true previous sibling) -- exactly what indenting
-    // each item one at a time, in order, would produce. A root that can't move
-    // (e.g. the very first item in a selection spanning an entire list) is
-    // SKIPPED, not fatal -- only bail (bailed++) if NONE of the roots moved.
-    // Committed as ONE compound tx / ONE undo unit regardless of root count.
-    const indentItem = (): void => {
-      const r = resolveRange();
-      if (r === null) return;
-      const roots = selectedRootItems(r.lo, r.hi);
-      if (roots.length === 0) { bailed++; return; }
-      let probe = ctx.getDoc();
-      const allOps: Op[] = [];
-      let lastCaretShift = 0;
-      let moved = 0;
-      for (const id of roots) {
-        const res = indentOne(id, probe);
-        if (res === null) continue;
-        allOps.push(...res.ops);
-        probe = advanceProbe(probe, res.ops);
-        lastCaretShift = res.caretShift;
-        moved++;
-      }
-      if (moved === 0) { bailed++; return; }
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, ...allOps);
-      ctx.commit(txn, "edit"); syncDom();
-      let selAfter: Sel;
-      if (roots.length === 1) {
-        // degenerate 1-root batch: byte-identical to the pre-batch single-item
-        // path (r.lo/r.hi shifted by the ONE item's own caretShift). UNLIKE
-        // setBlockType/setSelectedListItems's sibling branch, this one is NOT
-        // collapsed-guarded -- a real non-collapsed single-item selection (e.g.
-        // Tab over one fully-selected list item) reaches it, so `r`'s `backward`
-        // is live here (Important 1, review round 2: proven flipping forward
-        // pre-fix, the same way toggleList's unconditional write did).
-        selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
-      } else {
-        // multi-root: span the same root items post-batch -- content-start of
-        // the first root to content-end of the last (both ids resolved fresh
-        // via offsetOf/contentEndOf now that the batch has committed; ops are
-        // id-anchored so the roots' own marker ids are still live). Falls back
-        // to a caret at r.lo if a root id somehow no longer resolves.
-        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
-        // of the first root to content-end of the last), not a translation of `r` -- but it is
-        // still the same user gesture, re-anchored after a structural batch, so `backward`
-        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
-        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
-        // caret (`r.lo` for both ends), correctly left without it.
-        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
-      }
-      writeSelection(selAfter);
-      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
-      pushUndo({ group, selBefore: r, selAfter });
-      redoStack = []; resetBurst();
-    };
-
-    // Shift+Tab: outdents the SELECTED list-item(s) one level each -- the
-    // batched inverse of indentItem above, same shape but roots process in
-    // REVERSE document order (outdenting the LAST selected item first keeps
-    // every earlier root's own offsets/ids stable for its own lookup, and
-    // mirrors how unlistSplitOps already reasons about trailing siblings
-    // per-item). Selection restoration still spans the roots in DOCUMENT
-    // order (first to last), independent of processing order.
-    const outdentItem = (): void => {
-      const r = resolveRange();
-      if (r === null) return;
-      const roots = selectedRootItems(r.lo, r.hi);
-      if (roots.length === 0) { bailed++; return; }
-      let probe = ctx.getDoc();
-      const allOps: Op[] = [];
-      let lastCaretShift = 0;
-      let moved = 0;
-      for (let i = roots.length - 1; i >= 0; i--) {
-        const res = outdentOne(roots[i]!, probe);
-        if (res === null) continue;
-        allOps.push(...res.ops);
-        probe = advanceProbe(probe, res.ops);
-        lastCaretShift = res.caretShift;
-        moved++;
-      }
-      if (moved === 0) { bailed++; return; }
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, ...allOps);
-      ctx.commit(txn, "edit"); syncDom();
-      let selAfter: Sel;
-      if (roots.length === 1) {
-        // Not collapsed-guarded, same as indentItem's identical branch above -- a real
-        // non-collapsed single-item selection reaches this translation (Important 1).
-        selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
-      } else {
-        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
-        // of the first root to content-end of the last), not a translation of `r` -- but it is
-        // still the same user gesture, re-anchored after a structural batch, so `backward`
-        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
-        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
-        // caret (`r.lo` for both ends), correctly left without it.
-        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
-      }
-      writeSelection(selAfter);
-      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
-      pushUndo({ group, selBefore: r, selAfter });
-      redoStack = []; resetBurst();
-    };
-
     const activeMarks = (): ActiveMarks => {
       const doc = ctx.getDoc();
       const out: ActiveMarks = {};
@@ -2894,38 +2634,10 @@ export const mount = (
           }
         }
       }
-      if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
-        // OS/browser gestures (tab-switching, app-switching) that must fall
-        // through untouched (past this branch, to the mod-gated branches below
-        // or the `if (!mod) return` bail -- neither of which recognizes "tab"
-        // either, so it ends up a genuine no-op, un-preventDefaulted). Prior to
-        // this guard the branch fired on ANY Tab regardless of modifiers,
-        // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
-        // (post-Task-1-review finding).
-        //
-        // DOOR 1 of 3 (see MountCapabilities). A surface whose vocabulary has no nesting must
-        // not be able to BUILD nesting -- and absence is real at the layer that OWNS the
-        // gesture, not asserted in a consumer's feature table this package cannot see.
-        // Tab and Shift+Tab fall together: one option, one gesture pair.
-        //
-        // Deliberately BEFORE the preventDefault below, and returning without one. The "ALWAYS
-        // preventDefault" note applies to the branch that OWNS this gesture; a branch that has
-        // DECLINED it owns nothing and must promise nothing. A bare Tab moving focus out of the
-        // editor is the correct browser behaviour for a surface with no indent.
-        if (opts?.capabilities?.indent === false) return;
-        e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
-        // Re-entrancy guard: indentItem/outdentItem are
-        // native-keyboard-only (no MountHandle entry wraps them), so the guard
-        // has to live at this call site.
-        if (e.shiftKey) loop.runExclusive(outdentItem);
-        else loop.runExclusive(indentItem);
-        return;
-      }
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // Backspace in an empty block, not a list item, just after an island: core selects the
         // island, ahead of the keymaps. Then the keymaps, for any selection. Unclaimed, core keeps
-        // an empty first block and, not composing, outdents a first list item. Every other
+        // an empty first block. Every other
         // Backspace or Delete falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
         const composing = e.isComposing || gate.composing();
@@ -2968,16 +2680,6 @@ export const mount = (
         if (!composing && atStart.off === 0 && leaf) {
           e.preventDefault();
           markHandled();
-          return;
-        }
-        if (composing || atStart.type !== "list-item") return;
-        // Until Tab is a command (slice 3): a first list item, the block before it its own list, outdents.
-        const s = stateAt(r);
-        const before = s?.selection.kind === "cursor" ? blockBefore(s, s.selection.block) : undefined;
-        if (s?.selection.kind === "cursor" && before !== undefined && s.selection.block.parent !== undefined && pidEquals(before.id, s.selection.block.parent.id)) {
-          e.preventDefault();
-          markHandled();
-          loop.runExclusive(outdentItem);
         }
         return;
       }
@@ -3250,21 +2952,9 @@ export const mount = (
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
       const carve = carveFor(lo, hi);
 
+      // A range over a region this surface hides is left to the plain split, which carves it.
       if (intent.kind === "split") {
-        const bi = blockInfo(lo);
-        if (bi && bi.type === "list-item" && bi.parent !== "root" && isBlockEmpty(bi) && lo === hi) {
-          // ENTER ON AN EMPTY ITEM IS SHIFT+TAB. It leaves ONE level, in place: a nested item
-          // becomes an item of the list above (its later siblings nest under it), and a top-level
-          // item becomes a paragraph that splits its list in two (outdentOne). The old path
-          // re-parented the item straight to the root and left its later
-          // siblings in the list it left -- so the list rendered whole and the new paragraph
-          // appeared AFTER all of it, and a nested item skipped every level at once.
-          e.preventDefault();
-          outdentItem();
-          return;
-        }
-        // A range over a region this surface hides is left to the plain split, which carves it.
-        if (carve === undefined && claim(e, selBefore, boundTo("Enter"), "Enter", { ...selBefore, lo: intent.lo, hi: intent.hi }, false)) return;
+        if ((carve === undefined || lo === hi) && claim(e, selBefore, boundTo("Enter"), "Enter", { ...selBefore, lo: intent.lo, hi: intent.hi }, false)) return;
       }
 
       // The context fold for paste's block boundaries (see the Intent comment in input.ts): a
@@ -4368,8 +4058,7 @@ export const mount = (
     // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
     // triggered from a NATIVE gesture's `onCommit` firing exactly as easily as from
     // one of these API entries. Each native call site (onInput's main edit tail,
-    // claim/tryLink's `applyEdit` calls, onKeyDown/onInput's undo/redo branches,
-    // indentItem/outdentItem) wraps
+    // claim/tryLink's `applyEdit` calls, onKeyDown/onInput's undo/redo branches) wraps
     // its OWN commit -> syncDom -> pushUndo tail in `loop.runExclusive` at its own
     // call site instead (see each site's own comment) -- calling `loop.runExclusive`
     // here, on top of an already-wrapped API entry like `run`/`undo` below,

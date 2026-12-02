@@ -1,5 +1,5 @@
-import { defaultBlocks, defaultMarks, indent, marker, pidEquals, spliceAt, turnInto } from "@zettel/model";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, split, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
+import { defaultBlocks, defaultMarks, indent, marker, pidEquals, spliceAt, turnInto, type Op } from "@zettel/model";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, selectedBlocks, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 
 const bold = toggleMark(defaultMarks.bold);
 const italic = toggleMark(defaultMarks.italic);
@@ -8,8 +8,8 @@ const strikethrough = toggleMark(defaultMarks.strikethrough);
 
 // Backspace at the start of a list item that is not the first of its list joins it onto the block
 // before, children and all; where that block cannot hold the children nothing changes. The first
-// item is left to the editor, which outdents it. An item is first when the block before it is
-// its own list.
+// item is left to `outdentFirstListItem`. An item is first when the block before it is its own
+// list.
 export const joinListItem: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.type !== "list-item") return null;
@@ -49,9 +49,97 @@ const leave = (state: EditorState, block: BlockHandle): Edit => ({
   selection: { anchor: { block: block.id, offset: 0 } },
 });
 
+// The ops that move `item` one level out: an item of a sub-list becomes an item of the list above,
+// and its later siblings its children; an item of a top-level list becomes a paragraph where it
+// stands, and its later siblings a list after it, numbered when its list was. A list left with no
+// item before it goes. An item drawn in no list becomes a paragraph where it stands.
+const outdentOps = (state: EditorState, item: BlockHandle): readonly Op[] => {
+  const { doc } = state;
+  const list = item.parent;
+  if (list === undefined) return leave(state, item).ops!;
+  const ops: Op[] = list.parent === undefined ? [...leave(state, item).ops!] : [indent(doc, item.id, list.parent.parent?.id ?? "root", state.id())];
+  const items = list.children.filter((child) => child.type === "list-item");
+  const i = items.findIndex((child) => pidEquals(child.id, item.id));
+  const after = items.slice(i + 1);
+  if (after.length > 0) {
+    const id = state.id(), kind = list.type === "ordered-list" ? "ordered-list" : "list";
+    ops.push(spliceAt(doc, offsetAt(doc, { block: after[0]!, offset: 0 }) - 1, 0, [list.parent === undefined ? marker(id, kind) : marker(id, kind, {}, item.id)]));
+    for (const next of after) ops.push(indent(doc, next.id, id, state.id()));
+  }
+  if (i === 0) ops.push(spliceAt(doc, offsetAt(doc, { block: list, offset: 0 }) - 1, 1, [], undefined, undefined, state.id()));
+  return ops;
+};
+
+// The ops that nest `item` under the list item before it, in that item's sub-list of its own
+// list's kind, made when it has none; null for a first item or one drawn in no list.
+const indentOps = (state: EditorState, item: BlockHandle): readonly Op[] | null => {
+  const list = item.parent;
+  if (list === undefined) return null;
+  const items = list.children.filter((child) => child.type === "list-item");
+  const prev = items[items.findIndex((child) => pidEquals(child.id, item.id)) - 1];
+  if (prev === undefined) return null;
+  const kind = list.type === "ordered-list" ? "ordered-list" : "list";
+  const sub = prev.children.find((child) => child.type === kind);
+  if (sub !== undefined) return [indent(state.doc, item.id, sub.id, state.id())];
+  const id = state.id();
+  return [spliceAt(state.doc, offsetAt(state.doc, { block: item, offset: 0 }) - 1, 0, [marker(id, kind, {}, prev.id)]), indent(state.doc, item.id, id, state.id())];
+};
+
+// The selected list items, in document order, less those inside another selected one.
+const selectedItems = (state: EditorState): readonly BlockHandle[] => {
+  const items = selectedBlocks(state).filter((block) => block.type === "list-item");
+  const inSelected = (block: BlockHandle): boolean => block.parent !== undefined && (items.some((item) => pidEquals(item.id, block.parent!.id)) || inSelected(block.parent));
+  return items.filter((item) => !inSelected(item));
+};
+
+// Moves each selected list item with `move`, in `order`, each against the document the last move
+// left, as one edit that keeps the selection. Null when no list item is selected; nothing changes
+// when none can move.
+const moveItems = (state: EditorState, order: (items: readonly BlockHandle[]) => readonly BlockHandle[], move: (state: EditorState, item: BlockHandle) => readonly Op[] | null): Edit | null => {
+  const items = selectedItems(state);
+  if (items.length === 0) return null;
+  const ops: Op[] = [];
+  let at = state, last: readonly Op[] = [];
+  for (const item of order(items)) {
+    if (last.length > 0) at = at.after(last);
+    const now = at.block(item.id);
+    last = now === undefined ? [] : move(at, now) ?? [];
+    ops.push(...last);
+  }
+  return ops.length === 0 ? {} : { ops, ...kept(state.selection) };
+};
+
+// The selection as an edit names it, by block id and offset; none for a selected island.
+const kept = (s: EditorSelection): Pick<Edit, "selection"> => {
+  if (s.kind === "island") return {};
+  if (s.kind === "cursor") return { selection: { anchor: { block: s.block.id, offset: s.offset } } };
+  return { selection: { anchor: { block: s.anchor.block.id, offset: s.anchor.offset }, focus: { block: s.focus.block.id, offset: s.focus.offset } } };
+};
+
+// Tab nests each selected list item under the item before it; a first item stays.
+export const indentListItem: Command = (state) => moveItems(state, (items) => items, indentOps);
+
+// Shift-Tab moves each selected list item one level out, the last first.
+export const outdentListItem: Command = (state) => moveItems(state, (items) => [...items].reverse(), outdentOps);
+
+// Backspace at the start of a list's first item moves it one level out. An item is first when the
+// block before it is its own list.
+export const outdentFirstListItem: Command = (state) => {
+  const s = state.selection;
+  if (s.kind !== "cursor" || !atBlockStart(s) || s.block.type !== "list-item" || s.block.parent === undefined) return null;
+  const before = blockBefore(state, s.block);
+  return before !== undefined && pidEquals(before.id, s.block.parent.id) ? { ops: outdentOps(state, s.block), ...kept(s) } : null;
+};
+
+// Enter at a cursor in an empty list item moves it one level out.
+export const leaveEmptyListItem: Command = (state) => {
+  const s = state.selection;
+  return s.kind === "cursor" && s.block.type === "list-item" && s.block.isEmpty ? { ops: outdentOps(state, s.block), ...kept(s) } : null;
+};
+
 // Enter in a list item makes another item of its list, unchecked in a todo list, and the item's
-// children follow the new one. An empty item: over a range it leaves the list; at a cursor it is
-// left to the editor, which outdents it. An item drawn outside any list is left to the plain split.
+// children follow the new one. An empty item over a range leaves the list. An item drawn outside
+// any list is left to the plain split.
 export const splitListItem: Command = (state) => {
   const block = startBlock(state.selection);
   if (block.type !== "list-item" || block.parent === undefined) return null;
@@ -96,8 +184,9 @@ export const splitInDetails: Command = (state) => {
   return block.parent?.type === "details" && block.type !== "details" ? split(state, { block: paragraph, parent: block.parent }) : null;
 };
 
-// The keys a surface has when its host passes none.
-export const defaultKeys: readonly Keymap[] = [keymap({
+// The keys a surface has when its host passes none. A host drops one with
+// `keymap({ ...defaultBindings, Tab: [], "Shift-Tab": [] })`.
+export const defaultBindings = {
   "Mod-b": [bold],
   "Mod-i": [italic],
   "Mod-u": [underline],
@@ -106,9 +195,12 @@ export const defaultKeys: readonly Keymap[] = [keymap({
   "input:formatItalic": [italic],
   "input:formatUnderline": [underline],
   "input:formatStrikeThrough": [strikethrough],
-  Backspace: [joinListItem, joinAfterDetails],
-  "Shift-Backspace": [joinListItem, joinAfterDetails],
+  Tab: [indentListItem, stay],
+  "Shift-Tab": [outdentListItem, stay],
+  Backspace: [joinListItem, outdentFirstListItem, joinAfterDetails],
+  "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
-  Enter: [splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
-})];
+  Enter: [leaveEmptyListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
+} satisfies Record<string, readonly Command[]>;
+export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];

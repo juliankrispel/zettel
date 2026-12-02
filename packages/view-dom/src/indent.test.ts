@@ -5,7 +5,8 @@ import { project } from "@zettel/projection";
 import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { keymap } from "./commands.js";
+import { keymap, type Command, type EditorState } from "./commands.js";
+import { indentListItem, outdentListItem } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -88,11 +89,11 @@ test("Tab on a first list item is prevented and changes nothing", () => {
   expect([tab().defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
 });
 
-test("Tab while composing", () => {
-  start(fourItems());
+test("Tab while composing asks no command and is not prevented", () => {
+  const d = fourItems();
+  start(d);
   select(6);
-  expect(key("Tab", { isComposing: true }).defaultPrevented).toBe(true);
-  expect(shape()).toBe('list\n  list-item "aa"\n    list\n      list-item "bb"\n  list-item "cc"\n  list-item "dd"');
+  expect([key("Tab", { isComposing: true }).defaultPrevented, h().getDoc(), h().bailed()]).toEqual([false, d, 0]);
 });
 
 test("Backspace at the start of a list's first item outdents it", () => {
@@ -127,7 +128,7 @@ test("Enter at a cursor in an empty list item on a surface hiding a block outden
   expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"');
 });
 
-test("Enter at a cursor on a surface hiding a block asks no keymap", () => {
+test("Enter at a cursor on a surface hiding a block asks the keymap", () => {
   const asked: number[] = [];
   const keys = [keymap({ Enter: [() => { asked.push(1); return null; }] })];
   // Nothing hidden: "aa" 2..4. A heading-3 hidden before the list: "aa" 4..6.
@@ -142,7 +143,7 @@ test("Enter at a cursor on a surface hiding a block asks no keymap", () => {
   // A range inside the item is asked.
   select(5, 6);
   enter();
-  expect([shown, atCursor, asked.length - shown - atCursor]).toEqual([1, 0, 1]);
+  expect([shown, atCursor, asked.length - shown - atCursor]).toEqual([1, 1, 1]);
 });
 
 test("Enter at a cursor in an empty list item in a made-up list", () => {
@@ -156,12 +157,49 @@ test("Enter at a cursor in an empty list item in a made-up list", () => {
   expect([prevented, h().getDoc() === d, shape(), h().bailed()]).toEqual([true, false, 'list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', 0]);
 });
 
+// A heading-3 the surface hides, then `rest`: "h" is 1..2, so `rest` starts at 2.
+const hiding = (...rest: Parameters<typeof doc>): Doc => doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), ...rest);
+const hide = { showBlock: (t: string) => t !== "heading-3" };
+
+test("Enter at a cursor in a list item on a surface hiding a block makes another item", () => {
+  // aa 4..6.
+  start(hiding(marker(L, "list"), ...item(A, "aa")), hide);
+  select(5);
+  expect(enter().defaultPrevented).toBe(true);
+  expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "a"\n  list-item "a"');
+});
+
+test("the same Enter with no keymap, the path every caret on such a surface took before, splits to a paragraph", () => {
+  start(hiding(marker(L, "list"), ...item(A, "aa")), { ...hide, keys: [] });
+  select(5);
+  expect(enter().defaultPrevented).toBe(true);
+  expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "a"\nparagraph "a"');
+});
+
+test("Enter at a cursor in a quoted paragraph on a surface hiding a block makes another line of the quote", () => {
+  const Q = pid("q", 0);
+  // qq 4..6.
+  start(hiding(marker(Q, "blockquote"), marker(P, "paragraph", {}, Q), text(pid("p", 1), "qq")), hide);
+  select(5);
+  expect(enter().defaultPrevented).toBe(true);
+  expect(shape()).toBe('heading-3 "h"\nblockquote\n  paragraph "q"\n  paragraph "q"');
+});
+
+test("Enter at a cursor in a details on a surface hiding a block makes another paragraph in it", () => {
+  const S = pid("s", 0);
+  // "sum" 3..6, dd 7..9.
+  start(hiding(marker(S, "details"), text(pid("s", 1), "sum"), marker(P, "paragraph", {}, S), text(pid("p", 1), "dd")), hide);
+  select(8);
+  expect(enter().defaultPrevented).toBe(true);
+  expect(shape()).toBe('heading-3 "h"\ndetails "sum"\n  paragraph "d"\n  paragraph "d"');
+});
+
 test("Tab over a range from a paragraph into a list moves only the list items", () => {
   start(doc(marker(P, "paragraph"), text(pid("p", 1), "pp"), marker(L, "list"), ...item(A, "aa"), ...item(B, "bb")));
   // pp 1..3, aa 5..7, bb 8..10.
   select(2, 9);
   expect(tab().defaultPrevented).toBe(true);
-  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "pp"\nlist\n  list-item "aa"\n    list\n      list-item "bb"', { from: 5, to: 11 }]);
+  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "pp"\nlist\n  list-item "aa"\n    list\n      list-item "bb"', { from: 2, to: 10 }]);
 });
 
 test("Tab over a range from a list into a paragraph moves only the list items", () => {
@@ -176,14 +214,14 @@ test("Shift-Tab over a range from a paragraph into a list moves only the list it
   start(doc(marker(P, "paragraph"), text(pid("p", 1), "pp"), marker(L, "list"), ...item(A, "aa"), ...item(B, "bb")));
   select(2, 9);
   expect(shiftTab().defaultPrevented).toBe(true);
-  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "pp"\nparagraph "aa"\nparagraph "bb"', { from: 4, to: 9 }]);
+  expect([shape(), h().selectionOffsets()]).toEqual(['paragraph "pp"\nparagraph "aa"\nparagraph "bb"', { from: 2, to: 8 }]);
 });
 
 test("Tab on a first list item with a later item selected moves only the later one", () => {
   start(fourItems());
   select(3, 6);
   expect(tab().defaultPrevented).toBe(true);
-  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\n    list\n      list-item "bb"\n  list-item "cc"\n  list-item "dd"', { from: 2, to: 8 }]);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\n    list\n      list-item "bb"\n  list-item "cc"\n  list-item "dd"', { from: 3, to: 7 }]);
 });
 
 test("Shift-Tab on the first nested item: its later siblings become its children, the emptied list goes", () => {
@@ -223,26 +261,24 @@ test("Shift-Tab in a numbered sub-list keeps its continuation numbered", () => {
   expect(shape()).toBe('ordered-list\n  list-item "aa"\n    ordered-list\n      list-item "bb"\n  list-item "cc"\n    ordered-list\n      list-item "dd"');
 });
 
-test("Tab and Shift-Tab on list items in a made-up list", () => {
+test("Tab on a list item in a made-up list changes nothing", () => {
   const Z = pid("z", 9);
   const d = doc(...item(A, "aa", Z), ...item(B, "bb", Z));
   start(d);
   // aa 1..3, bb 4..6.
   select(5);
-  expect(errorsDuring(() => tab())).toEqual([]);
-  expect(shape()).toBe('list\n  list-item "aa"\n    list\n      list-item "bb"');
-  h().undo();
-  expect(shape()).toBe('list\n  list-item "aa"\n  list-item "bb"');
+  let prevented: boolean | undefined;
+  expect(errorsDuring(() => { prevented = tab().defaultPrevented; })).toEqual([]);
+  expect([prevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
 });
 
-test("Shift-Tab on a list item in a made-up list", () => {
+test("Shift-Tab on a list item in a made-up list makes it a paragraph where it stands", () => {
   const Z = pid("z", 9);
   start(doc(...item(A, "aa", Z), ...item(B, "bb", Z)));
   select(2);
   let prevented: boolean | undefined;
-  expect(errorsDuring(() => { prevented = shiftTab().defaultPrevented; })).toEqual(["block marker $implicit:0 not in doc"]);
-  // The item's ops are committed before the throw.
-  expect([prevented, shape(), h().bailed()]).toEqual([true, 'paragraph "aa"\nlist\n  list-item "bb"', 0]);
+  expect(errorsDuring(() => { prevented = shiftTab().defaultPrevented; })).toEqual([]);
+  expect([prevented, shape(), h().selectionOffsets(), h().bailed()]).toEqual([true, 'paragraph "aa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
 });
 
 test("Tab and Shift-Tab beside a hidden block", () => {
@@ -253,6 +289,35 @@ test("Tab and Shift-Tab beside a hidden block", () => {
   expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "aa"\n    list\n      list-item "bb"\nheading-3 "j"');
   expect(errorsDuring(() => shiftTab())).toEqual([]);
   expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "aa"\n  list-item "bb"\nheading-3 "j"');
+});
+
+// The number of `after` calls `command` makes for each press of `k`, Shift held or not.
+const afterCalls = (command: Command, k: string, shiftKey: boolean, at: [number, number], d: Doc): number => {
+  let calls = 0;
+  const counted = (s: EditorState): EditorState => ({ ...s, after: (ops) => { calls++; return counted(s.after(ops)); } });
+  start(d, { keys: [keymap({ [shiftKey ? `Shift-${k}` : k]: [(s) => command(counted(s))] })] });
+  select(...at);
+  key(k, { shiftKey });
+  return calls;
+};
+
+test("a Tab or Shift-Tab over k items builds on at most k - 1 later documents", () => {
+  expect([
+    afterCalls(indentListItem, "Tab", false, [6, 6], fourItems()),
+    afterCalls(indentListItem, "Tab", false, [3, 12], fourItems()),
+    afterCalls(indentListItem, "Tab", false, [6, 12], fourItems()),
+    afterCalls(outdentListItem, "Tab", true, [7, 7], nested()),
+    afterCalls(outdentListItem, "Tab", true, [7, 13], nested()),
+  ]).toEqual([0, 2, 2, 0, 2]);
+});
+
+test("two Tabs in one tick are two presses", () => {
+  start(fourItems());
+  select(9);
+  tab();
+  tab();
+  // The second finds "cc" first in its new list, and is asked: it moves nothing and bails.
+  expect([shape(), h().bailed()]).toEqual(['list\n  list-item "aa"\n  list-item "bb"\n    list\n      list-item "cc"\n  list-item "dd"', 1]);
 });
 
 test("the selection after a one-item Tab and Shift-Tab", () => {
@@ -269,7 +334,7 @@ test("the selection after a three-item Tab, undone in one step", () => {
   start(fourItems());
   select(6, 12);
   tab();
-  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\n    list\n      list-item "bb"\n      list-item "cc"\n      list-item "dd"', { from: 6, to: 14 }]);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\n    list\n      list-item "bb"\n      list-item "cc"\n      list-item "dd"', { from: 7, to: 13 }]);
   h().undo();
   expect([shape(), h().selectionOffsets()]).toEqual([shape(fourItems()), { from: 6, to: 12 }]);
 });
@@ -278,7 +343,7 @@ test("the selection after a three-item Shift-Tab, undone in one step", () => {
   start(nested());
   select(7, 13, true);
   shiftTab();
-  expect([shape(), h().selectionOffsets()]).toEqual([shape(fourItems()), { from: 5, to: 13, backward: true }]);
+  expect([shape(), h().selectionOffsets()]).toEqual([shape(fourItems()), { from: 6, to: 12, backward: true }]);
   h().undo();
   expect([shape(), h().selectionOffsets()]).toEqual([shape(nested()), { from: 7, to: 13, backward: true }]);
 });

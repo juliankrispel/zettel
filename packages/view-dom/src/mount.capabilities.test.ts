@@ -6,9 +6,9 @@
 // gestures in this file can manufacture PARENTED structure -- Tab (nesting a list item under its
 // sibling), paste (inheriting the caret's block context into every pasted block) and Enter (whose
 // split fold turns a leaf blockquote into a container of paragraphs) -- and a consumer whose
-// format cannot keep a parent must be able to close ALL THREE. Tab and paste are capabilities;
-// Enter is the keymap: a surface leaves `splitInQuote` and `splitQuote` out of its Enter
-// commands. Closing one door has never closed another's.
+// format cannot keep a parent must be able to close ALL THREE. Paste is a capability; Tab and
+// Enter are the keymap: a surface leaves Tab and Shift-Tab out, and `splitInQuote` and
+// `splitQuote` out of its Enter commands. Closing one door has never closed another's.
 //
 // The DEFAULT half of this file matters as much as the gated half: `capabilities` absent (or
 // any single field absent) must be byte-identical to the behaviour every existing caller
@@ -17,8 +17,8 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountCapabilities, type MountHandle } from "./mount.js";
-import { keymap } from "./commands.js";
-import { defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
+import { keymap, type Keymap } from "./commands.js";
+import { defaultBindings, defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text, nested
 // (the same shape mount.list-indent.test.ts / mount.backspace.test.ts use).
@@ -88,8 +88,11 @@ afterEach(() => {
   root.remove();
 });
 
-const mountWith = (d: ReturnType<typeof twoItemListDoc>, capabilities?: MountCapabilities): MountHandle =>
-  mount(root, d, capabilities === undefined ? {} : { capabilities });
+const mountWith = (d: ReturnType<typeof twoItemListDoc>, capabilities?: MountCapabilities, keys?: readonly Keymap[]): MountHandle =>
+  mount(root, d, { ...(capabilities === undefined ? {} : { capabilities }), ...(keys === undefined ? {} : { keys }) });
+
+// The default keys without Tab and Shift-Tab: a surface that cannot nest.
+const noTab: readonly Keymap[] = [keymap({ ...defaultBindings, Tab: [], "Shift-Tab": [] })];
 
 const caretIn = (selector: string, index: number, charOffset: number): void => {
   const el = root.querySelectorAll(selector)[index] as HTMLElement;
@@ -135,8 +138,8 @@ const firePaste = (clipboard: string): void => {
 
 // ---------------------------------------------------------------- door 1: Tab / Shift+Tab
 
-test("capabilities.indent=false makes Tab inert, and Shift+Tab with it", () => {
-  handle = mountWith(twoItemListDoc(), { indent: false });
+test("a keymap without Tab makes Tab inert, and Shift+Tab with it", () => {
+  handle = mountWith(twoItemListDoc(), undefined, noTab);
   const before = forestShape(handle.getDoc());
   expect(before).toBe('root\n  list\n    list-item "one"\n    list-item "two"');
 
@@ -151,8 +154,8 @@ test("capabilities.indent=false makes Tab inert, and Shift+Tab with it", () => {
   expect(forestShape(handle.getDoc()), "one option, one gesture pair").toBe(before);
 });
 
-test("a declined Tab is NOT preventDefault()ed -- absence refuses, it never substitutes", () => {
-  handle = mountWith(twoItemListDoc(), { indent: false });
+test("an unbound Tab is NOT preventDefault()ed -- absence refuses, it never substitutes", () => {
+  handle = mountWith(twoItemListDoc(), undefined, noTab);
   caretIn("li", 1, 1);
   // The branch that OWNS a gesture preventDefaults it. A branch that has DECLINED owns nothing:
   // swallowing the keystroke would trap focus in an editor that offers Tab no meaning at all.
@@ -162,7 +165,7 @@ test("a declined Tab is NOT preventDefault()ed -- absence refuses, it never subs
   expect(handle.bailed()).toBe(0);
 });
 
-test("capabilities.indent defaults to true -- every existing caller is unchanged", () => {
+test("the default keys indent -- every existing caller is unchanged", () => {
   handle = mountWith(twoItemListDoc()); // no capabilities passed AT ALL
   const before = forestShape(handle.getDoc());
 
@@ -187,7 +190,7 @@ test("an explicitly TRUE capabilities object is today's behaviour on all three d
   // makes an explicit `true` take the identical path to an absent field -- so nothing else here
   // exercises it, and a future guard rewritten as `=== true` / truthiness would pass every other
   // test in this file while silently gating a caller that opted IN.
-  const allTrue = { indent: true, inheritBlockContextOnPaste: true };
+  const allTrue = { inheritBlockContextOnPaste: true };
   handle = mountWith(twoItemListDoc(), allTrue);
   caretIn("li", 1, 1);
   expect(fireTab().defaultPrevented).toBe(true);
@@ -216,7 +219,7 @@ test("an explicitly TRUE capabilities object is today's behaviour on all three d
   );
 });
 
-test("capabilities present but `indent` absent is still today's behaviour -- a field, not a table", () => {
+test("closing the paste door leaves Tab live", () => {
   // The two doors are independent in BOTH directions: closing the paste door must not quietly
   // close Tab as well.
   handle = mountWith(twoItemListDoc(), { inheritBlockContextOnPaste: false });
@@ -263,10 +266,10 @@ test("inheritBlockContextOnPaste defaults to true -- the document surface still 
   expect(root.querySelectorAll("blockquote > p")).toHaveLength(3);
 });
 
-test("capabilities present but `inheritBlockContextOnPaste` absent is still today's behaviour", () => {
+test("closing the Tab door leaves paste's context fold", () => {
   // The mirror of the Tab-side independence check: closing the indent door must not quietly
   // close paste's context fold as well.
-  handle = mountWith(quotedParagraphDoc(), { indent: false });
+  handle = mountWith(quotedParagraphDoc(), undefined, noTab);
   caretIn("blockquote > p", 0, "quoted".length);
   firePaste("\none\ntwo");
 
@@ -389,7 +392,7 @@ test("the default keys fold a quote -- the document surface still folds", () => 
 
 test("closing the other two doors leaves Enter's quote fold to the keys", () => {
   // Closing the other two doors must not quietly close this one.
-  handle = mountWith(leafQuoteDoc(), { indent: false, inheritBlockContextOnPaste: false });
+  handle = mountWith(leafQuoteDoc(), { inheritBlockContextOnPaste: false }, noTab);
   caretIn("blockquote", 0, "quoted".length);
   fireEnter();
   fireInsertText("more");
