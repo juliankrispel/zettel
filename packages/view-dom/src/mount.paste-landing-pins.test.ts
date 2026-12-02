@@ -1,0 +1,433 @@
+// @vitest-environment jsdom
+// PINS, not judgements: where a paste lands TODAY in caret contexts no other test covers, so a
+// later change to `landPaste`'s landing rule is measured against them. Each expectation was read
+// off a run. Each pin reads: the projected shape, one line of `type "own text" [children]`; the
+// caret, the block a typed "|" lands in; what was written, each live marker with the type of the
+// parent it was written under; and, when any is drawn, the bold.
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { apply, createSchema, defaultDefinitions, defineBlock, doc, marker, pid, setIslandAttr, text, tx, type Doc } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { mount, type MountHandle } from "./mount.js";
+import { defaultViews } from "./default-views.js";
+import { view } from "./islands/island-view.js";
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+});
+afterEach(() => {
+  handle?.destroy();
+  handle = undefined;
+  root.remove();
+});
+
+const lineOf = (n: any): string => {
+  const own = (n.inline ?? []).map((c: any) => c.text ?? "").join("");
+  const kids = (n.children ?? []).map(lineOf);
+  return (n.blockType ?? n.kind) + (own ? ` "${own}"` : "") + (kids.length ? ` [${kids.join(", ")}]` : "");
+};
+const shapeOf = (d: Doc): string => ((project(d) as any).children ?? []).map(lineOf).join(", ");
+
+// The live blocks as the store holds them, in document order: `type<parent's type` and the text
+// after the marker. The parent is the one each marker was written with, which the projection
+// does not draw when the parent cannot contain the block.
+const writtenOf = (d: Doc): string => {
+  const runs = [...d.store.runs()].filter((r) => !r.deleted);
+  const typeOf = new Map(runs.flatMap((r) => r.kind === "marker" ? [[`${r.id.peer}:${r.id.counter}`, r.markerType] as const] : []));
+  const out: string[] = [];
+  for (const r of runs) {
+    if (r.kind === "marker") out.push(r.markerType + (r.parent ? `<${typeOf.get(`${r.parent.peer}:${r.parent.counter}`) ?? "?"}` : ""));
+    else if (r.kind === "text" && out.length > 0) out[out.length - 1] += ` "${r.text}"`;
+  }
+  return out.join(", ").replace(/" "/g, "");
+};
+
+const firePaste = (plain: string, html = ""): void => {
+  const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
+  Object.defineProperty(event, "dataTransfer", {
+    value: { getData: (type: string) => type === "text/plain" ? plain : type === "text/html" ? html : "" },
+  });
+  root.dispatchEvent(event);
+};
+
+const caretIn = (el: Element, offset: number): void => {
+  const t = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+  const range = document.createRange();
+  if (t === null) range.setStart(el, 0);
+  else range.setStart(t, offset);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+};
+
+// The block a typed "|" lands in, as `type "text"`; the typing is undone.
+const caretBlock = (): string => {
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "|", cancelable: true, bubbles: true }));
+  const found: string[] = [];
+  const walk = (n: any): void => {
+    const own = (n.inline ?? []).map((c: any) => c.text ?? "").join("");
+    if (own.includes("|")) found.push(`${n.blockType ?? n.kind} "${own}"`);
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(project(handle!.getDoc()) as any);
+  handle!.undo();
+  return found.join(" / ") || "(no block took the typed text)";
+};
+
+// The three pastes.
+const R = (): void => firePaste("T\none\na\nb", "<h1>T</h1><p>one</p><ul><li>a</li><li>b</li></ul>");
+const P = (): void => firePaste("x\ny\nz");
+const I = (): void => firePaste("bold", "<b>bold</b>");
+
+// Mount `d`, place the caret at `offset` in the first text of `selector`, paste, read the result.
+// The result reads `<shape> || caret: <block>`.
+const pin = (d: Doc, selector: string, offset: number, paste: () => void, opts: Parameters<typeof mount>[2] = {}): string => {
+  handle = mount(root, d, opts);
+  const el = root.querySelector(selector);
+  if (el === null) throw new Error(`no ${selector} drawn: ${root.innerHTML}`);
+  caretIn(el, offset);
+  paste();
+  const shape = shapeOf(handle.getDoc());
+  const caret = caretBlock();
+  // The bold drawn, said only when there is some.
+  const bold = [...root.querySelectorAll("strong")].map((el) => `${el.parentElement!.tagName.toLowerCase()} > strong "${el.textContent}"`);
+  return `${shape} || caret: ${caret} || written: ${writtenOf(handle.getDoc())}${bold.length ? ` || bold: ${bold.join(", ")}` : ""}`;
+};
+
+// ---------------------------------------------------------------- the documents
+
+const detailsDoc = (): Doc => doc(
+  marker(pid("d", 0), "details"), text(pid("d", 1), "summ"),
+  marker(pid("p", 0), "paragraph", {}, pid("d", 0)), text(pid("p", 1), "child"),
+);
+const itemParaDoc = (): Doc => doc(
+  marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), text(pid("i", 1), "aaa"),
+  marker(pid("p", 0), "paragraph", {}, pid("i", 0)), text(pid("p", 1), "bbbb"),
+);
+const nestedItemDoc = (): Doc => doc(
+  marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), text(pid("i", 1), "aaa"),
+  marker(pid("m", 0), "list", {}, pid("i", 0)), marker(pid("j", 0), "list-item", {}, pid("m", 0)), text(pid("j", 1), "bbbb"),
+);
+const orderedDoc = (): Doc => doc(marker(pid("l", 0), "ordered-list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), text(pid("i", 1), "aaaa"));
+const itemDoc = (): Doc => doc(marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), text(pid("i", 1), "aaaa"));
+const todoDoc = (): Doc => apply(itemDoc(), tx({ origin: "seed", peer: "s" }, setIslandAttr(pid("i", 0), "checked", false, pid("s", 0))));
+const quoteHeadingDoc = (): Doc => doc(marker(pid("q", 0), "blockquote"), marker(pid("h", 0), "heading", {}, pid("q", 0)), text(pid("h", 1), "hhhh"));
+const codeDoc = (): Doc => doc(marker(pid("c", 0), "code"), text(pid("c", 1), "cccc"));
+const quoteDoc = (): Doc => doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"));
+const paraDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
+
+// A host's own blocks: a callout holding its own text and paragraphs, and a list-like pair.
+const callout = defineBlock("callout", { contains: ["paragraph"], attrs: { tone: "string" } });
+const steps = defineBlock("steps", { text: false, contains: ["step"] });
+const step = defineBlock("step", {});
+const hostSchema = createSchema({ name: "landing-pins", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, steps, step] });
+const drawCallout = ({ tone }: { readonly tone?: string }): HTMLElement => {
+  const el = document.createElement("aside");
+  el.className = "callout";
+  if (tone !== undefined) el.dataset["tone"] = tone;
+  return el;
+};
+const calloutView = view(callout, drawCallout, { fromHtml: (el) => el.matches("aside.callout") ? { tone: el.dataset["tone"] } : null });
+const host = { schema: hostSchema, views: [...defaultViews, calloutView] };
+const calloutDoc = (): Doc => doc(marker(pid("c", 0), "callout"), text(pid("c", 1), "cccc"));
+const calloutParaDoc = (): Doc => doc(
+  marker(pid("c", 0), "callout"), text(pid("c", 1), "cccc"),
+  marker(pid("p", 0), "paragraph", {}, pid("c", 0)), text(pid("p", 1), "pppp"),
+);
+const stepsDoc = (): Doc => doc(marker(pid("s", 0), "steps"), marker(pid("t", 0), "step", {}, pid("s", 0)), text(pid("t", 1), "ssss"));
+
+const C = (): void => firePaste("inside", `<aside class="callout" data-tone="warn">inside</aside>`);
+const Q = (): void => firePaste("q\ncode", "<blockquote><p>q</p></blockquote><pre>code</pre>");
+
+// ---------------------------------------------------------------- 1. the details' own text
+
+test("PIN: details summary text, R", () => {
+  expect(pin(detailsDoc(), "summary", 2, R)).toBe(
+    'details "su" [paragraph "child"], heading "T", paragraph "one", list [list-item "a", list-item "b"], details "mm"'
+    + ' || caret: list-item "b|"'
+    + ' || written: details "su", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", details "mm", paragraph<details "child"',
+  );
+});
+test("PIN: details summary text, P", () => {
+  expect(pin(detailsDoc(), "summary", 2, P)).toBe(
+    'details "sux" [paragraph "child"], paragraph "y", paragraph "zmm"'
+    + ' || caret: paragraph "z|mm"'
+    + ' || written: details "sux", paragraph "y", paragraph "zmm", paragraph<details "child"',
+  );
+});
+test("PIN: details summary text, I", () => {
+  expect(pin(detailsDoc(), "summary", 2, I)).toBe(
+    'details "suboldmm" [paragraph "child"]'
+    + ' || caret: details "subold|mm"'
+    + ' || written: details "suboldmm", paragraph<details "child"'
+    + ' || bold: summary > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 2. a paragraph in details
+
+test("PIN: paragraph inside details, R", () => {
+  expect(pin(detailsDoc(), "details p", 2, R)).toBe(
+    'details "summ" [paragraph "ch", heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "ild"]'
+    + ' || caret: list-item "b|"'
+    + ' || written: details "summ", paragraph<details "ch", heading<details "T", paragraph<details "one", list<details, list-item<list "a", list-item<list "b", paragraph<details "ild"',
+  );
+});
+test("PIN: paragraph inside details, P", () => {
+  expect(pin(detailsDoc(), "details p", 2, P)).toBe(
+    'details "summ" [paragraph "chx", paragraph "y", paragraph "zild"]'
+    + ' || caret: paragraph "z|ild"'
+    + ' || written: details "summ", paragraph<details "chx", paragraph<details "y", paragraph<details "zild"',
+  );
+});
+test("PIN: paragraph inside details, I", () => {
+  expect(pin(detailsDoc(), "details p", 2, I)).toBe(
+    'details "summ" [paragraph "chboldild"]'
+    + ' || caret: paragraph "chbold|ild"'
+    + ' || written: details "summ", paragraph<details "chboldild"'
+    + ' || bold: p > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 3. a paragraph child of a list item
+
+test("PIN: paragraph child of a list item, R", () => {
+  expect(pin(itemParaDoc(), "li p", 2, R)).toBe(
+    'list [list-item "aaa" [paragraph "bb", heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "bb"]]'
+    + ' || caret: list-item "b|"'
+    + ' || written: list, list-item<list "aaa", paragraph<list-item "bb", heading<list-item "T", paragraph<list-item "one", list<list-item, list-item<list "a", list-item<list "b", paragraph<list-item "bb"',
+  );
+});
+test("PIN: paragraph child of a list item, P", () => {
+  expect(pin(itemParaDoc(), "li p", 2, P)).toBe(
+    'list [list-item "aaa" [paragraph "bbx", paragraph "y", paragraph "zbb"]]'
+    + ' || caret: paragraph "z|bb"'
+    + ' || written: list, list-item<list "aaa", paragraph<list-item "bbx", paragraph<list-item "y", paragraph<list-item "zbb"',
+  );
+});
+test("PIN: paragraph child of a list item, I", () => {
+  expect(pin(itemParaDoc(), "li p", 2, I)).toBe(
+    'list [list-item "aaa" [paragraph "bbboldbb"]]'
+    + ' || caret: paragraph "bbbold|bb"'
+    + ' || written: list, list-item<list "aaa", paragraph<list-item "bbboldbb"'
+    + ' || bold: p > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 4. a nested list item
+
+test("PIN: nested list item, R", () => {
+  expect(pin(nestedItemDoc(), "li li", 2, R)).toBe(
+    'list [list-item "aaa" [list [list-item "bbT", list-item "one", list-item "a", list-item "b", list-item "bb"]]]'
+    + ' || caret: list-item "b|"'
+    + ' || written: list, list-item<list "aaa", list<list-item, list-item<list "bbT", list-item<list "one", list-item<list "a", list-item<list "b", list-item<list "bb"',
+  );
+});
+test("PIN: nested list item, P", () => {
+  expect(pin(nestedItemDoc(), "li li", 2, P)).toBe(
+    'list [list-item "aaa" [list [list-item "bbx", list-item "y", list-item "zbb"]]]'
+    + ' || caret: list-item "z|bb"'
+    + ' || written: list, list-item<list "aaa", list<list-item, list-item<list "bbx", list-item<list "y", list-item<list "zbb"',
+  );
+});
+test("PIN: nested list item, I", () => {
+  expect(pin(nestedItemDoc(), "li li", 2, I)).toBe(
+    'list [list-item "aaa" [list [list-item "bbboldbb"]]]'
+    + ' || caret: list-item "bbbold|bb"'
+    + ' || written: list, list-item<list "aaa", list<list-item, list-item<list "bbboldbb"'
+    + ' || bold: li > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 5. an ordered-list item
+
+test("PIN: ordered-list item, R", () => {
+  expect(pin(orderedDoc(), "ol li", 2, R)).toBe(
+    'ordered-list [list-item "aaT", list-item "one", list-item "a", list-item "b", list-item "aa"]'
+    + ' || caret: list-item "b|"'
+    + ' || written: ordered-list, list-item<ordered-list "aaT", list-item<ordered-list "one", list-item<ordered-list "a", list-item<ordered-list "b", list-item<ordered-list "aa"',
+  );
+});
+test("PIN: ordered-list item, P", () => {
+  expect(pin(orderedDoc(), "ol li", 2, P)).toBe(
+    'ordered-list [list-item "aax", list-item "y", list-item "zaa"]'
+    + ' || caret: list-item "z|aa"'
+    + ' || written: ordered-list, list-item<ordered-list "aax", list-item<ordered-list "y", list-item<ordered-list "zaa"',
+  );
+});
+test("PIN: ordered-list item, I", () => {
+  expect(pin(orderedDoc(), "ol li", 2, I)).toBe(
+    'ordered-list [list-item "aaboldaa"]'
+    + ' || caret: list-item "aabold|aa"'
+    + ' || written: ordered-list, list-item<ordered-list "aaboldaa"'
+    + ' || bold: li > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 6. a todo item
+
+test("PIN: todo item, R", () => {
+  const got = pin(todoDoc(), "li", 2, R);
+  const items = [...root.querySelectorAll("li")].map((li) => (li.querySelector('input[type="checkbox"]') ? "[ ] " : "") + li.textContent);
+  expect(`${got} || items: ${items.join(", ")}`).toBe(
+    'list [list-item "aaT", list-item "one", list-item "a", list-item "b", list-item "aa"]'
+    + ' || caret: list-item "b|"'
+    + ' || written: list, list-item<list "aaT", list-item<list "one", list-item<list "a", list-item<list "b", list-item<list "aa"'
+    + ' || items: [ ] aaT, [ ] one, [ ] a, [ ] b, aa',
+  );
+});
+
+// ---------------------------------------------------------------- 7. a heading in a quote
+
+test("PIN: heading inside a blockquote, R", () => {
+  expect(pin(quoteHeadingDoc(), "blockquote h1", 2, R)).toBe(
+    'blockquote [heading "hh", heading "T", paragraph "one", list [list-item "a", list-item "b"], heading "hh"]'
+    + ' || caret: list-item "b|"'
+    + ' || written: blockquote, heading<blockquote "hh", heading<blockquote "T", paragraph<blockquote "one", list<blockquote, list-item<list "a", list-item<list "b", heading<blockquote "hh"',
+  );
+});
+test("PIN: heading inside a blockquote, P", () => {
+  expect(pin(quoteHeadingDoc(), "blockquote h1", 2, P)).toBe(
+    'blockquote [heading "hhx", paragraph "y", paragraph "zhh"]'
+    + ' || caret: paragraph "z|hh"'
+    + ' || written: blockquote, heading<blockquote "hhx", paragraph<blockquote "y", paragraph<blockquote "zhh"',
+  );
+});
+test("PIN: heading inside a blockquote, I", () => {
+  expect(pin(quoteHeadingDoc(), "blockquote h1", 2, I)).toBe(
+    'blockquote [heading "hhboldhh"]'
+    + ' || caret: heading "hhbold|hh"'
+    + ' || written: blockquote, heading<blockquote "hhboldhh"'
+    + ' || bold: h1 > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 8. a code block
+
+test("PIN: top-level code block, R", () => {
+  expect(pin(codeDoc(), "pre", 2, R)).toBe(
+    'code "cc", heading "T", paragraph "one", list [list-item "a", list-item "b"], code "cc"'
+    + ' || caret: list-item "b|"'
+    + ' || written: code "cc", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", code "cc"',
+  );
+});
+test("PIN: top-level code block, I", () => {
+  expect(pin(codeDoc(), "pre", 2, I)).toBe(
+    'code "ccboldcc"'
+    + ' || caret: code "ccbold|cc"'
+    + ' || written: code "ccboldcc"'
+    + ' || bold: pre > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 9. a host callout's own text
+
+test("PIN: host callout's own text, R", () => {
+  expect(pin(calloutDoc(), "aside.callout", 2, R, host)).toBe(
+    'callout "cc", heading "T", paragraph "one", list [list-item "a", list-item "b"], callout "cc"'
+    + ' || caret: list-item "b|"'
+    + ' || written: callout "cc", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", callout "cc"',
+  );
+});
+test("PIN: host callout's own text, P", () => {
+  expect(pin(calloutDoc(), "aside.callout", 2, P, host)).toBe(
+    'callout "ccx", paragraph "y", paragraph "zcc"'
+    + ' || caret: paragraph "z|cc"'
+    + ' || written: callout "ccx", paragraph "y", paragraph "zcc"',
+  );
+});
+test("PIN: host callout's own text, I", () => {
+  expect(pin(calloutDoc(), "aside.callout", 2, I, host)).toBe(
+    'callout "ccboldcc"'
+    + ' || caret: callout "ccbold|cc"'
+    + ' || written: callout "ccboldcc"'
+    + ' || bold: aside > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 10. a paragraph in a host callout
+
+test("PIN: paragraph inside a host callout, R", () => {
+  expect(pin(calloutParaDoc(), "aside.callout p", 2, R, host)).toBe(
+    'callout "cccc" [paragraph "pp", heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "pp"]'
+    + ' || caret: list-item "b|"'
+    + ' || written: callout "cccc", paragraph<callout "pp", heading<callout "T", paragraph<callout "one", list<callout, list-item<list "a", list-item<list "b", paragraph<callout "pp"',
+  );
+});
+test("PIN: paragraph inside a host callout, P", () => {
+  expect(pin(calloutParaDoc(), "aside.callout p", 2, P, host)).toBe(
+    'callout "cccc" [paragraph "ppx", paragraph "y", paragraph "zpp"]'
+    + ' || caret: paragraph "z|pp"'
+    + ' || written: callout "cccc", paragraph<callout "ppx", paragraph<callout "y", paragraph<callout "zpp"',
+  );
+});
+test("PIN: paragraph inside a host callout, I", () => {
+  expect(pin(calloutParaDoc(), "aside.callout p", 2, I, host)).toBe(
+    'callout "cccc" [paragraph "ppboldpp"]'
+    + ' || caret: paragraph "ppbold|pp"'
+    + ' || written: callout "cccc", paragraph<callout "ppboldpp"'
+    + ' || bold: p > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- 11. a host step
+
+test("PIN: host step in steps, R", () => {
+  expect(pin(stepsDoc(), '[data-block-type="step"]', 2, R, host)).toBe(
+    'steps [step "ss", step "ss"], heading "T", paragraph "one", list [list-item "a", list-item "b"]'
+    + ' || caret: list-item "b|"'
+    + ' || written: steps, step<steps "ss", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", step<steps "ss"',
+  );
+});
+test("PIN: host step in steps, P", () => {
+  expect(pin(stepsDoc(), '[data-block-type="step"]', 2, P, host)).toBe(
+    'steps [step "ssx", step "y", step "zss"]'
+    + ' || caret: step "z|ss"'
+    + ' || written: steps, step<steps "ssx", step<steps "y", step<steps "zss"',
+  );
+});
+test("PIN: host step in steps, I", () => {
+  expect(pin(stepsDoc(), '[data-block-type="step"]', 2, I, host)).toBe(
+    'steps [step "ssboldss"]'
+    + ' || caret: step "ssbold|ss"'
+    + ' || written: steps, step<steps "ssboldss"'
+    + ' || bold: div > strong "bold"',
+  );
+});
+
+// ---------------------------------------------------------------- content: a host callout pasted
+
+test("PIN: root paragraph, C (host callout HTML)", () => {
+  expect(pin(paraDoc(), "p", 2, C, host)).toBe(
+    'paragraph "he", callout "inside", paragraph "llo"'
+    + ' || caret: callout "inside|"'
+    + ' || written: paragraph "he", callout "inside", paragraph "llo"',
+  );
+});
+test("PIN: list item, C (host callout HTML)", () => {
+  expect(pin(itemDoc(), "li", 2, C, host)).toBe(
+    'list [list-item "aainside", list-item "aa"]'
+    + ' || caret: list-item "aainside|"'
+    + ' || written: list, list-item<list "aainside", list-item<list "aa"',
+  );
+});
+
+// ---------------------------------------------------------------- content: a quote and a pre pasted
+
+test("PIN: list item, Q (blockquote + pre HTML)", () => {
+  expect(pin(itemDoc(), "li", 2, Q)).toBe(
+    'list [list-item "aaq", list-item "code", list-item "aa"]'
+    + ' || caret: list-item "code|"'
+    + ' || written: list, list-item<list "aaq", list-item<list "code", list-item<list "aa"',
+  );
+});
+test("PIN: blockquote holding its own text, Q (blockquote + pre HTML)", () => {
+  expect(pin(quoteDoc(), "blockquote", 2, Q)).toBe(
+    'blockquote [paragraph "qu", paragraph "oted"], blockquote [paragraph "q"], code "code"'
+    + ' || caret: code "code|"'
+    + ' || written: blockquote, paragraph<blockquote "qu", blockquote<blockquote, paragraph<blockquote "q", code<blockquote "code", paragraph<blockquote "oted"',
+  );
+});
