@@ -340,17 +340,18 @@ export const createEditor = (opts?: {
   capabilities?: MountCapabilities;
   // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
-  // edge rules follow it; some key gestures (the Enter and Backspace rules, rich paste, block
-  // insertion) still write the default vocabulary's type names until those commands move to
-  // the schema. Omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
+  // edge rules follow it; some key gestures (the Enter and Backspace rules, block insertion)
+  // still write the default vocabulary's type names until those commands move to the schema.
+  // Rich paste writes a block type the schema does not know as its text block. Omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
   // when `views` is omitted too). Passed -> used as given, and it must declare every listed
   // entry exactly (`mount` throws otherwise).
   schema?: Schema;
   // The views passed to `mount`. Omitted with no `schema` -> `builtinViews`. Omitted with a
   // `schema` -> none passed, so `mount` draws the default views that schema declares, and its
   // islands as the placeholder until listed. Passed -> exactly these: a list without `defaultViews`
-  // draws no bold, link or mention, though they can still be written; `[...builtinViews, mine]`
-  // adds to the built-ins.
+  // draws no bold, link or mention, though they can still be written, and reads none of them
+  // from pasted HTML (a view's `fromHtml` is what reads); `[...builtinViews, mine]` adds to the
+  // built-ins.
   views?: readonly View[] | undefined;
   // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `markdownTyping`, then
   // `defaultKeys`. Passed -> exactly these: keys without `markdownTyping` close the typing rules,

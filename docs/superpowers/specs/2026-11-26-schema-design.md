@@ -1228,9 +1228,12 @@ view(highlight, () => document.createElement("mark"), { fromHtml: (el) => el.tag
   the first answer wins. `mount` refuses two views of one definition, so the order is between
   definitions; a host replaces a default view by leaving it out. For an inline element every mark
   view is asked and each that answers contributes.
-- A claimed block's content follows its definition: with `text`, its direct inline nodes are its
-  text, and its block-level children are its children when `contains` is not empty, else the
-  blocks after it. Without `text`, every child node is read as a child.
+- A claimed block's content follows its definition. With `text` and an empty `contains`, every
+  child is read inline, except a child an island or block view claims, which is a block after
+  it. With `text` and a `contains`, its direct inline nodes are its text and its block-level
+  children are its children. Without `text`, every child node is read as a child.
+- An `li` is a block boundary only inside `ul`/`ol`, a `summary` only inside `details`; an
+  element at a block boundary that no view claims reads as its blocks, else one text block.
 - The default vocabulary's rules (`h1`, `strong`, a bold `font-weight`, `li` with its box, `ol
   start`, `pre` with its language, and the rest) live in `default-views.ts`. `clipboard-html.ts`
   names no mark. A surface whose `views` leave out a default view no longer reads it: its
@@ -1256,11 +1259,11 @@ Different from the proposal:
 - "A host lists its own views first to override a default" was wrong (see above).
 
 Differences from before, for the default vocabulary:
-- A block-level child of a paragraph or heading becomes a block after it: `<h1>a<div>b</div></h1>`
-  is a heading "a" and a paragraph "b" (was a heading "ab"); an `img` there contributes its alt
-  text as a paragraph (was dropped). Pinned as a known limit.
+- An image an island claims, between text inside a paragraph, becomes a figure after the
+  paragraph (was dropped). An unclaimed one is still dropped.
 - `<details>` with no `<summary>` no longer writes its text twice; `<ol start="abc">` writes no
-  start (was `NaN`).
+  start (was `NaN`). `<details><summary>s</summary>t</details>` pasted into a list item gives
+  "s" and an item "t" (was "st").
 - A sole-image `<p>` is offered to islands as its `<img>` only; a `<ul>` directly under a `<ul>`
   is now offered to islands.
 
