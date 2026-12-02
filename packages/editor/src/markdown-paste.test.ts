@@ -3,11 +3,11 @@
 // rich HTML wins, else recognised Markdown, else plain text -- the order the base had inside
 // view-dom. The tests that pasted Markdown through bare `mount` moved here.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { apply, createSchema, defaultBlocks, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
+import { apply, createSchema, defaultBlocks, defineMark, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
 import { project, rootBlocks, type BlockNode } from "@zettel/projection";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { cellKey, tableIsland } from "@zettel/island-table";
-import { defaultViews } from "@zettel/view-dom";
+import { defaultViews, view } from "@zettel/view-dom";
 import { createEditor, type Editor } from "./editor.js";
 
 let root: HTMLElement;
@@ -141,6 +141,19 @@ test("rich HTML beside markdown-looking text: the HTML is read, not the Markdown
   caretIn(root.querySelector("p")!, 5);
   firePaste("**b**", "<i>x</i>");
   expect(drawn()).toBe("<p>hello<em>x</em></p>");
+});
+
+// Both handlers read the HTML (`markdownPaste` through `richHtml`), so each reports the throw;
+// with `defaultPaste()` alone it is reported once.
+test("a view that throws reading the HTML beside markdown text is reported once per handler that reads it, and the plain text lands", () => {
+  const highlight = defineMark("highlight", { expands: true });
+  const throws = view(highlight, () => document.createElement("mark"), { fromHtml: () => { throw new Error("view threw"); } });
+  const skips: string[] = [];
+  open(paraDoc(), { views: [...defaultViews, throws], onSkip: (skip) => skips.push(skip.code) });
+  caretIn(root.querySelector("p")!, 5);
+  firePaste("**b**", "<mark>b</mark>");
+  expect(skips).toEqual(["hook-threw", "hook-threw"]);
+  expect(drawn()).toBe("<p>hello**b**</p>");
 });
 
 // ---------------------------------------------------------------- moved from view-dom

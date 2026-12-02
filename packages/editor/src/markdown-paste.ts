@@ -4,7 +4,8 @@ import { claimed, landPaste, richHtml, type ListLanding, type PasteHandler, type
 
 /** Pastes the clipboard's text as the blocks and marks it writes in Markdown, landing where
  *  `defaultPaste()` lands HTML. Null when the text is not recognised Markdown, and when the
- *  clipboard's HTML is rich for the surface's views, so HTML wins wherever this is listed. */
+ *  clipboard's HTML is rich for the surface's views: that paste is left to the handlers after it
+ *  (`defaultPaste()` reads the HTML; listed alone, core lands the plain text). */
 export const markdownPaste: PasteHandler = (clipboard, state) => {
   const paste = recognised(clipboard.text);
   if (paste === undefined || richHtml(clipboard, state)) return null;
