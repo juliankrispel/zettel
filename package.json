@@ -18,6 +18,7 @@
     "demo:build:m1-ime": "esbuild packages/view-dom/demo/m1-ime-fixture.ts --bundle --format=esm --outfile=packages/view-dom/demo/m1-ime-fixture.bundle.js",
     "demo:build:table": "esbuild packages/view-dom/demo/table.ts --bundle --format=esm --outfile=packages/view-dom/demo/table.bundle.js",
     "demo:build:figure": "esbuild packages/view-dom/demo/figure.ts --bundle --format=esm --outfile=packages/view-dom/demo/figure.bundle.js",
+    "demo:build:typing": "esbuild packages/view-dom/demo/typing.ts --bundle --format=esm --outfile=packages/view-dom/demo/typing.bundle.js",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

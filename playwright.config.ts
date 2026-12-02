@@ -45,7 +45,7 @@ export default defineConfig({
   // `--project=view-dom` run cheap when one is already up; when it is not, the build cost is
   // the price of one command that runs everything.
   webServer: {
-    command: "pnpm demo:build:m1-ime && pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && pnpm demo:build:figure && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599 < /dev/zero",
+    command: "pnpm demo:build:m1-ime && pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && pnpm demo:build:figure && pnpm demo:build:typing && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599 < /dev/zero",
     url: "http://127.0.0.1:5599",
     reuseExistingServer: true,
   },
