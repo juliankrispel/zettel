@@ -329,8 +329,8 @@ test("a host island claims a pasted <aside data-tone> with the caret in a list i
   firePaste("inside", root, `<aside data-tone="warn"><p>inside</p></aside>`);
 
   expect(islandRuns(handle.getDoc()).map((r) => r.islandType)).toEqual(["callout"]);
-  // The host paragraph is written under the list, which cannot hold it: it reads after the list.
-  expect(shapeOf(handle.getDoc())).toEqual(["list", "  list-item aaa", "paragraph [callout]"]);
+  // The island's host block is an item of the list, never joining the caret's item.
+  expect(shapeOf(handle.getDoc())).toEqual(["list", "  list-item aaa", "  list-item [callout]"]);
 });
 
 test("when two listed islands claim the same element, the first in the list wins and the second is not asked", () => {

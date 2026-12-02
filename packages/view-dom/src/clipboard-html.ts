@@ -213,18 +213,6 @@ const linesOf = (value: InlineContent): InlineContent[] => {
   return out;
 };
 
-/** The inverse of `linesOf`, for lines that stay together in one `block` call. */
-const joinLines = (lines: readonly InlineContent[]): InlineContent => {
-  let text = "";
-  const marks: InlineContent["marks"][number][] = [];
-  for (const [i, line] of lines.entries()) {
-    if (i > 0) text += "\n";
-    for (const mark of line.marks) marks.push({ ...mark, from: mark.from + text.length, to: mark.to + text.length });
-    text += line.text;
-  }
-  return { text, marks };
-};
-
 /** What a reader built, kept to what `schema` declares: a block of a type it does not know is its
  *  text block, and a mark or attribute it does not declare is dropped. */
 export const declared = <T extends { readonly content: Run[]; readonly marks: PasteMark[] }>(built: T, schema: Schema): T => ({
@@ -393,13 +381,13 @@ class Builder {
    * directly inside the parent `<ul>`, beside the `<li>`s rather than inside one: that sub-list
    * belongs to the item before it. Reading only `:scope > li` dropped every nested item.
    */
-  listChildren(el: HTMLElement, list: PositionId, make?: (value: InlineContent, attrs: Record<string, Value>) => PositionId): void {
+  listChildren(el: HTMLElement, list: PositionId): void {
     let last: PositionId | null = null;
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (child.tagName === "LI") {
-        last = this.listItem(child, list, make);
+        last = this.listItem(child, list);
       } else if (child.tagName === "UL" || child.tagName === "OL") {
-        if (last === null) last = make ? make({ text: "", marks: [] }, {}) : this.block("list-item", { text: "", marks: [] }, list);
+        last ??= this.block("list-item", undefined, list);
         this.blocks([child], last);
       }
     }
@@ -408,11 +396,12 @@ class Builder {
   /**
    * One `<li>`. A list item holds text and nested lists, never paragraphs, so text that arrives
    * wrapped in a block (`<li><p>red</p></li>`, which Google Docs and many editors emit) is the
-   * item's own text; a second text block in the same `<li>` becomes the next item. `make` is how
-   * an item is minted, so a paste into a list can join its first item to the caret's item.
+   * item's own text; a second text block in the same `<li>` becomes the next item. `make` mints
+   * the item that carries the `<li>`'s attributes.
    */
-  listItem(el: HTMLElement, parent: PositionId, make = (value: InlineContent, attrs: Record<string, Value>): PositionId => this.block("list-item", value, parent, attrs)): PositionId {
+  listItem(el: HTMLElement, parent: PositionId): PositionId {
     const attrs = { ...this.r.block(el)?.attrs };
+    const make = (value: InlineContent = { text: "", marks: [] }): PositionId => this.block("list-item", value, parent, attrs);
     const own = this.r.blockInline(this.r.directInlineNodes(el));
     const blockKids = ([...el.children] as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
     let id: PositionId | null = null;
@@ -420,108 +409,40 @@ class Builder {
       TEXT_BLOCKS.has(child.tagName) || (child.tagName === "DIV" && !this.r.holdsBlocks(child))
         ? this.r.blockInline(child.childNodes)
         : null;
-    if (own.text.trim().length > 0 || blockKids.length === 0) id = make(trimmed(own), attrs);
+    if (own.text.trim().length > 0 || blockKids.length === 0) id = make(trimmed(own));
     for (const child of blockKids) {
       const lifted = textOf(child);
-      if (lifted !== null) { id = id === null ? make(trimmed(lifted), attrs) : this.block("list-item", trimmed(lifted), parent); continue; }
-      if (this.r.wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make, attrs); continue; }
-      id ??= make({ text: "", marks: [] }, attrs);
+      if (lifted !== null) { id = id === null ? make(trimmed(lifted)) : this.block("list-item", trimmed(lifted), parent); continue; }
+      if (this.r.wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make); continue; }
+      id ??= make();
       this.blocks([child], id);
     }
-    return id ?? make({ text: "", marks: [] }, attrs);
+    return id ?? make();
   }
 
   /** A wrapper inside an `<li>` (`<div>`, or an inline element around blocks): its blocks read as the item's. */
-  private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value: InlineContent, attrs: Record<string, Value>) => PositionId, attrs: Record<string, Value>): void {
+  private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value?: InlineContent) => PositionId): void {
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (TEXT_BLOCKS.has(child.tagName)) {
         const value = trimmed(this.r.blockInline(child.childNodes));
-        set(current() === null ? make(value, attrs) : this.block("list-item", value, parent));
+        set(current() === null ? make(value) : this.block("list-item", value, parent));
       } else if (this.r.blockLevel(child)) {
-        const id = current() ?? make({ text: "", marks: [] }, attrs);
+        const id = current() ?? make();
         set(id);
         this.blocks([child], id);
       }
     }
   }
-
-  /**
-   * Blocks pasted INTO a list item. Pasting into a list means what typing there means: every
-   * pasted block becomes an item of the caret's list, in place. Without this a pasted `<ul>` was a
-   * list inside a list and a pasted `<p>` a paragraph inside one -- both uncontainable, so both
-   * were carried to after the whole list. The first pasted block's text joins the caret's own
-   * item (`join`), exactly as the first line of a plain multi-line paste does; with no `join`
-   * (the caret's item was empty and is being replaced) it is minted like the rest.
-   */
-  listBlocks(nodes: Iterable<Node>, list: PositionId, join?: PositionId, checked?: boolean): void {
-    let joined = join === undefined;
-    const item = (value: InlineContent, attrs: Record<string, Value> = {}): PositionId => {
-      const box = "checked" in attrs || checked === undefined ? attrs : { ...attrs, checked };
-      if (!joined) {
-        joined = true;
-        const [first, ...rest] = linesOf(value);
-        this.inline(first!);
-        return rest.length === 0 ? join! : this.block("list-item", joinLines(rest), list, box);
-      }
-      return this.block("list-item", value, list, box);
-    };
-    const loose: Node[] = [];
-    const flush = (): void => {
-      if (loose.some(meaningful)) item(trimmed(this.r.inline(loose)));
-      loose.length = 0;
-    };
-    const visit = (node: Node): void => {
-      if (!(node instanceof HTMLElement)) { loose.push(node); return; }
-      if (this.claim(node, list, flush)) return;
-      if (!this.r.blockLevel(node)) {
-        if (this.r.wrapsBlocks(node)) { flush(); for (const child of node.childNodes) visit(child); }
-        else loose.push(node);
-        return;
-      }
-      flush();
-      // An element only a view makes a block reads here as a <div> does: where pasted blocks land
-      // in a list is not the views' to change.
-      switch (BLOCK_TAGS.has(node.tagName) ? node.tagName : "DIV") {
-        case "UL": case "OL":
-          this.listChildren(node, list, item);
-          return;
-        case "DIV": case "ARTICLE": case "ASIDE": case "SECTION":
-          if ([...node.children].some((child) => this.r.blockLevel(child))) for (const child of node.childNodes) visit(child);
-          else item(trimmed(this.r.blockInline(node.childNodes)));
-          return;
-        case "BLOCKQUOTE": case "DETAILS":
-          for (const child of node.childNodes) visit(child);
-          return;
-        case "PRE": item({ text: node.textContent ?? "", marks: [] }); return;
-        case "HR": return;
-        default:
-          if (TEXT_BLOCKS.has(node.tagName)) { item(trimmed(this.r.blockInline(node.childNodes))); return; }
-          this.element(node, list);
-      }
-    };
-    for (const node of nodes) visit(node);
-    flush();
-  }
-}
-
-/** Where a block paste lands when the caret is in a list item: that item's list, and the item the
- *  first pasted block joins (absent when the caret's item is empty and is replaced instead). */
-export interface ListLanding {
-  readonly list: PositionId;
-  readonly join?: PositionId;
-  /** The box an item gets when it brings none of its own: pasting into a todo list makes todos. */
-  readonly checked?: boolean;
 }
 
 export const htmlContent = (
-  paste: HtmlPaste, alloc: Allocator, at: number, parent: PositionId | undefined, list: ListLanding | undefined,
+  paste: HtmlPaste, alloc: Allocator, at: number, parent: PositionId | undefined,
   schema: Schema, views: readonly View[],
 ): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;
   const builder = new Builder(alloc, at, schema, new Reader(views));
-  if (paste.block && list !== undefined) builder.listBlocks(body.childNodes, list.list, list.join, list.checked);
-  else if (paste.block) builder.blocks(body.childNodes, parent);
+  if (paste.block) builder.blocks(body.childNodes, parent);
   else {
     let rich = builder.r.inline(body.childNodes);
     if (rich.text !== paste.plain && rich.text.trim() === paste.plain.trim()) {

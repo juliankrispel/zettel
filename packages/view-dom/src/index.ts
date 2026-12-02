@@ -4,7 +4,7 @@ export { mount, type MountHandle, type CommitOrigin, type Sel, type ActiveMarks,
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 export { keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler } from "./commands.js";
 export { defaultPaste, landPaste, richHtml } from "./default-paste.js";
-export { claimed, type ListLanding, type PasteMark } from "./clipboard-html.js";
+export { claimed, type PasteMark } from "./clipboard-html.js";
 export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList } from "./default-keys.js";
 export { render, renderInert } from "./render.js";
 export { defaultViews, safeHref } from "./default-views.js";

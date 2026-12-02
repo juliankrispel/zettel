@@ -144,18 +144,19 @@ const Q = (): void => firePaste("q\ncode", "<blockquote><p>q</p></blockquote><pr
 
 // ---------------------------------------------------------------- 1. the details' own text
 
+// Slice 4c: a details holds the text block, so a paste in its own text lands inside it.
 test("PIN: details summary text, R", () => {
   expect(pin(detailsDoc(), "summary", 2, R)).toBe(
-    'details "su" [paragraph "child"], heading "T", paragraph "one", list [list-item "a", list-item "b"], details "mm"'
+    'details "su" [heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "mm", paragraph "child"]'
     + ' || caret: list-item "b|"'
-    + ' || written: details "su", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", details "mm", paragraph<details "child"',
+    + ' || written: details "su", heading<details "T", paragraph<details "one", list<details, list-item<list "a", list-item<list "b", paragraph<details "mm", paragraph<details "child"',
   );
 });
 test("PIN: details summary text, P", () => {
   expect(pin(detailsDoc(), "summary", 2, P)).toBe(
-    'details "sux" [paragraph "child"], paragraph "y", paragraph "zmm"'
+    'details "sux" [paragraph "y", paragraph "zmm", paragraph "child"]'
     + ' || caret: paragraph "z|mm"'
-    + ' || written: details "sux", paragraph "y", paragraph "zmm", paragraph<details "child"',
+    + ' || written: details "sux", paragraph<details "y", paragraph<details "zmm", paragraph<details "child"',
   );
 });
 test("PIN: details summary text, I", () => {
@@ -276,7 +277,8 @@ test("PIN: todo item, R", () => {
     'list [list-item "aaT", list-item "one", list-item "a", list-item "b", list-item "aa"]'
     + ' || caret: list-item "b|"'
     + ' || written: list, list-item<list "aaT", list-item<list "one", list-item<list "a", list-item<list "b", list-item<list "aa"'
-    + ' || items: [ ] aaT, [ ] one, [ ] a, [ ] b, aa',
+    // Slice 4c: the tail item is one the paste makes, so it gets a box too.
+    + ' || items: [ ] aaT, [ ] one, [ ] a, [ ] b, [ ] aa',
   );
 });
 
@@ -325,18 +327,20 @@ test("PIN: top-level code block, I", () => {
 
 // ---------------------------------------------------------------- 9. a host callout's own text
 
+// Slice 4c: the callout holds paragraphs, so the paste lands inside it, each block it cannot
+// hold a paragraph.
 test("PIN: host callout's own text, R", () => {
   expect(pin(calloutDoc(), "aside.callout", 2, R, host)).toBe(
-    'callout "cc", heading "T", paragraph "one", list [list-item "a", list-item "b"], callout "cc"'
-    + ' || caret: list-item "b|"'
-    + ' || written: callout "cc", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", callout "cc"',
+    'callout "cc" [paragraph "T", paragraph "one", paragraph "a", paragraph "b", paragraph "cc"]'
+    + ' || caret: paragraph "b|"'
+    + ' || written: callout "cc", paragraph<callout "T", paragraph<callout "one", paragraph<callout "a", paragraph<callout "b", paragraph<callout "cc"',
   );
 });
 test("PIN: host callout's own text, P", () => {
   expect(pin(calloutDoc(), "aside.callout", 2, P, host)).toBe(
-    'callout "ccx", paragraph "y", paragraph "zcc"'
+    'callout "ccx" [paragraph "y", paragraph "zcc"]'
     + ' || caret: paragraph "z|cc"'
-    + ' || written: callout "ccx", paragraph "y", paragraph "zcc"',
+    + ' || written: callout "ccx", paragraph<callout "y", paragraph<callout "zcc"',
   );
 });
 test("PIN: host callout's own text, I", () => {
@@ -350,11 +354,12 @@ test("PIN: host callout's own text, I", () => {
 
 // ---------------------------------------------------------------- 10. a paragraph in a host callout
 
+// Slice 4c: the callout holds only paragraphs, so the heading and the list's items become paragraphs.
 test("PIN: paragraph inside a host callout, R", () => {
   expect(pin(calloutParaDoc(), "aside.callout p", 2, R, host)).toBe(
-    'callout "cccc" [paragraph "pp", heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "pp"]'
-    + ' || caret: list-item "b|"'
-    + ' || written: callout "cccc", paragraph<callout "pp", heading<callout "T", paragraph<callout "one", list<callout, list-item<list "a", list-item<list "b", paragraph<callout "pp"',
+    'callout "cccc" [paragraph "pp", paragraph "T", paragraph "one", paragraph "a", paragraph "b", paragraph "pp"]'
+    + ' || caret: paragraph "b|"'
+    + ' || written: callout "cccc", paragraph<callout "pp", paragraph<callout "T", paragraph<callout "one", paragraph<callout "a", paragraph<callout "b", paragraph<callout "pp"',
   );
 });
 test("PIN: paragraph inside a host callout, P", () => {
@@ -375,11 +380,12 @@ test("PIN: paragraph inside a host callout, I", () => {
 
 // ---------------------------------------------------------------- 11. a host step
 
+// Slice 4c: steps cannot hold the text block, so pasted blocks are steps, the first joining the caret's.
 test("PIN: host step in steps, R", () => {
   expect(pin(stepsDoc(), '[data-block-type="step"]', 2, R, host)).toBe(
-    'steps [step "ss", step "ss"], heading "T", paragraph "one", list [list-item "a", list-item "b"]'
-    + ' || caret: list-item "b|"'
-    + ' || written: steps, step<steps "ss", heading "T", paragraph "one", list, list-item<list "a", list-item<list "b", step<steps "ss"',
+    'steps [step "ssT", step "one", step "a", step "b", step "ss"]'
+    + ' || caret: step "b|"'
+    + ' || written: steps, step<steps "ssT", step<steps "one", step<steps "a", step<steps "b", step<steps "ss"',
   );
 });
 test("PIN: host step in steps, P", () => {
@@ -424,10 +430,85 @@ test("PIN: list item, Q (blockquote + pre HTML)", () => {
     + ' || written: list, list-item<list "aaq", list-item<list "code", list-item<list "aa"',
   );
 });
+// Slice 4c: the quote keeps its own text; the pasted quote, holding no text, is unwrapped, and the
+// code block, which a quote cannot hold, is a paragraph.
 test("PIN: blockquote holding its own text, Q (blockquote + pre HTML)", () => {
   expect(pin(quoteDoc(), "blockquote", 2, Q)).toBe(
-    'blockquote [paragraph "qu", paragraph "oted"], blockquote [paragraph "q"], code "code"'
-    + ' || caret: code "code|"'
-    + ' || written: blockquote, paragraph<blockquote "qu", blockquote<blockquote, paragraph<blockquote "q", code<blockquote "code", paragraph<blockquote "oted"',
+    'blockquote "qu" [paragraph "q", paragraph "code", paragraph "oted"]'
+    + ' || caret: paragraph "code|"'
+    + ' || written: blockquote "qu", paragraph<blockquote "q", paragraph<blockquote "code", paragraph<blockquote "oted"',
   );
+});
+
+// ---------------------------------------------------------------- slice 4c: what fitting must keep
+
+test("a bold word in the second item of a pasted list, pasted into a list item, is bold on its own characters", () => {
+  const got = pin(itemDoc(), "li", 2, () => firePaste("one\nt two", "<ul><li><i>one</i></li><li>t <b>two</b></li></ul>"));
+  expect(got).toBe(
+    'list [list-item "aaone", list-item "t two", list-item "aa"]'
+    + ' || caret: list-item "t two|"'
+    + ' || written: list, list-item<list "aaone", list-item<list "t two", list-item<list "aa"'
+    + ' || bold: li > strong "two"',
+  );
+  expect(root.querySelector("li em")!.textContent).toBe("one");
+});
+
+test("a code block's lines pasted into a list item are items, never a newline inside one", () => {
+  expect(pin(itemDoc(), "li", 2, () => firePaste("a\nb", "<p>p</p><pre>c\nd</pre>"))).toBe(
+    'list [list-item "aap", list-item "c", list-item "d", list-item "aa"]'
+    + ' || caret: list-item "d|"'
+    + ' || written: list, list-item<list "aap", list-item<list "c", list-item<list "d", list-item<list "aa"',
+  );
+});
+
+test("the ids a paste inserts ascend in document order after fitting", () => {
+  pin(itemDoc(), "li", 2, R);
+  const fixture = new Set(["l", "i"]);
+  const ids = [...handle!.getDoc().store.runs()].flatMap((r) => r.deleted ? [] : r.kind === "text" ? [r.startId] : r.kind === "marker" ? [r.id] : []);
+  const inserted = ids.filter((id) => !fixture.has(id.peer));
+  expect(inserted.length).toBeGreaterThan(4);
+  const counters = inserted.map((id) => id.counter);
+  expect(counters).toEqual([...counters].sort((a, b) => a - b));
+});
+
+test("a block paste into an empty block, in each mode", () => {
+  const XY = (): void => firePaste("x\ny", "<p>x</p><p>y</p>");
+  // Among siblings: the empty item is replaced; nothing joins it.
+  expect(pin(doc(marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0))), "li", 0, XY))
+    .toBe('list [list-item "x", list-item "y"] || caret: list-item "y|" || written: list, list-item<list "x", list-item<list "y"');
+  handle!.destroy();
+  // Inside: the empty details takes the paste as its children.
+  expect(pin(doc(marker(pid("d", 0), "details")), "summary", 0, XY))
+    .toBe('details [paragraph "x", paragraph "y"] || caret: paragraph "y|" || written: details, paragraph<details "x", paragraph<details "y"');
+  handle!.destroy();
+  // Beside: the empty paragraph is replaced.
+  expect(pin(doc(marker(pid("a", 0), "paragraph")), "p", 0, XY))
+    .toBe('paragraph "x", paragraph "y" || caret: paragraph "y|" || written: paragraph "x", paragraph "y"');
+});
+
+// A range from offset 2 of the first block's text to offset 2 of the second's.
+const across = (d: Doc, from: string, to: string): void => {
+  handle = mount(root, d);
+  const range = document.createRange();
+  range.setStart(document.createTreeWalker(root.querySelector(from)!, NodeFilter.SHOW_TEXT).nextNode()!, 2);
+  range.setEnd(document.createTreeWalker(root.querySelector(to)!, NodeFilter.SHOW_TEXT).nextNode()!, 2);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  firePaste("X\nY", "<p>X</p><p>Y</p>");
+};
+
+test("a range paste from a list item into a paragraph: items, the first joining, then the paragraph's rest", () => {
+  across(doc(
+    marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), text(pid("i", 1), "aaaa"),
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "pppp"),
+  ), "li", "p");
+  expect(shapeOf(handle!.getDoc())).toBe('list [list-item "aaX", list-item "Y"], paragraph "pp"');
+});
+
+test("a range paste from a quote's own text into a paragraph: the quote's paragraphs, then the rest in the quote", () => {
+  across(doc(
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"),
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "pppp"),
+  ), "blockquote", "p");
+  expect(shapeOf(handle!.getDoc())).toBe('blockquote "qu" [paragraph "X", paragraph "Y", paragraph "pp"]');
 });

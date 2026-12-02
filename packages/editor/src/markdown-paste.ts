@@ -1,18 +1,18 @@
 import { marker, text, type Allocator, type PositionId, type Run, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
-import { claimed, landPaste, richHtml, type ListLanding, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
+import { claimed, landPaste, richHtml, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
 
 /** Pastes the clipboard's text as the blocks and marks it writes in Markdown, landing where
  *  `defaultPaste()` lands HTML. Null when the text is not recognised Markdown, and when the
  *  clipboard's HTML is rich for the surface's views: that paste is left to the handlers after it
  *  (`defaultPaste()` reads the HTML; listed alone, core lands the plain text).
- *  List it BEFORE `defaultPaste()`: that handler claims multi-line text in a quote or a todo
- *  item, so listed after it, Markdown pasted there is never read. */
+ *  List it BEFORE `defaultPaste()`: that handler claims multi-line text in a block that holds
+ *  the text block (a quote's own text) or a todo item, so listed after it, Markdown pasted there is never read. */
 export const markdownPaste: PasteHandler = (clipboard, state) => {
   const paste = recognised(clipboard.text);
   if (paste === undefined || richHtml(clipboard, state)) return null;
-  return landPaste(state, paste.block, (alloc, at, parent, landing) =>
-    markdownContent(paste, clipboard.text, alloc, at, parent, landing, state.schema, state.views));
+  return landPaste(state, paste.block, (alloc, at, parent) =>
+    markdownContent(paste, clipboard.text, alloc, at, parent, state.schema, state.views));
 };
 
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|\s*$/;
@@ -38,7 +38,6 @@ const markdownContent = (
   alloc: Allocator,
   at: number,
   parent: PositionId | undefined,
-  list: ListLanding | undefined,
   schema: Schema,
   views: readonly View[],
 ): { content: Run[]; marks: PasteMark[] } => {
@@ -101,32 +100,7 @@ const markdownContent = (
     }
   };
 
-  // Into a list item: the rule `defaultPaste()` follows for HTML -- every pasted block becomes an
-  // item of the caret's list, and the first joins the caret's own item.
-  const intoList = (landing: ListLanding): void => {
-    let joined = landing.join === undefined;
-    const item = (inline: MarkdownInline, checked?: boolean): PositionId => {
-      if (!joined) { joined = true; emitInline(inline); return landing.join!; }
-      const box = checked ?? landing.checked;
-      return emit("list-item", inline, landing.list, box === undefined ? {} : { checked: box });
-    };
-    for (const block of blocks) {
-      switch (block.kind) {
-        case "list":
-          for (const entry of block.items) {
-            const id = item(entry.inline, entry.checked);
-            for (const child of entry.children) emitBlock(child, id);
-          }
-          break;
-        case "code": item({ text: block.text, spans: [] }); break;
-        case "image": emitBlock(block, landing.list); break;
-        default: item(block.inline);
-      }
-    }
-  };
-
   if (!paste.block) emitInline((blocks[0] as Extract<MarkdownBlock, { kind: "paragraph" }>).inline);
-  else if (list !== undefined) intoList(list);
   else for (const block of blocks) emitBlock(block, parent);
   return { content, marks };
 };

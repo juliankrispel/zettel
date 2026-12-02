@@ -109,6 +109,20 @@ test("markdown pasted in a table cell: its blocks are the cell's", () => {
   expect(drawn(td)).toBe("<p>cell</p><p><strong>b</strong></p><ul><li>one</li><li>two</li></ul>");
 });
 
+// Slice 4c: the pasted list's marker is dropped and the first item joins, so every mark after them moves back two.
+test("a bold word in the second item of a pasted list, pasted into a list item in a table cell, is bold on its own characters", () => {
+  const row = pid("r", 0);
+  const col = pid("c", 0);
+  const cell = doc(marker(pid("m", 0), "list"), marker(pid("n", 0), "list-item", {}, pid("m", 0)), text(pid("x", 0), "cell"));
+  for (const [plain, html] of [["- one\n- t **two**", ""], ["one\nt two", "<ul><li>one</li><li>t <b>two</b></li></ul>"]] as const) {
+    open(doc(marker(pid("p", 0), "paragraph"), tableIsland(pid("t", 0), [row], [col], { [cellKey(row, col)]: cell })));
+    const td = root.querySelector<HTMLElement>("td")!;
+    caretIn(td.querySelector("li")!, 2);
+    firePaste(plain, html, td);
+    expect(drawn(td)).toBe("<ul><li>ceone</li><li>t <strong>two</strong></li><li>ll</li></ul>");
+  }
+});
+
 // ---------------------------------------------------------------- the order: markdown before the default's plain text
 
 // `defaultPaste()` listed first would land each of these as plain lines of the caret's kind
@@ -127,7 +141,8 @@ test("multi-line markdown pasted in a quote that holds its text itself is read a
   open(doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted")));
   caretIn(root.querySelector("blockquote")!, 6);
   firePaste("# T\n\n**b**");
-  expect(drawn()).toBe("<blockquote><p>quoted</p><h1>T</h1><p><strong>b</strong></p></blockquote>");
+  // Slice 4c: the quote's own text stays its own, not moved into a paragraph.
+  expect(drawn()).toBe("<blockquote>quoted<h1>T</h1><p><strong>b</strong></p></blockquote>");
 });
 
 test("a nested markdown list pasted in a list item is read as Markdown, not trimmed into flat lines", () => {
@@ -220,12 +235,15 @@ test("a Markdown image pasted into a list item is the same figure with figure li
   const [run] = islandRuns(editor!.doc);
   expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
   expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
+  // The island's host is an item of the list, never joining the caret's item.
+  expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaa", "  list-item [figure]"]);
 
+  // Slice 4c: the alt text is a block the list cannot hold, so it joins the caret's item.
   open(listDoc(), { views: defaultViews });
   caretIn(root.querySelector("li")!, 3);
   firePaste(`![diagram](${ASSET})`);
   expect(islandRuns(editor!.doc)).toEqual([]);
-  expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaa", "paragraph diagram"]);
+  expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaadiagram"]);
 });
 
 test("a pasted Markdown image exports back as the same Markdown line", () => {

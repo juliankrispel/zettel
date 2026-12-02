@@ -230,7 +230,8 @@ test("in a quote under a schema whose text block is not a paragraph, the default
   handle = mount(root, quote(), { schema: lines });
   caretIn(root.querySelector("blockquote")!, 2);
   firePaste("X\nY", "<p>X</p><p>Y</p>");
-  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote\n    line "ab"\n    line "X"\n    line "Y"\n    line "cd"');
+  // Slice 4c: the quote's text before the caret stays its own, not moved into a block of its own.
+  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "ab"\n    line "X"\n    line "Y"\n    line "cd"');
 });
 
 test("pasted blocks stay in a container that holds the schema's text block, though not a paragraph", () => {

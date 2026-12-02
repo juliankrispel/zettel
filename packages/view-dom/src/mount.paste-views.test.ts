@@ -244,14 +244,13 @@ test("a host <aside> pasted into a quote, the view not reading: a paragraph in t
   expect(drawn()).toBe("<blockquote><p>quoted</p><p>hi</p></blockquote>");
 });
 
-// The callout is written under the quote, as the paragraph was; a quote cannot contain a callout,
-// so it reads after the quote, as an island's host paragraph under a list reads after the list.
-test("a host <aside> pasted into a quote, the view reading: a callout written under the quote lands after the quote", () => {
+// Slice 4c: a quote cannot hold a callout, so the callout lands in the quote as the block it holds.
+test("a host <aside> pasted into a quote, the view reading: a paragraph in the quote", () => {
   handle = mountPage(quoteDoc(), readingViews);
   caretIn(root.querySelector("blockquote p")!, 6);
   firePaste("hi", HOST_ASIDE);
 
-  expect(drawn()).toBe(`<blockquote><p>quoted</p></blockquote><aside class="callout" data-tone="warn">hi</aside>`);
+  expect(drawn()).toBe("<blockquote><p>quoted</p><p>hi</p></blockquote>");
 });
 
 test("a host <aside> pasted into a table cell, the view not reading: a paragraph in the cell", () => {
@@ -490,7 +489,8 @@ test("an asset image an island claims, inside a paragraph with text, is a figure
   expect([...handle!.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : [])).toEqual(["figure"]);
 });
 
-test("pasted into a list item: bare <li>s read inline as on the base, a details' summary and body are two items", () => {
+// Slice 4c: the details is an item that joins the caret's; its body, a paragraph an item can hold, stays under it.
+test("pasted into a list item: bare <li>s read inline as on the base, a details' summary joins and its body stays under it", () => {
   handle = mountPage(listDoc());
   caretIn(root.querySelector("li")!, 3);
   firePaste("a b\nc", "<li>a <b>b</b></li><li>c</li>");
@@ -500,7 +500,7 @@ test("pasted into a list item: bare <li>s read inline as on the base, a details'
   handle = mountPage(listDoc());
   caretIn(root.querySelector("li")!, 3);
   firePaste("s\nt", "<details><summary>s</summary>t</details>");
-  expect(drawn()).toBe("<ul><li>aaas</li><li>t</li></ul>");
+  expect(drawn()).toBe("<ul><li>aaas<p>t</p></li></ul>");
 });
 
 test("a rich <li> with no list around it, pasted mid-paragraph, reads inline as on the base", () => {
