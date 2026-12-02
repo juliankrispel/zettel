@@ -14,6 +14,7 @@ packages/view-dom/demo/table.bundle.js
 packages/view-dom/demo/figure.bundle.js
 packages/view-dom/demo/m1-ime-fixture.bundle.js
 packages/view-dom/demo/typing.bundle.js
+packages/view-dom/demo/paste-views.bundle.js
 test-results
 playwright-report
 blob-report

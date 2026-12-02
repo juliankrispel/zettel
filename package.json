@@ -19,6 +19,7 @@
     "demo:build:table": "esbuild packages/view-dom/demo/table.ts --bundle --format=esm --outfile=packages/view-dom/demo/table.bundle.js",
     "demo:build:figure": "esbuild packages/view-dom/demo/figure.ts --bundle --format=esm --outfile=packages/view-dom/demo/figure.bundle.js",
     "demo:build:typing": "esbuild packages/view-dom/demo/typing.ts --bundle --format=esm --outfile=packages/view-dom/demo/typing.bundle.js",
+    "demo:build:paste-views": "esbuild packages/view-dom/demo/paste-views.ts --bundle --format=esm --outfile=packages/view-dom/demo/paste-views.bundle.js",
     "test:e2e": "playwright test"
   },
   "devDependencies": {
