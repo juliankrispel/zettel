@@ -64,7 +64,7 @@ const splitListOps = (state: EditorState, item: BlockHandle, list: BlockHandle, 
   const after = items.slice(i + 1);
   const ops: Op[] = [];
   if (after.length > 0) {
-    const id = state.id(), kind = list.type === "ordered-list" ? "ordered-list" : "list";
+    const id = state.id(), kind = (list.type === defaultBlocks["ordered-list"].name ? defaultBlocks["ordered-list"] : defaultBlocks.list).name;
     ops.push(spliceAt(doc, offsetAt(doc, { block: after[0]!, offset: 0 }) - 1, 0, [marker(id, kind, {}, under)]));
     for (const next of after) ops.push(indent(doc, next.id, id, state.id()));
   }
@@ -130,10 +130,10 @@ const chain = (state: EditorState, blocks: readonly BlockHandle[], build: (state
 const indentOps = (state: EditorState, item: BlockHandle): readonly Op[] | null => {
   const list = item.parent;
   if (list === undefined) return null;
-  const items = list.children.filter((child) => child.type === "list-item");
+  const items = list.children.filter((child) => child.type === listItem.name);
   const prev = items[items.findIndex((child) => pidEquals(child.id, item.id)) - 1];
   if (prev === undefined) return null;
-  const kind = list.type === "ordered-list" ? "ordered-list" : "list";
+  const kind = (list.type === defaultBlocks["ordered-list"].name ? defaultBlocks["ordered-list"] : defaultBlocks.list).name;
   const sub = prev.children.find((child) => child.type === kind);
   if (sub !== undefined) return [indent(state.doc, item.id, sub.id, state.id())];
   const id = state.id();

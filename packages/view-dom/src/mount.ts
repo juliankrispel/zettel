@@ -453,8 +453,8 @@ export const mount = (
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
     // `Enter` runs on the input that splits a block, never on keydown, with the range that split
-    // covers, which may arrive as an IME composition ends; not over a range covering a block
-    // `showBlock` hides. A Tab no command claims is not prevented, so the browser moves focus.
+    // covers, outside a composition (an Enter that ends one splits as before, unasked); not over
+    // a range covering a block `showBlock` hides. A Tab no command claims is not prevented, so the browser moves focus.
     // In a code block Enter adds a line, so a command sees only Enter on its empty last line, as
     // a range over that newline.
     // `text:` and some text runs when that text is about to be typed, outside a composition, with

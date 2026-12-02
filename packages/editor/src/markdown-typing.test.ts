@@ -365,7 +365,7 @@ test("a space typed during a composition converts nothing", () => {
 
 // A composition of `data` at character `at` of `d`'s first text block, then Enter pressed while it
 // is open: the keydown (isComposing). The DOM holds the composed text; the model does not yet.
-const composeThenEnter = (d: Doc, at: number, data: string, opts: Parameters<typeof createEditor>[0] = {}): void => {
+const compose = (d: Doc, at: number, data: string, opts: Parameters<typeof createEditor>[0] = {}): void => {
   start(d, opts);
   caret(at);
   el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -373,9 +373,26 @@ const composeThenEnter = (d: Doc, at: number, data: string, opts: Parameters<typ
   const offset = window.getSelection()!.anchorOffset;
   t.textContent = t.data.slice(0, offset) + data + t.data.slice(offset);
   window.getSelection()!.setBaseAndExtent(t, offset + data.length, t, offset + data.length);
+};
+const composeThenEnter = (d: Doc, at: number, data: string, opts: Parameters<typeof createEditor>[0] = {}): void => {
+  compose(d, at, data, opts);
   el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, cancelable: true, bubbles: true }));
 };
 const compositionEnd = (data: string): void => { el.dispatchEvent(new CompositionEvent("compositionend", { data, bubbles: true })); };
+
+test("a composition that has ended asks the keymaps again: Enter in a list item makes another item", () => {
+  compose(doc(marker(L, "list"), ...block(I, "list-item", "ab", L)), 2, "c");
+  compositionEnd("c");
+  input("insertParagraph");
+  expect(shape()).toBe('list\n  list-item "abc"\n  list-item');
+});
+
+test("a composition that has ended asks the keymaps again: '#' composed, then a space, makes a heading", () => {
+  compose(para("ab"), 0, "#");
+  compositionEnd("#");
+  input("insertText", " ");
+  expect(shape()).toBe('heading "ab"');
+});
 
 test("a fence whose language ends a composition with Enter (keydown isComposing, compositionend) converts nothing", () => {
   composeThenEnter(para("```"), 3, "ts");
@@ -431,7 +448,7 @@ test("a host listing markdownTyping itself gets the rules; a host keymap before 
   expect(shape()).toBe('paragraph "#"');
 });
 
-test("capabilities govern pasted markdown only: markdownHeadings: false still types a heading; keys without markdownTyping close the rules", () => {
+test("typing is not governed by capabilities: markdownHeadings: false still types a heading; keys without markdownTyping do not", () => {
   start(undefined, { capabilities: { markdownHeadings: false, nestedMarkdown: false } });
   caret(0);
   type("# ");

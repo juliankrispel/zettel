@@ -335,8 +335,8 @@ export const createEditor = (opts?: {
   // Plain booleans naming what this surface may BUILD; every field defaults to today's behaviour,
   // so omitting it (as every caller before this did) changes nothing. A consumer with a richer
   // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
-  // neither this layer nor view-dom learns the question. `markdownHeadings` and `nestedMarkdown`
-  // govern pasted and imported markdown only; typed markdown is `keys` (see below).
+  // neither this layer nor view-dom learns the question. `markdownHeadings`, `markdownImages`
+  // and `nestedMarkdown` govern a paste only; typed markdown is `keys` (see below).
   capabilities?: MountCapabilities;
   // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
