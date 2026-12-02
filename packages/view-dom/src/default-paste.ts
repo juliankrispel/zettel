@@ -28,8 +28,9 @@ export const richHtml = (clipboard: Clipboard, state: EditorState): boolean =>
  *  Where the caret block's parent cannot hold the text block, pasted blocks are its siblings, of its
  *  type, the first joining it; where the caret block holds text and the text block, they are its
  *  children, after its own text; else they are beside it. An empty block is replaced (not one that
- *  takes its paste as children); the text after a range stays in its own block; the caret ends the
- *  pasted content. `block` says whether the content is blocks or inline text. Null when `build`
+ *  takes its paste as children). The text after a range is a text block under the range's last
+ *  block when that block holds text and the text block, else a block of the last block's type
+ *  beside it; the caret ends the pasted content. `block` says whether the content is blocks or inline text. Null when `build`
  *  returns null or builds nothing. */
 export const landPaste = (
   state: EditorState,
@@ -41,7 +42,7 @@ export const landPaste = (
   const alloc = allocatorOf(state);
   const inside = mode === "inside";
   const tail = block && hi - offAt(last) - 1 < last.length
-    ? (inside ? { type: schema.textBlock, parent: first.id } : { type: last.type, parent: last.parent?.id })
+    ? (modeOf(last, schema) === "inside" ? { type: schema.textBlock, parent: last.id } : { type: last.type, parent: last.parent?.id })
     : undefined;
   const replaceEmpty = block && !inside && lo === hi && first.isEmpty && first.children.length === 0;
 
@@ -77,7 +78,8 @@ interface Place {
   readonly becomes: string;
   /** The block the first pasted block joins. */
   readonly join: PositionId | undefined;
-  /** Whether each block of `becomes` type the paste makes starts with an empty box. */
+  /** Whether every block of `becomes` type the paste makes at the home (retyped, kept, split out
+   *  of a newline, or the tail) starts with an empty box unless it brings its own. */
   readonly box: boolean;
 }
 
@@ -107,7 +109,10 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
       const { peer, counter } = run.startId;
       let n = 0;
       for (const [j, part] of run.text.split("\n").entries()) {
-        if (j > 0) out.push(marker({ peer, counter: counter + n++ }, split.type, {}, split.parent));
+        if (j > 0) {
+          if (place.box) boxes.push(here + n);
+          out.push(marker({ peer, counter: counter + n++ }, split.type, {}, split.parent));
+        }
         if (part.length > 0) out.push(text({ peer, counter: counter + n }, part));
         n += part.length;
       }
@@ -116,16 +121,16 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
     if (run.kind !== "marker") { out.push(run); continue; }
     split = undefined;
     const holder = holders.get(key(run.parent));
-    if (holder !== undefined && key(holder.id) !== key(place.home) && schema.canContain(holder.type, run.markerType)) {
-      out.push(marker(run.id, run.markerType, run.attrs, holder.id));
+    const stays = holder === undefined ? key(run.parent) !== key(place.home)
+      : key(holder.id) !== key(place.home) && schema.canContain(holder.type, run.markerType);
+    if (stays) {
+      out.push(holder === undefined ? run : marker(run.id, run.markerType, run.attrs, holder.id));
       holders.set(key(run.id), undefined);
       continue;
     }
-    if (holder === undefined && key(run.parent) !== key(place.home)) {
-      out.push(run);
-      holders.set(key(run.id), undefined);
-      continue;
-    }
+    // A child its holder cannot keep goes to the home, and its later siblings follow it, so the
+    // blocks keep their order.
+    if (holder !== undefined) holders.set(key(run.parent), { id: place.home, type: place.type });
     const next = content[i + 1];
     const canHold = schema.canContain(place.type, run.markerType);
     if (!canHold && (next === undefined || next.kind === "marker") && parents.has(key(run.id))) {
@@ -158,10 +163,10 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
   return { content: out, marks: fitted };
 };
 
-// Where a paste lands from the caret block B: among B's siblings when B's parent cannot hold the
-// text block; inside B when B holds text and the text block; else beside B.
+// Where a paste lands from the caret block B: among B's siblings when B's parent holds B's type
+// but not the text block; inside B when B holds text and the text block; else beside B.
 const modeOf = (b: BlockHandle, schema: Schema): "siblings" | "inside" | "beside" =>
-  b.parent !== undefined && !schema.canContain(b.parent.type, schema.textBlock) ? "siblings"
+  b.parent !== undefined && !schema.canContain(b.parent.type, schema.textBlock) && schema.canContain(b.parent.type, b.type) ? "siblings"
   : schema.block(b.type)?.text === true && schema.canContain(b.type, schema.textBlock) ? "inside"
   : "beside";
 

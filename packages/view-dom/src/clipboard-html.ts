@@ -294,7 +294,7 @@ class Builder {
       : !text ? []
       : contains.length === 0 ? [...el.childNodes].filter((node) => !viewClaims(node))
       : this.r.directInlineNodes(el);
-    const id = this.block(name, this.r.blockInline(own), parent, attrs);
+    const id = this.block(name, trimmed(this.r.blockInline(own)), parent, attrs);
     const rest = [...el.childNodes].filter((node) => node !== summary && !own.includes(node));
     this.blocks(rest, !text || contains.length > 0 ? id : parent);
     return true;
@@ -331,7 +331,7 @@ class Builder {
   blocks(nodes: Iterable<Node>, parent?: PositionId): void {
     const loose: Node[] = [];
     const flush = (): void => {
-      if (loose.some(meaningful)) this.block(this.schema.textBlock, this.r.inline(loose), parent);
+      if (loose.some(meaningful)) this.block(this.schema.textBlock, trimmed(this.r.inline(loose)), parent);
       loose.length = 0;
     };
     for (const each of nodes) {
@@ -372,7 +372,7 @@ class Builder {
       // Anything else is its blocks when it holds any, else one text block of its inline content.
       default:
         if ([...el.children].some((child) => this.r.blockLevel(child))) this.blocks(el.childNodes, parent);
-        else this.block(this.schema.textBlock, this.r.blockInline(el.childNodes), parent);
+        else this.block(this.schema.textBlock, trimmed(this.r.blockInline(el.childNodes)), parent);
     }
   }
 

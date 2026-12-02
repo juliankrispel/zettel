@@ -461,8 +461,45 @@ test("a code block's lines pasted into a list item are items, never a newline in
   );
 });
 
+test("a block its holder cannot keep goes out with its later siblings, so the paste reads in order", () => {
+  expect(pin(itemDoc(), "li", 2, () => firePaste("S\nq\np", "<details><summary>S</summary><blockquote>q</blockquote><p>p</p></details>"))).toBe(
+    'list [list-item "aaS", list-item "q", list-item "p", list-item "aa"]'
+    + ' || caret: list-item "p|"'
+    + ' || written: list, list-item<list "aaS", list-item<list "q", list-item<list "p", list-item<list "aa"',
+  );
+});
+
+test("code lines pasted into a todo item are todos, each with an empty box", () => {
+  pin(todoDoc(), "li", 2, () => firePaste("p\nc\nd", "<p>p</p><pre>c\nd</pre>"));
+  expect([...root.querySelectorAll("li")].map((li) => (li.querySelector('input[type="checkbox"]') ? "[ ] " : "") + li.textContent))
+    .toEqual(["[ ] aap", "[ ] c", "[ ] d", "[ ] aa"]);
+});
+
+test("padding inside pasted text blocks is source formatting: trimmed, at the top level and in a list item", () => {
+  const padded = (): void => firePaste("one\ntwo\nthree\nfour", "<p>\n  one\n</p><div>\n  two\n</div>\n  three\n  <p>four</p>");
+  expect(shapeOf((pin(paraDoc(), "p", 5, padded), handle!.getDoc())))
+    .toBe('paragraph "hello", paragraph "one", paragraph "two", paragraph "three", paragraph "four"');
+  handle!.destroy();
+  expect(shapeOf((pin(itemDoc(), "li", 4, padded), handle!.getDoc())))
+    .toBe('list [list-item "aaaaone", list-item "two", list-item "three", list-item "four"]');
+});
+
+test("an unknown caret type under a list: the paste lands beside it as text blocks, never as its type", () => {
+  const weird = doc(marker(pid("l", 0), "list"), marker(pid("w", 0), "weird", {}, pid("l", 0)), text(pid("w", 1), "wwww"));
+  handle = mount(root, weird);
+  caretIn(root.querySelector('[data-block-type="weird"]')!, 2);
+  firePaste("X\nY", "<p>X</p><p>Y</p>");
+  expect(writtenOf(handle.getDoc())).toBe('list, weird<list "ww", paragraph<list "X", paragraph<list "Y", weird<list "ww"');
+});
+
+// KNOWN DIFFERENCE: the base dropped a pasted <hr> in a list item; it is now the text it is at the top level.
+test("KNOWN DIFFERENCE: a pasted <hr> into a list item is an item reading \"---\"", () => {
+  expect(shapeOf((pin(itemDoc(), "li", 2, () => firePaste("x\ny", "<p>x</p><hr><p>y</p>")), handle!.getDoc())))
+    .toBe('list [list-item "aax", list-item "---", list-item "y", list-item "aa"]');
+});
+
 test("the ids a paste inserts ascend in document order after fitting", () => {
-  pin(itemDoc(), "li", 2, R);
+  pin(itemDoc(), "li", 2, () => firePaste("p\nc\nd", "<p>p</p><pre>c\nd</pre>"));
   const fixture = new Set(["l", "i"]);
   const ids = [...handle!.getDoc().store.runs()].flatMap((r) => r.deleted ? [] : r.kind === "text" ? [r.startId] : r.kind === "marker" ? [r.id] : []);
   const inserted = ids.filter((id) => !fixture.has(id.peer));
@@ -505,10 +542,41 @@ test("a range paste from a list item into a paragraph: items, the first joining,
   expect(shapeOf(handle!.getDoc())).toBe('list [list-item "aaX", list-item "Y"], paragraph "pp"');
 });
 
-test("a range paste from a quote's own text into a paragraph: the quote's paragraphs, then the rest in the quote", () => {
+// The text after a range keeps the LAST block's place: under it when it holds text and the text
+// block, else its own type beside it.
+test("a range paste from a quote's own text into a paragraph: the quote's paragraphs, then the paragraph's rest", () => {
   across(doc(
     marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"),
     marker(pid("p", 0), "paragraph"), text(pid("p", 1), "pppp"),
   ), "blockquote", "p");
-  expect(shapeOf(handle!.getDoc())).toBe('blockquote "qu" [paragraph "X", paragraph "Y", paragraph "pp"]');
+  expect(shapeOf(handle!.getDoc())).toBe('blockquote "qu" [paragraph "X", paragraph "Y"], paragraph "pp"');
+});
+
+test("a range paste from a quote's own text into a heading keeps the heading", () => {
+  across(doc(
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"),
+    marker(pid("h", 0), "heading"), text(pid("h", 1), "hhhh"),
+  ), "blockquote", "h1");
+  expect(shapeOf(handle!.getDoc())).toBe('blockquote "qu" [paragraph "X", paragraph "Y"], heading "hh"');
+});
+
+test("a range paste from a quote's own text into a list item keeps the list item", () => {
+  across(doc(
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"),
+    marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), text(pid("i", 1), "aaaa"),
+  ), "blockquote", "li");
+  expect(shapeOf(handle!.getDoc())).toBe('blockquote "qu" [paragraph "X", paragraph "Y"], list [list-item "aa"]');
+});
+
+test("a range paste from a paragraph into a quote's own text leaves the rest as a text block under that quote", () => {
+  across(doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "pppp"),
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"),
+    marker(pid("c", 0), "paragraph", {}, pid("q", 0)), text(pid("c", 1), "child"),
+  ), "p", "blockquote");
+  // The range takes the quote's marker, so the rest and the child both read at the top level; the
+  // rest is written under that quote, as the child is, never under a new blockquote.
+  expect(shapeOf(handle!.getDoc())).toBe('paragraph "pp", paragraph "X", paragraph "Y", paragraph "oted", paragraph "child"');
+  const parents = [...handle!.getDoc().store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [`${r.markerType}<${r.parent ? `${r.parent.peer}:${r.parent.counter}` : "root"}`] : []);
+  expect(parents.slice(-2)).toEqual(["paragraph<q:0", "paragraph<q:0"]);
 });
