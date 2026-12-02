@@ -1,8 +1,9 @@
 import { apply, spliceAt, text, marker, tx, positionCount, addMark, attributesAt, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
-import { claimed, htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
-import type { Island } from "./islands/island-view.js";
+import { claimed, declared, htmlContent, htmlPasteOf, type HtmlPaste, type ListLanding } from "./clipboard-html.js";
+import { defaultViews } from "./default-views.js";
+import type { View } from "./islands/island-view.js";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -50,6 +51,10 @@ export type Intent =
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number };
 
+/** A paste as its plain text alone, in the caret's context: what a rich paste falls back to. */
+export const plainPaste = (intent: Extract<Intent, { kind: "paste" }>): Intent =>
+  ({ kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) });
+
 const markdownPaste = (source: string): MarkdownPaste | undefined => {
   // Unsupported constructs stay on the old literal path; partial conversion would lose data.
   if (source.split("\n").some((line) => TABLE_DELIMITER.test(line))) return undefined;
@@ -86,7 +91,7 @@ const markdownContent = (
   parent: PositionId | undefined,
   list: ListLanding | undefined,
   schema: Schema,
-  islands: readonly Island[],
+  views: readonly View[],
 ): { content: Run[]; marks: PasteMark[]; inserted: number } => {
   const content: Run[] = [];
   const marks: PasteMark[] = [];
@@ -126,7 +131,7 @@ const markdownContent = (
       case "heading":
         emit(block.level === 1 ? "heading" : block.level === 2 ? "heading-2" : "heading-3", block.inline, parent);
         return;
-      case "paragraph": emit("paragraph", block.inline, parent); return;
+      case "paragraph": emit(schema.textBlock, block.inline, parent); return;
       case "blockquote": emit("blockquote", block.inline, parent); return;
       case "code": emit("code", { text: block.text, spans: [] }, parent, block.lang === undefined ? {} : { lang: block.lang }); return;
       case "list": {
@@ -139,9 +144,9 @@ const markdownContent = (
         const img = document.implementation.createHTMLDocument("").createElement("img");
         img.setAttribute("src", block.src);
         img.setAttribute("alt", block.alt);
-        const found = claimed(img, islands, alloc, schema);
-        if (found === null) emit("paragraph", { text: block.alt, spans: [] }, parent);
-        else { content.push(marker(found.host, "paragraph", {}, parent), found.run); inserted += 2; }
+        const found = claimed(img, views, alloc, schema);
+        if (found === null) emit(schema.textBlock, { text: block.alt, spans: [] }, parent);
+        else { content.push(marker(found.host, schema.textBlock, {}, parent), found.run); inserted += 2; }
         return;
       }
     }
@@ -215,7 +220,7 @@ export const planEdit = (
   spans: readonly Span[] | undefined,
   clock: number,
   schema: Schema = defaultSchema,
-  islands: readonly Island[] = [],
+  views: readonly View[] = defaultViews,
 ): { txn: Transaction; caretAfter: number } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
   const count = positionCount(doc);
@@ -280,14 +285,15 @@ export const planEdit = (
         const landing: ListLanding | undefined = intent.sibling?.type === "list-item" && intent.sibling.parent !== undefined && structured.block
           ? { list: intent.sibling.parent, ...(replacement || intent.into === undefined ? {} : { join: intent.into }), ...(intent.sibling.checked === undefined ? {} : { checked: intent.sibling.checked }) }
           : undefined;
-        const built = intent.html
-          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing, schema, islands)
-          : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent, landing, schema, islands);
+        const read = intent.html
+          ? htmlContent(intent.html, alloc, insertedAt, intent.sibling?.parent, landing, schema, views)
+          : markdownContent(intent.markdown!, intent.text, alloc, insertedAt, intent.sibling?.parent, landing, schema, views);
+        const built = read && declared(read, schema);
         // Clipboard HTML that builds no content at all (markup with nothing this editor can place)
         // is not a paste of nothing: the plain text beside it still holds the words. Fall through
         // to the plain path below rather than commit an empty transaction, which the client
         // refuses ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
-        if (built === null || built.content.length === 0) return planEdit(doc, alloc, { kind: "paste", lo: intent.lo, hi: intent.hi, text: intent.text, ...(intent.sibling ? { sibling: intent.sibling } : {}) }, group, spans, clock, schema);
+        if (built === null || built.content.length === 0) return planEdit(doc, alloc, plainPaste(intent), group, spans, clock, schema);
         // Keep the destination's remaining text in its own block, with its original type.
         if (intent.tail) built.content.push(marker(alloc.alloc(1)[0]!, intent.tail.type, {}, intent.tail.parent));
         const ops = replacement
@@ -393,7 +399,7 @@ export const planEdit = (
 // and a default would let a call site forget to say where it is and get the paragraph
 // answer in a code block, silently. That is the failure class of continuing silently, so the
 // type system asks the question instead.
-export const intentOf = (inputType: string, data: string | null, lo: number, hi: number, blockType: string, html?: string): Intent | null => {
+export const intentOf = (inputType: string, data: string | null, lo: number, hi: number, blockType: string, html?: string, views: readonly View[] = defaultViews): Intent | null => {
   switch (inputType) {
     case "insertText":
     case "insertReplacementText":
@@ -406,7 +412,7 @@ export const intentOf = (inputType: string, data: string | null, lo: number, hi:
     // An empty clipboard yields null (a genuine no-op, not an empty transaction).
     case "insertFromPaste":
     case "insertFromPasteAsQuotation":
-      const richHtml = htmlPasteOf(html ?? "", data ?? "");
+      const richHtml = htmlPasteOf(html ?? "", data ?? "", views);
       if (!data && !richHtml) return null;
       const markdown = markdownPaste(data ?? "");
       return { kind: "paste", lo, hi, text: data ?? "", ...(richHtml ? { html: richHtml } : markdown ? { markdown } : {}) };

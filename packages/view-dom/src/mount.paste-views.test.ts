@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, apply, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
+import { addMark, apply, createAllocator, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
 import { cellKey, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
+import { intentOf, planEdit } from "./input.js";
 import { view, type Island, type View } from "./islands/island-view.js";
 
 // A host's own block and mark read back from pasted HTML by the views that draw them (paste slice
@@ -12,15 +13,24 @@ import { view, type Island, type View } from "./islands/island-view.js";
 
 const callout = defineBlock("callout", { attrs: { tone: ["info", "warn"] } });
 const highlight = defineMark("highlight", { expands: true });
-const calloutView = view(callout, ({ tone }) => {
+const drawCallout = ({ tone }: { readonly tone?: "info" | "warn" }): HTMLElement => {
   const el = document.createElement("aside");
   el.className = "callout";
   if (tone !== undefined) el.dataset["tone"] = tone;
   return el;
-});
-const highlightView = view(highlight, () => document.createElement("mark"));
-const schema = createSchema({ name: "paste-views", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, highlight, table.definition] });
+};
+const drawHighlight = (): HTMLElement => document.createElement("mark");
+const calloutView = view(callout, drawCallout);
+const highlightView = view(highlight, drawHighlight);
+// The same two, reading their own HTML back.
+const readsCallout = view(callout, drawCallout, { fromHtml: (el) => el.matches("aside.callout") ? { tone: el.dataset["tone"] } : null });
+const readsHighlight = view(highlight, drawHighlight, { fromHtml: (el) => el.tagName === "MARK" });
+
+const noteIsland = defineIsland("note");
+const noteView = (fromHtml: NonNullable<Island["fromHtml"]>): Island => ({ definition: noteIsland, view: () => document.createElement("div"), fromHtml });
+const schema = createSchema({ name: "paste-views", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, highlight, table.definition, noteIsland] });
 const hostViews: readonly View[] = [...defaultViews, calloutView, highlightView, table];
+const readingViews: readonly View[] = [...defaultViews, readsCallout, readsHighlight, table];
 
 // The demo page: paragraph "before", callout {tone: "warn"} "note text" with highlight on "text", paragraph "after".
 const pageDoc = (): Doc => {
@@ -37,8 +47,20 @@ const pageDoc = (): Doc => {
     addMark(start, 13, 17, "highlight", pid("base", 51), undefined, undefined, schema),
   ));
 };
+const PAGE = `<p>before</p><aside class="callout" data-tone="warn">note <mark>text</mark></aside><p>after</p>`;
 
 const ACROSS = `<p data-z="base:0" id="a" style="font-weight: 400;">fore</p><aside class="callout" data-tone="warn" data-z="base:10" id="b" style="font-weight: 400;">note <mark>text</mark></aside><p data-z="base:30" id="c" style="font-weight: 400;">aft</p>`;
+const HOST_ASIDE = `<aside class="callout" data-tone="warn">hi</aside>`;
+
+const listDoc = (): Doc => doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "aaa"));
+const quoteDoc = (): Doc => doc(marker(pid("q", 0), "blockquote"), marker(pid("q", 1), "paragraph", {}, pid("q", 0)), text(pid("q", 2), "quoted"));
+const cellDoc = (): Doc => {
+  const row = pid("r", 0);
+  const col = pid("c", 0);
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "cell"));
+  return doc(marker(pid("p", 0), "paragraph"), tableIsland(pid("t", 0), [row], [col], { [cellKey(row, col)]: cell }));
+};
+const xDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x"));
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -97,49 +119,113 @@ const throwing = (paste: () => boolean): { errors: string[]; leftToBrowser: bool
   return { errors, leftToBrowser };
 };
 
-// ---------------------------------------------------------------- pinned on the base (step 1)
+// ---------------------------------------------------------------- types
 
-test("BASE: the across-blocks capture pasted at the end of \"after\": the callout arrives as a paragraph with no highlight", () => {
-  handle = mountPage();
+test("a block's fromHtml names its attributes by the declaration's keys; a valueless mark's answers a boolean", () => {
+  const draw = (): HTMLElement => document.createElement("aside");
+  view(callout, draw, { fromHtml: (el) => el.matches("aside.callout") ? { tone: el.dataset["tone"] } : null });
+  view(highlight, () => document.createElement("mark"), { fromHtml: (el) => el.tagName === "MARK" });
+  // @ts-expect-error -- `loud` is not an attribute the callout declares
+  view(callout, draw, { fromHtml: () => ({ loud: "x" }) });
+  // @ts-expect-error -- a valueless mark answers true or false, not a value
+  view(highlight, () => document.createElement("mark"), { fromHtml: () => "yes" });
+});
+
+// ---------------------------------------------------------------- views that read: the round trip
+
+test("the across-blocks capture pasted at the end of \"after\": a second callout, its tone and its highlight kept", () => {
+  handle = mountPage(pageDoc(), readingViews);
   caretIn(root.querySelectorAll("p")[1]!, 5);
   firePaste("fore\nnote text\naft", ACROSS);
 
-  expect(drawn()).toBe(`<p>before</p><aside class="callout" data-tone="warn">note <mark>text</mark></aside><p>after</p><p>fore</p><p>note text</p><p>aft</p>`);
+  expect(drawn()).toBe(`${PAGE}<p>fore</p><aside class="callout" data-tone="warn">note <mark>text</mark></aside><p>aft</p>`);
   expect(handle.escapes()).toBe(0);
   expect(handle.bailed()).toBe(0);
+  expect(skips).toEqual([]);
 });
 
-test("BASE: a lone <mark> pasted mid-paragraph lands as plain text", () => {
-  handle = mountPage();
+test("a lone <mark> pasted mid-paragraph lands highlighted with the highlight view listed, and plain without it", () => {
+  handle = mountPage(pageDoc(), readingViews);
   caretIn(root.querySelectorAll("p")[0]!, 3);
   firePaste("te", "<mark>te</mark>");
+  expect(drawn(root.querySelector("p")!)).toBe("bef<mark>te</mark>ore");
+  handle.destroy();
 
+  handle = mountPage(pageDoc(), [...defaultViews, readsCallout, table]);
+  caretIn(root.querySelectorAll("p")[0]!, 3);
+  firePaste("te", "<mark>te</mark>");
   expect(drawn(root.querySelector("p")!)).toBe("befteore");
 });
 
-const HOST_ASIDE = `<aside class="callout" data-tone="warn">hi</aside>`;
+test("a tone the callout does not declare is dropped: a callout with no tone", () => {
+  handle = mountPage(xDoc(), readingViews);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", `<aside class="callout" data-tone="loud">hi</aside>`);
 
-test("BASE: a host <aside> pasted into a list item joins the item's text", () => {
-  handle = mountPage(doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "aaa")));
-  caretIn(root.querySelector("li")!, 3);
-  firePaste("hi", HOST_ASIDE);
-
-  expect(drawn()).toBe("<ul><li>aaahi</li></ul>");
+  expect(drawn()).toBe(`<p>x</p><aside class="callout">hi</aside>`);
 });
 
-test("BASE: a host <aside> pasted into a quote is a paragraph in the quote", () => {
-  handle = mountPage(doc(marker(pid("q", 0), "blockquote"), marker(pid("q", 1), "paragraph", {}, pid("q", 0)), text(pid("q", 2), "quoted")));
+test("a claimed block that holds text: its inline nodes are its text, and with no children allowed its blocks follow it", () => {
+  handle = mountPage(xDoc(), readingViews);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi\nnext", `<aside class="callout" data-tone="info">hi <b>there</b><p>next</p></aside>`);
+
+  expect(drawn()).toBe(`<p>x</p><aside class="callout" data-tone="info">hi <strong>there</strong></aside><p>next</p>`);
+});
+
+test("a claimed block that holds no text reads every child node as its children", () => {
+  const box = defineBlock("box", { text: false, contains: ["paragraph"] });
+  const boxView = view(box, () => document.createElement("section"), { fromHtml: (el) => el.tagName === "SECTION" ? {} : null });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "box", version: 1, textBlock: "paragraph", use: [defaultDefinitions, box] }), views: [...defaultViews, boxView] });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("a\nb", `<section><p>a</p>b</section>`);
+
+  expect(drawn()).toBe(`<p>x</p><section><p>a</p><p>b</p></section>`);
+});
+
+test("a valued mark is written when its answer fits and is not empty", () => {
+  const color = defineMark("color", { expands: true, value: "string" });
+  const colorView = view(color, (value) => { const el = document.createElement("span"); el.dataset["c"] = value; return el; }, { fromHtml: (el) => el.dataset["color"] ?? null });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "color", version: 1, textBlock: "paragraph", use: [defaultDefinitions, color] }), views: [...defaultViews, colorView] });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("ab", `<span data-color="red">a</span><span data-color="">b</span>`);
+
+  expect(drawn()).toBe(`<p>x<span data-c="red">a</span>b</p>`);
+});
+
+// ---------------------------------------------------------------- where a claimed block lands: as on the base
+
+test("a host <aside> pasted into a list item joins the item's text, with or without the view reading", () => {
+  for (const views of [hostViews, readingViews]) {
+    handle = mountPage(listDoc(), views);
+    caretIn(root.querySelector("li")!, 3);
+    firePaste("hi", HOST_ASIDE);
+    expect(drawn()).toBe("<ul><li>aaahi</li></ul>");
+    handle.destroy();
+  }
+  handle = undefined;
+});
+
+test("a host <aside> pasted into a quote, the view not reading: a paragraph in the quote", () => {
+  handle = mountPage(quoteDoc());
   caretIn(root.querySelector("blockquote p")!, 6);
   firePaste("hi", HOST_ASIDE);
 
   expect(drawn()).toBe("<blockquote><p>quoted</p><p>hi</p></blockquote>");
 });
 
-test("BASE: a host <aside> pasted into a table cell is a paragraph in the cell", () => {
-  const row = pid("r", 0);
-  const col = pid("c", 0);
-  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "cell"));
-  handle = mountPage(doc(marker(pid("p", 0), "paragraph"), tableIsland(pid("t", 0), [row], [col], { [cellKey(row, col)]: cell })));
+// The callout is written under the quote, as the paragraph was; a quote cannot contain a callout,
+// so it reads after the quote, as an island's host paragraph under a list reads after the list.
+test("a host <aside> pasted into a quote, the view reading: a callout under the quote, which reads after it", () => {
+  handle = mountPage(quoteDoc(), readingViews);
+  caretIn(root.querySelector("blockquote p")!, 6);
+  firePaste("hi", HOST_ASIDE);
+
+  expect(drawn()).toBe(`<blockquote><p>quoted</p></blockquote><aside class="callout" data-tone="warn">hi</aside>`);
+});
+
+test("a host <aside> pasted into a table cell, the view not reading: a paragraph in the cell", () => {
+  handle = mountPage(cellDoc());
   const td = root.querySelector<HTMLElement>("td")!;
   caretIn(td.querySelector("p")!, 4);
   firePaste("hi", HOST_ASIDE, td);
@@ -147,45 +233,87 @@ test("BASE: a host <aside> pasted into a table cell is a paragraph in the cell",
   expect(drawn(td)).toBe("<p>cell</p><p>hi</p>");
 });
 
-const noteIsland = defineIsland("note");
-const noteSchema = createSchema({ name: "note", version: 1, textBlock: "paragraph", use: [defaultDefinitions, noteIsland] });
-const noteView = (fromHtml: Island["fromHtml"]): Island => ({ definition: noteIsland, view: () => document.createElement("div"), fromHtml });
+test("a host <aside> pasted into a table cell, the view reading: a callout in the cell", () => {
+  handle = mountPage(cellDoc(), readingViews);
+  const td = root.querySelector<HTMLElement>("td")!;
+  caretIn(td.querySelector("p")!, 4);
+  firePaste("hi", HOST_ASIDE, td);
 
-test("BASE: an island whose fromHtml throws: the error escapes the handler, the browser is refused, the document is untouched", () => {
-  const thrower = noteView(() => { throw new Error("fromHtml threw"); });
-  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x")), { schema: noteSchema, views: [...defaultViews, thrower], onSkip: (skip) => skips.push(skip) });
+  expect(drawn(td)).toBe(`<p>cell</p><aside class="callout" data-tone="warn">hi</aside>`);
+});
+
+// ---------------------------------------------------------------- a reader that throws
+
+const threw = (): never => { throw new Error("threw"); };
+const throwers: readonly [string, View, string, string, string][] = [
+  // [what, view, plain, html, what lands]: the block and island throws are met planning the edit,
+  // the mark's deciding whether the HTML is rich at all.
+  ["a block's fromHtml", view(callout, drawCallout, { fromHtml: threw }), "one\ntwo", "<p>one</p><p>two</p>", "<p>xone</p><p>two</p>"],
+  ["a mark's fromHtml", view(highlight, drawHighlight, { fromHtml: threw }), "one", "<mark>one</mark>", "<p>xone</p>"],
+  ["an island's fromHtml", noteView(threw), "one\ntwo", "<p>one</p><p>two</p>", "<p>xone</p><p>two</p>"],
+  ["an island's builder", noteView((el) => el.tagName === "ASIDE" ? threw : null), "one\ntwo", "<p>one</p><aside>two</aside>", "<p>xone</p><p>two</p>"],
+];
+
+for (const [what, thrower, plain, html, lands] of throwers) {
+  test(`${what} that throws: the paste lands as its plain text, one skip is reported, and one undo takes it back`, () => {
+    handle = mountPage(xDoc(), [...defaultViews, thrower]);
+    caretIn(root.querySelector("p")!, 1);
+
+    expect(throwing(() => firePaste(plain, html))).toEqual({ errors: [], leftToBrowser: false });
+    expect(drawn()).toBe(lands);
+    expect(skips.map((skip) => skip.code)).toEqual(["hook-threw"]);
+    expect(skips[0]!.detail).toContain("threw");
+    expect(handle.escapes()).toBe(0);
+
+    handle.undo();
+    expect(drawn()).toBe("<p>x</p>");
+    caretIn(root.querySelector("p")!, 1);
+    firePaste("z", "");
+    expect(drawn()).toBe("<p>xz</p>");
+    handle.undo();
+    expect(drawn()).toBe("<p>x</p>");
+  });
+}
+
+test("core's own refusal of what an island built is not contained: it still escapes, and nothing is written", () => {
+  const rogue = noteView((el) => el.tagName === "ASIDE" ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "undeclared", {}, {}) : null);
+  handle = mountPage(xDoc(), [...defaultViews, rogue]);
   const before = handle.getDoc();
   caretIn(root.querySelector("p")!, 1);
 
-  expect(throwing(() => firePaste("one\ntwo", "<p>one</p><p>two</p>"))).toEqual({ errors: ["fromHtml threw"], leftToBrowser: false });
+  expect(throwing(() => firePaste("two", "<aside>two</aside>"))).toEqual({ errors: [`paste: island "note" built a "undeclared"`], leftToBrowser: false });
   expect(handle.getDoc()).toBe(before);
   expect(skips).toEqual([]);
 });
 
-test("BASE: an island whose builder throws: the error escapes the handler, the browser is refused, the document is untouched", () => {
-  const thrower = noteView((el) => el.tagName === "ASIDE" ? () => { throw new Error("builder threw"); } : null);
-  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x")), { schema: noteSchema, views: [...defaultViews, thrower], onSkip: (skip) => skips.push(skip) });
-  const before = handle.getDoc();
-  caretIn(root.querySelector("p")!, 1);
+// ---------------------------------------------------------------- what the schema does not declare
 
-  expect(throwing(() => firePaste("one\ntwo", "<p>one</p><aside>two</aside>"))).toEqual({ errors: ["builder threw"], leftToBrowser: false });
-  expect(handle.getDoc()).toBe(before);
-  expect(skips).toEqual([]);
-});
-
-// A schema without headings, drawn by the default views it declares.
-const noHeadings = createSchema({ name: "plain", version: 1, textBlock: "paragraph", use: [defaultBlocks.paragraph] });
+// A schema with paragraphs and nothing else, drawn by the default views it declares.
+const paragraphsOnly = createSchema({ name: "plain", version: 1, textBlock: "paragraph", use: [defaultBlocks.paragraph] });
 const markerTypes = (d: Doc): string[] => [...d.store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [r.markerType] : []);
 
-test("BASE: with a schema that has no heading, a pasted <h1> and a pasted `# x` write a heading marker", () => {
-  handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: noHeadings });
+test("with a schema that has no heading, a pasted <h1> and a pasted `# x` are text blocks reading \"x\"", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: paragraphsOnly });
   caretIn(root.firstElementChild!, 0);
   firePaste("x", "<h1>x</h1>");
-  expect(markerTypes(handle.getDoc())).toEqual(["heading"]);
+  expect(markerTypes(handle.getDoc())).toEqual(["paragraph"]);
+  expect(drawn()).toBe("<p>x</p>");
   handle.destroy();
 
-  handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: noHeadings });
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: paragraphsOnly });
   caretIn(root.firstElementChild!, 0);
   firePaste("# x", "");
-  expect(markerTypes(handle.getDoc())).toEqual(["heading"]);
+  expect(markerTypes(handle.getDoc())).toEqual(["paragraph"]);
+  expect(drawn()).toBe("<p>x</p>");
+});
+
+test("a mark or attribute the schema does not declare is not written", () => {
+  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x"));
+  const marksWritten = (plain: string, html: string): string[] => {
+    const intent = intentOf("insertFromPaste", plain, 2, 2, "paragraph", html);
+    const plan = planEdit(d, createAllocator("user", 5), intent!, undefined, undefined, 1, paragraphsOnly);
+    return plan!.txn.ops.flatMap((op) => op.op === "mark" ? [op.markOp.type] : []);
+  };
+  expect(marksWritten("b", "<b>b</b>")).toEqual([]);
+  expect(marksWritten("c", `<pre><code class="language-js">c</code></pre>`)).toEqual([]);
 });

@@ -68,6 +68,9 @@ export type IslandView<A extends AttrTypes = AttrTypes> = Island<A>["view"];
 export interface Mark<V extends MarkDef["value"] = MarkDef["value"]> {
   readonly definition: MarkDef<V>;
   view(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): HTMLElement;
+  /** Asked by paste for each pasted inline element, as every listed mark is: `true`, or a value
+   *  that fits and is not "", puts the mark on the element's text. */
+  readonly fromHtml?: (el: HTMLElement) => V extends undefined ? boolean : AttrValue<Exclude<V, undefined>> | null;
 }
 
 // An inline object's view: its element, given the props its definition declares that the object
@@ -98,18 +101,22 @@ export interface BlockCtx<A extends AttrTypes = AttrTypes> {
 export interface Block<A extends AttrTypes = AttrTypes> {
   readonly definition: BlockDef<A>;
   view?(attrs: AttrValues<A>, ctx: BlockCtx<A>): HTMLElement;
+  /** Asked by paste, in list order after the islands, for each pasted element at block level.
+   *  Null passes; an answer makes the element this block, with each attribute whose value fits
+   *  what the definition declares (the rest are dropped). */
+  readonly fromHtml?: (el: HTMLElement) => { readonly [K in keyof A]?: string | number | boolean | undefined } | null;
 }
 
 // One entry of the `views` list, told apart by `definition.kind`.
 export type View = Block | Mark | InlineObject | Island;
 
 // An entry whose view's parameters are inferred from its definition: `view(definition, draw)`,
-// and for an island `view(definition, draw, { fromHtml })`.
-export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>, ctx: BlockCtx<A>) => HTMLElement): Block<A>;
-export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"]): Mark<V>;
+// and for a block, mark or island `view(definition, draw, { fromHtml })`.
+export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>, ctx: BlockCtx<A>) => HTMLElement, more?: Pick<Block<A>, "fromHtml">): Block<A>;
+export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"], more?: Pick<Mark<V>, "fromHtml">): Mark<V>;
 export function view<P extends AttrTypes>(definition: InlineObjectDef<P>, draw: InlineObject<P>["view"]): InlineObject<P>;
 export function view<A extends AttrTypes>(definition: IslandDef<A>, draw: Island<A>["view"], more?: Pick<Island<A>, "fromHtml">): Island<A>;
-export function view(definition: View["definition"], draw: NonNullable<View["view"]>, more?: Pick<Island, "fromHtml">): View {
+export function view(definition: View["definition"], draw: NonNullable<View["view"]>, more?: object): View {
   return { definition, view: draw, ...more } as View;
 }
 

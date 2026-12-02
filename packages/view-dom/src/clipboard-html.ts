@@ -1,5 +1,7 @@
-import { addMark, apply, doc, marker, text, tx, type Allocator, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
-import type { Island, PasteCtx } from "./islands/island-view.js";
+import { addMark, apply, doc, marker, text, tx, type Allocator, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { attrFits } from "@zettel/projection";
+import { defaultViews } from "./default-views.js";
+import type { Block, Island, Mark, PasteCtx, View } from "./islands/island-view.js";
 
 export interface HtmlPaste {
   readonly source: string;
@@ -20,13 +22,16 @@ export interface PasteMark {
 
 const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "OL", "P", "PRE", "SECTION", "TABLE", "UL"]);
 const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
-// An inline element that WRAPS blocks is a wrapper, not a run of text. Google Docs puts its whole
-// clipboard inside `<b style="font-weight:normal" id="docs-internal-guid-…">`; read as inline,
-// every list and paragraph inside it would be skipped and the paste would land nothing.
-const wrapsBlocks = (node: Node): boolean =>
-  node instanceof HTMLElement && !BLOCK_TAGS.has(node.tagName) && node.querySelector(BLOCK_SELECTOR) !== null;
 const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
+
+/** A throw from a view's own paste code (`fromHtml`, an island's builder). mount contains it: the
+ *  paste lands as its plain text. Any other throw is core's, and escapes. */
+export class ViewThrew extends Error {}
+const asked = <T>(ask: () => T): T => {
+  try { return ask(); }
+  catch (e) { throw e instanceof ViewThrew ? e : new ViewThrew(e instanceof Error ? e.message : String(e)); }
+};
 
 const parsedBody = (source: string): HTMLElement | null => {
   try { return new DOMParser().parseFromString(source, "text/html").body; }
@@ -34,25 +39,6 @@ const parsedBody = (source: string): HTMLElement | null => {
 };
 
 const meaningful = (node: Node): boolean => node.nodeType !== Node.TEXT_NODE || (node.nodeValue ?? "").trim().length > 0;
-
-export const htmlPasteOf = (source: string, plain: string): HtmlPaste | undefined => {
-  if (source.length === 0) return undefined;
-  const body = parsedBody(source);
-  if (body === null || !body.querySelector(RICH_SELECTOR)) return undefined;
-  const top = [...body.childNodes].filter(meaningful);
-  // A <br> outside code is a line break the author made: it means what Enter means, so the
-  // paste is block content even when no block element carries it ("one<br>two").
-  const breaks = [...body.querySelectorAll("br")].some((br) => br.closest("pre") === null);
-  const block = breaks || top.some((node) => (node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName)) || wrapsBlocks(node));
-  return {
-    source,
-    plain,
-    block,
-    headings: body.querySelector("h1,h2,h3,h4,h5,h6") !== null,
-    images: body.querySelector("figure,img") !== null,
-    nested: body.querySelector("li ul,li ol,blockquote > p,details > :not(summary)") !== null,
-  };
-};
 
 interface InlineContent {
   readonly text: string;
@@ -76,31 +62,126 @@ const marksFor = (el: HTMLElement): { type: string; value?: unknown }[] => {
   return out;
 };
 
-const inlineOf = (nodes: Iterable<Node>): InlineContent => {
-  let value = "";
-  const marks: { from: number; to: number; type: string; value?: unknown }[] = [];
-  const walk = (node: Node): void => {
-    if (node.nodeType === Node.TEXT_NODE) { value += node.nodeValue ?? ""; return; }
-    if (!(node instanceof HTMLElement)) return;
-    if (node.matches("script,style,meta,input,button,[data-z-card-part]")) return;
-    if (node.tagName === "BR") { value += "\n"; return; }
-    if (BLOCK_TAGS.has(node.tagName) && node.tagName !== "DIV") return;
-    const from = value.length;
-    for (const child of node.childNodes) walk(child);
-    const to = value.length;
-    if (to > from) for (const mark of marksFor(node)) marks.push({ from, to, ...mark });
-  };
-  for (const node of nodes) walk(node);
-  return { text: value, marks };
-};
+interface BlockClaim { readonly definition: BlockDef; readonly attrs: Readonly<Record<string, unknown>> }
 
-const blockInlineOf = (nodes: Iterable<Node>): InlineContent => {
-  const values = [...nodes];
-  const fillerOnly = values.every((node) =>
-    (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length === 0) ||
-    (node instanceof HTMLElement && node.tagName === "BR"),
-  );
-  return fillerOnly ? { text: "", marks: [] } : inlineOf(values);
+/**
+ * The listed views, read the way paste asks them, and the one answer to "is this element a block":
+ * a structural tag, or an element a block view claims. Each view is asked at most once per element.
+ */
+class Reader {
+  readonly islands: readonly Island[];
+  private readonly blockViews: readonly Block[];
+  private readonly markViews: readonly Mark[];
+  private readonly claims = new WeakMap<Element, BlockClaim | null>();
+  private readonly marked = new WeakMap<Element, readonly { type: string; value?: unknown }[]>();
+
+  constructor(views: readonly View[]) {
+    this.islands = views.filter((v): v is Island => v.definition.kind === "island");
+    this.blockViews = views.filter((v): v is Block => v.definition.kind === "block" && (v as Block).fromHtml !== undefined);
+    this.markViews = views.filter((v): v is Mark => v.definition.kind === "mark" && (v as Mark).fromHtml !== undefined);
+  }
+
+  /** The first block view, in list order, to answer for `el`, with each declared attribute whose value fits. */
+  block(el: Element): BlockClaim | null {
+    if (!(el instanceof HTMLElement)) return null;
+    let found = this.claims.get(el);
+    if (found !== undefined) return found;
+    found = null;
+    for (const { definition, fromHtml } of this.blockViews) {
+      const answer = asked(() => fromHtml!(el));
+      if (answer === null) continue;
+      const attrs = Object.entries(definition.attrs).filter(([name, type]) => attrFits(answer[name], type));
+      found = { definition, attrs: Object.fromEntries(attrs.map(([name]) => [name, answer[name]])) };
+      break;
+    }
+    this.claims.set(el, found);
+    return found;
+  }
+
+  /** Every mark a listed mark view puts on `el`'s text. */
+  marks(el: HTMLElement): readonly { type: string; value?: unknown }[] {
+    let found = this.marked.get(el);
+    if (found !== undefined) return found;
+    found = this.markViews.flatMap(({ definition: { name, value: type }, fromHtml }) => {
+      const answer = asked(() => fromHtml!(el));
+      if (type === undefined) return answer === true ? [{ type: name }] : [];
+      return answer !== "" && attrFits(answer, type) ? [{ type: name, value: answer }] : [];
+    });
+    this.marked.set(el, found);
+    return found;
+  }
+
+  blockLevel(node: Node): boolean {
+    return node instanceof HTMLElement && (BLOCK_TAGS.has(node.tagName) || this.block(node) !== null);
+  }
+
+  holdsBlocks(el: Element): boolean {
+    return el.querySelector(BLOCK_SELECTOR) !== null || (this.blockViews.length > 0 && [...el.querySelectorAll("*")].some((child) => this.block(child) !== null));
+  }
+
+  // An inline element that WRAPS blocks is a wrapper, not a run of text. Google Docs puts its whole
+  // clipboard inside `<b style="font-weight:normal" id="docs-internal-guid-…">`; read as inline,
+  // every list and paragraph inside it would be skipped and the paste would land nothing.
+  wrapsBlocks(node: Node): boolean {
+    return node instanceof HTMLElement && !this.blockLevel(node) && this.holdsBlocks(node);
+  }
+
+  inline(nodes: Iterable<Node>): InlineContent {
+    let value = "";
+    const marks: { from: number; to: number; type: string; value?: unknown }[] = [];
+    const walk = (node: Node): void => {
+      if (node.nodeType === Node.TEXT_NODE) { value += node.nodeValue ?? ""; return; }
+      if (!(node instanceof HTMLElement)) return;
+      if (node.matches("script,style,meta,input,button,[data-z-card-part]")) return;
+      if (node.tagName === "BR") { value += "\n"; return; }
+      if (this.blockLevel(node) && node.tagName !== "DIV") return;
+      const from = value.length;
+      for (const child of node.childNodes) walk(child);
+      const to = value.length;
+      if (to > from) for (const mark of [...marksFor(node), ...this.marks(node)]) marks.push({ from, to, ...mark });
+    };
+    for (const node of nodes) walk(node);
+    return { text: value, marks };
+  }
+
+  blockInline(nodes: Iterable<Node>): InlineContent {
+    const values = [...nodes];
+    const fillerOnly = values.every((node) =>
+      (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length === 0) ||
+      (node instanceof HTMLElement && node.tagName === "BR"),
+    );
+    return fillerOnly ? { text: "", marks: [] } : this.inline(values);
+  }
+
+  directInlineNodes(el: HTMLElement): Node[] {
+    return [...el.childNodes].filter((node) => !this.blockLevel(node));
+  }
+
+  /** Whether anything in `body` is claimed by a block or mark view. */
+  claimsAny(body: HTMLElement): boolean {
+    return [...body.querySelectorAll<HTMLElement>("*")].some((el) => this.block(el) !== null || this.marks(el).length > 0);
+  }
+}
+
+export const htmlPasteOf = (source: string, plain: string, views: readonly View[] = defaultViews): HtmlPaste | undefined => {
+  if (source.length === 0) return undefined;
+  const body = parsedBody(source);
+  if (body === null) return undefined;
+  const reader = new Reader(views);
+  if (!body.querySelector(RICH_SELECTOR) && !reader.claimsAny(body)) return undefined;
+  const top = [...body.childNodes].filter(meaningful);
+  // A <br> outside code is a line break the author made: it means what Enter means, so the
+  // paste is block content even when no block element carries it ("one<br>two").
+  const breaks = [...body.querySelectorAll("br")].some((br) => br.closest("pre") === null);
+  const block = breaks || top.some((node) => reader.blockLevel(node) || reader.wrapsBlocks(node));
+  return {
+    source,
+    plain,
+    block,
+    headings: body.querySelector("h1,h2,h3,h4,h5,h6") !== null,
+    images: body.querySelector("figure,img") !== null,
+    nested: body.querySelector("li ul,li ol,blockquote > p,details > :not(summary)") !== null,
+  };
 };
 
 // Leading and trailing whitespace inside a pasted block is source formatting (indentation,
@@ -146,22 +227,27 @@ const joinLines = (lines: readonly InlineContent[]): InlineContent => {
   return { text, marks };
 };
 
-const directInlineNodes = (el: HTMLElement): Node[] => [...el.childNodes].filter((node) =>
-  !(node instanceof HTMLElement) || (!BLOCK_TAGS.has(node.tagName) && node.tagName !== "BR") || node.tagName === "BR",
-);
+/** What a reader built, kept to what `schema` declares: a block of a type it does not know is its
+ *  text block, and a mark or attribute it does not declare is dropped. */
+export const declared = <T extends { readonly content: Run[]; readonly marks: PasteMark[] }>(built: T, schema: Schema): T => ({
+  ...built,
+  content: built.content.map((run) => run.kind === "marker" && !schema.knowsBlock(run.markerType) ? { ...run, markerType: schema.textBlock } : run),
+  marks: built.marks.filter((mark) => schema.mark(mark.type) !== undefined || schema.isAttr(mark.type)),
+});
 
 /** What paste hands an island's `fromHtml`: `slot` reads nodes into a slot document by this
- *  file's rules, asking the same islands. */
-const pasteCtx = (alloc: Allocator, schema: Schema, islands: readonly Island[]): PasteCtx => ({
+ *  file's rules, asking the same views. */
+const pasteCtx = (alloc: Allocator, schema: Schema, reader: Reader): PasteCtx => ({
   alloc,
   slot: (nodes) => {
-    const nested = new Builder(alloc, 0, schema, islands);
+    const nested = new Builder(alloc, 0, schema, reader);
     const values = [...nodes];
-    if (values.some((node) => node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName))) nested.blocks(values);
-    else nested.block("paragraph", inlineOf(values));
-    let result = doc(...nested.content);
-    if (nested.marks.length > 0) {
-      const ops = nested.marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
+    if (values.some((node) => reader.blockLevel(node))) nested.blocks(values);
+    else nested.block(schema.textBlock, reader.inline(values));
+    const { content, marks } = declared(nested, schema);
+    let result = doc(...content);
+    if (marks.length > 0) {
+      const ops = marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
       result = apply(result, tx({ origin: "paste", peer: alloc.peer }, ...ops));
     }
     return result;
@@ -169,36 +255,54 @@ const pasteCtx = (alloc: Allocator, schema: Schema, islands: readonly Island[]):
 });
 
 /** The first listed island, in list order, that decides to build for `el`: its run, and the id of
- *  the empty paragraph that hosts it; null when none does. Inserted ids must ascend in document
+ *  the empty text block that hosts it; null when none does. Inserted ids must ascend in document
  *  order, so once an island decides, `before` places what precedes it, the host's id is minted,
  *  and only then does the island's builder allocate. */
-export const claimed = (el: HTMLElement, islands: readonly Island[], alloc: Allocator, schema: Schema, before = (): void => {}): { host: PositionId; run: IslandRun } | null => {
-  for (const { definition, fromHtml } of islands) {
-    const build = fromHtml?.(el) ?? null;
+const claimedBy = (el: HTMLElement, reader: Reader, alloc: Allocator, schema: Schema, before: () => void): { host: PositionId; run: IslandRun } | null => {
+  for (const { definition, fromHtml } of reader.islands) {
+    const build = asked(() => fromHtml?.(el) ?? null);
     if (build === null) continue;
     before();
     const host = alloc.alloc(1)[0]!;
-    const run = build(pasteCtx(alloc, schema, islands));
+    const run = asked(() => build(pasteCtx(alloc, schema, reader)));
     if (run.islandType !== definition.name) throw new Error(`paste: island "${definition.name}" built a "${run.islandType}"`);
     return { host, run };
   }
   return null;
 };
 
+export const claimed = (el: HTMLElement, views: readonly View[], alloc: Allocator, schema: Schema, before = (): void => {}): { host: PositionId; run: IslandRun } | null =>
+  claimedBy(el, new Reader(views), alloc, schema, before);
+
 class Builder {
   readonly content: Run[] = [];
   readonly marks: PasteMark[] = [];
   inserted = 0;
 
-  constructor(readonly alloc: Allocator, readonly at: number, readonly schema: Schema, readonly islands: readonly Island[]) {}
+  constructor(readonly alloc: Allocator, readonly at: number, readonly schema: Schema, readonly r: Reader) {}
 
   /** Asks the islands for `el`. On a claim: pending loose inline first, then the empty host
-   *  paragraph under `parent`, then the island. */
+   *  text block under `parent`, then the island. */
   private claim(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
-    const found = claimed(el, this.islands, this.alloc, this.schema, flush);
+    const found = claimedBy(el, this.r, this.alloc, this.schema, flush);
     if (found === null) return false;
-    this.content.push(marker(found.host, "paragraph", {}, parent), found.run);
+    this.content.push(marker(found.host, this.schema.textBlock, {}, parent), found.run);
     this.inserted += 2;
+    return true;
+  }
+
+  /** Asks the block views for `el`. A claimed block that holds text takes `el`'s inline nodes as
+   *  its own; its block-level children are its children when it may contain any, else the blocks
+   *  after it. One that holds no text reads every child node as its children. */
+  private claimBlock(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
+    const found = this.r.block(el);
+    if (found === null) return false;
+    flush();
+    const { definition, attrs } = found;
+    const own = definition.text ? this.r.directInlineNodes(el) : [];
+    const id = this.block(definition.name, this.r.blockInline(own), parent, attrs);
+    const rest = [...el.childNodes].filter((node) => !own.includes(node));
+    this.blocks(rest, !definition.text || definition.contains.length > 0 ? id : parent);
     return true;
   }
 
@@ -214,14 +318,14 @@ class Builder {
   /** A block, split at its line breaks into same-type blocks (the model holds no in-block
    *  newline; a pasted <br> means Enter). Code keeps its newlines. Returns the LAST block, so a
    *  nested list after "a<br>b" in an item follows "b". */
-  block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Record<string, unknown> = {}): PositionId {
+  block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Readonly<Record<string, unknown>> = {}): PositionId {
     if (type === "code" || !value.text.includes("\n")) return this.oneBlock(type, value, parent, attrs);
     let id: PositionId | undefined;
     for (const [i, line] of linesOf(value).entries()) id = this.oneBlock(type, line, parent, i === 0 ? attrs : {});
     return id!;
   }
 
-  private oneBlock(type: string, value: InlineContent, parent?: PositionId, attrs: Record<string, unknown> = {}): PositionId {
+  private oneBlock(type: string, value: InlineContent, parent?: PositionId, attrs: Readonly<Record<string, unknown>> = {}): PositionId {
     const id = this.alloc.alloc(1)[0]!;
     this.content.push(marker(id, type, {}, parent));
     const off = this.at + this.inserted++;
@@ -233,15 +337,15 @@ class Builder {
   blocks(nodes: Iterable<Node>, parent?: PositionId): void {
     const loose: Node[] = [];
     const flush = (): void => {
-      if (loose.some(meaningful)) this.block("paragraph", inlineOf(loose), parent);
+      if (loose.some(meaningful)) this.block(this.schema.textBlock, this.r.inline(loose), parent);
       loose.length = 0;
     };
     for (const node of nodes) {
-      if (node instanceof HTMLElement && this.claim(node, parent, flush)) continue;
-      if (node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName)) {
+      if (node instanceof HTMLElement && (this.claim(node, parent, flush) || this.claimBlock(node, parent, flush))) continue;
+      if (node instanceof HTMLElement && this.r.blockLevel(node)) {
         flush();
         this.element(node, parent);
-      } else if (wrapsBlocks(node)) {
+      } else if (this.r.wrapsBlocks(node)) {
         flush();
         this.blocks(node.childNodes, parent);
       } else {
@@ -253,13 +357,13 @@ class Builder {
 
   element(el: HTMLElement, parent?: PositionId): void {
     switch (el.tagName) {
-      case "H1": this.block("heading", blockInlineOf(el.childNodes), parent); return;
-      case "H2": this.block("heading-2", blockInlineOf(el.childNodes), parent); return;
-      case "H3": case "H4": case "H5": case "H6": this.block("heading-3", blockInlineOf(el.childNodes), parent); return;
+      case "H1": this.block("heading", this.r.blockInline(el.childNodes), parent); return;
+      case "H2": this.block("heading-2", this.r.blockInline(el.childNodes), parent); return;
+      case "H3": case "H4": case "H5": case "H6": this.block("heading-3", this.r.blockInline(el.childNodes), parent); return;
       case "P": case "ADDRESS": {
         const image = el.querySelector(":scope > img");
         if (image && [...el.childNodes].every((node) => node === image || !meaningful(node))) this.blocks([image], parent);
-        else this.block("paragraph", blockInlineOf(el.childNodes), parent);
+        else this.block(this.schema.textBlock, this.r.blockInline(el.childNodes), parent);
         return;
       }
       case "PRE": {
@@ -269,11 +373,11 @@ class Builder {
       }
       case "BLOCKQUOTE": case "DETAILS": {
         const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
-        const own = summary ? blockInlineOf(summary.childNodes) : blockInlineOf(directInlineNodes(el));
+        const own = summary ? this.r.blockInline(summary.childNodes) : this.r.blockInline(this.r.directInlineNodes(el));
         const id = this.block(el.tagName === "DETAILS" ? "details" : "blockquote", own, parent);
         const children = el.tagName === "DETAILS"
           ? [...el.childNodes].filter((node) => node !== summary)
-          : [...el.childNodes].filter((node) => !directInlineNodes(el).includes(node));
+          : [...el.childNodes].filter((node) => !this.r.directInlineNodes(el).includes(node));
         this.blocks(children, id);
         return;
       }
@@ -283,26 +387,26 @@ class Builder {
         this.listChildren(el, id);
         return;
       }
-      // Unclaimed by any island: a figure is its caption, else its image's alt text; an image
+      // Unclaimed by any view: a figure is its caption, else its image's alt text; an image
       // is its alt text; a table is each cell's content in document order.
       case "FIGURE": case "IMG": {
         const caption = el.querySelector("figcaption");
         const alt = (el.tagName === "IMG" ? el : el.querySelector("img"))?.getAttribute("alt");
         if (caption) this.blocks(caption.childNodes, parent);
-        else if (alt) this.block("paragraph", { text: alt, marks: [] }, parent);
+        else if (alt) this.block(this.schema.textBlock, { text: alt, marks: [] }, parent);
         return;
       }
       case "TABLE": {
         const cells = el.querySelectorAll(":scope > * > tr > :is(th, td), :scope > tr > :is(th, td)");
-        if (cells.length === 0) this.block("paragraph", inlineOf([el]), parent);
+        if (cells.length === 0) this.block(this.schema.textBlock, this.r.inline([el]), parent);
         for (const cell of cells) this.blocks(cell.childNodes, parent);
         return;
       }
       case "DIV": case "ARTICLE": case "ASIDE": case "SECTION":
-        if ([...el.children].some((child) => BLOCK_TAGS.has(child.tagName))) this.blocks(el.childNodes, parent);
-        else this.block("paragraph", blockInlineOf(el.childNodes), parent);
+        if ([...el.children].some((child) => this.r.blockLevel(child))) this.blocks(el.childNodes, parent);
+        else this.block(this.schema.textBlock, this.r.blockInline(el.childNodes), parent);
         return;
-      case "HR": this.block("paragraph", { text: "---", marks: [] }, parent); return;
+      case "HR": this.block(this.schema.textBlock, { text: "---", marks: [] }, parent); return;
       default: this.blocks(el.childNodes, parent);
     }
   }
@@ -336,18 +440,18 @@ class Builder {
     const box = el.querySelector(":scope > input[type=checkbox]") as HTMLInputElement | null;
     const stated = el.getAttribute("data-z-checked");
     const attrs = box ? { checked: box.checked } : stated === "true" || stated === "false" ? { checked: stated === "true" } : {};
-    const own = blockInlineOf(directInlineNodes(el));
-    const blockKids = ([...el.children] as HTMLElement[]).filter((child) => BLOCK_TAGS.has(child.tagName) || wrapsBlocks(child));
+    const own = this.r.blockInline(this.r.directInlineNodes(el));
+    const blockKids = ([...el.children] as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
     let id: PositionId | null = null;
     const textOf = (child: HTMLElement): InlineContent | null =>
-      TEXT_BLOCKS.has(child.tagName) || (child.tagName === "DIV" && !child.querySelector(BLOCK_SELECTOR))
-        ? blockInlineOf(child.childNodes)
+      TEXT_BLOCKS.has(child.tagName) || (child.tagName === "DIV" && !this.r.holdsBlocks(child))
+        ? this.r.blockInline(child.childNodes)
         : null;
     if (own.text.trim().length > 0 || blockKids.length === 0) id = make(trimmed(own), attrs);
     for (const child of blockKids) {
       const lifted = textOf(child);
       if (lifted !== null) { id = id === null ? make(trimmed(lifted), attrs) : this.block("list-item", trimmed(lifted), parent); continue; }
-      if (wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make, attrs); continue; }
+      if (this.r.wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make, attrs); continue; }
       id ??= make({ text: "", marks: [] }, attrs);
       this.blocks([child], id);
     }
@@ -358,9 +462,9 @@ class Builder {
   private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value: InlineContent, attrs: Record<string, unknown>) => PositionId, attrs: Record<string, unknown>): void {
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (TEXT_BLOCKS.has(child.tagName)) {
-        const value = trimmed(blockInlineOf(child.childNodes));
+        const value = trimmed(this.r.blockInline(child.childNodes));
         set(current() === null ? make(value, attrs) : this.block("list-item", value, parent));
-      } else if (BLOCK_TAGS.has(child.tagName)) {
+      } else if (this.r.blockLevel(child)) {
         const id = current() ?? make({ text: "", marks: [] }, attrs);
         set(id);
         this.blocks([child], id);
@@ -390,14 +494,14 @@ class Builder {
     };
     const loose: Node[] = [];
     const flush = (): void => {
-      if (loose.some(meaningful)) item(trimmed(inlineOf(loose)));
+      if (loose.some(meaningful)) item(trimmed(this.r.inline(loose)));
       loose.length = 0;
     };
     const visit = (node: Node): void => {
       if (!(node instanceof HTMLElement)) { loose.push(node); return; }
       if (this.claim(node, list, flush)) return;
-      if (!BLOCK_TAGS.has(node.tagName)) {
-        if (wrapsBlocks(node)) { flush(); for (const child of node.childNodes) visit(child); }
+      if (!this.r.blockLevel(node)) {
+        if (this.r.wrapsBlocks(node)) { flush(); for (const child of node.childNodes) visit(child); }
         else loose.push(node);
         return;
       }
@@ -407,8 +511,8 @@ class Builder {
           this.listChildren(node, list, item);
           return;
         case "DIV": case "ARTICLE": case "ASIDE": case "SECTION":
-          if ([...node.children].some((child) => BLOCK_TAGS.has(child.tagName))) for (const child of node.childNodes) visit(child);
-          else item(trimmed(blockInlineOf(node.childNodes)));
+          if ([...node.children].some((child) => this.r.blockLevel(child))) for (const child of node.childNodes) visit(child);
+          else item(trimmed(this.r.blockInline(node.childNodes)));
           return;
         case "BLOCKQUOTE": case "DETAILS":
           for (const child of node.childNodes) visit(child);
@@ -416,7 +520,7 @@ class Builder {
         case "PRE": item({ text: node.textContent ?? "", marks: [] }); return;
         case "HR": return;
         default:
-          if (TEXT_BLOCKS.has(node.tagName)) { item(trimmed(blockInlineOf(node.childNodes))); return; }
+          if (TEXT_BLOCKS.has(node.tagName)) { item(trimmed(this.r.blockInline(node.childNodes))); return; }
           this.element(node, list);
       }
     };
@@ -436,15 +540,15 @@ export interface ListLanding {
 
 export const htmlContent = (
   paste: HtmlPaste, alloc: Allocator, at: number, parent: PositionId | undefined, list: ListLanding | undefined,
-  schema: Schema, islands: readonly Island[],
+  schema: Schema, views: readonly View[],
 ): { content: Run[]; marks: PasteMark[]; inserted: number } | null => {
   const body = parsedBody(paste.source);
   if (body === null) return null;
-  const builder = new Builder(alloc, at, schema, islands);
+  const builder = new Builder(alloc, at, schema, new Reader(views));
   if (paste.block && list !== undefined) builder.listBlocks(body.childNodes, list.list, list.join, list.checked);
   else if (paste.block) builder.blocks(body.childNodes, parent);
   else {
-    let rich = inlineOf(body.childNodes);
+    let rich = builder.r.inline(body.childNodes);
     if (rich.text !== paste.plain && rich.text.trim() === paste.plain.trim()) {
       const shift = paste.plain.indexOf(rich.text.trim()) - rich.text.indexOf(rich.text.trim());
       rich = { text: paste.plain, marks: rich.marks.map((mark) => ({ ...mark, from: mark.from + shift, to: mark.to + shift })) };

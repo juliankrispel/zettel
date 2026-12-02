@@ -2,7 +2,8 @@ import { apply, canonicalJson, defaultSchema, positionCount, positionIdAt, attri
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
+import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, plainPaste, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
+import { ViewThrew } from "./clipboard-html.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
@@ -430,8 +431,9 @@ export const mount = (
     // The vocabulary this surface reads and edits against. Reading (the projector and every
     // island slot's reading), the rendering of structure, split, repair, plain paste and mark
     // edge rules follow this schema. Some key gestures still write the default vocabulary's type
-    // names whatever the schema says: the Enter and Backspace rules, rich paste and block
-    // insertion, until those commands move to the schema.
+    // names whatever the schema says: the Enter and Backspace rules and block insertion, until
+    // those commands move to the schema. Rich paste writes a block type the schema does not know
+    // as its text block, and drops a mark or attribute it does not declare.
     // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
     schema?: Schema;
     // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
@@ -499,6 +501,17 @@ export const mount = (
     if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
     listed.add(`${kind} ${name}`);
   }
+  // A view's own paste code that throws (a `fromHtml`, an island's builder) costs the paste its
+  // rich reading, not the paste: reported, and the paste lands as its plain text. Core's own
+  // refusals still throw.
+  const pasteContained = <T>(read: () => T, plain: () => T): T => {
+    try { return read(); }
+    catch (e) {
+      if (!(e instanceof ViewThrew)) throw e;
+      opts?.onSkip?.({ code: "hook-threw", detail: `a view's paste reading threw, so the paste landed as plain text: ${e.message}` });
+      return plain();
+    }
+  };
   // A view's `ctx.setAttr`: a commit through the binding that owns the element, at the block's or
   // island's path in it (a cell's binding adds its own prefix). A block's attribute is a mark over
   // its marker, the same op `setIslandAttr` writes from an island's id. An element no longer under
@@ -2497,7 +2510,7 @@ export const mount = (
       // key it really was.
       const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
       plainEnterPending = false;
-      let intent = intentOf(inputType, payload, lo, hi, caretBlockType, htmlPayload);
+      let intent = pasteContained((): Intent | null => intentOf(inputType, payload, lo, hi, caretBlockType, htmlPayload, views), (): Intent | null => payload ? { kind: "paste", lo, hi, text: payload } : null);
       if (!intent) {
         // REFUSED, not declined. An inputType we cannot model is cancelled here,
         // so the browser's default never runs and the DOM cannot acquire content
@@ -2649,7 +2662,9 @@ export const mount = (
         bailed++;
         return;
       }
-      const plan = planEdit(doc, alloc, intent, group, carve, loop.nextClock(), schema, [...byType.islands.values()]);
+      const planned = (edit: Intent): ReturnType<typeof planEdit> => planEdit(doc, alloc, edit, group, carve, loop.nextClock(), schema, views);
+      const edit = intent;
+      const plan = pasteContained(() => planned(edit), () => planned(edit.kind === "paste" ? plainPaste(edit) : edit));
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
