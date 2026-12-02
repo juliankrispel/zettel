@@ -27,6 +27,7 @@ const caretAtEnd = async (page: Page, index: number): Promise<void> => {
 test("copy from inside \"before\" to inside \"after\" and paste at the end of \"after\": a second callout, its tone and its highlight kept", async ({ page }) => {
   await page.goto("/paste-views.html");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#editor").click();
   await page.evaluate(() => {
     const all = document.querySelectorAll("#editor > [data-z]");
     const range = document.createRange();
@@ -72,6 +73,7 @@ test("a callout written to the clipboard as HTML pastes as a callout with its to
 test("text copied from wholly inside the highlight pastes into \"before\" without the highlight", async ({ page }) => {
   await page.goto("/paste-views.html");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#editor").click();
   await page.evaluate(() => {
     const mark = document.querySelector("#editor mark")!;
     const range = document.createRange();

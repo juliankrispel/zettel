@@ -506,7 +506,9 @@ class Builder {
         return;
       }
       flush();
-      switch (node.tagName) {
+      // An element only a view makes a block reads here as a <div> does: where pasted blocks land
+      // in a list is not the views' to change.
+      switch (BLOCK_TAGS.has(node.tagName) ? node.tagName : "DIV") {
         case "UL": case "OL":
           this.listChildren(node, list, item);
           return;

@@ -193,17 +193,45 @@ test("a valued mark is written when its answer fits and is not empty", () => {
   expect(drawn()).toBe(`<p>x<span data-c="red">a</span>b</p>`);
 });
 
-// ---------------------------------------------------------------- where a claimed block lands: as on the base
+// ---------------------------------------------------------------- where a claimed block lands
 
-test("a host <aside> pasted into a list item joins the item's text, with or without the view reading", () => {
-  for (const views of [hostViews, readingViews]) {
+test("a host block pasted into a list item joins the item's text, with or without the view reading", () => {
+  // A tag that is a block only because a view claims it lands as the structural <aside> does.
+  const readsTag = view(callout, drawCallout, { fromHtml: (el) => el.tagName === "X-CALLOUT" ? {} : null });
+  for (const [views, html] of [[hostViews, HOST_ASIDE], [readingViews, HOST_ASIDE], [hostViews, "<x-callout>hi</x-callout>"], [[...defaultViews, readsTag], "<x-callout>hi</x-callout>"]] as const) {
     handle = mountPage(listDoc(), views);
     caretIn(root.querySelector("li")!, 3);
-    firePaste("hi", HOST_ASIDE);
+    firePaste("hi", html);
     expect(drawn()).toBe("<ul><li>aaahi</li></ul>");
     handle.destroy();
   }
   handle = undefined;
+});
+
+// ---------------------------------------------------------------- who is asked, in what order
+
+test("an island and a block view claiming one element: the island wins and the block view is not asked", () => {
+  const blockAsked: string[] = [];
+  const asksCallout = view(callout, drawCallout, { fromHtml: (el) => { blockAsked.push(el.tagName); return {}; } });
+  const note = noteView((el) => el.tagName === "ASIDE" ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "note", {}, {}) : null);
+  handle = mountPage(xDoc(), [...defaultViews, asksCallout, note]);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", HOST_ASIDE);
+
+  expect([...handle.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : r.kind === "marker" ? [r.markerType] : [])).toEqual(["paragraph", "paragraph", "note"]);
+  expect(blockAsked).not.toContain("ASIDE");
+});
+
+test("two block views claiming one element: the first listed wins and the second is not asked", () => {
+  const other = defineBlock("other");
+  const otherAsked: string[] = [];
+  const readsOther = view(other, () => document.createElement("section"), { fromHtml: (el) => { otherAsked.push(el.tagName); return {}; } });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "two", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, other] }), views: [...defaultViews, readsCallout, readsOther] });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", HOST_ASIDE);
+
+  expect(drawn()).toBe(`<p>x</p><aside class="callout" data-tone="warn">hi</aside>`);
+  expect(otherAsked).not.toContain("ASIDE");
 });
 
 test("a host <aside> pasted into a quote, the view not reading: a paragraph in the quote", () => {
