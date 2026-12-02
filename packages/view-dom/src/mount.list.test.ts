@@ -302,7 +302,7 @@ test("toggleList() on ONE item of a two-item list keeps the list (other item sta
 // The two tests above ("keeps the list" / oneItemListDoc's fixtures) build
 // their list-items via `marker(id, "list-item", {}, parent)` -- i.e.
 // FIELD-parented (`run.markerType === "list-item"` directly). But
-// toggleList()'s own toggle-ON path (`listOps` in default-keys.ts)
+// toggleList()'s own toggle-ON path (`intoList` in default-keys.ts)
 // builds a list-item via `turnInto` + `indent`, which are pure MARK ops
 // (addMark): the underlying marker RUN keeps `markerType: "paragraph"`, and
 // "list-item" only ever exists as a blockType MARK over that run's own

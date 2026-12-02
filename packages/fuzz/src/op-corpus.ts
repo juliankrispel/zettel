@@ -333,8 +333,8 @@ const retirePromotesRunnerUpEdit = (d: Doc): Generations => {
 };
 
 // THE INPUT-RULE SHAPE. gen1 plants a paragraph whose text begins with the trigger the author
-// typed (`- x`); gen2 is the conversion `inputRuleOps` (packages/editor/src/input-rule-ops.ts)
-// emits when Space lands after it -- ONE transaction carrying a consume SPLICE, a container
+// typed (`- x`); gen2 is the conversion `markdownTyping` (packages/editor/src/markdown-typing.ts,
+// through view-dom's `intoList`) emits when Space lands after it -- ONE transaction carrying a consume SPLICE, a container
 // SPLICE and TWO MARK ops (`turnInto` + `indent`), every op built against the SAME doc and
 // anchored by position id, exactly as that function does it.
 //
@@ -346,7 +346,8 @@ const retirePromotesRunnerUpEdit = (d: Doc): Generations => {
 //
 // NOT imported from `@zettel/editor`: `@zettel/fuzz` does not depend on it (deps are model,
 // editor-core, projection), and the corpus's own standing rule is that a member is what it DOES.
-// The op sequence below is `inputRuleOps`'s list branch, in its order.
+// The op sequence below is that bullet conversion's, in its order (it was `inputRuleOps`'s list
+// branch, since deleted).
 const inputRuleListEdit = (d: Doc): Generations => {
   const para = id(20);
   const t1 = tx(meta, spliceAt(d, 0, 0, [markerRun(para, "paragraph"), textRun(id(30), "- x")]));

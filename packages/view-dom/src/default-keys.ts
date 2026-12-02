@@ -99,7 +99,7 @@ export const intoList = (state: EditorState, block: BlockHandle, family: ListFam
   let list = near.previous;
   if (list === null) {
     list = state.id();
-    ops.push(spliceAt(doc, offsetAt(doc, { block, offset: 0 }) - 1, 0, [marker(list, family === "ordered" ? "ordered-list" : "list", {}, as?.parent?.id)]));
+    ops.push(spliceAt(doc, offsetAt(doc, { block, offset: 0 }) - 1, 0, [marker(list, (family === "ordered" ? defaultBlocks["ordered-list"] : defaultBlocks.list).name, {}, as?.parent?.id)]));
     for (const [name, value] of Object.entries(as?.attrs ?? {})) if (value !== undefined) ops.push(setIslandAttr(list, name, value, state.id()));
   }
   ops.push(turnInto(doc, block.id, listItem.name, state.id()), indent(doc, block.id, list, state.id()));

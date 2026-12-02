@@ -162,6 +162,8 @@ export interface MountHandle {
   bailed(): number;
   fallbacks(): number;
   multiRange(): number;
+  /** TEST/DEBUG ONLY: how many states have been built at the live selection for commands to read. */
+  states(): number;
   touched(): number;
   removed(): number;
   undo(): void;
@@ -457,6 +459,7 @@ export const mount = (
     // a range over that newline.
     // `text:` and some text runs when that text is about to be typed, outside a composition, with
     // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
+    // Like Enter, it is not asked over a range covering a block `showBlock` hides.
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
@@ -778,6 +781,9 @@ export const mount = (
   // of the edit itself, just how the span was obtained.
   let fallbacks = 0;
   let multiRange = 0;
+  // Every state built at the live selection for a command to read: what a keystroke no keymap
+  // binds must not pay.
+  let states = 0;
 
   // The composition gate (composition.ts, Task 1): a DOM-free state machine deciding
   // whether an `applyExternal` txn applies immediately or buffers until IME composition
@@ -1788,6 +1794,7 @@ export const mount = (
 
     const stateAt = (r: Sel): EditorState | null => {
       const doc = ctx.getDoc();
+      states++;
       return stateOf(doc, tree, ({ handleOf }) => selectionAt(doc, r, handleOf));
     };
 
@@ -2542,16 +2549,12 @@ export const mount = (
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
       const carve = carveFor(lo, hi);
 
-      // A range over a region this surface hides is left to the plain split, which carves it.
-      if (intent.kind === "split") {
-        if ((carve === undefined || lo === hi) && claim(e, selBefore, boundTo("Enter"), "Enter", { ...selBefore, lo: intent.lo, hi: intent.hi }, false)) return;
-      }
-      // Typed text asks the commands bound to `text:` and that text, outside a composition. No
-      // second signal follows a beforeinput, so a claim leaves the next keystroke alone.
-      if (asksText && e.inputType === "insertText" && e.data && !e.isComposing && !gate.composing()) {
-        const key = `text:${e.data}`;
-        if (claim(e, selBefore, boundTo(key), key, selBefore, false)) return;
-      }
+      // Enter and typed text ask their keymaps outside a composition (the DOM is then ahead of the
+      // model), and not over a range covering a region this surface hides: the plain edit carves
+      // it. No second signal follows a beforeinput, so a claim leaves the next keystroke alone.
+      const asked = intent.kind === "split" ? "Enter" : asksText && e.inputType === "insertText" && e.data ? `text:${e.data}` : undefined;
+      const commands = asked === undefined || e.isComposing || gate.composing() || (carve !== undefined && lo !== hi) ? [] : boundTo(asked);
+      if (asked !== undefined && commands.length > 0 && claim(e, selBefore, commands, asked, intent.kind === "split" ? { ...selBefore, lo: intent.lo, hi: intent.hi } : selBefore, false)) return;
 
       // The context fold for paste's block boundaries (see the Intent comment in input.ts): a
       // newline in pasted text makes a block in the caret's context, read from `blockInfo(lo)` in
@@ -3648,6 +3651,7 @@ export const mount = (
     bailed: () => bailed,
     fallbacks: () => fallbacks,
     multiRange: () => multiRange,
+    states: () => states,
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
     // Every mutating MountHandle entry point below routes through `loop.runExclusive`

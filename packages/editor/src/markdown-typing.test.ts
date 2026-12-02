@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, doc, docAtPath, marker, materialize, pid, setIslandAttr, text, turnInto, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, tableIsland } from "@zettel/island-table";
-import { createEditor, defaultKeys, keymap, markdownTyping, type Editor } from "./index.js";
+import { figureIsland } from "@zettel/island-figure";
+import { mount } from "@zettel/view-dom";
+import { builtinViews, createEditor, defaultKeys, editorSchema, keymap, markdownTyping, type Editor } from "./index.js";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -299,7 +301,8 @@ test("containment reads the parent's type after a turnInto: a fence under an ite
   start(applyOp(base, turnInto(base, I, "blockquote", pid("t", 0))));
   caret(3);
   enter();
-  expect(shape()).not.toContain("code");
+  // The item turned into a quote is drawn after its emptied list; Enter makes another line in it.
+  expect(shape()).toBe('list\nblockquote\n  paragraph "```"\n  paragraph');
 });
 
 test("Enter in a code block on a fence adds a line", () => {
@@ -360,42 +363,53 @@ test("a space typed during a composition converts nothing", () => {
   expect(shape().startsWith("paragraph")).toBe(true);
 });
 
-// A composition ending with Enter: the IME takes the keydown (isComposing) and the composition
-// ends; no insertParagraph follows.
-const composeThenEnter = (from: string, to: string, opts: Parameters<typeof createEditor>[0] = {}): void => {
-  start(para(from), opts);
-  caret(from.length);
+// A composition of `data` at character `at` of `d`'s first text block, then Enter pressed while it
+// is open: the keydown (isComposing). The DOM holds the composed text; the model does not yet.
+const composeThenEnter = (d: Doc, at: number, data: string, opts: Parameters<typeof createEditor>[0] = {}): void => {
+  start(d, opts);
+  caret(at);
   el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-  const t = el.querySelector("p")!.firstChild!;
-  t.textContent = to;
-  window.getSelection()!.setBaseAndExtent(t, to.length, t, to.length);
+  const t = window.getSelection()!.anchorNode as Text;
+  const offset = window.getSelection()!.anchorOffset;
+  t.textContent = t.data.slice(0, offset) + data + t.data.slice(offset);
+  window.getSelection()!.setBaseAndExtent(t, offset + data.length, t, offset + data.length);
   el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, cancelable: true, bubbles: true }));
 };
+const compositionEnd = (data: string): void => { el.dispatchEvent(new CompositionEvent("compositionend", { data, bubbles: true })); };
 
 test("a fence whose language ends a composition with Enter (keydown isComposing, compositionend) converts nothing", () => {
-  composeThenEnter("```", "```ts");
-  el.dispatchEvent(new CompositionEvent("compositionend", { data: "ts", bubbles: true }));
+  composeThenEnter(para("```"), 3, "ts");
+  compositionEnd("ts");
   expect(shape()).toBe('paragraph "```ts"');
 });
 
-// Observed, mechanism not established: the fence reads the model's text, which does not yet hold
-// the composed "ts", and after compositionend the composed text is gone. With defaultKeys alone
-// the same events change nothing until compositionend commits "```ts" (why no split happens there
-// is not established either).
-test("DIFFERS FROM THE OLD RULE: an insertParagraph while the composition is still open converts the fence, and the composed text is lost", () => {
-  composeThenEnter("```", "```ts");
+// While a composition is open the DOM is ahead of the model, so no keymap is asked for Enter.
+test("an insertParagraph while the composition is still open does not convert the fence, and the composed text survives", () => {
+  composeThenEnter(para("```"), 3, "ts");
   input("insertParagraph");
   const during = shape();
-  el.dispatchEvent(new CompositionEvent("compositionend", { data: "ts", bubbles: true }));
-  expect([during, shape()]).toEqual(["code", "code"]);
+  compositionEnd("ts");
+  expect([during, shape()]).toEqual(['paragraph "```"', 'paragraph "```ts"']);
 });
 
-test("the same events with keys: defaultKeys keep the composed text", () => {
-  composeThenEnter("```", "```ts", { keys: defaultKeys });
+// Older than this slice, with any keys: core's own split reads the model at the DOM's offset,
+// which the composition has moved, and the composed text is lost.
+test("LIMIT (core, older than this slice): '```abc' composing 'ts' after the backticks, then insertParagraph while it is open: nothing converts, but core splits at the stale offset and the composed text is lost", () => {
+  composeThenEnter(para("```abc"), 3, "ts");
   input("insertParagraph");
+  compositionEnd("ts");
+  expect(shape()).toBe('paragraph "```ab"\nparagraph "c"');
+});
+
+// Before fix round 1, splitListItem was asked here at the stale offset and threw ("offset 4 out of
+// range"), skipped and reported.
+test("Enter with a composition open in a list item asks no keymap: prevented, nothing reported, the composed text kept", () => {
+  const skips: string[] = [];
+  composeThenEnter(doc(marker(L, "list"), ...block(I, "list-item", "ab", L)), 2, "c", { onSkip: (s) => skips.push(s.detail ?? s.code) });
+  const e = input("insertParagraph");
   const during = shape();
-  el.dispatchEvent(new CompositionEvent("compositionend", { data: "ts", bubbles: true }));
-  expect([during, shape()]).toEqual(['paragraph "```"', 'paragraph "```ts"']);
+  compositionEnd("c");
+  expect([e.defaultPrevented, during, shape(), skips]).toEqual([true, 'list\n  list-item "ab"', 'list\n  list-item "abc"', []]);
 });
 
 test("a host passing keys: defaultKeys gets no conversion: the space is typed", () => {
@@ -406,10 +420,73 @@ test("a host passing keys: defaultKeys gets no conversion: the space is typed", 
 });
 
 test("a host listing markdownTyping itself gets the rules; a host keymap before it can take the space first", () => {
+  start(undefined, { keys: [markdownTyping, ...defaultKeys] });
+  caret(0);
+  type("# ");
+  expect(shape()).toBe("heading");
+
   start(undefined, { keys: [keymap({ "text: ": [() => ({})] }), markdownTyping, ...defaultKeys] });
   caret(0);
   type("# ");
   expect(shape()).toBe('paragraph "#"');
+});
+
+test("capabilities govern pasted markdown only: markdownHeadings: false still types a heading; keys without markdownTyping close the rules", () => {
+  start(undefined, { capabilities: { markdownHeadings: false, nestedMarkdown: false } });
+  caret(0);
+  type("# ");
+  expect(shape()).toBe("heading");
+
+  start(undefined, { capabilities: { markdownHeadings: false }, keys: defaultKeys });
+  caret(0);
+  type("# ");
+  expect(shape()).toBe('paragraph "# "');
+});
+
+test("on createEditor's default keys a typed letter builds no state for a command; a typed space builds one", () => {
+  editor?.destroy();
+  editor = undefined;
+  const handle = mount(el, para("ab"), { peer: "me", schema: editorSchema, views: builtinViews, keys: [markdownTyping, ...defaultKeys] });
+  try {
+    caret(2);
+    const before = handle.states();
+    input("insertText", "c");
+    const letter = handle.states() - before;
+    input("insertText", " ");
+    expect([letter, handle.states() - before, materialize(handle.getDoc())]).toEqual([0, 1, " abc "]);
+  } finally {
+    handle.destroy();
+  }
+});
+
+test("redo of a conversion converts again, the caret at the block's start", () => {
+  start();
+  caret(0);
+  type("# ");
+  ed().undo();
+  ed().redo();
+  expect([shape(), at()]).toEqual(["heading", { from: 1, to: 1 }]);
+});
+
+test("a mark armed at the caret is dropped by a conversion: the text typed after it is plain", async () => {
+  start(para("#"));
+  caret(1);
+  el.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true }));
+  expect(ed().activeMarks()).toMatchObject({ bold: true });
+  await Promise.resolve();
+  type(" x");
+  expect([shape(), attributesAt(ed().doc, 1)["bold"]]).toEqual(['heading "x"', undefined]);
+});
+
+test("LIMIT: '# ' at the start of a figure caption makes the caption's paragraph a heading", () => {
+  const FIG = pid("f", 0);
+  const media = doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
+  const caption = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "#"));
+  start(doc(marker(P, "paragraph"), figureIsland(FIG, media, caption)));
+  const cap = el.querySelector<HTMLElement>(`figcaption[data-z-slot="f:0|caption"]`)!;
+  caret(1, cap);
+  input("insertText", " ", cap);
+  expect(shape(docAtPath(ed().doc, [{ islandId: FIG, slotId: "caption" }]))).toBe("heading");
 });
 
 test("'# ' typed in a table cell converts the cell's paragraph", () => {

@@ -585,6 +585,24 @@ test("a text: key typed in a table cell is applied in that cell", () => {
   expect(materialize(docAtPath(h().getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW, COL) }]))).toBe(" AB!");
 });
 
+test("a text: key is not asked over a range covering a block the surface hides: the text is typed as before", () => {
+  let asked = 0;
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"),
+    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"),
+    marker(pid("q", 0), "paragraph"), text(pid("q", 1), "cd"),
+  );
+  const run = (keys: readonly Keymap[]): string => {
+    start(d, { schema: testSchema, views: [...defaultViews, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3", keys });
+    h().debugWriteSelection({ lo: 2, hi: 7 });
+    input("insertText", "x");
+    return materialize(h().getDoc());
+  };
+  const typed = run([]);
+  expect(typed).toContain("x");
+  expect([run([keymap({ "text:x": [() => { asked++; return {}; }] })]), asked]).toEqual([typed, 0]);
+});
+
 test("the character typed straight after a claimed text: key is typed, at the caret the claim left", () => {
   start(oneBlock("ab"), { keys: [keymap({ "text: ": [bang] })] });
   select(2);

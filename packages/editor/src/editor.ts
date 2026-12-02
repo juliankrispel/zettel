@@ -335,7 +335,8 @@ export const createEditor = (opts?: {
   // Plain booleans naming what this surface may BUILD; every field defaults to today's behaviour,
   // so omitting it (as every caller before this did) changes nothing. A consumer with a richer
   // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
-  // neither this layer nor view-dom learns the question.
+  // neither this layer nor view-dom learns the question. `markdownHeadings` and `nestedMarkdown`
+  // govern pasted and imported markdown only; typed markdown is `keys` (see below).
   capabilities?: MountCapabilities;
   // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
@@ -352,7 +353,8 @@ export const createEditor = (opts?: {
   // adds to the built-ins.
   views?: readonly View[] | undefined;
   // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `markdownTyping`, then
-  // `defaultKeys`. Passed -> exactly these.
+  // `defaultKeys`. Passed -> exactly these: keys without `markdownTyping` close the typing rules,
+  // which `capabilities` does not govern.
   keys?: readonly Keymap[];
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor

@@ -130,7 +130,7 @@ export interface Reading extends IslandReading {
    * O(log n) + O(block length) + O(claims on that marker) -- the third term is `effectiveType`'s,
    * exactly as on `blockSpan` above. Equals `blockSpan(blockAt(offset))` -- pinned, see above.
    *
-   * It is a method because row 3 (`input-rule-ops.ts`) demands exactly this shape, not because
+   * It is a method because row 3 (`input-rule-ops.ts`, since deleted) demanded exactly this shape, not because
    * it removes a hazard: the hazard this was originally justified by was refuted by measurement
    * before implementation began (see the spec's struck paragraph).
    */
