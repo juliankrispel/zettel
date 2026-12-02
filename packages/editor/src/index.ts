@@ -6,4 +6,4 @@ export {
   keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink,
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap,
 } from "@zettel/view-dom";
-export { inputRuleOps } from "./input-rule-ops.js";
+export { markdownTyping } from "./markdown-typing.js";

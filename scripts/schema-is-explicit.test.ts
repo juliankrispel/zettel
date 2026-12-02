@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 //   - A bare `undo(`/`redo(` call of history's functions, with no alias, is not seen.
 //   - Helpers that default a schema but have no production call today are left out, because
 //     a checked name with no inspected call fails the count test: `fromDoc`. So are the
-//     helpers not listed in CHECKED (`invertWith`, `diffMarks`, `inputRuleOps`,
+//     helpers not listed in CHECKED (`invertWith`, `diffMarks`,
 //     `readBlockProjection`, `diffReading`, ...).
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

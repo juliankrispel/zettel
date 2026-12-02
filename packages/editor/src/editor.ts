@@ -1,8 +1,9 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, defaultViews, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
+import { mount, defaultViews, defaultKeys, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
+import { markdownTyping } from "./markdown-typing.js";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -350,7 +351,8 @@ export const createEditor = (opts?: {
   // draws no bold, link or mention, though they can still be written; `[...builtinViews, mine]`
   // adds to the built-ins.
   views?: readonly View[] | undefined;
-  // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `defaultKeys`.
+  // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `markdownTyping`, then
+  // `defaultKeys`. Passed -> exactly these.
   keys?: readonly Keymap[];
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
@@ -439,13 +441,12 @@ export const createEditor = (opts?: {
         capabilities?: MountCapabilities;
         schema: Schema;
         views: readonly View[] | undefined;
-        keys?: readonly Keymap[];
-      } = { peer, decorations, schema, views };
+        keys: readonly Keymap[];
+      } = { peer, decorations, schema, views, keys: opts?.keys ?? [markdownTyping, ...defaultKeys] };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
-      if (opts?.keys !== undefined) mountOpts.keys = opts.keys;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;

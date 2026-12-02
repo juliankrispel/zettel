@@ -67,16 +67,17 @@ export interface Keymap { readonly bindings: Readonly<Record<string, readonly Co
 const MODIFIERS = ["Mod", "Alt", "Shift"] as const;
 
 // A key string in its one spelling: `Mod-`, `Alt-`, `Shift-` in that order, then the key, lowercased
-// when it is one character; or `input:` and a beforeinput type.
+// when it is one character; `input:` and a beforeinput type; or `text:` and the text, asked when
+// that text is about to be typed at the selection.
 const spell = (key: string): string => {
-  if (key.startsWith("input:")) {
-    if (key.length > "input:".length) return key;
+  if (key.startsWith("input:") || key.startsWith("text:")) {
+    if (key.length > key.indexOf(":") + 1) return key;
   } else {
     let rest = key;
     for (const m of MODIFIERS) if (rest.startsWith(`${m}-`) && rest.length > m.length + 1) rest = rest.slice(m.length + 1);
     if (rest === "-" || (rest !== "" && !rest.includes("-"))) return key.slice(0, key.length - rest.length) + (rest.length === 1 ? rest.toLowerCase() : rest);
   }
-  throw new Error(`keymap: cannot read the key "${key}": write Mod-, Alt-, Shift- in that order, then the key, or input: and a beforeinput type`);
+  throw new Error(`keymap: cannot read the key "${key}": write Mod-, Alt-, Shift- in that order, then the key, input: and a beforeinput type, or text: and the typed text`);
 };
 
 export const keymap = (bindings: Record<string, readonly Command[]>): Keymap => {

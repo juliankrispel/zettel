@@ -455,6 +455,8 @@ export const mount = (
     // `showBlock` hides. A Tab no command claims is not prevented, so the browser moves focus.
     // In a code block Enter adds a line, so a command sees only Enter on its empty last line, as
     // a range over that newline.
+    // `text:` and some text runs when that text is about to be typed, outside a composition, with
+    // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
     keys?: readonly Keymap[];
   },
 ): MountHandle => {
@@ -465,6 +467,8 @@ export const mount = (
     if (key.startsWith("input:") ? !key.startsWith("input:format") : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
   }
   const boundTo = (key: string): readonly Command[] => keys.flatMap((k) => Object.hasOwn(k.bindings, key) ? k.bindings[key] ?? [] : []);
+  // Whether typed text asks a keymap at all: without a `text:` binding a keystroke looks up nothing.
+  const asksText = keys.some((k) => Object.keys(k.bindings).some((key) => key.startsWith("text:")));
   // A schema's own definition of a mark, when it declares the mark's value as `value`.
   const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
   // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
@@ -2541,6 +2545,12 @@ export const mount = (
       // A range over a region this surface hides is left to the plain split, which carves it.
       if (intent.kind === "split") {
         if ((carve === undefined || lo === hi) && claim(e, selBefore, boundTo("Enter"), "Enter", { ...selBefore, lo: intent.lo, hi: intent.hi }, false)) return;
+      }
+      // Typed text asks the commands bound to `text:` and that text, outside a composition. No
+      // second signal follows a beforeinput, so a claim leaves the next keystroke alone.
+      if (asksText && e.inputType === "insertText" && e.data && !e.isComposing && !gate.composing()) {
+        const key = `text:${e.data}`;
+        if (claim(e, selBefore, boundTo(key), key, selBefore, false)) return;
       }
 
       // The context fold for paste's block boundaries (see the Intent comment in input.ts): a

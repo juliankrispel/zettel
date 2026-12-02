@@ -1,4 +1,4 @@
-import { addMark, attributesAt, defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, ROOT, spliceAt, text, turnInto, type AttrTypes, type BlockDef, type Op, type PositionId } from "@zettel/model";
+import { addMark, attributesAt, defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, ROOT, setIslandAttr, spliceAt, text, turnInto, type AttrTypes, type AttrValues, type BlockDef, type Op, type PositionId } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, type ListFamily } from "@zettel/projection";
 import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, selectedBlocks, setMark, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 import { uniformLinkValue } from "./input.js";
@@ -86,16 +86,21 @@ const outdentOps = (state: EditorState, item: BlockHandle): readonly Op[] => {
   return [indent(state.doc, item.id, list.parent.parent?.id ?? ROOT, state.id()), ...splitListOps(state, item, list, item.id)];
 };
 
-// The ops that make `block` an item of the list of `family` just before it, else of a new
-// top-level list, and fold the lists of that family just after it into the same list.
-const listOps = (state: EditorState, block: BlockHandle, family: ListFamily): Op[] => {
+// The ops that make `block` an item of the list of `family` just before it, else of a new list
+// where it stands, inside `as.parent` (the top level when undefined) and with `as.attrs`; and fold
+// the lists of that family just after it into the same list.
+export const intoList = (state: EditorState, block: BlockHandle, family: ListFamily, as?: {
+  readonly parent?: BlockHandle | undefined;
+  readonly attrs?: AttrValues<AttrTypes> | undefined;
+}): Op[] => {
   const { doc, schema } = state;
   const near = adjacentCompatibleLists(doc, block.id, family, schema);
   const ops: Op[] = [];
   let list = near.previous;
   if (list === null) {
     list = state.id();
-    ops.push(spliceAt(doc, offsetAt(doc, { block, offset: 0 }) - 1, 0, [marker(list, "list")]));
+    ops.push(spliceAt(doc, offsetAt(doc, { block, offset: 0 }) - 1, 0, [marker(list, family === "ordered" ? "ordered-list" : "list", {}, as?.parent?.id)]));
+    for (const [name, value] of Object.entries(as?.attrs ?? {})) if (value !== undefined) ops.push(setIslandAttr(list, name, value, state.id()));
   }
   ops.push(turnInto(doc, block.id, listItem.name, state.id()), indent(doc, block.id, list, state.id()));
   const ids = { alloc: (n: number) => Array.from({ length: n }, () => state.id()) };
@@ -245,7 +250,7 @@ const listEach = (state: EditorState, family: "bullet" | "task"): Edit | null =>
     const off = offsetAt(at.doc, { block, offset: 0 }) - 1;
     const box = family === "task" && typeof attributesAt(at.doc, off)["checked"] !== "boolean";
     return [
-      ...(block.type === listItem.name ? [] : listOps(at, block, family)),
+      ...(block.type === listItem.name ? [] : intoList(at, block, family)),
       ...(box ? [addMark(at.doc, off, off + 1, "checked", at.id(), false, undefined, at.schema)] : []),
     ];
   });
@@ -256,7 +261,7 @@ const listEach = (state: EditorState, family: "bullet" | "task"): Edit | null =>
 // other block becomes a bullet item.
 export const toggleList: Command = (state) => {
   const block = startBlock(state.selection);
-  return { ops: block.type === listItem.name ? unlistOps(state, block) : listOps(state, block, "bullet"), ...kept(state) };
+  return { ops: block.type === listItem.name ? unlistOps(state, block) : intoList(state, block, "bullet"), ...kept(state) };
 };
 
 // The selected blocks become todo items, unchecked.

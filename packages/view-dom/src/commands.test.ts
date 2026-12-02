@@ -515,6 +515,84 @@ test("selectedBlocks: a selected island is its block", () => {
   expect([state.selection.kind, selectedBlocks(state).map((b) => b.id)]).toEqual(["island", [PARA]]);
 });
 
+// ── `text:` keys: asked when text is about to be typed ──
+
+test("keymap spells a text: key exactly, and needs at least one character", () => {
+  const c: Command = () => null;
+  expect(Object.keys(keymap({ "text: ": [c], "text:X": [c], "text:-": [c], "text:a-b": [c], "text:ab": [c] }).bindings)).toEqual(["text: ", "text:X", "text:-", "text:a-b", "text:ab"]);
+  expect(() => keymap({ "text:": [c] })).toThrow('"text:"');
+});
+
+// Types "!" at a cursor instead, the caret after it.
+const bang: Command = (s) => s.selection.kind !== "cursor" ? null : {
+  ops: [spliceAt(s.doc, offsetAt(s.doc, s.selection), 0, [text(s.id(), "!")])],
+  selection: { anchor: { block: s.selection.block.id, offset: s.selection.offset + 1 } },
+};
+
+test("a claimed text: key is prevented, not typed, applied as one undo step", () => {
+  start(oneBlock("ab"), { keys: [keymap({ "text: ": [bang] }), ...defaultKeys] });
+  select(2);
+  expect(input("insertText", " ").defaultPrevented).toBe(true);
+  expect([materialize(h().getDoc()), h().selectionOffsets()]).toEqual([" ab!", { from: 4, to: 4 }]);
+  h().undo();
+  expect([materialize(h().getDoc()), h().selectionOffsets()]).toEqual([" ab", { from: 3, to: 3 }]);
+});
+
+test("a text: key is asked only for its own text, and an unclaimed one is typed", () => {
+  let asked = 0;
+  start(oneBlock("ab"), { keys: [keymap({ "text:x": [() => { asked++; return null; }] })] });
+  select(2);
+  input("insertText", "y");
+  expect(asked).toBe(0);
+  input("insertText", "x");
+  expect([asked, materialize(h().getDoc())]).toEqual([1, " abyx"]);
+});
+
+test("a text: key typed during a composition runs no command", () => {
+  let asked = 0;
+  start(oneBlock("ab"), { keys: [keymap({ "text: ": [() => { asked++; return {}; }] })] });
+  select(2);
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: " ", isComposing: true, cancelable: true, bubbles: true }));
+  root.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  input("insertText", " ");
+  expect(asked).toBe(0);
+});
+
+test("a text: key claimed with {} is prevented, typed nothing, and counts as a bail", () => {
+  const d = oneBlock("ab");
+  start(d, { keys: [keymap({ "text: ": [stay] })] });
+  select(2);
+  expect([input("insertText", " ").defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+});
+
+test("a text: command that throws is skipped and reported, and the text is typed", () => {
+  const skips: Skip[] = [];
+  start(oneBlock("ab"), { keys: [keymap({ "text: ": [() => { throw new Error("boom"); }] })], onSkip: (s) => skips.push(s) });
+  select(2);
+  input("insertText", " ");
+  expect([materialize(h().getDoc()), skips.map((s) => s.code), skips[0]?.detail]).toEqual([" ab ", ["hook-threw"], 'a command for "text: " threw and was skipped: boom']);
+});
+
+test("a text: key typed in a table cell is applied in that cell", () => {
+  const ISLAND = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AB"));
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW], [COL], { [cellKey(ROW, COL)]: cell })), {
+    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, keys: [keymap({ "text: ": [bang] })],
+  });
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="t:0|${cellKey(ROW, COL)}"]`)!;
+  select(2, 2, td);
+  expect(input("insertText", " ", td).defaultPrevented).toBe(true);
+  expect(materialize(docAtPath(h().getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW, COL) }]))).toBe(" AB!");
+});
+
+test("the character typed straight after a claimed text: key is typed, at the caret the claim left", () => {
+  start(oneBlock("ab"), { keys: [keymap({ "text: ": [bang] })] });
+  select(2);
+  input("insertText", " ");
+  expect(input("insertText", "x").defaultPrevented).toBe(true);
+  expect([materialize(h().getDoc()), h().selectionOffsets()]).toEqual([" ab!x", { from: 5, to: 5 }]);
+});
+
 test("stay claims a key and changes nothing", () => {
   const d = oneBlock("hello");
   start(d, { keys: [keymap({ "Mod-j": [stay] })] });
