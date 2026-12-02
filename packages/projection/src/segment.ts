@@ -122,7 +122,7 @@ export const declaredAttrs = (
 
 const NO_ISLAND_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
 
-export const attrFits = (value: unknown, type: AttrType): boolean =>
+export const attrFits = (value: unknown, type: AttrType): value is string | number | boolean =>
   typeof type === "string"
     ? type === "number" ? typeof value === "number" && Number.isFinite(value) : typeof value === type
     : type.some((member) => member === value);

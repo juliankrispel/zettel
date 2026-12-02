@@ -13,8 +13,10 @@ export interface PasteMark {
   readonly from: number;
   readonly to: number;
   readonly type: string;
-  readonly value?: unknown;
+  readonly value?: Value | undefined;
 }
+// What a pasted mark or attribute carries: the values a schema can declare.
+type Value = string | number | boolean;
 
 // The tags that are block boundaries in HTML, whether or not a view claims them.
 const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "OL", "P", "PRE", "SECTION", "TABLE", "UL"]);
@@ -44,10 +46,10 @@ const soleImage = (node: Node): HTMLElement | null => {
 
 interface InlineContent {
   readonly text: string;
-  readonly marks: readonly { readonly from: number; readonly to: number; readonly type: string; readonly value?: unknown }[];
+  readonly marks: readonly { readonly from: number; readonly to: number; readonly type: string; readonly value?: Value }[];
 }
 
-interface BlockClaim { readonly definition: BlockDef; readonly attrs: Readonly<Record<string, unknown>> }
+interface BlockClaim { readonly definition: BlockDef; readonly attrs: Readonly<Record<string, Value>> }
 interface IslandClaim { readonly island: Island; readonly build: (ctx: PasteCtx) => IslandRun }
 
 /**
@@ -60,7 +62,7 @@ class Reader {
   private readonly markViews: readonly Mark[];
   private readonly claims = new WeakMap<Element, BlockClaim | null>();
   private readonly builds = new WeakMap<Element, IslandClaim | null>();
-  private readonly marked = new WeakMap<Element, readonly { type: string; value?: unknown }[]>();
+  private readonly marked = new WeakMap<Element, readonly { type: string; value?: Value }[]>();
 
   constructor(views: readonly View[]) {
     this.islands = views.filter((v): v is Island => v.definition.kind === "island");
@@ -77,8 +79,10 @@ class Reader {
     for (const { definition, fromHtml } of this.blockViews) {
       const answer = fromHtml!(el);
       if (!answer) continue; // null, and from an untyped host undefined or false, passes
-      const attrs = Object.entries(definition.attrs).filter(([name, type]) => attrFits(answer[name], type));
-      found = { definition, attrs: Object.fromEntries(attrs.map(([name]) => [name, answer[name]])) };
+      found = { definition, attrs: Object.fromEntries(Object.entries(definition.attrs).flatMap(([name, type]) => {
+        const value = answer[name];
+        return attrFits(value, type) ? [[name, value]] : [];
+      })) };
       break;
     }
     this.claims.set(el, found);
@@ -99,7 +103,7 @@ class Reader {
   }
 
   /** Every mark a listed mark view puts on `el`'s text. */
-  marks(el: HTMLElement): readonly { type: string; value?: unknown }[] {
+  marks(el: HTMLElement): readonly { type: string; value?: Value }[] {
     let found = this.marked.get(el);
     if (found !== undefined) return found;
     found = this.markViews.flatMap(({ definition: { name, value: type }, fromHtml }) => {
@@ -129,7 +133,7 @@ class Reader {
 
   inline(nodes: Iterable<Node>): InlineContent {
     let value = "";
-    const marks: { from: number; to: number; type: string; value?: unknown }[] = [];
+    const marks: { from: number; to: number; type: string; value?: Value }[] = [];
     const walk = (node: Node): void => {
       if (node.nodeType === Node.TEXT_NODE) { value += node.nodeValue ?? ""; return; }
       if (!(node instanceof HTMLElement)) return;
@@ -320,14 +324,14 @@ class Builder {
   /** A block, split at its line breaks into same-type blocks (the model holds no in-block
    *  newline; a pasted <br> means Enter). `verbatim` text keeps its newlines. Returns the LAST
    *  block, so a nested list after "a<br>b" in an item follows "b". */
-  block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Readonly<Record<string, unknown>> = {}, verbatim = false): PositionId {
+  block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Readonly<Record<string, Value>> = {}, verbatim = false): PositionId {
     if (verbatim || !value.text.includes("\n")) return this.oneBlock(type, value, parent, attrs);
     let id: PositionId | undefined;
     for (const [i, line] of linesOf(value).entries()) id = this.oneBlock(type, line, parent, i === 0 ? attrs : {});
     return id!;
   }
 
-  private oneBlock(type: string, value: InlineContent, parent?: PositionId, attrs: Readonly<Record<string, unknown>> = {}): PositionId {
+  private oneBlock(type: string, value: InlineContent, parent?: PositionId, attrs: Readonly<Record<string, Value>> = {}): PositionId {
     const id = this.alloc.alloc(1)[0]!;
     this.content.push(marker(id, type, {}, parent));
     const off = this.at + this.inserted++;
@@ -389,7 +393,7 @@ class Builder {
    * directly inside the parent `<ul>`, beside the `<li>`s rather than inside one: that sub-list
    * belongs to the item before it. Reading only `:scope > li` dropped every nested item.
    */
-  listChildren(el: HTMLElement, list: PositionId, make?: (value: InlineContent, attrs: Record<string, unknown>) => PositionId): void {
+  listChildren(el: HTMLElement, list: PositionId, make?: (value: InlineContent, attrs: Record<string, Value>) => PositionId): void {
     let last: PositionId | null = null;
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (child.tagName === "LI") {
@@ -407,7 +411,7 @@ class Builder {
    * item's own text; a second text block in the same `<li>` becomes the next item. `make` is how
    * an item is minted, so a paste into a list can join its first item to the caret's item.
    */
-  listItem(el: HTMLElement, parent: PositionId, make = (value: InlineContent, attrs: Record<string, unknown>): PositionId => this.block("list-item", value, parent, attrs)): PositionId {
+  listItem(el: HTMLElement, parent: PositionId, make = (value: InlineContent, attrs: Record<string, Value>): PositionId => this.block("list-item", value, parent, attrs)): PositionId {
     const attrs = { ...this.r.block(el)?.attrs };
     const own = this.r.blockInline(this.r.directInlineNodes(el));
     const blockKids = ([...el.children] as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
@@ -428,7 +432,7 @@ class Builder {
   }
 
   /** A wrapper inside an `<li>` (`<div>`, or an inline element around blocks): its blocks read as the item's. */
-  private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value: InlineContent, attrs: Record<string, unknown>) => PositionId, attrs: Record<string, unknown>): void {
+  private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value: InlineContent, attrs: Record<string, Value>) => PositionId, attrs: Record<string, Value>): void {
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (TEXT_BLOCKS.has(child.tagName)) {
         const value = trimmed(this.r.blockInline(child.childNodes));
@@ -451,7 +455,7 @@ class Builder {
    */
   listBlocks(nodes: Iterable<Node>, list: PositionId, join?: PositionId, checked?: boolean): void {
     let joined = join === undefined;
-    const item = (value: InlineContent, attrs: Record<string, unknown> = {}): PositionId => {
+    const item = (value: InlineContent, attrs: Record<string, Value> = {}): PositionId => {
       const box = "checked" in attrs || checked === undefined ? attrs : { ...attrs, checked };
       if (!joined) {
         joined = true;

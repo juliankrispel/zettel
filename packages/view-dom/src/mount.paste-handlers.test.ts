@@ -2,13 +2,13 @@
 // The `paste` list (slice 4b): handlers asked in order as a key's commands are, `defaultPaste()`
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, apply, createSchema, defaultDefinitions, defineBlock, defineMark, doc, highClock, marker, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
+import { addMark, apply, createSchema, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, highClock, island, marker, offsetOf, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { cellKey, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { defaultPaste } from "./default-paste.js";
-import { view } from "./islands/island-view.js";
+import { view, type Island, type View } from "./islands/island-view.js";
 import type { Edit, EditorState, PasteHandler } from "./commands.js";
 
 let root: HTMLElement;
@@ -197,6 +197,139 @@ test("a block paste into an empty paragraph replaces it when its stored child is
   caretIn(root.querySelector("p")!, 0);
   firePaste("X\nY", "<p>X</p><p>Y</p>");
   expect(drawn()).toBe("<p>X</p><p>Y</p><p>kid</p>");
+});
+
+test("an island reading pasted HTML may ask the allocator for no ids, and gets none", () => {
+  const note = defineIsland("note");
+  const counts: number[] = [];
+  const reads: Island = {
+    definition: note,
+    view: () => document.createElement("div"),
+    fromHtml: (el) => el.tagName === "ASIDE" ? (ctx) => { counts.push(ctx.alloc.alloc(0).length); return island(ctx.alloc.alloc(1)[0]!, "note", {}, {}); } : null,
+  };
+  const schema = createSchema({ name: "notes", version: 1, textBlock: "paragraph", use: [defaultDefinitions, note] });
+  handle = mount(root, paraDoc(), { schema, views: [...defaultViews, reads], onSkip: (skip) => skips.push(skip) });
+  caretIn(root.querySelector("p")!, 5);
+  firePaste("n", "<aside>n</aside>");
+  expect(skips).toEqual([]);
+  expect(counts).toEqual([0]);
+  expect([...handle.getDoc().store.runs()].filter((r) => r.kind === "island")).toHaveLength(1);
+});
+
+// The blocks the default writes in a quote -- its lines, the block before the pasted ones, the
+// block after -- are the schema's text block.
+test("in a quote under a schema whose text block is not a paragraph, the default writes the text block", () => {
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: [defineBlock("line"), defineBlock("blockquote", { contains: ["line"] })] });
+  const quote = (): Doc => doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "abcd"));
+  handle = mount(root, quote(), { schema: lines });
+  caretIn(root.querySelector("blockquote")!, 2);
+  firePaste("x\ny");
+  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "abx"\n    line "ycd"');
+  handle.destroy();
+
+  handle = mount(root, quote(), { schema: lines });
+  caretIn(root.querySelector("blockquote")!, 2);
+  firePaste("X\nY", "<p>X</p><p>Y</p>");
+  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote\n    line "ab"\n    line "X"\n    line "Y"\n    line "cd"');
+});
+
+test("pasted blocks stay in a container that holds the schema's text block, though not a paragraph", () => {
+  const lines = createSchema({ name: "boxes", version: 1, textBlock: "line", use: [defineBlock("line"), defineBlock("box", { text: false, contains: ["line"] })] });
+  handle = mount(root, doc(marker(pid("b", 0), "box"), marker(pid("l", 0), "line", {}, pid("b", 0)), text(pid("l", 1), "ab")), { schema: lines });
+  caretIn(root.querySelector('[data-block-type="line"]')!, 2);
+  firePaste("X\nY", "<p>X</p><p>Y</p>");
+  expect(forestShape(handle.getDoc())).toBe('root\n  box\n    line "ab"\n    line "X"\n    line "Y"');
+});
+
+test("insertFromPasteAsQuotation is a paste: rich HTML is read, and plain lines are blocks", () => {
+  const fireQuotation = (plain: string, html: string): void => {
+    const event = new InputEvent("beforeinput", { inputType: "insertFromPasteAsQuotation", cancelable: true, bubbles: true });
+    Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? plain : type === "text/html" ? html : "" } });
+    root.dispatchEvent(event);
+  };
+  handle = mount(root, paraDoc());
+  caretIn(root.querySelector("p")!, 5);
+  fireQuotation("\none", "");
+  expect(drawn()).toBe("<p>hello</p><p>one</p>");
+  fireQuotation("b", "<b>b</b>");
+  expect(drawn()).toBe("<p>hello</p><p>one<strong>b</strong></p>");
+});
+
+const figureSchema = createSchema({ name: "figures", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
+const figureDoc = (): Doc => doc(
+  marker(pid("p", 0), "paragraph"), text(pid("p", 1), "a"),
+  marker(pid("h", 0), "paragraph"), island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}),
+);
+const liveIslands = (d: Doc): number => [...d.store.runs()].filter((r) => r.kind === "island" && !r.deleted).length;
+const selectFigure = (): void => {
+  const at = offsetOf(handle!.getDoc(), pid("f", 0))!;
+  handle!.debugWriteSelection({ lo: at, hi: at + 1 });
+};
+
+test("a rich paste over a selected island replaces it", () => {
+  const kinds: string[] = [];
+  handle = mount(root, figureDoc(), { schema: figureSchema, views: [...defaultViews, figure], paste: [(c, s) => { kinds.push(s.selection.kind); return null; }, defaultPaste()] });
+  selectFigure();
+  firePaste("X", "<b>X</b>");
+  expect(kinds).toEqual(["island"]);
+  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "a"\n  paragraph "X"');
+  expect(root.querySelector("strong")!.textContent).toBe("X");
+  expect(liveIslands(handle.getDoc())).toBe(0);
+});
+
+test("a plain paste over a selected island replaces it", () => {
+  handle = mount(root, figureDoc(), { schema: figureSchema, views: [...defaultViews, figure] });
+  selectFigure();
+  firePaste("X\nY");
+  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "a"\n  paragraph "X"\n  paragraph "Y"');
+  expect(liveIslands(handle.getDoc())).toBe(0);
+});
+
+// ---------------------------------------------------------------- known limits
+
+const throwingMark = (): { schema: ReturnType<typeof createSchema>; views: readonly View[] } => {
+  const highlight = defineMark("highlight", { expands: true });
+  const throws = view(highlight, () => document.createElement("mark"), { fromHtml: () => { throw new Error("view threw"); } });
+  return { schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight] }), views: [...defaultViews, throws] };
+};
+
+test("KNOWN LIMIT: when a view throws reading the HTML, lines pasted in a quote that holds its text leave the quote, and lines in a todo item get no box", () => {
+  handle = mount(root, doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted")), { ...throwingMark(), onSkip: (skip) => skips.push(skip) });
+  caretIn(root.querySelector("blockquote")!, 6);
+  firePaste("\none", "<mark>one</mark>");
+  expect(skips.map((s) => s.code)).toEqual(["hook-threw"]);
+  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "quoted"\n  paragraph "one"');
+  handle.destroy();
+
+  handle = mount(root, todoDoc(), throwingMark());
+  caretIn(root.querySelector("li")!, 3);
+  firePaste("\nbbb", "<mark>bbb</mark>");
+  expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "aaa"\n    list-item "bbb"');
+  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+});
+
+test("KNOWN LIMIT: plain lines pasted over a range covering a hidden block, from a quote or a todo item, are core's lines", () => {
+  const hidden = { showBlock: (type: string) => type !== "heading" };
+  const after = [marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"), marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world")];
+  const across = (from: Element, to: Element): void => {
+    const range = document.createRange();
+    range.setStart(document.createTreeWalker(from, NodeFilter.SHOW_TEXT).nextNode()!, 2);
+    range.setEnd(document.createTreeWalker(to, NodeFilter.SHOW_TEXT).nextNode()!, 3);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  };
+  handle = mount(root, doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"), ...after), hidden);
+  across(root.querySelector("blockquote")!, root.querySelector("p")!);
+  firePaste("x\ny");
+  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "qux"\n  paragraph "y"\n  heading "hidden"\n  paragraph "ld"');
+  handle.destroy();
+
+  const todo = doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "aaa"), ...after);
+  handle = mount(root, apply(todo, tx({ origin: "seed", peer: "s" }, setIslandAttr(pid("a", 1), "checked", false, pid("s", 0)))), hidden);
+  across(root.querySelector("li")!, root.querySelector("p")!);
+  firePaste("x\ny");
+  expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "aax"\n    list-item "y"\n  heading "hidden"\n  paragraph "ld"');
+  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
 });
 
 test("a paste over a range covering a hidden block asks no handler", () => {

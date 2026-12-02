@@ -9,6 +9,7 @@ import { fromDoc, serialize } from "@zettel/markdown";
 import { cellKey, tableIsland } from "@zettel/island-table";
 import { defaultViews, view } from "@zettel/view-dom";
 import { createEditor, type Editor } from "./editor.js";
+import { markdownPaste } from "./markdown-paste.js";
 
 let root: HTMLElement;
 let editor: Editor | undefined;
@@ -153,6 +154,13 @@ test("a view that throws reading the HTML beside markdown text is reported once 
   caretIn(root.querySelector("p")!, 5);
   firePaste("**b**", "<mark>b</mark>");
   expect(skips).toEqual(["hook-threw", "hook-threw"]);
+  expect(drawn()).toBe("<p>hello**b**</p>");
+});
+
+test("`paste: [markdownPaste]` alone with rich HTML beside markdown-looking text: markdown passes, and the plain text lands", () => {
+  open(paraDoc(), { paste: [markdownPaste] });
+  caretIn(root.querySelector("p")!, 5);
+  firePaste("**b**", "<i>x</i>");
   expect(drawn()).toBe("<p>hello**b**</p>");
 });
 

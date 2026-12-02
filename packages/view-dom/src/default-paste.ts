@@ -38,22 +38,22 @@ export const landPaste = (
   const { lo, hi, first, last, start, quote, list, box, offAt } = placeOf(state);
   const alloc = allocatorOf(state);
   // Where the pasted blocks are written: in the quote, in the list, or beside the caret's block
-  // when its container takes paragraphs; else at the top level.
+  // when its container takes the text block; else at the top level.
   const parent = quote ? first.id : list !== undefined ? list.id
-    : first.parent !== undefined && schema.canContain(first.parent.type, "paragraph") ? first.parent.id : undefined;
-  // Pasted blocks inside a quote go after a paragraph holding the quote's own text before the caret.
+    : first.parent !== undefined && schema.canContain(first.parent.type, schema.textBlock) ? first.parent.id : undefined;
+  // Pasted blocks inside a quote go after a text block holding the quote's own text before the caret.
   const container = block && quote && lo > offAt(first) + 1;
   // The text after the range keeps its own block, of its own type.
   const endOffset = hi - offAt(last) - 1;
   const tail = block && endOffset < last.length
-    ? (last.type === "blockquote" ? { type: "paragraph", parent: last.id } : { type: last.type, parent: last.parent?.id })
+    ? (last.type === "blockquote" ? { type: schema.textBlock, parent: last.id } : { type: last.type, parent: last.parent?.id })
     : undefined;
   const replaceEmpty = block && !quote && lo === hi && first.isEmpty && first.children.length === 0;
 
   const lid = replaceEmpty || hi > lo ? alloc.alloc(1)[0]! : undefined;
   const at = replaceEmpty ? offAt(first) : lo;
   const prefixId = container ? alloc.alloc(1)[0]! : undefined;
-  const prefix = prefixId === undefined ? undefined : spliceAt(doc, offAt(first) + 1, 0, [marker(prefixId, "paragraph", {}, first.id)]);
+  const prefix = prefixId === undefined ? undefined : spliceAt(doc, offAt(first) + 1, 0, [marker(prefixId, schema.textBlock, {}, first.id)]);
   // Into a list item, every pasted block becomes an item of that list: joining the caret's own
   // item, unless that item is empty and being replaced.
   const landing: ListLanding | undefined = block && list !== undefined
@@ -101,7 +101,7 @@ const plain = (state: EditorState, source: string): Edit | null => {
   const trims = list !== undefined && lines.some((line, i) => i > 0 && line !== line.trimStart());
   if (lines.length < 2 || !(quote || box || trims)) return null;
   const alloc = allocatorOf(state);
-  const sibling = quote ? { type: "paragraph", parent: first.id } : { type: "list-item", parent: list!.id };
+  const sibling = quote ? { type: state.schema.textBlock, parent: first.id } : { type: "list-item", parent: list!.id };
   const text = list === undefined ? lines.join("\n") : lines.map((line, i) => i > 0 ? line.trimStart() : line).join("\n");
   const plan = planEdit(state.doc, alloc, { kind: "paste", lo, hi, text, sibling }, undefined, undefined, state.schema);
   if (plan === null) return null;
@@ -122,6 +122,7 @@ const endOf = (content: readonly Run[], from: EditPoint): EditPoint => {
 const allocatorOf = (state: EditorState): Allocator => {
   let peer: string | undefined;
   const alloc = (n: number): PositionId[] => {
+    if (n === 0) return [];
     const id = state.id(n);
     peer = id.peer;
     return Array.from({ length: n }, (_, i) => ({ peer: id.peer, counter: id.counter + i }));
