@@ -1089,6 +1089,58 @@ at a list's first item (plain Backspace outdents).
 - Fix round 1 was independently re-reviewed (Ready). Fix round 2 (the second half of the refusal,
   one condition) was not.
 
+### Phase 3, slice 3b, as built (2026-12-02): the handle's named methods and Cmd+K
+
+`MountHandle` lost `toggleList`, `todoList`, `details`, `setBlockType`, `toggleMark` and `link`;
+`mount` and `createEditor` lost `promptFor`; core lost `tryLink` and its Cmd+K rule. Each is a
+command in `default-keys.ts`, run with `handle.run(command)` or bound to a key:
+
+```ts
+export const toggleList: Command        // the block at the selection's start: a list item leaves every list; any other becomes a bullet item
+export const toggleTodoList: Command    // the selected blocks become todo items, unchecked
+export const wrapInDetails: Command     // the selected blocks, under their common parent, go inside a new details
+export const setBlockType: <A extends AttrTypes>(block: BlockDef<A>) => Command
+export const promptLink: (ask?: (current: string | undefined) => string | null) => Command
+// defaultBindings gains "Mod-k": [promptLink()]
+// EditorState.id(count?) — with `count`, the first of that many consecutive ids, as inserted text needs
+```
+
+A host with its own prompt passes `keymap({ "Mod-k": [promptLink(ask)] })` ahead of `defaultKeys`.
+`createEditor` keeps `bold()`, `link(url)`, `toggleList()`, `todoList()`, `details()`,
+`setBlockType(name)` and the rest as calls to `run`; a name its schema lacks does nothing.
+
+The documents are the old methods', op for op and id for id (reviewed branch by branch), one undo
+step each. `mount.ts`: 9 lines added, 421 removed; whole-record walks in it 4 → 2.
+
+**Deliberate changes.**
+
+- The selection after a command is the one the person had, by block id and offset. The old
+  methods grew it to whole blocks. `wrapInDetails` still selects the new summary.
+- With no selection a command counts nothing in `bailed` (three methods used to count one). A
+  cancelled Cmd+K over a range counts one. Cmd+K on a selected island does not prompt.
+- `setBlockType` for a block the schema lacks does nothing; the old method wrote the name.
+- Only `Mod-k` is bound: Shift- or Alt-Cmd+K no longer link. Like every bound key, Cmd+K is not
+  claimed or prevented during a composition or when the editor holds no selection.
+- `wrapInDetails` commits as `"edit"`, not `"dispatch"`.
+- A selected block the surface hides is left alone; the old methods retyped or wrapped it.
+- A pending mark armed at a caret is dropped by these commands, as by any command.
+
+**Limits.**
+
+- `toggleTodoList` and `setBlockType(list-item)` project the record once per later selected block
+  through `after`; `setBlockType` otherwise only per later list item leaving a list (gated by a
+  count).
+- Changing blocks to a type the surface hides (`showBlock`) commits, then the caret write throws
+  out of `run`, before an undo entry is made. The old methods did the same; pinned as carried
+  over. Over two or more list items the command is skipped and reported instead.
+- `createEditor({ keys })` replaces the default keys, so a host's own keys without `Mod-k` leave
+  Cmd+K to the browser.
+- `activeMarks`, `ToggleMark`, the ArrowLeft rule and the paste fold still name types in core.
+- Source outside tests: 217 lines added, 511 removed (demos included).
+- Browser suites: ten full runs (1350 test runs) after the fix round, all passed. The first run of
+  the branch failed four tests ten times each: the playground page no longer had `todoList`, which
+  a browser test calls; the demo now wraps `run(toggleTodoList)`.
+
 ## Risks
 
 - **The behaviour inventory is tangled.** List behaviour in particular shares helpers across Tab,

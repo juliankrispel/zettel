@@ -103,9 +103,9 @@ const listOps = (state: EditorState, block: BlockHandle, family: ListFamily): Op
   return ops;
 };
 
-// Builds each of `blocks` with `build`, against the document the others before it left, as one
-// list of ops; a block no longer drawn is skipped. A block `alone` takes is built against `state`,
-// and the blocks after it do not see its ops.
+// Builds each of `blocks` with `build`, as one list of ops. A block `alone` takes is built against
+// `state`, and the blocks after it do not see its ops; any other is built against the document
+// the others like it left, and skipped when no longer drawn there.
 const chain = (state: EditorState, blocks: readonly BlockHandle[], build: (state: EditorState, block: BlockHandle) => readonly Op[], alone = (_block: BlockHandle): boolean => false): Op[] => {
   const ops: Op[] = [];
   let at = state, pending: Op[] = [];

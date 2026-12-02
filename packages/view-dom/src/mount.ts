@@ -2664,7 +2664,7 @@ export const mount = (
       // Re-entrancy guard: this NATIVE gesture's whole
       // commit -> syncDom (render + drainCommits) -> writeCaret -> pushUndo tail
       // runs inside `loop.runExclusive`, exactly like every API-initiated
-      // MountHandle entry point below (dispatch/undo/redo/toggleMark/...) --
+      // MountHandle entry point below (dispatch/undo/redo/run/...) --
       // see that object's own doc comment. Without this, `committing` would be
       // false while `syncDom`'s `drainCommits()` fires this commit's `onCommit`
       // listeners, so a listener that synchronously calls `handle.dispatch(...)`
