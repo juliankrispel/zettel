@@ -20,9 +20,11 @@ export interface PasteMark {
   readonly value?: unknown;
 }
 
-const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "OL", "P", "PRE", "SECTION", "TABLE", "UL"]);
+// The tags that are block boundaries in HTML, whether or not a view claims them: an item or a
+// summary no view claims still ends where it ends, rather than gluing onto its neighbour.
+const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "IMG", "LI", "OL", "P", "PRE", "SECTION", "SUMMARY", "TABLE", "UL"]);
 const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
-const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
+const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "SUMMARY"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
 
 /** A throw from a view's own paste code (`fromHtml`, an island's builder). mount contains it: the
@@ -79,7 +81,7 @@ class Reader {
     found = null;
     for (const { definition, fromHtml } of this.blockViews) {
       const answer = asked(() => fromHtml!(el));
-      if (answer === null) continue;
+      if (!answer) continue; // null, and from an untyped host undefined or false, passes
       const attrs = Object.entries(definition.attrs).filter(([name, type]) => attrFits(answer[name], type));
       found = { definition, attrs: Object.fromEntries(attrs.map(([name]) => [name, answer[name]])) };
       break;
@@ -95,7 +97,8 @@ class Reader {
     found = this.markViews.flatMap(({ definition: { name, value: type }, fromHtml }) => {
       const answer = asked(() => fromHtml!(el));
       if (type === undefined) return answer === true ? [{ type: name }] : [];
-      return answer !== "" && attrFits(answer, type) ? [{ type: name, value: answer }] : [];
+      // false passes here too, as it does for a block or an island, even for a boolean value.
+      return answer !== "" && answer !== false && attrFits(answer, type) ? [{ type: name, value: answer }] : [];
     });
     this.marked.set(el, found);
     return found;
@@ -251,7 +254,7 @@ const pasteCtx = (alloc: Allocator, schema: Schema, reader: Reader): PasteCtx =>
 const claimedBy = (el: HTMLElement, reader: Reader, alloc: Allocator, schema: Schema, before: () => void): { host: PositionId; run: IslandRun } | null => {
   for (const { definition, fromHtml } of reader.islands) {
     const build = asked(() => fromHtml?.(el) ?? null);
-    if (build === null) continue;
+    if (!build) continue;
     before();
     const host = alloc.alloc(1)[0]!;
     const run = asked(() => build(pasteCtx(alloc, schema, reader)));
@@ -354,8 +357,8 @@ class Builder {
   /** An element no view claims. */
   element(el: HTMLElement, parent?: PositionId): void {
     switch (el.tagName) {
-      // A figure is its caption, else its image's alt text; an image
-      // is its alt text; a table is each cell's content in document order.
+      // A figure is its caption, else its image's alt text; an image is its alt text; a table is
+      // each cell's content in document order.
       case "FIGURE": case "IMG": {
         const caption = el.querySelector("figcaption");
         const alt = (el.tagName === "IMG" ? el : el.querySelector("img"))?.getAttribute("alt");
@@ -369,12 +372,11 @@ class Builder {
         for (const cell of cells) this.blocks(cell.childNodes, parent);
         return;
       }
-      case "DIV": case "ARTICLE": case "ASIDE": case "SECTION":
+      case "HR": this.block(this.schema.textBlock, { text: "---", marks: [] }, parent); return;
+      // Anything else is its blocks when it holds any, else one text block of its inline content.
+      default:
         if ([...el.children].some((child) => this.r.blockLevel(child))) this.blocks(el.childNodes, parent);
         else this.block(this.schema.textBlock, this.r.blockInline(el.childNodes), parent);
-        return;
-      case "HR": this.block(this.schema.textBlock, { text: "---", marks: [] }, parent); return;
-      default: this.blocks(el.childNodes, parent);
     }
   }
 

@@ -105,7 +105,7 @@ const code = view(defaultBlocks.code, ({ lang }) => {
   return pre;
 }, {
   fromHtml: (el) => tagged(el, "PRE")
-    ? { lang: el.dataset["lang"] ?? /(?:^|\s)language-([^\s]+)/.exec(el.querySelector("code")?.className ?? "")?.[1] }
+    ? { lang: el.dataset["lang"] || /(?:^|\s)language-([^\s]+)/.exec(el.querySelector("code")?.className ?? "")?.[1] }
     : null,
 });
 

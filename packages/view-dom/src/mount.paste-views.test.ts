@@ -337,15 +337,18 @@ test("with a schema that has no heading, a pasted <h1> and a pasted `# x` are te
   expect(drawn()).toBe("<p>x</p>");
 });
 
-test("a mark or attribute the schema does not declare is not written", () => {
+// The default views read a heading, a code block, bold and a language; a schema of paragraphs
+// alone declares none of them, so what they read is rewritten after reading.
+test("what the views read but the schema does not declare: an unknown block is the text block, an undeclared mark or attribute is not written", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x"));
-  const marksWritten = (plain: string, html: string): string[] => {
-    const intent = intentOf("insertFromPaste", plain, 2, 2, "paragraph", html);
-    const plan = planEdit(d, createAllocator("user", 5), intent!, undefined, undefined, 1, paragraphsOnly);
-    return plan!.txn.ops.flatMap((op) => op.op === "mark" ? [op.markOp.type] : []);
+  const written = (plain: string, html: string): { markers: string[]; marks: string[] } => {
+    const intent = intentOf("insertFromPaste", plain, 2, 2, "paragraph", html, defaultViews);
+    const plan = planEdit(d, createAllocator("user", 5), intent!, undefined, undefined, 1, paragraphsOnly, defaultViews);
+    return { markers: markerTypes(apply(d, plan!.txn)), marks: plan!.txn.ops.flatMap((op) => op.op === "mark" ? [op.markOp.type] : []) };
   };
-  expect(marksWritten("b", "<b>b</b>")).toEqual([]);
-  expect(marksWritten("c", `<pre><code class="language-js">c</code></pre>`)).toEqual([]);
+  expect(written("b", "<b>b</b>")).toEqual({ markers: ["paragraph"], marks: [] });
+  expect(written("c", `<pre><code class="language-js">c</code></pre>`)).toEqual({ markers: ["paragraph", "paragraph"], marks: [] });
+  expect(written("h", "<h1>h</h1>")).toEqual({ markers: ["paragraph", "paragraph"], marks: [] });
 });
 
 // ---------------------------------------------------------------- the default vocabulary's rules (task 2)
@@ -385,4 +388,96 @@ test("a surface whose views leave out the defaults reads nothing: a pasted <stro
   firePaste("b", "<strong>b</strong>");
 
   expect(rootBlocks(project(handle.getDoc()))[0]!.inline.map((i) => i.kind === "text" ? [i.text, i.attrs["bold"]] : [])).toEqual([["xb", undefined]]);
+});
+
+// ---------------------------------------------------------------- fix round 1
+
+const textBlocksAfterX = (schemaFor: Parameters<typeof mount>[2], html: string, plain: string): { type: string; text: string }[] => {
+  handle = mount(root, xDoc(), schemaFor);
+  caretIn(root.firstElementChild!, 1);
+  firePaste(plain, html);
+  return blocksOf(handle.getDoc()).map(({ type, text }) => ({ type, text }));
+};
+
+test("an item or a summary no view claims is still a block boundary: views that leave out the defaults", () => {
+  expect(textBlocksAfterX({ views: [] }, "<ol><li>one</li><li>two</li></ol>", "one\ntwo")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "paragraph", text: "one" }, { type: "paragraph", text: "two" },
+  ]);
+  handle!.destroy();
+  expect(textBlocksAfterX({ views: [] }, "<details><summary>s</summary>t</details>", "s\nt")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "paragraph", text: "s" }, { type: "paragraph", text: "t" },
+  ]);
+});
+
+test("an item no view claims is still a block boundary: a schema without lists", () => {
+  expect(textBlocksAfterX({ schema: paragraphsOnly }, "<ol><li>one</li><li>two</li></ol>", "one\ntwo")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "paragraph", text: "one" }, { type: "paragraph", text: "two" },
+  ]);
+});
+
+test("a bare <li> outside a list, with the default views, lands as on the base: plain text", () => {
+  handle = mount(root, xDoc());
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("y", "<li>y</li>");
+
+  expect(drawn()).toBe("<p>xy</p>");
+});
+
+test("an empty data-lang writes no language", () => {
+  handle = mount(root, xDoc());
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("c", `<pre data-lang="">c</pre>`);
+
+  expect(blocksOf(handle.getDoc())[1]).toEqual({ type: "code", attrs: {}, text: "c" });
+});
+
+test("a block fromHtml answering undefined or false (an untyped host) passes", () => {
+  for (const answer of [undefined, false]) {
+    const loose = view(callout, drawCallout, { fromHtml: (() => answer) as unknown as () => null });
+    handle = mountPage(xDoc(), [...defaultViews, loose]);
+    caretIn(root.querySelector("p")!, 1);
+    expect(throwing(() => firePaste("hi", HOST_ASIDE))).toEqual({ errors: [], leftToBrowser: false });
+    expect(drawn()).toBe("<p>x</p><p>hi</p>");
+    expect(skips).toEqual([]);
+    handle.destroy();
+  }
+  handle = undefined;
+});
+
+test("a block fromHtml that throws while paste decides whether lone inline HTML is rich: plain text lands, one skip", () => {
+  handle = mountPage(xDoc(), [...defaultViews, view(callout, drawCallout, { fromHtml: threw })]);
+  caretIn(root.querySelector("p")!, 1);
+
+  expect(throwing(() => firePaste("one", "<span>one</span>"))).toEqual({ errors: [], leftToBrowser: false });
+  expect(drawn()).toBe("<p>xone</p>");
+  expect(skips.map((skip) => skip.code)).toEqual(["hook-threw"]);
+});
+
+// ---------------------------------------------------------------- known limits (as built)
+
+test("KNOWN LIMIT: a block-level child of a heading becomes a block after it", () => {
+  expect(textBlocksAfterX(undefined, "<h1>a<div>b</div></h1>", "ab")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "heading", text: "a" }, { type: "paragraph", text: "b" },
+  ]);
+  handle!.destroy();
+  expect(textBlocksAfterX(undefined, "<h2>a<img alt=z></h2>", "a")).toEqual([
+    { type: "paragraph", text: "x" }, { type: "heading-2", text: "a" }, { type: "paragraph", text: "z" },
+  ]);
+});
+
+test("KNOWN LIMIT: a markdown list under a schema without lists is an empty text block holding the items", () => {
+  handle = mount(root, xDoc(), { schema: paragraphsOnly });
+  caretIn(root.firstElementChild!, 1);
+  firePaste("- a\n- b", "");
+
+  const runs = [...handle.getDoc().store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [[r.markerType, r.parent === undefined ? "root" : "child"]] : r.kind === "text" && !r.deleted ? [[r.text]] : []);
+  expect(runs).toEqual([["paragraph", "root"], ["x"], ["paragraph", "root"], ["paragraph", "child"], ["a"], ["paragraph", "child"], ["b"]]);
+});
+
+test("KNOWN LIMIT: a callout inside a pasted list item is written under the item, which cannot hold it, so it draws after the list", () => {
+  handle = mountPage(xDoc(), readingViews);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("a\nb", `<ul><li>a<aside class="callout">b</aside></li></ul>`);
+
+  expect(drawn()).toBe(`<p>x</p><ul><li>a</li></ul><aside class="callout">b</aside>`);
 });
