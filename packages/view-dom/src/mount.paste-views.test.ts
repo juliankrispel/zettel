@@ -277,7 +277,8 @@ const threw = (): never => { throw new Error("threw"); };
 const throwers: readonly [string, View, string, string, string][] = [
   // [what, view, plain, html, what lands]: the block and island throws are met planning the edit,
   // the mark's deciding whether the HTML is rich at all.
-  ["a block's fromHtml", view(callout, drawCallout, { fromHtml: threw }), "one\ntwo", "<p>one</p><p>two</p>", "<p>xone</p><p>two</p>"],
+  // The default paragraph view claims the <p> first, so the callout view is asked only of the <aside>.
+  ["a block's fromHtml", view(callout, drawCallout, { fromHtml: threw }), "one\ntwo", "<p>one</p><aside>two</aside>", "<p>xone</p><p>two</p>"],
   ["a mark's fromHtml", view(highlight, drawHighlight, { fromHtml: threw }), "one", "<mark>one</mark>", "<p>xone</p>"],
   ["an island's fromHtml", noteView(threw), "one\ntwo", "<p>one</p><p>two</p>", "<p>xone</p><p>two</p>"],
   ["an island's builder", noteView((el) => el.tagName === "ASIDE" ? threw : null), "one\ntwo", "<p>one</p><aside>two</aside>", "<p>xone</p><p>two</p>"],
@@ -352,25 +353,36 @@ test("a mark or attribute the schema does not declare is not written", () => {
 const blocksOf = (d: Doc): { type: string; attrs: unknown; text: string }[] =>
   rootBlocks(project(d)).map((b) => ({ type: b.blockType, attrs: b.attrs ?? {}, text: b.inline.map((i) => i.kind === "text" ? i.text : "").join("") }));
 
-test("BASE: a code block with a language, copied as this editor draws it and pasted back, loses its language", () => {
+test("a code block with a language, copied as this editor draws it and pasted back, keeps its language", () => {
   const start = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "let x"), marker(pid("a", 10), "paragraph"), text(pid("a", 11), "y"));
   handle = mount(root, apply(start, tx({ origin: "seed", peer: "a" }, addMark(start, 0, 1, "lang", pid("a", 50), "js"))));
   const copied = drawn().replace("<p>y</p>", "");
   caretIn(root.querySelector("p")!, 1);
   firePaste("let x", copied);
 
-  expect(copied).toBe("<pre>let x</pre>");
+  expect(copied).toBe(`<pre data-lang="js">let x</pre>`);
   expect(blocksOf(handle.getDoc())).toEqual([
     { type: "code", attrs: { lang: "js" }, text: "let x" },
     { type: "paragraph", attrs: {}, text: "y" },
-    { type: "code", attrs: {}, text: "let x" },
+    { type: "code", attrs: { lang: "js" }, text: "let x" },
   ]);
 });
 
-test("BASE: a surface whose views leave out the defaults makes bold from a pasted <strong>", () => {
+test("a code block's language is also read from another editor's `language-…` class, and its newlines are kept", () => {
+  handle = mount(root, xDoc());
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("a\nb", `<pre><code class="language-ts">a\nb</code></pre>`);
+
+  expect(blocksOf(handle.getDoc())).toEqual([
+    { type: "paragraph", attrs: {}, text: "x" },
+    { type: "code", attrs: { lang: "ts" }, text: "a\nb" },
+  ]);
+});
+
+test("a surface whose views leave out the defaults reads nothing: a pasted <strong> is plain text", () => {
   handle = mount(root, xDoc(), { views: [] });
   caretIn(root.firstElementChild!, 1);
   firePaste("b", "<strong>b</strong>");
 
-  expect(rootBlocks(project(handle.getDoc()))[0]!.inline.map((i) => i.kind === "text" ? [i.text, i.attrs["bold"]] : [])).toEqual([["x", undefined], ["b", true]]);
+  expect(rootBlocks(project(handle.getDoc()))[0]!.inline.map((i) => i.kind === "text" ? [i.text, i.attrs["bold"]] : [])).toEqual([["xb", undefined]]);
 });

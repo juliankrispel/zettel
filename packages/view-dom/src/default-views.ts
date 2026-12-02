@@ -20,8 +20,14 @@ export const safeHref = (url: unknown): string | undefined => {
   return url;
 };
 
-const tag = (definition: MarkDef<undefined>, tagName: string): Mark<undefined> => view(definition, () => document.createElement(tagName));
-const block = (definition: BlockDef, tagName: string): Block => view(definition, () => document.createElement(tagName));
+// Each view reads back from pasted HTML what it draws, and what other editors write for the same thing.
+const tagged = (el: HTMLElement, ...tags: string[]): boolean => tags.includes(el.tagName);
+const tag = (definition: MarkDef<undefined>, tagName: string, fromHtml: (el: HTMLElement) => boolean): Mark<undefined> =>
+  view(definition, () => document.createElement(tagName), { fromHtml });
+const block = (definition: BlockDef, tagName: string, ...alsoReads: string[]): Block =>
+  view(definition, () => document.createElement(tagName), { fromHtml: (el) => tagged(el, tagName.toUpperCase(), ...alsoReads) ? {} : null });
+const weight = (el: HTMLElement): string => el.style.fontWeight.toLowerCase();
+const decorated = (el: HTMLElement, line: string): boolean => `${el.style.textDecorationLine} ${el.style.textDecoration}`.toLowerCase().includes(line);
 
 // A task item's box shows its state as ATTRIBUTES as well as the `checked` property, on the box and
 // on the item: a copy is serialized from attributes, and a selection that starts in the item's text
@@ -45,6 +51,15 @@ const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
   });
   li.append(box);
   return li;
+}, {
+  // A todo's state: its own box when the copy brought one, else the state written on the item
+  // above, which survives a copy that began mid-text. An <li> outside a list is not an item.
+  fromHtml: (el) => {
+    if (el.tagName !== "LI" || !el.parentElement?.matches("ul,ol")) return null;
+    const box = el.querySelector<HTMLInputElement>(":scope > input[type=checkbox]");
+    const stated = el.getAttribute("data-z-checked");
+    return { checked: box ? box.checked : stated === "true" ? true : stated === "false" ? false : undefined };
+  },
 });
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
@@ -74,12 +89,24 @@ const details = view(defaultBlocks.details, (_attrs, ctx) => {
   el.append(summary);
   ctx.text(summary);
   return el;
-});
+}, { fromHtml: (el) => tagged(el, "DETAILS") ? {} : null });
 
 const orderedList = view(defaultBlocks["ordered-list"], ({ start }) => {
   const ol = document.createElement("ol");
   if (start !== undefined && Number.isSafeInteger(start)) ol.setAttribute("start", String(start));
   return ol;
+}, { fromHtml: (el) => tagged(el, "OL") ? { start: el.hasAttribute("start") ? Number(el.getAttribute("start")) : undefined } : null });
+
+// A language rides on the <pre> as `data-lang`, so a copy brings it back; other editors put it on
+// the inner <code> as a `language-…` class.
+const code = view(defaultBlocks.code, ({ lang }) => {
+  const pre = document.createElement("pre");
+  if (lang !== undefined) pre.dataset["lang"] = lang;
+  return pre;
+}, {
+  fromHtml: (el) => tagged(el, "PRE")
+    ? { lang: el.dataset["lang"] ?? /(?:^|\s)language-([^\s]+)/.exec(el.querySelector("code")?.className ?? "")?.[1] }
+    : null,
 });
 
 // Marks with no value nest in list order, outermost first. `code` is last, and that position is
@@ -87,28 +114,28 @@ const orderedList = view(defaultBlocks["ordered-list"], ({ start }) => {
 // the innermost wrapper (spec § 5.3). <s>, not <del>, for strikethrough: deletion is record
 // liveness in Zettel, while this mark is presentation on live text.
 export const defaultViews: readonly View[] = [
-  block(defaultBlocks.paragraph, "p"),
+  block(defaultBlocks.paragraph, "p", "ADDRESS"),
   block(defaultBlocks.heading, "h1"),
   block(defaultBlocks["heading-2"], "h2"),
-  block(defaultBlocks["heading-3"], "h3"),
+  block(defaultBlocks["heading-3"], "h3", "H4", "H5", "H6"),
   listItem,
   block(defaultBlocks.blockquote, "blockquote"),
   block(defaultBlocks.list, "ul"),
   orderedList,
-  block(defaultBlocks.code, "pre"),
+  code,
   details,
-  tag(defaultMarks.bold, "strong"),
-  tag(defaultMarks.italic, "em"),
-  tag(defaultMarks.underline, "u"),
-  tag(defaultMarks.strikethrough, "s"),
+  tag(defaultMarks.bold, "strong", (el) => tagged(el, "STRONG", "B") || weight(el) === "bold" || Number.parseInt(weight(el), 10) >= 600),
+  tag(defaultMarks.italic, "em", (el) => tagged(el, "EM", "I") || /italic|oblique/.test(el.style.fontStyle)),
+  tag(defaultMarks.underline, "u", (el) => tagged(el, "U", "INS") || decorated(el, "underline")),
+  tag(defaultMarks.strikethrough, "s", (el) => tagged(el, "S", "STRIKE", "DEL") || decorated(el, "line-through")),
   // A blocked scheme still gets an <a>, with no href (inert), so the text and selection are unaffected.
   view(defaultMarks.link, (value) => {
     const a = document.createElement("a");
     const href = safeHref(value);
     if (href !== undefined) a.setAttribute("href", href);
     return a;
-  }),
-  tag(defaultMarks.code, "code"),
+  }, { fromHtml: (el) => tagged(el, "A") ? el.getAttribute("href") : null }),
+  tag(defaultMarks.code, "code", (el) => tagged(el, "CODE") && el.parentElement?.tagName !== "PRE"),
   // The whole name, verbatim: the chip assumes nothing about how a name is spelled.
   view(defaultInlineObjects.mention, ({ seat }) => {
     if (seat === undefined) return null;

@@ -40,27 +40,17 @@ const parsedBody = (source: string): HTMLElement | null => {
 
 const meaningful = (node: Node): boolean => node.nodeType !== Node.TEXT_NODE || (node.nodeValue ?? "").trim().length > 0;
 
+/** The image a paragraph holds and nothing else: that paragraph is read as the image. */
+const soleImage = (node: Node): HTMLElement | null => {
+  if (!(node instanceof HTMLElement) || (node.tagName !== "P" && node.tagName !== "ADDRESS")) return null;
+  const image = node.querySelector<HTMLElement>(":scope > img");
+  return image && [...node.childNodes].every((child) => child === image || !meaningful(child)) ? image : null;
+};
+
 interface InlineContent {
   readonly text: string;
   readonly marks: readonly { readonly from: number; readonly to: number; readonly type: string; readonly value?: unknown }[];
 }
-
-const marksFor = (el: HTMLElement): { type: string; value?: unknown }[] => {
-  const tag = el.tagName;
-  const out: { type: string; value?: unknown }[] = [];
-  const weight = el.style.fontWeight.toLowerCase();
-  const decoration = `${el.style.textDecorationLine} ${el.style.textDecoration}`.toLowerCase();
-  if (tag === "STRONG" || tag === "B" || weight === "bold" || Number.parseInt(weight, 10) >= 600) out.push({ type: "bold" });
-  if (tag === "EM" || tag === "I" || /italic|oblique/.test(el.style.fontStyle)) out.push({ type: "italic" });
-  if (tag === "U" || tag === "INS" || decoration.includes("underline")) out.push({ type: "underline" });
-  if (tag === "S" || tag === "STRIKE" || tag === "DEL" || decoration.includes("line-through")) out.push({ type: "strikethrough" });
-  if (tag === "CODE" && el.parentElement?.tagName !== "PRE") out.push({ type: "code" });
-  if (tag === "A") {
-    const href = el.getAttribute("href");
-    if (href) out.push({ type: "link", value: href });
-  }
-  return out;
-};
 
 interface BlockClaim { readonly definition: BlockDef; readonly attrs: Readonly<Record<string, unknown>> }
 
@@ -138,7 +128,7 @@ class Reader {
       const from = value.length;
       for (const child of node.childNodes) walk(child);
       const to = value.length;
-      if (to > from) for (const mark of [...marksFor(node), ...this.marks(node)]) marks.push({ from, to, ...mark });
+      if (to > from) for (const mark of this.marks(node)) marks.push({ from, to, ...mark });
     };
     for (const node of nodes) walk(node);
     return { text: value, marks };
@@ -293,16 +283,21 @@ class Builder {
 
   /** Asks the block views for `el`. A claimed block that holds text takes `el`'s inline nodes as
    *  its own; its block-level children are its children when it may contain any, else the blocks
-   *  after it. One that holds no text reads every child node as its children. */
+   *  after it. One that holds no text reads every child node as its children. Whichever view
+   *  claims them, a <pre> is read verbatim, a list by its items, and a <details> takes its text
+   *  from its <summary>. */
   private claimBlock(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
     const found = this.r.block(el);
     if (found === null) return false;
     flush();
-    const { definition, attrs } = found;
-    const own = definition.text ? this.r.directInlineNodes(el) : [];
-    const id = this.block(definition.name, this.r.blockInline(own), parent, attrs);
-    const rest = [...el.childNodes].filter((node) => !own.includes(node));
-    this.blocks(rest, !definition.text || definition.contains.length > 0 ? id : parent);
+    const { definition: { name, text, contains }, attrs } = found;
+    if (el.tagName === "PRE") { this.block(name, { text: el.textContent ?? "", marks: [] }, parent, attrs, true); return true; }
+    if (el.tagName === "UL" || el.tagName === "OL") { this.listChildren(el, this.block(name, undefined, parent, attrs)); return true; }
+    const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
+    const own = summary ? [...summary.childNodes] : text ? this.r.directInlineNodes(el) : [];
+    const id = this.block(name, this.r.blockInline(own), parent, attrs);
+    const rest = [...el.childNodes].filter((node) => node !== summary && !own.includes(node));
+    this.blocks(rest, !text || contains.length > 0 ? id : parent);
     return true;
   }
 
@@ -316,10 +311,10 @@ class Builder {
   }
 
   /** A block, split at its line breaks into same-type blocks (the model holds no in-block
-   *  newline; a pasted <br> means Enter). Code keeps its newlines. Returns the LAST block, so a
-   *  nested list after "a<br>b" in an item follows "b". */
-  block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Readonly<Record<string, unknown>> = {}): PositionId {
-    if (type === "code" || !value.text.includes("\n")) return this.oneBlock(type, value, parent, attrs);
+   *  newline; a pasted <br> means Enter). `verbatim` text keeps its newlines. Returns the LAST
+   *  block, so a nested list after "a<br>b" in an item follows "b". */
+  block(type: string, value: InlineContent = { text: "", marks: [] }, parent?: PositionId, attrs: Readonly<Record<string, unknown>> = {}, verbatim = false): PositionId {
+    if (verbatim || !value.text.includes("\n")) return this.oneBlock(type, value, parent, attrs);
     let id: PositionId | undefined;
     for (const [i, line] of linesOf(value).entries()) id = this.oneBlock(type, line, parent, i === 0 ? attrs : {});
     return id!;
@@ -340,7 +335,8 @@ class Builder {
       if (loose.some(meaningful)) this.block(this.schema.textBlock, this.r.inline(loose), parent);
       loose.length = 0;
     };
-    for (const node of nodes) {
+    for (const each of nodes) {
+      const node = soleImage(each) ?? each;
       if (node instanceof HTMLElement && (this.claim(node, parent, flush) || this.claimBlock(node, parent, flush))) continue;
       if (node instanceof HTMLElement && this.r.blockLevel(node)) {
         flush();
@@ -355,39 +351,10 @@ class Builder {
     flush();
   }
 
+  /** An element no view claims. */
   element(el: HTMLElement, parent?: PositionId): void {
     switch (el.tagName) {
-      case "H1": this.block("heading", this.r.blockInline(el.childNodes), parent); return;
-      case "H2": this.block("heading-2", this.r.blockInline(el.childNodes), parent); return;
-      case "H3": case "H4": case "H5": case "H6": this.block("heading-3", this.r.blockInline(el.childNodes), parent); return;
-      case "P": case "ADDRESS": {
-        const image = el.querySelector(":scope > img");
-        if (image && [...el.childNodes].every((node) => node === image || !meaningful(node))) this.blocks([image], parent);
-        else this.block(this.schema.textBlock, this.r.blockInline(el.childNodes), parent);
-        return;
-      }
-      case "PRE": {
-        const lang = /(?:^|\s)language-([^\s]+)/.exec(el.querySelector("code")?.className ?? "")?.[1];
-        this.block("code", { text: el.textContent ?? "", marks: [] }, parent, lang ? { lang } : {});
-        return;
-      }
-      case "BLOCKQUOTE": case "DETAILS": {
-        const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
-        const own = summary ? this.r.blockInline(summary.childNodes) : this.r.blockInline(this.r.directInlineNodes(el));
-        const id = this.block(el.tagName === "DETAILS" ? "details" : "blockquote", own, parent);
-        const children = el.tagName === "DETAILS"
-          ? [...el.childNodes].filter((node) => node !== summary)
-          : [...el.childNodes].filter((node) => !this.r.directInlineNodes(el).includes(node));
-        this.blocks(children, id);
-        return;
-      }
-      case "UL": case "OL": {
-        const attrs = el.tagName === "OL" && el.hasAttribute("start") ? { start: Number(el.getAttribute("start")) } : {};
-        const id = this.block(el.tagName === "OL" ? "ordered-list" : "list", { text: "", marks: [] }, parent, attrs);
-        this.listChildren(el, id);
-        return;
-      }
-      // Unclaimed by any view: a figure is its caption, else its image's alt text; an image
+      // A figure is its caption, else its image's alt text; an image
       // is its alt text; a table is each cell's content in document order.
       case "FIGURE": case "IMG": {
         const caption = el.querySelector("figcaption");
@@ -423,7 +390,7 @@ class Builder {
         last = this.listItem(child, list, make);
       } else if (child.tagName === "UL" || child.tagName === "OL") {
         if (last === null) last = make ? make({ text: "", marks: [] }, {}) : this.block("list-item", { text: "", marks: [] }, list);
-        this.element(child, last);
+        this.blocks([child], last);
       }
     }
   }
@@ -435,11 +402,7 @@ class Builder {
    * an item is minted, so a paste into a list can join its first item to the caret's item.
    */
   listItem(el: HTMLElement, parent: PositionId, make = (value: InlineContent, attrs: Record<string, unknown>): PositionId => this.block("list-item", value, parent, attrs)): PositionId {
-    // A todo's state: its own box when the copy brought one, else the state this editor writes on
-    // the item itself (render.ts's appendTaskCheckbox), which survives a copy that began mid-text.
-    const box = el.querySelector(":scope > input[type=checkbox]") as HTMLInputElement | null;
-    const stated = el.getAttribute("data-z-checked");
-    const attrs = box ? { checked: box.checked } : stated === "true" || stated === "false" ? { checked: stated === "true" } : {};
+    const attrs = { ...this.r.block(el)?.attrs };
     const own = this.r.blockInline(this.r.directInlineNodes(el));
     const blockKids = ([...el.children] as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
     let id: PositionId | null = null;
