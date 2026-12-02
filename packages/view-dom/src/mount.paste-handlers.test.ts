@@ -216,8 +216,8 @@ test("an island reading pasted HTML may ask the allocator for no ids, and gets n
   expect([...handle.getDoc().store.runs()].filter((r) => r.kind === "island")).toHaveLength(1);
 });
 
-// The blocks the default writes in a quote -- its lines, the block before the pasted ones, the
-// block after -- are the schema's text block.
+// The blocks the default writes in a quote -- its lines, the pasted blocks, the block after --
+// are the schema's text block.
 test("in a quote under a schema whose text block is not a paragraph, the default writes the text block", () => {
   const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: [defineBlock("line"), defineBlock("blockquote", { contains: ["line"] })] });
   const quote = (): Doc => doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "abcd"));
