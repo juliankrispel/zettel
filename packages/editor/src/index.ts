@@ -7,3 +7,4 @@ export {
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler,
 } from "@zettel/view-dom";
 export { markdownTyping } from "./markdown-typing.js";
+export { markdownPaste } from "./markdown-paste.js";

@@ -323,17 +323,11 @@ test("core's own refusal of what an island built is contained as a view's throw 
 const paragraphsOnly = createSchema({ name: "plain", version: 1, textBlock: "paragraph", use: [defaultBlocks.paragraph] });
 const markerTypes = (d: Doc): string[] => [...d.store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [r.markerType] : []);
 
-test("with a schema that has no heading, a pasted <h1> and a pasted `# x` are text blocks reading \"x\"", () => {
+// The pasted `# x` half is in @zettel/editor's markdown-paste.test.ts.
+test("with a schema that has no heading, a pasted <h1> is a text block reading \"x\"", () => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: paragraphsOnly });
   caretIn(root.firstElementChild!, 0);
   firePaste("x", "<h1>x</h1>");
-  expect(markerTypes(handle.getDoc())).toEqual(["paragraph"]);
-  expect(drawn()).toBe("<p>x</p>");
-  handle.destroy();
-
-  handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: paragraphsOnly });
-  caretIn(root.firstElementChild!, 0);
-  firePaste("# x", "");
   expect(markerTypes(handle.getDoc())).toEqual(["paragraph"]);
   expect(drawn()).toBe("<p>x</p>");
 });
@@ -515,15 +509,6 @@ test("a rich <li> with no list around it, pasted mid-paragraph, reads inline as 
   firePaste("a b", "<li>a <b>b</b></li>");
 
   expect(drawn()).toBe("<p>hea <strong>b</strong>llo</p>");
-});
-
-test("KNOWN LIMIT: a markdown list under a schema without lists is an empty text block holding the items", () => {
-  handle = mount(root, xDoc(), { schema: paragraphsOnly });
-  caretIn(root.firstElementChild!, 1);
-  firePaste("- a\n- b", "");
-
-  const runs = [...handle.getDoc().store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [[r.markerType, r.parent === undefined ? "root" : "child"]] : r.kind === "text" && !r.deleted ? [[r.text]] : []);
-  expect(runs).toEqual([["paragraph", "root"], ["x"], ["paragraph", "root"], ["paragraph", "child"], ["a"], ["paragraph", "child"], ["b"]]);
 });
 
 test("KNOWN LIMIT: a callout inside a pasted list item is written under the item, which cannot hold it, so it draws after the list", () => {

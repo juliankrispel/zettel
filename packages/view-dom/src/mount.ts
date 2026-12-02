@@ -432,7 +432,8 @@ export const mount = (
     // undo step. Not asked over a range covering a block `showBlock` hides, nor for an empty
     // clipboard. Unclaimed, the plain text lands: each further line a block of the schema's text
     // block under the caret block's parent when that parent (or the top level) can hold it, else
-    // of the caret block's own type there. Omitted -> `[defaultPaste()]`.
+    // of the caret block's own type there. Omitted -> `[defaultPaste()]`, which reads no Markdown:
+    // `@zettel/editor`'s `markdownPaste`, listed before it, does.
     paste?: readonly PasteHandler[];
   },
 ): MountHandle => {

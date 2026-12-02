@@ -2,7 +2,6 @@
 import { test, expect, beforeEach, afterEach, vi } from "vitest";
 import { createSchema, defaultDefinitions, defineIsland, doc, island, marker, text, pid, materialize, liveBlockIds, type Doc, type IslandRun } from "@zettel/model";
 import { project, rootBlocks, type BlockNode } from "@zettel/projection";
-import { fromDoc, serialize } from "@zettel/markdown";
 import { builtinIslandsForTest, figure, table, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
@@ -126,35 +125,14 @@ test("paste over a selection replaces it", () => {
   expect(handle.escapes()).toBe(0);
 });
 
-test("inline Markdown paste keeps the current block and applies its marks", () => {
+// Bare `mount` reads no Markdown: `@zettel/editor`'s `markdownPaste` does (markdown-paste.test.ts there).
+test("Markdown pasted through bare mount lands as its literal text", () => {
   handle = mount(root, paraDoc());
   caretIn("p", 0, 5);
   firePaste(" **bold** and *italic*");
 
-  expect(root.querySelector("p")!.textContent).toBe("hello bold and italic");
-  expect(root.querySelector("strong")!.textContent).toBe("bold");
-  expect(root.querySelector("em")!.textContent).toBe("italic");
-  expect(root.querySelectorAll("p")).toHaveLength(1);
-});
-
-test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
-  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
-  caretInEmpty("p");
-  firePaste(`# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two\n\n![diagram](${ASSET})`);
-
-  expect([...root.children].map((el) => el.tagName)).toEqual(["H1", "P", "UL", "P"]);
-  expect(root.querySelector("h1")!.textContent).toBe("Title");
-  expect(root.querySelector("strong")!.textContent).toBe("bold");
-  expect(root.querySelector("a")!.getAttribute("href")).toBe("https://example.com");
-  expect([...root.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["one", "two"]);
-  expect([...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((box) => box.checked)).toEqual([false, true]);
-  expect(root.querySelector("img")!.getAttribute("src")).toBe(ASSET);
-  expect(root.querySelector("img")!.alt).toBe("diagram");
-  expect(root.textContent).not.toContain("**");
-
-  handle.undo();
-  expect([...root.children].map((el) => el.tagName)).toEqual(["P"]);
-  expect(root.querySelector("p")!.innerHTML).toBe("<br>");
+  expect(root.querySelector("p")!.textContent).toBe("hello **bold** and *italic*");
+  expect(root.querySelector("strong")).toBeNull();
 });
 
 test("rich clipboard HTML preserves nested blocks and inline formatting", () => {
@@ -381,57 +359,6 @@ test("a paragraph holding only an asset image pastes as one figure with figure l
   firePaste("", root, `<p><img src="${ASSET}" alt="diagram"></p>`);
   expect(shapeOf(handle.getDoc())).toEqual(["paragraph diagram"]);
   expect(islandRuns(handle.getDoc())).toEqual([]);
-});
-
-test("a Markdown image pastes as the figure the HTML paste stores with figure listed, and as its alt text without", () => {
-  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, figure], schema: builtinSchema(figure) });
-  caretInEmpty("p");
-  firePaste(`![diagram](${ASSET})`);
-  const [run] = islandRuns(handle.getDoc());
-  expect(run!.islandType).toBe("figure");
-  expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
-  expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
-  handle.destroy();
-
-  handle = mount(root, emptyParaDoc());
-  caretInEmpty("p");
-  firePaste(`![diagram](${ASSET})`);
-  expect(shapeOf(handle.getDoc())).toEqual(["paragraph diagram"]);
-  expect(islandRuns(handle.getDoc())).toEqual([]);
-});
-
-test("a Markdown image pasted into a list item is the same figure with figure listed, and its alt text without", () => {
-  handle = mount(root, listDoc(), { views: [...defaultViews, figure], schema: builtinSchema(figure) });
-  caretIn("li", 0, 3);
-  firePaste(`![diagram](${ASSET})`);
-  const [run] = islandRuns(handle.getDoc());
-  expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
-  expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
-  handle.destroy();
-
-  handle = mount(root, listDoc());
-  caretIn("li", 0, 3);
-  firePaste(`![diagram](${ASSET})`);
-  expect(islandRuns(handle.getDoc())).toEqual([]);
-  expect(shapeOf(handle.getDoc())).toEqual(["list", "  list-item aaa", "paragraph diagram"]);
-});
-
-test("a pasted Markdown image exports back as the same Markdown line", () => {
-  const schema = builtinSchema(figure);
-  handle = mount(root, emptyParaDoc(), { views: [...defaultViews, figure], schema });
-  caretInEmpty("p");
-  firePaste(`![diagram](${ASSET})`);
-  expect(serialize(fromDoc(handle.getDoc(), undefined, schema))).toBe(`![diagram](${ASSET})\n`);
-});
-
-test("unsupported Markdown tables stay literal instead of being flattened", () => {
-  handle = mount(root, emptyParaDoc());
-  caretInEmpty("p");
-  firePaste("| **heading** | other |\n| --- | --- |\n| value | value |");
-
-  expect(root.querySelector("strong")).toBeNull();
-  expect(root.textContent).toContain("**heading**");
-  expect(root.textContent).toContain("| --- | --- |");
 });
 
 test("multi-line paste in a paragraph makes one paragraph per line", () => {

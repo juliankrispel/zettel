@@ -127,7 +127,8 @@ test("Enter in an empty legacy leaf blockquote exits to a root paragraph", () =>
 
 for (const nested of [false, true]) {
   for (const body of ["", "before after"]) {
-    for (const format of ["html", "markdown"] as const) {
+    // The markdown variant is in @zettel/editor's markdown-paste.test.ts.
+    for (const format of ["html"] as const) {
       test(`${format} headline paste stays inside a ${nested ? "container" : "leaf"} quote with ${body ? "text" : "no text"}, including undo/redo`, () => {
         const q = pid("q", 0);
         handle = mount(root, doc(

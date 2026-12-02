@@ -1,9 +1,10 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, defaultViews, defaultKeys, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
+import { mount, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { markdownTyping } from "./markdown-typing.js";
+import { markdownPaste } from "./markdown-paste.js";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -331,7 +332,8 @@ export const createEditor = (opts?: {
   // marker id, never from tree order). Omitted -> every block renders, unchanged.
   showBlock?: (blockType: string) => boolean;
   // Pass-through to core view-dom `mount`'s own `paste` option: the handlers a paste asks, in
-  // order. Omitted -> `mount`'s default.
+  // order. Omitted -> `[markdownPaste, defaultPaste()]`: rich HTML, else recognised Markdown, else
+  // plain text (`markdownPaste` returns null beside rich HTML).
   paste?: readonly PasteHandler[];
   // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
@@ -435,15 +437,14 @@ export const createEditor = (opts?: {
         alloc?: Allocator;
         showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
-        paste?: readonly PasteHandler[];
+        paste: readonly PasteHandler[];
         schema: Schema;
         views: readonly View[] | undefined;
         keys: readonly Keymap[];
-      } = { peer, decorations, schema, views, keys: opts?.keys ?? [markdownTyping, ...defaultKeys] };
+      } = { peer, decorations, schema, views, keys: opts?.keys ?? [markdownTyping, ...defaultKeys], paste: opts?.paste ?? [markdownPaste, defaultPaste()] };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
-      if (opts?.paste !== undefined) mountOpts.paste = opts.paste;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;

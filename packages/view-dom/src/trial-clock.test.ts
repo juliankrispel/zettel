@@ -31,12 +31,12 @@ test("a paste over text that was deleted and undone anchors its marks on the doc
   expect(materialize(handle.getDoc())).toBe(" hello world");
   expect(highClock(handle.getDoc())).toBeGreaterThan(1);
 
-  // The edit `defaultPaste` makes for "**X**" over "world", read at the live selection.
+  // The edit `defaultPaste` makes for a bold "X" over "world", read at the live selection.
   selectWorld();
   let state: EditorState | undefined;
   handle.run((s) => { state = s; return null; });
   const before = handle.getDoc();
-  const edit = defaultPaste()({ text: "**X**", html: "" }, state!);
+  const edit = defaultPaste()({ text: "X", html: "<b>X</b>" }, state!);
   if (edit?.ops === undefined) throw new Error("paste planned nothing");
   const clock = highClock(before) + 1;
   const splices = edit.ops.filter((op): op is Exclude<Op, MarkChange> => op.op !== "mark");
@@ -58,14 +58,14 @@ test("a paste over text that was deleted and undone anchors its marks on the doc
 
   // And through the surface, the same paste lands bold.
   selectWorld();
-  firePaste("**X**");
+  firePaste("X", "<b>X</b>");
   expect(root.innerHTML.replace(/ data-z="[^"]*"/g, "")).toContain("hello <strong>X</strong>");
   expect(materialize(handle.getDoc())).toBe(" hello X");
 });
 
-const firePaste = (plain: string): void => {
+const firePaste = (plain: string, html: string): void => {
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
-  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? plain : "" } });
+  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? plain : type === "text/html" ? html : "" } });
   root.dispatchEvent(event);
 };
 

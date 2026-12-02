@@ -158,24 +158,26 @@ test("a rich paste over a range covering a hidden block lands as its plain text,
 
 // ---------------------------------------------------------------- markdown through bare mount
 
-test("PIN: markdown pasted in a list item through mount", () => {
+// Flipped by slice 4b: bare `mount` reads no Markdown, so these land as their literal text. The
+// base results are pinned through `createEditor` in @zettel/editor's markdown-paste.test.ts.
+test("markdown pasted in a list item through bare mount lands as its literal text", () => {
   handle = mount(root, listDoc());
   caretIn(root.querySelector("li")!, 3);
   firePaste("**b** one\n\n- two\n- three");
-  expect(drawn()).toBe("<ul><li>aaa<strong>b</strong> one</li><li>two</li><li>three</li></ul>");
+  expect(drawn()).toBe("<ul><li>aaa**b** one</li><li><br></li><li>- two</li><li>- three</li></ul>");
 });
 
-test("PIN: markdown pasted in a quote through mount", () => {
+test("markdown pasted in a quote through bare mount lands as its literal text", () => {
   handle = mount(root, quoteDoc());
   caretIn(root.querySelector("blockquote p")!, 6);
   firePaste("# T\n\n**b**");
-  expect(drawn()).toBe("<blockquote><p>quoted</p><h1>T</h1><p><strong>b</strong></p></blockquote>");
+  expect(drawn()).toBe("<blockquote><p>quoted# T</p><p><br></p><p>**b**</p></blockquote>");
 });
 
-test("PIN: markdown pasted in a table cell through mount", () => {
+test("markdown pasted in a table cell through bare mount lands as its literal text", () => {
   handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: createSchema({ name: "pins", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] }) });
   const td = root.querySelector<HTMLElement>("td")!;
   caretIn(td.querySelector("p")!, 4);
   firePaste("**b**\n\n- one\n- two", "", td);
-  expect(drawn(td)).toBe("<p>cell</p><p><strong>b</strong></p><ul><li>one</li><li>two</li></ul>");
+  expect(drawn(td)).toBe("<p>cell**b**</p><p><br></p><p>- one</p><p>- two</p>");
 });
