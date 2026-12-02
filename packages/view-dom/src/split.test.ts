@@ -420,6 +420,9 @@ for (const [where, lo, hi, after, caret] of [
     select(lo, hi);
     expect(enter().defaultPrevented).toBe(true);
     expect([shape().replace("[island]", ""), h().selectionOffsets()]).toEqual([after, { from: caret, to: caret }]);
+    h().undo();
+    h().redo();
+    expect([shape().replace("[island]", ""), h().selectionOffsets()]).toEqual([after, { from: caret, to: caret }]);
   });
 }
 

@@ -984,7 +984,10 @@ Limits:
   Pinned for one peer; not examined under concurrent edits. The code it replaces used one
   ordered splice.
 - With `keys: []`, Enter in a list item, a quoted paragraph or a details child makes a
-  top-level paragraph (pinned).
+  top-level paragraph, which the reader sees AFTER the whole list, quote or details, not where
+  the caret was (pinned). A host's own container block gets the same result with the default
+  keys until the host binds Enter for it.
+- Undo then redo of `splitQuote` at a quote's start keeps the two paragraphs in order (pinned).
 - A host keymap never sees Enter in an empty list item at a cursor.
 - Source outside tests: 155 lines added, 227 removed.
 - Browser suites on rebuilt bundles after the fix round: ten full runs (1350 test runs), 1346
