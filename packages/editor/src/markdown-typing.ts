@@ -42,7 +42,8 @@ const fence: Command = (state) => {
 // "`x`" then a space: the backticks go, the text between them is code, and a plain space follows.
 const inlineCode: Command = (state) => {
   const at = typing(state);
-  if (at === null || state.schema.mark(defaultMarks.code.name) === undefined) return null;
+  // A fence is never inline code, even where the fence itself is refused.
+  if (at === null || at.before.startsWith(FENCE) || state.schema.mark(defaultMarks.code.name) === undefined) return null;
   const t = at.before, close = t.length - 1, open = t.lastIndexOf("`", close - 1);
   if (close < 2 || t[close] !== "`" || t[close - 1] === "`" || open < 0 || t[open + 1] === "`") return null;
   if (t[open - 1] === "\\" || t[close - 1] === "\\" || t.slice(open + 1, close).includes("\n")) return null;

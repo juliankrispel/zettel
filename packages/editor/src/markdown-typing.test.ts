@@ -166,6 +166,24 @@ test("LIMIT: the caret asked at the start of an emptied item with a child reads 
   const asked = at();
   type("a");
   expect([asked, shape()]).toEqual([{ from: 3, to: 3 }, 'list\n  list-item ☐\n    paragraph "achild"']);
+
+  // The control, no rule: a command that only moves the caret to an empty item's start reads back
+  // there in a plain item, and at the child's start in a task item.
+  const base = doc(marker(L, "list"), marker(I, "list-item", {}, L), ...block(P, "paragraph", "child", I));
+  const moveToItem = (d: Doc) => {
+    start(d);
+    caret(2);
+    ed().run(() => ({ selection: { anchor: { block: I, offset: 0 } } }));
+    return at();
+  };
+  expect([moveToItem(base), moveToItem(applyOp(base, setIslandAttr(I, "checked", false, pid("k", 0))))]).toEqual([{ from: 2, to: 2 }, { from: 3, to: 3 }]);
+});
+
+test.each(["```x`", "``` `x`"])("a refused fence is not inline code either: %j and a space on a list item is typed", (s) => {
+  start(doc(marker(L, "list"), ...block(I, "list-item", s, L)));
+  caret(s.length);
+  type(" ");
+  expect(shape()).toBe(`list\n  list-item "${s} "`);
 });
 
 test("a block with children is not converted", () => {
@@ -360,9 +378,10 @@ test("a fence whose language ends a composition with Enter (keydown isComposing,
   expect(shape()).toBe('paragraph "```ts"');
 });
 
-// The fence reads the model's text, which does not yet hold the composed "ts"; its commit redraws
-// the block, and the composition's text is then lost. With defaultKeys alone the same events
-// change nothing until compositionend commits "```ts".
+// Observed, mechanism not established: the fence reads the model's text, which does not yet hold
+// the composed "ts", and after compositionend the composed text is gone. With defaultKeys alone
+// the same events change nothing until compositionend commits "```ts" (why no split happens there
+// is not established either).
 test("DIFFERS FROM THE OLD RULE: an insertParagraph while the composition is still open converts the fence, and the composed text is lost", () => {
   composeThenEnter("```", "```ts");
   input("insertParagraph");
