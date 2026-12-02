@@ -949,7 +949,7 @@ export const splitInDetails: Command;
 - `Enter` is bound like a key but is asked only on the input that would split a block, never on
   keydown. In a code block that is only Enter on the empty last line, and the command sees a
   range over that line's newline. An Enter command can be asked while an IME composition is
-  ending, as the built-in rules always were.
+  ending, as the built-in rules always were. (Changed in slice 3c: not while one is open.)
 - A claimed Enter is applied by `applyEdit`: one undo step, undo restores the real selection.
 
 What stays in core for Enter: the empty list item at a cursor outdents, before any keymap (until
@@ -1146,6 +1146,62 @@ added, 28 removed; whole-record walks in `mount.ts` 4 → 2.
 - Browser suites: ten full runs (1350 test runs) after the fix round, all passed. The first run of
   the branch failed four tests ten times each: the playground page no longer had `todoList`, which
   a browser test calls; the demo now wraps `run(toggleTodoList)`.
+
+### Phase 3, slice 3c, as built (2026-12-02): markdown typing rules
+
+New behaviour, not a move: the rules existed as two files nothing called. A `createEditor` surface
+that passes no `keys` now converts typed markdown.
+
+```ts
+// @zettel/view-dom: a key form
+keymap({ "text: ": [command] })   // asked when " " is about to be typed; claimed, it is not typed
+
+// @zettel/editor
+export const markdownTyping: Keymap   // { "text: ": [fence, inlineCode, blockTrigger], Enter: [fence] }
+// createEditor with no `keys`: [markdownTyping, ...defaultKeys]. With `keys`: exactly those.
+
+// @zettel/view-dom, exported for it (was default-keys' private listOps)
+intoList(state, block, family, as?: { parent?: BlockHandle; attrs? }): Op[]
+```
+
+`# `, `## `, `### `, `> ` turn the block; `- `, `* `, `+ `, `N. `, `[ ] `, `[x] ` make it a list
+item, joining the list of its kind before it and folding in those after, inside the block's
+parent, an ordered list starting at N; `[ ] ` on a list item sets only `checked`; a fence with its
+language then a space or Enter makes a code block; `` `x` `` then a space marks `x` as code. A
+block rule fires only when the text before a cursor is the whole trigger; none fires in a code
+block, over a range, on an island, on a block with children, or where the schema does not let the
+parent hold the result. One undo step; undo gives back the trigger as typed, without the space.
+
+`markdown-typing.ts` is 93 lines. Deleted: `matchInputRule`, `inputRuleOps`, `InputRule`, 266
+lines of source. `mount.ts` gained 14 lines net: where `text:` is asked, and a debug counter.
+
+**Changes in core.**
+
+- `text:<data>` is asked on a cancelable `insertText` with data. `handle.insertText` does not ask.
+- Enter and `text:` are not asked while a composition is open (the page is then ahead of the
+  record, so a command would read stale text), nor over a range covering a block the surface
+  hides. Before, Enter commands were asked during an open composition: `splitListItem` threw and
+  was skipped; with these rules a fence converted and the composed text was lost.
+- A keystroke with no binding builds no editor state (`handle.states()`, a debug counter, gates it).
+
+**Deliberate differences from the old rule functions.** A paragraph whose stored parent is missing
+converts (it is drawn at the top level). Children are the drawn ones. `start` and `checked` are
+written in a different order; the documents are the same.
+
+**Limits.**
+
+- `capabilities.markdownHeadings`, `markdownImages` and `nestedMarkdown` govern a paste only;
+  typing `# ` still makes a heading. Typing rules are closed by passing `keys` without
+  `markdownTyping`. Open for Julian.
+- Enter arriving as `insertParagraph` in the middle of a block while a composition is open: core's
+  own split runs at a stale offset and the composed text is lost, with any keys. Older than this
+  slice (by reading), pinned. Whether an engine sends that sequence is not established.
+- The rules also fire in table cells (pinned, intended) and figure captions (pinned as a limit).
+- `[ ] ` on a list item that has a child: the next typed character lands in the child, as in any
+  empty task item with a child.
+- A host passing its own `keys` gets no rules unless it lists `markdownTyping`.
+- Browser tests: three, typed on a real keyboard in Chromium and WebKit, on a new demo page. No
+  mobile keyboard, no real IME.
 
 ## Risks
 
