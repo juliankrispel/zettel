@@ -63,6 +63,8 @@ export const defaultPaste = (): PasteHandler => (clipboard, state) => {
   // paste of nothing: the plain text beside it still holds the words. An empty transaction is
   // refused by the client ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
   if (built === null || built.content.length === 0) return plain(state, clipboard.text, lo, hi, start, first, quote, list, box, alloc);
+  // The caret ends the pasted content, before the tail.
+  const caret = endOf(built.content, prefixId === undefined ? start : { block: prefixId, offset: lo - offAt(first) - 1 });
   if (tail) built.content.push(marker(alloc.alloc(1)[0]!, tail.type, {}, tail.parent));
   const ops = [spliceAt(doc, at, replaceEmpty ? 1 : hi - lo, built.content, undefined, undefined, lid)];
   if (prefix) ops.unshift(prefix);
@@ -70,8 +72,7 @@ export const defaultPaste = (): PasteHandler => (clipboard, state) => {
   // carry (txn-loop.ts's `nextClock`), so the trial resolves every register as the commit will.
   const after = apply(doc, tx({ origin: "user", peer: alloc.peer, clock: Math.min(highClock(doc) + 1, MAX_CLOCK) }, ...ops));
   const markOps = built.marks.map((mark) => addMark(after, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
-  const from = prefixId === undefined ? start : { block: prefixId, offset: lo - offAt(first) - 1 };
-  return { ops: [...ops, ...markOps], selection: { anchor: endOf(built.content, from) } };
+  return { ops: [...ops, ...markOps], selection: { anchor: caret } };
 };
 
 // Plain text where a name decides it; null where core's own lines are the same.

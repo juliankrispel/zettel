@@ -2,14 +2,14 @@
 // The `paste` list (slice 4b): handlers asked in order as a key's commands are, `defaultPaste()`
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { apply, createSchema, defaultDefinitions, defineMark, doc, marker, pid, setIslandAttr, text, tx, materialize, type Doc, type Skip } from "@zettel/model";
+import { addMark, apply, createSchema, defaultDefinitions, defineMark, doc, highClock, marker, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { defaultPaste } from "./default-paste.js";
 import { view } from "./islands/island-view.js";
-import type { PasteHandler } from "./commands.js";
+import type { Edit, EditorState, PasteHandler } from "./commands.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -183,6 +183,14 @@ test("a paste over a range covering a hidden block asks no handler", () => {
   expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "heX"\n  heading "hidden"\n  paragraph "ld"');
 });
 
+test("a block paste mid-text leaves the caret at the end of the last pasted block, before the text that followed", () => {
+  handle = mount(root, paraDoc());
+  caretIn(root.querySelector("p")!, 2);
+  firePaste("X\nY", "<p>X</p><p>Y</p>");
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "!", cancelable: true, bubbles: true }));
+  expect([...root.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["he", "X", "Y!", "llo"]);
+});
+
 // ---------------------------------------------------------------- the default in a table cell
 
 const cellSchema = createSchema({ name: "cells", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
@@ -200,6 +208,40 @@ test("a rich paste in a table cell lands with its mark and its block attribute o
   caretIn(td.querySelector("p")!, 4);
   firePaste("x", OL, td);
   expect(drawn(td)).toBe(`<p>cell</p><ol start="3"><li><strong>x</strong></li></ol>`);
+});
+
+// The trial-clock case (trial-clock.test.ts) in a cell: the text's registers already carry the
+// undo's clocked stamps, so a trial at a clock below them would place the bold elsewhere.
+test("a rich paste over cell text that was deleted and undone places its mark on the document the commit produces", () => {
+  let seen: { state: EditorState; edit: Edit | null } | undefined;
+  const recorded: PasteHandler = (clipboard, state) => {
+    const edit = defaultPaste()(clipboard, state);
+    seen = { state, edit };
+    return edit;
+  };
+  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: cellSchema, paste: [recorded] });
+  const td = (): HTMLElement => root.querySelector<HTMLElement>("td")!;
+  selectIn(td().querySelector("p")!, 1, 3);
+  td().dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+  expect(drawn(td())).toBe("<p>cl</p>");
+  handle.undo();
+  expect(drawn(td())).toBe("<p>cell</p>");
+  // The clock the commit will carry: the loop's, read off the whole record.
+  const clock = highClock(handle.getDoc()) + 1;
+  expect(clock).toBeGreaterThan(2);
+
+  selectIn(td().querySelector("p")!, 1, 3);
+  firePaste("x", "<b>x</b>", td());
+  expect(drawn(td())).toBe("<p>c<strong>x</strong>l</p>");
+
+  // The oracle: the pasted text applied to the cell's document at the commit's clock, and the bold
+  // placed over the "x" there. The handler's mark must be exactly this one.
+  const ops = seen!.edit!.ops!;
+  const splices = ops.filter((op): op is Exclude<Op, MarkChange> => op.op !== "mark");
+  const [bold] = ops.filter((op): op is MarkChange => op.op === "mark");
+  const committed = apply(seen!.state.doc, tx({ origin: "user", peer: "user", clock }, ...splices));
+  const xOff = materialize(committed).indexOf("x");
+  expect(bold).toEqual(addMark(committed, xOff, xOff + 1, "bold", bold!.markOp.id, undefined, undefined, cellSchema));
 });
 
 test("the same over a range inside the cell", () => {
