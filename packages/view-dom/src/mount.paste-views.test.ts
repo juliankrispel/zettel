@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { addMark, apply, createAllocator, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
+import { project, rootBlocks } from "@zettel/projection";
 import { cellKey, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
@@ -244,7 +245,7 @@ test("a host <aside> pasted into a quote, the view not reading: a paragraph in t
 
 // The callout is written under the quote, as the paragraph was; a quote cannot contain a callout,
 // so it reads after the quote, as an island's host paragraph under a list reads after the list.
-test("a host <aside> pasted into a quote, the view reading: a callout under the quote, which reads after it", () => {
+test("a host <aside> pasted into a quote, the view reading: a callout written under the quote lands after the quote", () => {
   handle = mountPage(quoteDoc(), readingViews);
   caretIn(root.querySelector("blockquote p")!, 6);
   firePaste("hi", HOST_ASIDE);
@@ -344,4 +345,32 @@ test("a mark or attribute the schema does not declare is not written", () => {
   };
   expect(marksWritten("b", "<b>b</b>")).toEqual([]);
   expect(marksWritten("c", `<pre><code class="language-js">c</code></pre>`)).toEqual([]);
+});
+
+// ---------------------------------------------------------------- the default vocabulary's rules (task 2)
+
+const blocksOf = (d: Doc): { type: string; attrs: unknown; text: string }[] =>
+  rootBlocks(project(d)).map((b) => ({ type: b.blockType, attrs: b.attrs ?? {}, text: b.inline.map((i) => i.kind === "text" ? i.text : "").join("") }));
+
+test("BASE: a code block with a language, copied as this editor draws it and pasted back, loses its language", () => {
+  const start = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "let x"), marker(pid("a", 10), "paragraph"), text(pid("a", 11), "y"));
+  handle = mount(root, apply(start, tx({ origin: "seed", peer: "a" }, addMark(start, 0, 1, "lang", pid("a", 50), "js"))));
+  const copied = drawn().replace("<p>y</p>", "");
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("let x", copied);
+
+  expect(copied).toBe("<pre>let x</pre>");
+  expect(blocksOf(handle.getDoc())).toEqual([
+    { type: "code", attrs: { lang: "js" }, text: "let x" },
+    { type: "paragraph", attrs: {}, text: "y" },
+    { type: "code", attrs: {}, text: "let x" },
+  ]);
+});
+
+test("BASE: a surface whose views leave out the defaults makes bold from a pasted <strong>", () => {
+  handle = mount(root, xDoc(), { views: [] });
+  caretIn(root.firstElementChild!, 1);
+  firePaste("b", "<strong>b</strong>");
+
+  expect(rootBlocks(project(handle.getDoc()))[0]!.inline.map((i) => i.kind === "text" ? [i.text, i.attrs["bold"]] : [])).toEqual([["x", undefined], ["b", true]]);
 });
