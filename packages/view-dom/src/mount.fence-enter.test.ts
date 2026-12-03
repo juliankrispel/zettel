@@ -3,8 +3,8 @@
 // means "let me out". Shape A (Task 0): a fence is one block holding its own
 // newlines, so a split here would cut one code block into two.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { attributesAt, doc, marker, text, pid, materialize, type Doc } from "@zettel/model";
+import { project, type ChildNode } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
 let root: HTMLElement;
@@ -113,6 +113,133 @@ test("Enter in a PARAGRAPH still splits — the fence rule did not leak", () => 
   caretAt(2);
   press("insertParagraph");
   expect(project(handle.getDoc()).children.map((b) => b.blockType)).toEqual(["paragraph", "paragraph"]);
+});
+
+// ── Each Enter and Shift+Enter in a fence, with the caret after it and what one undo restores ──
+
+// The blocks of `d` as drawn, nested: a type, then its children's.
+const shape = (d: Doc): unknown[] => {
+  const walk = (nodes: readonly ChildNode[]): unknown[] => nodes.map((n) => n.children.length === 0 ? n.blockType : [n.blockType, walk(n.children)]);
+  return walk(project(d).children);
+};
+const fire = (inputType: string, init: Partial<InputEventInit> = {}): InputEvent => {
+  const e = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true, ...init });
+  root.dispatchEvent(e);
+  return e;
+};
+// Sets the selection, fires `inputType`, then undoes: the document, shape and caret after the
+// gesture, and the document and selection after the undo.
+const gesture = (d: Doc, lo: number, hi: number, inputType: string) => {
+  handle = mount(root, d, { peer: "v" });
+  handle.debugWriteSelection({ lo, hi });
+  fire(inputType);
+  const after = [materialize(handle.getDoc()), shape(handle.getDoc()), handle.selectionOffsets()];
+  handle.undo();
+  return [...after, materialize(handle.getDoc()), handle.selectionOffsets()];
+};
+
+test("Enter mid-line in a fence: a newline, the caret after it; undo restores both", () => {
+  expect(gesture(fenceDoc("ab", "after"), 2, 2, "insertParagraph")).toEqual([" a\nb after", ["code", "paragraph"], { from: 3, to: 3 }, " ab after", { from: 2, to: 2 }]);
+});
+
+test("Enter at the end of a fence: a newline, the caret after it; undo restores both", () => {
+  expect(gesture(fenceDoc("ab", "after"), 3, 3, "insertParagraph")).toEqual([" ab\n after", ["code", "paragraph"], { from: 4, to: 4 }, " ab after", { from: 3, to: 3 }]);
+});
+
+test("Enter on a fence's empty last line: the newline goes, a paragraph after it; undo restores both", () => {
+  expect(gesture(fenceDoc("a\n", "after"), 3, 3, "insertParagraph")).toEqual([" a  after", ["code", "paragraph", "paragraph"], { from: 3, to: 3 }, " a\n after", { from: 3, to: 3 }]);
+});
+
+test("Enter over a range in a fence: the range becomes a newline; undo restores the range", () => {
+  expect(gesture(fenceDoc("abcd", "after"), 2, 4, "insertParagraph")).toEqual([" a\nd after", ["code", "paragraph"], { from: 3, to: 3 }, " abcd after", { from: 2, to: 4 }]);
+});
+
+test("Shift+Enter in a fence: a newline; undo restores it", () => {
+  expect(gesture(fenceDoc("ab", "after"), 2, 2, "insertLineBreak")).toEqual([" a\nb after", ["code", "paragraph"], { from: 3, to: 3 }, " ab after", { from: 2, to: 2 }]);
+});
+
+test("Shift+Enter over a range in a fence: the range becomes a newline", () => {
+  expect(gesture(fenceDoc("abcd", "after"), 2, 4, "insertLineBreak").slice(0, 3)).toEqual([" a\nd after", ["code", "paragraph"], { from: 3, to: 3 }]);
+});
+
+// details "S" holding code "a\n": details 0, S 1, code 2, a 3, \n 4, caret on the empty line 5.
+const D = pid("d", 0), C = pid("c", 0);
+const fenceIn = (container: "details" | "list-item"): Doc => container === "details"
+  ? doc(marker(D, "details"), text(pid("d", 1), "S"), marker(C, "code", {}, D), text(pid("c", 1), "a\n"))
+  : doc(marker(pid("l", 0), "list"), marker(D, "list-item", {}, pid("l", 0)), text(pid("d", 1), "S"), marker(C, "code", {}, D), text(pid("c", 1), "a\n"));
+
+test("Enter on the empty last line of a fence inside a details: a paragraph after it, inside the details", () => {
+  expect(gesture(fenceIn("details"), 5, 5, "insertParagraph")).toEqual([" S a ", [["details", ["code", "paragraph"]]], { from: 5, to: 5 }, " S a\n", { from: 5, to: 5 }]);
+});
+
+test("Enter on the empty last line of a fence inside a list item: a paragraph after it, inside the item", () => {
+  expect(gesture(fenceIn("list-item"), 6, 6, "insertParagraph")).toEqual(["  S a ", [["list", [["list-item", ["code", "paragraph"]]]]], { from: 6, to: 6 }, "  S a\n", { from: 6, to: 6 }]);
+});
+
+test("typing, Enter and typing again in a fence are one undo step: the newline joins the typing", () => {
+  handle = mount(root, fenceDoc("x", "after"), { peer: "v" });
+  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  fire("insertText", { data: "a" });
+  fire("insertParagraph");
+  fire("insertText", { data: "b" });
+  expect(materialize(handle.getDoc())).toBe(" xa\nb after");
+  const steps: string[] = [];
+  for (let i = 0; i < 3; i++) { handle.undo(); steps.push(materialize(handle.getDoc())); }
+  expect(steps).toEqual([" x after", " x after", " x after"]);
+});
+
+test("a bold toggle at a caret in a fence holds over Enter: the newline and the text typed after it are bold", async () => {
+  handle = mount(root, fenceDoc("x", "after"), { peer: "v" });
+  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true }));
+  await Promise.resolve();
+  fire("insertParagraph");
+  fire("insertText", { data: "b" });
+  const d = handle.getDoc();
+  expect([materialize(d), attributesAt(d, 2)["bold"], attributesAt(d, 3)["bold"]]).toEqual([" x\nb after", true, true]);
+});
+
+test("Shift+Enter as a keydown and then its beforeinput adds one newline", () => {
+  handle = mount(root, fenceDoc("ab", "after"), { peer: "v" });
+  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, cancelable: true, bubbles: true }));
+  fire("insertLineBreak");
+  expect(materialize(handle.getDoc())).toBe(" a\nb after");
+});
+
+test("a plain Enter the engine reports as insertLineBreak adds a newline in a fence", () => {
+  handle = mount(root, fenceDoc("ab", "after"), { peer: "v" });
+  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+  fire("insertLineBreak");
+  expect(materialize(handle.getDoc())).toBe(" a\nb after");
+});
+
+test("Enter and Shift+Enter in a fence during a composition add a newline; on the empty last line Enter leaves", () => {
+  const during = (d: Doc, at: number, inputType: string): unknown[] => {
+    handle?.destroy();
+    handle = mount(root, d, { peer: "v" });
+    handle.debugWriteSelection({ lo: at, hi: at });
+    const e = fire(inputType, { isComposing: true });
+    return [materialize(handle.getDoc()), shape(handle.getDoc()), e.defaultPrevented];
+  };
+  expect(during(fenceDoc("ab", "after"), 2, "insertParagraph")).toEqual([" a\nb after", ["code", "paragraph"], true]);
+  expect(during(fenceDoc("a\n", "after"), 3, "insertParagraph")).toEqual([" a  after", ["code", "paragraph", "paragraph"], true]);
+  expect(during(fenceDoc("ab", "after"), 2, "insertLineBreak")).toEqual([" a\nb after", ["code", "paragraph"], true]);
+});
+
+test("Enter and Shift+Enter over a range from a fence across a block the surface hides: the visible text becomes a newline, the hidden block stays", () => {
+  // code "ab" 0..2, heading-3 "h" (hidden) 3..4, paragraph "cd" 5..7.
+  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "ab"), marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(pid("p", 0), "paragraph"), text(pid("p", 1), "cd"));
+  const over = (inputType: string): unknown[] => {
+    handle?.destroy();
+    handle = mount(root, d, { peer: "v", showBlock: (t) => t !== "heading-3" });
+    handle.debugWriteSelection({ lo: 2, hi: 7 });
+    const e = fire(inputType);
+    return [materialize(handle.getDoc()), shape(handle.getDoc()), e.defaultPrevented];
+  };
+  expect(over("insertParagraph")).toEqual([" a\n h d", ["code", "heading-3", "paragraph"], true]);
+  expect(over("insertLineBreak")).toEqual([" a\n h d", ["code", "heading-3", "paragraph"], true]);
 });
 
 test("Shift+Enter in a paragraph is still refused, as it always was", () => {
