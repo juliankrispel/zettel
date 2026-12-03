@@ -6,7 +6,7 @@ import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema }
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { keymap, setMark, type Command, type EditorState } from "./commands.js";
-import { defaultKeys, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./default-keys.js";
+import { defaultKeys, leftOutOfListItem, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./default-keys.js";
 
 // The default keys with Cmd+K asking `ask`.
 const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...defaultKeys] });
@@ -539,4 +539,58 @@ test("Cmd+K over a selected island asks nothing and counts a bail", () => {
   select(2, 3);
   // It used to ask, then link nothing and count nothing.
   expect([cmdK().defaultPrevented, asked, attributesAt(h().getDoc(), 2)["link"], h().bailed()]).toEqual([true, 0, undefined, 1]);
+});
+
+// ── ArrowLeft at the start of a list item ──
+
+const left = (init: KeyboardEventInit = {}): boolean => {
+  const e = new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true, bubbles: true, ...init });
+  root.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+// Where ArrowLeft puts a caret at `at`, and whether it was prevented.
+const leftFrom = (at: number, init?: KeyboardEventInit): [boolean, { from: number; to: number } | null] => {
+  select(at);
+  const prevented = left(init);
+  return [prevented, h().selectionOffsets()];
+};
+
+test("ArrowLeft at the start of a list item goes to the end of the block just before it, its own list included", () => {
+  start(mixed());
+  // At a first item it is the list's own position, which draws nothing: the caret reads where it was.
+  expect([leftFrom(8), leftFrom(5)]).toEqual([[true, { from: 7, to: 7 }], [true, { from: 5, to: 5 }]]);
+  // list [ "aa" [ list [ "cc" ] ], "bb" ]: cc 9..11, bb 12..14.
+  start(doc(...para(P, "pp"), marker(L, "list"), ...item(A, "aa"), marker(L2, "list", {}, A), ...item(C, "cc", L2), ...item(B, "bb")));
+  expect([leftFrom(12), leftFrom(9)]).toEqual([[true, { from: 11, to: 11 }], [true, { from: 9, to: 9 }]]);
+  // An item whose text ends in a figure: "a" and the figure 5..7.
+  start(doc(...para(P, "pp"), marker(L, "list"), ...item(A, "a"), figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph"))), ...item(B, "bb")));
+  expect(leftFrom(8)).toEqual([true, { from: 7, to: 7 }]);
+});
+
+test("ArrowLeft anywhere else, or with a modifier, is left to the browser", () => {
+  start(mixed());
+  expect([leftFrom(11), leftFrom(9), leftFrom(2), leftFrom(8, { shiftKey: true }), leftFrom(8, { altKey: true }), leftFrom(8, { metaKey: true })]).toEqual([
+    [false, { from: 11, to: 11 }], [false, { from: 9, to: 9 }], [false, { from: 2, to: 2 }],
+    [false, { from: 8, to: 8 }], [false, { from: 8, to: 8 }], [false, { from: 8, to: 8 }],
+  ]);
+});
+
+test("ArrowLeft at the start of a list item is the default keys' rule: a surface without them leaves it to the browser", () => {
+  start(mixed(), { keys: [] });
+  expect([leftFrom(8), leftFrom(5)]).toEqual([[false, { from: 8, to: 8 }], [false, { from: 5, to: 5 }]]);
+  start(mixed());
+  select(8);
+  h().run(leftOutOfListItem);
+  expect(h().selectionOffsets()).toEqual({ from: 7, to: 7 });
+});
+
+test("ArrowLeft at the start of a list item adds no undo step and counts no bail", () => {
+  start(mixed());
+  select(9);
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "x", cancelable: true, bubbles: true }));
+  select(8);
+  left();
+  expect([h().selectionOffsets(), h().bailed()]).toEqual([{ from: 7, to: 7 }, 0]);
+  h().undo();
+  expect(shape()).toEqual(shape(mixed()));
 });

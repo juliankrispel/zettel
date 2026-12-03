@@ -40,7 +40,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/view-dom/src/default-views.ts": 22,
   "packages/view-dom/src/index.ts": 4,
   "packages/view-dom/src/input.ts": 8,
-  "packages/view-dom/src/mount.ts": 19,
+  "packages/view-dom/src/mount.ts": 18,
   "packages/view-dom/src/render.ts": 4,
   "packages/view-dom/src/to-html.ts": 2,
 };

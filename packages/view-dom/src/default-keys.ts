@@ -197,6 +197,14 @@ export const outdentFirstListItem: Command = (state) => {
   return before !== undefined && pidEquals(before.id, s.block.parent.id) ? { ops: outdentOps(state, s.block), ...kept(state) } : null;
 };
 
+// ArrowLeft at the start of a list item moves the caret to the end of the block just before it, its
+// own list included; elsewhere the browser moves it.
+export const leftOutOfListItem: Command = (state) => {
+  const s = state.selection;
+  const before = s.kind === "cursor" && atBlockStart(s) && s.block.type === listItem.name ? blockBefore(state, s.block) : undefined;
+  return before === undefined ? null : { selection: { anchor: { block: before.id, offset: before.length } } };
+};
+
 // Enter at a cursor in an empty list item moves it one level out.
 export const leaveEmptyListItem: Command = (state) => {
   const s = state.selection;
@@ -345,6 +353,7 @@ export const defaultBindings = {
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
   Enter: [leaveEmptyListItem, splitListItem, leaveContainer, splitInContainer],
+  ArrowLeft: [leftOutOfListItem],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];

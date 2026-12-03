@@ -2168,20 +2168,6 @@ export const mount = (
         writeCaret(positionCount(ctx.getDoc()));
         return;
       }
-      if (key === "arrowleft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-        const r = resolveRange();
-        if (r !== null && r.lo === r.hi) {
-          const bi = blockInfo(r.lo);
-          if (bi?.type === "list-item" && r.lo === bi.off + 1) {
-            const previous = nearestRenderedOffset(ctx.getDoc(), map, r.lo - 1);
-            if (previous !== null && previous !== r.lo) {
-              e.preventDefault();
-              writeCaret(previous);
-              return;
-            }
-          }
-        }
-      }
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // Backspace in an empty block, not a list item, just after an island: core selects the
         // island, ahead of the keymaps. Then the keymaps, for any selection. Unclaimed, core keeps
