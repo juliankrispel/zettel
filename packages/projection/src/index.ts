@@ -7,7 +7,7 @@ export type { Decoration, ProjectOpts } from "./segment.js";
 export { attrFits } from "./segment.js";
 export { corrections } from "./repairs.js";
 export type { Repair } from "./repairs.js";
-export { adjacentCompatibleLists, listFamilyOf, mergeListIntoOps } from "./adjacent-lists.js";
+export { adjacentCompatibleLists, listFamilyOf } from "./adjacent-lists.js";
 export type { AdjacentCompatibleLists, ListFamily } from "./adjacent-lists.js";
 export { projector } from "./projector.js";
 export type { Projector } from "./projector.js";

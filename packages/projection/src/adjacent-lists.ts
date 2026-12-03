@@ -1,4 +1,4 @@
-import { indent, offsetOf, pidEquals, spliceAt, type Allocator, type Doc, type Op, type PositionId, type Schema } from "@zettel/model";
+import { pidEquals, type Doc, type PositionId, type Schema } from "@zettel/model";
 import { project } from "./project.js";
 import type { BlockNode, ChildNode } from "./tree.js";
 
@@ -58,23 +58,4 @@ export const adjacentCompatibleLists = (
     following.push(candidate.id);
   }
   return { previous, following };
-};
-
-/** Reparent every direct item from source into target, then retire the empty source marker. */
-export const mergeListIntoOps = (
-  doc: Doc,
-  source: PositionId,
-  target: PositionId,
-  alloc: Pick<Allocator, "alloc">,
-  schema: Schema,
-): Op[] => {
-  const context = siblingContext(project(doc, undefined, { schema }).children, source);
-  const block = context?.siblings[context.index];
-  if (block?.kind !== "block" || listFamilyOf(block) === null) return [];
-  const at = offsetOf(doc, source);
-  if (at === null) return [];
-  return [
-    ...block.children.map((item) => indent(doc, item.id, target, alloc.alloc(1)[0]!)),
-    spliceAt(doc, at, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!),
-  ];
 };
