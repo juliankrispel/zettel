@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, findIsland, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -49,11 +49,12 @@ export interface BlockHandle {
 }
 export interface Point { readonly block: BlockHandle; readonly offset: number }
 // `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
-// user selected them, which is what a command passes back to keep the direction.
+// user selected them, which is what a command passes back to keep the direction. A selected
+// island is the one position at `offset` of `block`.
 export type EditorSelection =
   | { readonly kind: "cursor"; readonly block: BlockHandle; readonly offset: number }
   | { readonly kind: "range"; readonly anchor: Point; readonly focus: Point; readonly start: Point; readonly end: Point }
-  | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string }; readonly block: BlockHandle };
+  | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string }; readonly block: BlockHandle; readonly offset: number };
 
 // A place in the document after an edit, named by block so it can name a block the edit's ops
 // moved. `offset` counts positions in that block.
@@ -171,7 +172,7 @@ export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
   const type = as?.block.name ?? schema.textBlock;
   const children = as?.takeChildren === true ? (s.kind === "range" ? s.start.block : s.block).children : [];
   if (!schema.canContain(as?.parent?.type ?? ROOT, type) || children.some((child) => !schema.canContain(type, child.type))) return null;
-  const lo = s.kind === "island" ? at(doc, s.island.id) : offsetAt(doc, s.kind === "range" ? s.start : s);
+  const lo = offsetAt(doc, s.kind === "range" ? s.start : s);
   const hi = s.kind === "island" ? lo + 1 : s.kind === "range" ? offsetAt(doc, s.end) : lo;
   const lid = hi > lo ? state.id() : undefined;
   const id = state.id();
@@ -202,6 +203,76 @@ export const insertText = (state: EditorState, block: BlockHandle, offset: numbe
     ops: [spliceAt(state.doc, at(state.doc, block.id) + 1 + offset, 0, [textRun(state.id(text.length), text)])],
     selection: { anchor: { block: block.id, offset: offset + text.length } },
   };
+};
+
+// The helpers below change blocks. Each builds its ops against `state`, naming blocks by id, so
+// the ops of several, built against one state, make one edit in the order they are listed; a block
+// one of them makes is named by the `id` `insertBlock` returns. The schema's nesting is not
+// checked: the edit as a whole is what must fit it.
+const idOf = (b: BlockHandle | PositionId): PositionId => ("id" in b ? b.id : b);
+
+// A new block of type `def` just before `where`, or at a point of a block's text, what follows the
+// point moving into it; inside `as.parent` (the top level when undefined), with `as.attrs` and
+// `as.text`. The caret lands at the end of its text. Null when the schema does not declare `def`,
+// for text in a block that holds none or a line break in one not multiline, and for a point that
+// is not a whole position of its block.
+export const insertBlock = <A extends AttrTypes>(state: EditorState, where: BlockHandle | Point, def: BlockDef<A>, as?: {
+  readonly parent?: BlockHandle | PositionId | undefined;
+  readonly attrs?: AttrValues<A> | undefined;
+  readonly text?: string | undefined;
+}): (Edit & { readonly id: PositionId; readonly ops: readonly Op[] }) | null => {
+  const { doc } = state, d = state.schema.block(def.name), text = as?.text ?? "";
+  if (d === undefined || (text !== "" && (!d.text || (text.includes("\n") && d.multiline !== true)))) return null;
+  if ("offset" in where && (!Number.isInteger(where.offset) || where.offset < 0 || where.offset > where.block.length)) return null;
+  const id = state.id();
+  const content: Run[] = [marker(id, def.name, {}, as?.parent === undefined ? undefined : idOf(as.parent))];
+  if (text !== "") content.push(textRun(state.id(text.length), text));
+  const ops: Op[] = [spliceAt(doc, "offset" in where ? offsetAt(doc, where) : at(doc, where.id), 0, content)];
+  for (const [name, value] of Object.entries(as?.attrs ?? {})) if (value !== undefined) ops.push(setIslandAttr(id, name, value, state.id()));
+  return { id, ops, selection: { anchor: { block: id, offset: text.length } } };
+};
+
+// Moves `block` inside `parent` (the top level when undefined), a block this edit may make. Null
+// when `parent` is the block or drawn inside it.
+export const moveBlock = (state: EditorState, block: BlockHandle, parent: BlockHandle | PositionId | undefined): Edit | null => {
+  const inside = (b: BlockHandle | undefined): boolean => b !== undefined && (pidEquals(b.id, block.id) || inside(b.parent));
+  if (parent !== undefined && ("id" in parent ? inside(parent) : pidEquals(parent, block.id))) return null;
+  return { ops: [indent(state.doc, block.id, parent === undefined ? ROOT : idOf(parent), state.id())] };
+};
+
+// Deletes `block`'s marker: its text joins the block before it. Null for the document's first
+// block when it holds text.
+export const removeBlock = (state: EditorState, block: BlockHandle): Edit | null => {
+  const off = at(state.doc, block.id);
+  return off === 0 && block.length > 0 ? null : { ops: [spliceAt(state.doc, off, 1, [], undefined, undefined, state.id())] };
+};
+
+// `block` becomes a `def` where it stands, its text, attributes and children kept. Null when the
+// schema does not declare `def`.
+export const retype = (state: EditorState, block: BlockHandle, def: BlockDef): Edit | null =>
+  state.schema.block(def.name) === undefined ? null : { ops: [turnInto(state.doc, block.id, def.name, state.id())] };
+
+// Sets attribute `name` of `block`, as `def` declares it; the block may become a `def` in the same
+// edit. Null when the schema's `def` declares no such attribute.
+export const setBlockAttr = <A extends AttrTypes, K extends keyof A & string>(state: EditorState, block: BlockHandle, def: BlockDef<A>, name: K, value: AttrValue<A[K]>): Edit | null =>
+  Object.hasOwn(state.schema.block(def.name)?.attrs ?? {}, name) ? { ops: [setIslandAttr(block.id, name, value, state.id())] } : null;
+
+// Marks positions `from` to `to` of `block`'s own text with `mark`, with `value` when the mark
+// declares one. Null for an empty range or one outside the block, and for a mark the schema does
+// not declare.
+export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<undefined>): Edit | null;
+export function markText<V extends "string" | "number" | "boolean">(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<V>, value: AttrValue<V>): Edit | null;
+export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef, value: unknown = true): Edit | null {
+  if (!Number.isInteger(from) || from < 0 || to > block.length || from >= to || state.schema.mark(mark.name) === undefined) return null;
+  const base = at(state.doc, block.id) + 1;
+  return { ops: [addMark(state.doc, base + from, base + to, mark.name, state.id(), value, undefined, state.schema)] };
+}
+
+// The island at position `offset` of `block`'s text; undefined when there is none.
+export const islandAt = (state: EditorState, block: BlockHandle, offset: number): { readonly id: PositionId; readonly type: string } | undefined => {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= block.length) return undefined;
+  const hit = findIsland(state.doc, positionIdAt(state.doc, at(state.doc, block.id) + 1 + offset))?.island;
+  return hit && { id: hit.id, type: hit.islandType };
 };
 
 // Sets attribute `name` on each selected block of type `block`, or on the nearest block of that

@@ -3,7 +3,7 @@ export type { TextNode, BlockNode, ShadowNode, ChildNode, ProjTree, IslandNode }
 export { rootBlocks } from "./tree.js";
 export { islandSlotDocs } from "./island-slot-docs.js";
 export { shadowTypeFor } from "./corrections.js";
-export type { Decoration } from "./segment.js";
+export type { Decoration, ProjectOpts } from "./segment.js";
 export { attrFits } from "./segment.js";
 export { corrections } from "./repairs.js";
 export type { Repair } from "./repairs.js";

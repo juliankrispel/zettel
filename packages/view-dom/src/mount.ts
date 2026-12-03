@@ -1718,7 +1718,7 @@ export const mount = (
       if (start === null) return null;
       if (r.hi === r.lo + 1) {
         for (const run of doc.store.runsFrom(positionIdAt(doc, r.lo))) {
-          if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType }, block: start.block };
+          if (run.kind === "island") return { kind: "island", island: { id: run.id, type: run.islandType }, ...start };
           break;
         }
       }

@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  addMark, applyOp, attributesAt, createSchema, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, indent, marker, materialize, offsetOf, pid, spliceAt, text, turnInto,
+  addMark, applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, indent, marker, materialize, offsetOf, pid, spliceAt, text, turnInto,
   type Doc, type Skip,
 } from "@zettel/model";
+import { project, type ChildNode } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
-import { insertText, keymap, selectedBlocks, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
+import { insertBlock, insertText, islandAt, keymap, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
 import { defaultKeys, promptLink } from "./default-keys.js";
 import { offsetAt } from "./index.js";
 
@@ -668,4 +669,118 @@ test("insertText is null for an offset that is not a whole position, in a block 
     insertText(state, para, 1.5, "x"), insertText(state, list, 0, "x"), insertText(state, { ...para, type: "ghost" }, 1, "x"),
     insertText(state, para, 1, "a\nb"), insertText(state, code, 1, "a\nb") === null,
   ]).toEqual([null, null, null, null, false]);
+});
+
+// ── the block helpers: insertBlock, moveBlock, removeBlock, retype, setBlockAttr, markText, islandAt ──
+
+// The document as read: each block as `type "text" {attrs}`, its children in brackets.
+const tree = (d: Doc = h().getDoc()): string => {
+  const line = (n: ChildNode): string => {
+    const own = n.kind === "block" ? n.inline.map((i) => (i.kind === "text" ? i.text : `[${i.kind}]`)).join("") : "";
+    const attrs = n.kind === "block" && n.attrs !== undefined ? ` ${JSON.stringify(n.attrs)}` : "";
+    return `${n.blockType}${own === "" ? "" : ` "${own}"`}${attrs}${n.children.length === 0 ? "" : ` [${n.children.map(line).join(", ")}]`}`;
+  };
+  return project(d, undefined, { schema }).children.map(line).join(", ");
+};
+const ghost = defineBlock("ghost");
+const ghostMark = defineMark("ghost", { expands: true });
+
+test("insertBlock: before a block, under a parent, with attributes and text; the caret ends its text; one undo step", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  const edit = insertBlock(state, state.block(ITEM_B)!, defaultBlocks["list-item"], { parent: state.block(LIST), attrs: { checked: true }, text: "xy" });
+  expect(h().run(() => edit)).toBe(true);
+  expect([tree(), h().selectionOffsets()]).toEqual(['paragraph "pp", list [list-item "aa", list-item "xy" {"checked":true}, list-item "bb"]', { from: 10, to: 10 }]);
+  expect(edit?.id).toEqual(edit?.selection?.anchor.block);
+  h().undo();
+  expect(tree()).toBe(tree(paragraphThenList()));
+});
+
+test("insertBlock: at a point of a block's text, what follows the point moves into the new block", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  h().run(() => insertBlock(state, { block: state.block(PARA)!, offset: 1 }, defaultBlocks.heading));
+  expect(tree()).toBe('paragraph "p", heading "p", list [list-item "aa", list-item "bb"]');
+});
+
+test("insertBlock's id is taken by the other helpers in the same edit, before the document holds the block", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  const para = state.block(PARA)!;
+  const list = insertBlock(state, para, defaultBlocks.list)!;
+  h().run(() => ({ ops: [...list.ops, ...retype(state, para, defaultBlocks["list-item"])!.ops!, ...moveBlock(state, para, list.id)!.ops!] }));
+  expect(tree()).toBe('list [list-item "pp"], list [list-item "aa", list-item "bb"]');
+});
+
+test("insertBlock is null for a type the schema does not declare, text in a block that holds none, a line break outside a multiline block, and a point outside its block", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  const para = state.block(PARA)!;
+  expect([
+    insertBlock(state, para, ghost), insertBlock(state, para, defaultBlocks.list, { text: "x" }), insertBlock(state, para, defaultBlocks.paragraph, { text: "a\nb" }),
+    insertBlock(state, { block: para, offset: -1 }, defaultBlocks.paragraph), insertBlock(state, { block: para, offset: 3 }, defaultBlocks.paragraph),
+    insertBlock(state, { block: para, offset: 0.5 }, defaultBlocks.paragraph),
+  ]).toEqual([null, null, null, null, null, null]);
+  expect([insertBlock(state, para, defaultBlocks.code, { text: "a\nb" }) === null, insertBlock(state, { block: para, offset: 2 }, defaultBlocks.paragraph) === null]).toEqual([false, false]);
+});
+
+test("moveBlock moves a block inside another, and to the top level; null into itself or a block inside it", () => {
+  const Q = pid("q", 0);
+  start(doc(marker(Q, "blockquote"), text(pid("q", 1), "qq"), ...paragraphThenList().store.runs()));
+  const state = stateAt(1);
+  h().run(() => moveBlock(state, state.block(PARA)!, state.block(Q)));
+  expect(tree()).toBe('blockquote "qq" [paragraph "pp"], list [list-item "aa", list-item "bb"]');
+  const moved = stateAt(1);
+  h().run(() => moveBlock(moved, moved.block(PARA)!, undefined));
+  expect(tree()).toBe('blockquote "qq", paragraph "pp", list [list-item "aa", list-item "bb"]');
+  const s = stateAt(1);
+  expect([moveBlock(s, s.block(LIST)!, s.block(ITEM_A)), moveBlock(s, s.block(LIST)!, LIST)]).toEqual([null, null]);
+});
+
+test("removeBlock deletes a block's marker: its text joins the block before; null for a first block that holds text", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  h().run(() => removeBlock(state, state.block(ITEM_B)!));
+  expect(tree()).toBe('paragraph "pp", list [list-item "aabb"]');
+  const s = stateAt(1);
+  expect(removeBlock(s, s.block(PARA)!)).toBeNull();
+});
+
+test("retype changes a block's type in place; null for a type the schema does not declare", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  h().run(() => retype(state, state.block(PARA)!, defaultBlocks.heading));
+  expect(tree()).toBe('heading "pp", list [list-item "aa", list-item "bb"]');
+  expect(retype(stateAt(1), stateAt(1).block(PARA)!, ghost)).toBeNull();
+});
+
+test("setBlockAttr sets an attribute the definition declares; null when the schema's definition does not declare it", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  h().run(() => setBlockAttr(state, state.block(ITEM_A)!, defaultBlocks["list-item"], "checked", true));
+  expect(tree()).toBe('paragraph "pp", list [list-item "aa" {"checked":true}, list-item "bb"]');
+  const tinted = defineBlock("list-item", { attrs: { tint: "string" } });
+  expect(setBlockAttr(stateAt(1), stateAt(1).block(ITEM_A)!, tinted, "tint", "red")).toBeNull();
+});
+
+test("markText marks a range of a block's own text, with a value for a mark that declares one; null for an empty range, one outside the block, or a mark the schema does not declare", () => {
+  start(paragraphThenList());
+  const state = stateAt(1);
+  h().run(() => markText(state, state.block(ITEM_A)!, 0, 1, defaultMarks.bold));
+  const linked = stateAt(1);
+  h().run(() => markText(linked, linked.block(ITEM_A)!, 1, 2, defaultMarks.link, "https://x"));
+  expect([marksAt(5), marksAt(6)]).toEqual([{ bold: true }, { link: "https://x" }]);
+  const s = stateAt(1), a = s.block(ITEM_A)!;
+  expect([markText(s, a, 1, 1, defaultMarks.bold), markText(s, a, -1, 1, defaultMarks.bold), markText(s, a, 1, 3, defaultMarks.bold), markText(s, a, 0, 1, ghostMark)]).toEqual([null, null, null, null]);
+});
+
+test("islandAt names the island at a position of a block's text, and a selected island carries its offset", () => {
+  const FIG = pid("f", 0);
+  handle = mount(root, doc(marker(PARA, "paragraph"), text(pid("p", 1), "a"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), {
+    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+  });
+  const state = stateAt(2, 3);
+  const para = state.block(PARA)!;
+  expect([islandAt(state, para, 1), islandAt(state, para, 0), islandAt(state, para, 2), islandAt(state, para, -1)]).toEqual([{ id: FIG, type: "figure" }, undefined, undefined, undefined]);
+  expect(state.selection.kind === "island" && state.selection.offset).toBe(1);
 });
