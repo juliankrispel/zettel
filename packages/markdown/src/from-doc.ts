@@ -53,14 +53,20 @@ const isBlockWriter = (w: MarkdownWriter): w is BlockWriter => w.definition.kind
 
 // Adjacent runs carrying the same mark arrive as separate projection nodes; markdown
 // wants one span. Merge [a,b)+[b,c) of the same type and value into [a,c), or `**a****b**`
-// is what reaches the file. (Spans of one mark overlap only after `outOfCode`; they merge too.)
+// is what reaches the file. A built-in span merges only into the built-in span pushed just before
+// it, or the spans would cross; a host span merges into any earlier run of its mark it touches or
+// overlaps (they overlap after `outOfCode`).
 const coalesce = (spans: readonly Span[]): Span[] => {
   const out: Span[] = [];
+  let last = -1;
   for (const s of [...spans].sort((a, b) => a.from - b.from || a.to - b.to)) {
-    const i = out.findIndex((p) => p.type === s.type && p.value === s.value && p.to >= s.from);
+    const i = s.type === "host" ? out.findIndex((p) => p.value === s.value && p.to >= s.from) : last;
     const prev = out[i];
-    if (prev) out[i] = { ...prev, to: Math.max(prev.to, s.to) };
-    else out.push(s);
+    if (prev && prev.type === s.type && prev.value === s.value && (s.type === "host" || prev.to === s.from)) out[i] = { ...prev, to: Math.max(prev.to, s.to) };
+    else {
+      if (s.type !== "host") last = out.length;
+      out.push(s);
+    }
   }
   return out;
 };
@@ -98,14 +104,14 @@ const inlineOf = (node: BlockNode, { onSkip, marks }: Cx): Inline => {
       const w = SPELLABLE.has(attr) ? undefined : marks.get(attr);
       if (w) {
         // As a mark's view is drawn: a plain mark where its value is `true`, a valued one where the
-        // value fits and is not "".
+        // value fits and is not "". Any other value is reported below, as a mark with no writer is.
         const declared = w.definition.value;
         const fit = declared === undefined ? (value === true ? true : undefined) : attrFits(value, declared) && value !== "" ? value : undefined;
         if (fit !== undefined) {
           const [open, close] = w.write(fit);
           spans.push({ type: "host", from, to: text.length, value: JSON.stringify([attr, value]), open, close });
+          continue;
         }
-        continue;
       }
       if (!SPELLABLE.has(attr)) {
         if (!reported.has(attr)) {

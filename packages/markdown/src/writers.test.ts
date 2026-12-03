@@ -47,7 +47,7 @@ test("a host block holding its own text, nested paragraphs and a list is written
   expect(write(danger, [calloutMd]).md).toMatch(/^> \[!info\]\n/);
 });
 
-test("a host block inside a blockquote and inside an unknown container", () => {
+test("a host block inside a blockquote is written after the quote line, as a blockquote's children always are; inside an unknown container, after its text", () => {
   const q = pid("q", 0), p = pid("q", 10);
   const d = doc(
     marker(q, "blockquote"), text(pid("q", 1), "said"),
@@ -90,6 +90,28 @@ test("adjacent runs of one host mark with one value get one pair of delimiters",
   d = applyOp(d, addMark(d, 4, 6, "highlight", pid("m", 2), "y", undefined, schema));
   expect(write(d, [highlightMd]).md).toBe("==abcd==\n");
   expect(write(para("abcd", [0, 4, "highlight", "y"], [1, 2, "bold", true]), [highlightMd]).md).toBe("==a**b**cd==\n");
+});
+
+test("built-in marks through fromDoc and serialize: a span merges only into the one just before it, so spans never cross", () => {
+  expect(write(para("npm run", [4, 7, "link", "u"], [0, 7, "code", true]), []).md).toBe("`npm `[`run`](u)\n");
+  expect(write(para("babad", [1, 5, "link", "v"], [0, 2, "bold", true]), []).md).toBe("**b**[**a**](v)[bad](v)\n");
+  expect(write(para("ab", [0, 2, "link", "u"], [1, 2, "bold", true]), []).md).toBe("[a**b**](u)\n");
+  expect(write(para("abcd", [0, 1, "bold", true], [1, 3, "italic", true], [3, 4, "code", true]), []).md).toBe("**a**_bc_`d`\n");
+});
+
+test("a host mark whose stored value does not fit its writer's definition is reported, once per block, like a mark with no writer", () => {
+  const scoreDef = defineMark("score", { expands: true, value: "number" });
+  const scoreMd = markdownWriter(scoreDef, (n) => [`{${n}}`, "{/}"]);
+  const s = createSchema({ name: "score", version: 1, textBlock: "paragraph", use: [defaultDefinitions, kbdDef, scoreDef] });
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdef"));
+  d = applyOp(d, addMark(d, 1, 2, "kbd", pid("m", 1), "yes", undefined, s));
+  d = applyOp(d, addMark(d, 3, 4, "score", pid("m", 2), "high", undefined, s));
+  d = applyOp(d, addMark(d, 5, 6, "score", pid("m", 3), "low", undefined, s));
+  expect(write(d, [kbdMd, scoreMd], s)).toEqual({
+    md: "abcdef\n",
+    skips: [{ code: "no-markdown-spelling", detail: "mark 'kbd'" }, { code: "no-markdown-spelling", detail: "mark 'score'" }],
+  });
+  expect(write(para("ab", [0, 1, "highlight", ""]), [highlightMd]).skips).toEqual([{ code: "no-markdown-spelling", detail: "mark 'highlight'" }]);
 });
 
 test("adjacent runs of one host mark with different values each get their own delimiters", () => {
@@ -162,10 +184,11 @@ test("a child followed by a nested list, then a sibling item", () => {
   expect(parse(md)).toEqual([list(false, "one"), paragraph("p"), list(false, "n", "two")]);
 });
 
-test("an ordered list item's child is indented to its marker's width, 3", () => {
-  const { md } = write(inItem("paragraph", "x", "ordered-list"), [], defaultSchema);
-  expect(md).toBe("1. item\n\n   x\n");
-  expect(parse(md)).toEqual([list(true, "item"), paragraph("x")]);
+test("an ordered list item's child is indented to its marker's width: 4 for item 10", () => {
+  const nine = Array.from({ length: 9 }, (_, k) => [marker(pid("o", 10 * k + 1), "list-item", {}, l), text(pid("o", 10 * k + 2), `${k + 1}`)]).flat();
+  const { md } = write(doc(marker(l, "ordered-list"), ...nine, marker(i, "list-item", {}, l), text(pid("l", 2), "item"), marker(pid("l", 10), "paragraph", {}, i), text(pid("l", 11), "x")), [], defaultSchema);
+  expect(md).toBe("1. 1\n2. 2\n3. 3\n4. 4\n5. 5\n6. 6\n7. 7\n8. 8\n9. 9\n10. item\n\n    x\n");
+  expect(parse(md)).toEqual([list(true, "1", "2", "3", "4", "5", "6", "7", "8", "9", "item"), paragraph("x")]);
 });
 
 test("writers are typed from their definitions", () => {
