@@ -1,4 +1,4 @@
-import { addMark, apply, highClock, marker, MAX_CLOCK, offsetOf, ROOT, runLength, setIslandAttr, spliceAt, text, tx, type Allocator, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, highClock, marker, MAX_CLOCK, offsetOf, ROOT, runLength, setIslandAttr, spliceAt, text, tx, type Allocator, type AttrTypes, type AttrValues, type PositionId, type Run, type Schema } from "@zettel/model";
 import { declared, htmlContent, htmlPasteOf, type PasteMark } from "./clipboard-html.js";
 import { offsetAt, type BlockHandle, type Clipboard, type EditPoint, type Edit, type EditorState, type PasteHandler } from "./commands.js";
 import { planEdit } from "./input.js";
@@ -15,7 +15,14 @@ export const defaultPaste = (): PasteHandler => (clipboard, state) => {
   // HTML that builds no content at all (markup with nothing this editor can place) is not a
   // paste of nothing: the plain text beside it still holds the words. An empty transaction is
   // refused by the client ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
-  return read ?? plain(state, clipboard.text);
+  return read ?? plain(state, clipboard.text, todoSiblings(state));
+};
+
+// THE VOCABULARY PART, which moves to the kit: what a paste makes beside a todo item is todos,
+// each with an empty box unless it brings its own.
+const todoSiblings = (state: EditorState): AttrValues<AttrTypes> => {
+  const s = state.selection;
+  return typeof (s.kind === "range" ? s.start.block : s.block).attrs["checked"] === "boolean" ? { checked: false } : {};
 };
 
 /** Whether the clipboard's HTML is rich for the surface's views: what `defaultPaste()` reads
@@ -30,15 +37,17 @@ export const richHtml = (clipboard: Clipboard, state: EditorState): boolean =>
  *  children, after its own text; else they are beside it. An empty block is replaced (not one that
  *  takes its paste as children). The text after a range is a text block under the range's last
  *  block when that block holds text and the text block, else a block of the last block's type
- *  beside it; the caret ends the pasted content. `block` says whether the content is blocks or inline text. Null when `build`
- *  returns null or builds nothing. */
+ *  beside it; the caret ends the pasted content. `block` says whether the content is blocks or inline text. Each block
+ *  of the caret block's type the paste makes among its siblings gets `siblingAttrs` (by default, a todo item's empty
+ *  box), where it brings none of its own. Null when `build` returns null or builds nothing. */
 export const landPaste = (
   state: EditorState,
   block: boolean,
   build: (alloc: Allocator, at: number, parent: PositionId | undefined) => { content: Run[]; marks: PasteMark[] } | null,
+  siblingAttrs: AttrValues<AttrTypes> = todoSiblings(state),
 ): Edit | null => {
   const { doc, schema } = state;
-  const { lo, hi, first, last, start, offAt, mode, box } = placeOf(state);
+  const { lo, hi, first, last, start, offAt, mode, attrs } = placeOf(state, siblingAttrs);
   const alloc = allocatorOf(state);
   const inside = mode === "inside";
   const tail = block && hi - offAt(last) - 1 < last.length
@@ -53,7 +62,7 @@ export const landPaste = (
     : mode === "siblings" || (first.parent !== undefined && schema.canContain(first.parent.type, schema.textBlock)) ? first.parent : undefined;
   const read = build(alloc, at, home?.id);
   const built = read && fit(declared(read, schema), at, schema, {
-    home: home?.id, type: home?.type ?? ROOT, box,
+    home: home?.id, type: home?.type ?? ROOT, attrs,
     becomes: mode === "siblings" ? first.type : schema.textBlock,
     join: mode === "siblings" && !replaceEmpty ? first.id : undefined,
   });
@@ -62,7 +71,7 @@ export const landPaste = (
   const caret = endOf(built.content, start);
   if (tail) {
     const end = at + built.content.reduce((n, run) => n + runLength(run), 0);
-    if (box && tail.type === first.type) built.marks.push({ from: end, to: end + 1, type: "checked", value: false });
+    if (tail.type === first.type) for (const [type, value] of attrs) built.marks.push({ from: end, to: end + 1, type, value });
     built.content.push(marker(alloc.alloc(1)[0]!, tail.type, {}, tail.parent));
   }
   const ops = [spliceAt(doc, at, replaceEmpty ? 1 : hi - lo, built.content, undefined, undefined, lid)];
@@ -80,10 +89,11 @@ interface Place {
   readonly becomes: string;
   /** The block the first pasted block joins. */
   readonly join: PositionId | undefined;
-  /** Whether every block of `becomes` type the paste makes at the home (retyped, kept, split out
-   *  of a newline, or the tail) starts with an empty box unless it brings its own. */
-  readonly box: boolean;
+  /** The attributes every block of `becomes` type the paste makes at the home (retyped, kept, split
+   *  out of a newline, or the tail) gets where it brings none of its own. */
+  readonly attrs: readonly Attr[];
 }
+type Attr = readonly [name: string, value: string | number | boolean];
 
 // What a reader built, fitted to `place`. Each block at the top of the paste is kept when the home
 // can hold it; unwrapped when it cannot and has children but no text of its own (its children take
@@ -98,7 +108,7 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
   const out: Run[] = [];
   const dropped: number[] = [];
   const retyped = new Map<number, string>();
-  const boxes: number[] = [];
+  const made: number[] = [];
   let joinable = place.join !== undefined;
   // A block that kept its newlines (a code block's) and is now of another type: each newline in its
   // text becomes a block of that type, on the newline's own id, so offsets and id order hold.
@@ -112,7 +122,7 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
       let n = 0;
       for (const [j, part] of run.text.split("\n").entries()) {
         if (j > 0) {
-          if (place.box) boxes.push(here + n);
+          made.push(here + n);
           out.push(marker({ peer, counter: counter + n++ }, split.type, {}, split.parent));
         }
         if (part.length > 0) out.push(text({ peer, counter: counter + n }, part));
@@ -153,7 +163,7 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
       retyped.set(here, type);
       split = { type, parent: place.home };
     }
-    if (place.box && type === place.becomes) boxes.push(here);
+    if (type === place.becomes) made.push(here);
     holders.set(key(run.id), canHold ? undefined : { id: run.id, type });
     out.push(marker(run.id, type, run.attrs, place.home));
   }
@@ -161,7 +171,7 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
   const gone = (mark: PasteMark): boolean => schema.isAttr(mark.type) &&
     (dropped.includes(mark.from) || (retyped.has(mark.from) && !(mark.type in schema.block(retyped.get(mark.from)!)!.attrs)));
   const fitted = marks.filter((mark) => !gone(mark)).map((mark) => ({ ...mark, from: shift(mark.from), to: shift(mark.to) }));
-  for (const b of boxes) if (!marks.some((mark) => mark.from === b && mark.type === "checked")) fitted.push({ from: shift(b), to: shift(b) + 1, type: "checked", value: false });
+  for (const b of made) for (const [type, value] of place.attrs) if (!marks.some((mark) => mark.from === b && mark.type === type)) fitted.push({ from: shift(b), to: shift(b) + 1, type, value });
   return { content: out, marks: fitted };
 };
 
@@ -173,8 +183,9 @@ const modeOf = (b: BlockHandle, schema: Schema): "siblings" | "inside" | "beside
   : "beside";
 
 // The selection as a paste reads it: the document range [lo, hi) it covers, its first and last
-// blocks, where in the first it starts, and where pasted blocks land.
-const placeOf = (state: EditorState) => {
+// blocks, where in the first it starts, where pasted blocks land, and the attributes of
+// `siblingAttrs` the blocks it makes among siblings get.
+const placeOf = (state: EditorState, siblingAttrs: AttrValues<AttrTypes>) => {
   const { doc, selection: s } = state;
   const offAt = (block: BlockHandle): number => offsetOf(doc, block.id)!;
   const lo = s.kind === "island" ? offsetOf(doc, s.island.id)! : offsetAt(doc, s.kind === "range" ? s.start : s);
@@ -185,27 +196,27 @@ const placeOf = (state: EditorState) => {
   return {
     lo, hi, first, last, offAt, mode,
     start: { block: first.id, offset: lo - offAt(first) - 1 } satisfies EditPoint,
-    box: mode === "siblings" && typeof first.attrs["checked"] === "boolean",
+    attrs: mode === "siblings" ? Object.entries(siblingAttrs).flatMap(([name, value]): Attr[] => value === undefined ? [] : [[name, value]]) : [],
   };
 };
 
 // Plain text where the place decides it; null where core's own lines are the same.
-const plain = (state: EditorState, source: string): Edit | null => {
-  const { lo, hi, first, start, mode, box } = placeOf(state);
+const plain = (state: EditorState, source: string, siblingAttrs: AttrValues<AttrTypes>): Edit | null => {
+  const { lo, hi, first, start, mode, attrs } = placeOf(state, siblingAttrs);
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   // Among siblings, a pasted line's leading indentation is the SOURCE's list formatting (a tab or
   // four spaces before a sub-item), never text the author wants kept in the block.
   const trims = mode === "siblings" && lines.some((line, i) => i > 0 && line !== line.trimStart());
-  if (lines.length < 2 || !(mode === "inside" || box || trims)) return null;
+  if (lines.length < 2 || !(mode === "inside" || attrs.length > 0 || trims)) return null;
   const alloc = allocatorOf(state);
   const sibling = mode === "inside" ? { type: state.schema.textBlock, parent: first.id } : { type: first.type, parent: first.parent!.id };
   const text = mode === "siblings" ? lines.map((line, i) => i > 0 ? line.trimStart() : line).join("\n") : lines.join("\n");
   const plan = planEdit(state.doc, alloc, { kind: "paste", lo, hi, text, sibling }, undefined, undefined, state.schema);
   if (plan === null) return null;
   const content = plan.txn.ops.flatMap((op) => op.op === "splice" ? op.insert?.content ?? [] : []);
-  // A todo's pasted lines are todos, as Enter there makes one: each new item gets an empty box.
-  const boxes = box ? content.flatMap((run) => run.kind === "marker" ? [setIslandAttr(run.id, "checked", false, alloc.alloc(1)[0]!)] : []) : [];
-  return { ops: [...plan.txn.ops, ...boxes], selection: { anchor: endOf(content, start) } };
+  // Each pasted line among siblings is a sibling, as Enter there makes one, and gets their attributes.
+  const given = content.flatMap((run) => run.kind === "marker" ? attrs.map(([name, value]) => setIslandAttr(run.id, name, value, alloc.alloc(1)[0]!)) : []);
+  return { ops: [...plan.txn.ops, ...given], selection: { anchor: endOf(content, start) } };
 };
 
 // Where the caret lands once `content` is inserted at `from`: the end of its last block.
