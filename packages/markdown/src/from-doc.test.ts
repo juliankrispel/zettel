@@ -7,8 +7,8 @@
 // notices until they diff a file against the record it came from, so every one of them is
 // REPORTED through the skip sink. That is G-11.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark, island, inlineObject, type Skip } from "@zettel/model";
-import { fromDoc } from "./from-doc.js";
+import { doc, marker, text, pid, applyOp, island, inlineObject, type Skip } from "@zettel/model";
+import { addMark, fromDoc } from "@zettel/test-islands/bound";
 import { serialize } from "./serialize.js";
 
 const collect = (d: Parameters<typeof fromDoc>[0]) => {

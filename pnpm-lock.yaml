@@ -127,6 +127,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../projection
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
 
   packages/model:
     devDependencies:
