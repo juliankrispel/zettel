@@ -1,5 +1,4 @@
 import { addMark, applyOp, attributesAt, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
-import { rangeFullyMarked } from "./input.js";
 import type { View } from "./islands/island-view.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -182,25 +181,79 @@ export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
   return { ops, selection: { anchor: { block: id, offset: 0 } } };
 };
 
-// Over a range: removes the mark when every position has it, else adds it over all of it. At a
-// cursor: toggles it in the marks the next typed text gets.
-export const toggleMark = (mark: MarkDef<undefined>): Command => (state) => {
-  const { doc, schema, selection: s } = state;
-  if (s.kind === "island") return null;
-  if (s.kind === "cursor") {
-    // The marks a character typed at the caret would get anyway, read off one typed in a copy.
-    const at = offsetAt(doc, s);
-    const typed = attributesAt(applyOp(doc, spliceAt(doc, at, 0, [text(state.id(), "x")])), at);
-    const next = new Set(state.nextMarks ?? Object.keys(schema.data.marks).filter((name) => schema.data.marks[name]?.value === undefined && typed[name] === true));
-    if (!next.delete(mark.name)) next.add(mark.name);
-    return { nextMarks: next };
-  }
-  const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
-  const op = rangeFullyMarked(doc, lo, hi, mark.name)
-    ? removeMark(doc, lo, hi, mark.name, state.id(), undefined, schema)
-    : addMark(doc, lo, hi, mark.name, state.id(), undefined, undefined, schema);
-  return { ops: [op] };
+// Deletes positions `from` to `to` of `block`'s own text; the caret lands at `from`. Null for an
+// empty range or one outside the block.
+export const deleteText = (state: EditorState, block: BlockHandle, from: number, to: number): Edit | null => {
+  if (from < 0 || to > block.length || from >= to) return null;
+  return {
+    ops: [spliceAt(state.doc, at(state.doc, block.id) + 1 + from, to - from, [], undefined, undefined, state.id())],
+    selection: { anchor: { block: block.id, offset: from } },
+  };
 };
+
+// Sets attribute `name` on each selected block of type `block`, or on the nearest block of that
+// type a selected block is drawn inside. Null when there is none, or the schema declares no such
+// attribute on it.
+export const setAttr = <A extends AttrTypes, K extends keyof A & string>(block: BlockDef<A>, name: K, value: AttrValue<A[K]>): Command => (state) => {
+  if (!Object.hasOwn(state.schema.block(block.name)?.attrs ?? {}, name)) return null;
+  const found = new Map<string, BlockHandle>();
+  for (const selected of selectedBlocks(state)) {
+    for (let b: BlockHandle | undefined = selected; b !== undefined; b = b.parent) {
+      if (b.type !== block.name) continue;
+      found.set(`${b.id.peer}:${b.id.counter}`, b);
+      break;
+    }
+  }
+  if (found.size === 0) return null;
+  return { ops: [...found.values()].filter((b) => b.attrs[name] !== value).map((b) => setIslandAttr(b.id, name, value, state.id())) };
+};
+
+// The marks a character typed at the cursor would get, read off one typed in a copy.
+const typedAt = (state: EditorState, cursor: Point): Readonly<Record<string, unknown>> => {
+  const at = offsetAt(state.doc, cursor);
+  return attributesAt(applyOp(state.doc, spliceAt(state.doc, at, 0, [text(state.id(), "x")])), at);
+};
+
+// The mark as the selection carries it. A range: the one value every position has (a plain mark:
+// whether every position has it). A cursor: what the next typed text gets.
+export function markAt(state: EditorState, mark: MarkDef<undefined>): boolean;
+export function markAt<V extends "string" | "number" | "boolean">(state: EditorState, mark: MarkDef<V>): AttrValue<V> | undefined;
+export function markAt(state: EditorState, mark: MarkDef): unknown {
+  const value = carried(state, mark);
+  return mark.value === undefined ? value === true : typeof value === mark.value ? value : undefined;
+}
+const carried = (state: EditorState, mark: MarkDef): unknown => {
+  const { doc, selection: s } = state;
+  if (s.kind === "island") return undefined;
+  if (s.kind === "cursor") return mark.value === undefined && state.nextMarks ? state.nextMarks.has(mark.name) : typedAt(state, s)[mark.name];
+  const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
+  const first: unknown = attributesAt(doc, lo)[mark.name];
+  for (let o = lo + 1; o < hi; o++) if (attributesAt(doc, o)[mark.name] !== first) return undefined;
+  return first;
+};
+
+// A plain mark, over a range: removed when every position has it, else added over all of it; at a
+// cursor: toggled in the marks the next typed text gets. A mark with a value, over a range:
+// removed when all of it carries `value`, else set to it.
+export function toggleMark(mark: MarkDef<undefined>): Command;
+export function toggleMark<V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V>): Command;
+export function toggleMark(mark: MarkDef, value?: unknown): Command {
+  return (state) => {
+    const { doc, schema, selection: s } = state;
+    if (s.kind === "island" || (s.kind === "cursor" && value !== undefined)) return null;
+    if (s.kind === "cursor") {
+      const typed = typedAt(state, s);
+      const next = new Set(state.nextMarks ?? Object.keys(schema.data.marks).filter((name) => schema.data.marks[name]?.value === undefined && typed[name] === true));
+      if (!next.delete(mark.name)) next.add(mark.name);
+      return { nextMarks: next };
+    }
+    const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
+    const op = carried(state, mark) === (value ?? true)
+      ? removeMark(doc, lo, hi, mark.name, state.id(), undefined, schema)
+      : addMark(doc, lo, hi, mark.name, state.id(), value, undefined, schema);
+    return { ops: [op] };
+  };
+}
 
 // Over a range: sets the mark's value on all of it, or removes the mark for null.
 export const setMark = <V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V> | null): Command => (state) => {

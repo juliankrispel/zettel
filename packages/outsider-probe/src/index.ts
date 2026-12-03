@@ -5,7 +5,7 @@ import { calloutTypingKeys } from "./typing.js";
 
 export { calloutDef, highlightDef } from "./definitions.js";
 export { callout, highlight } from "./views.js";
-export { calloutKeys, toggleCallout, splitCallout, splitInCallout, leaveCallout, unwrapEmptyCallout, toggleHighlight } from "./keys.js";
+export { calloutKeys, toggleCallout, splitCallout, splitInCallout, leaveCallout, unwrapEmptyCallout, toggleHighlight, flipTone } from "./keys.js";
 export { calloutTyping, calloutTypingKeys } from "./typing.js";
 
 // The editor with the callout and highlight added: the views extend the built-ins (the schema is

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Editor } from "@zettel/editor";
+import { defaultMarks, markAt, toggleMark, type Editor } from "@zettel/editor";
+import { highlightDef } from "./definitions.js";
 import { doc, marker, pid, text } from "@zettel/editor/testing";
-import { createCalloutEditor } from "./index.js";
+import { createCalloutEditor, flipTone } from "./index.js";
 import { caret, drawn, press, select, shape, type } from "./harness.js";
 
 let el: HTMLElement;
@@ -38,6 +39,26 @@ test("a test starts from a document built by hand", () => {
   editor = createCalloutEditor({ peer: "me", doc: doc(marker(pid("a", 0), "callout"), text(pid("a", 1), "hello")) }).mount(el);
   expect(shape(ed())).toBe('callout "hello"');
   expect(el.querySelector("aside")!.dataset["tone"]).toBe("info");
+});
+
+test("Mod-Shift-w flips the tone from the callout's own text and from a paragraph inside it, one undo step each", async () => {
+  await calloutOf("hello");
+  await press(el, "w", { mod: true, shift: true });
+  expect(shape(ed())).toBe('callout[tone=warn] "hello"');
+  caret(el.querySelector("aside")!, TONE + 5);
+  await press(el, "Enter");
+  type(el, "inside");
+  await press(el, "w", { mod: true, shift: true });
+  expect(shape(ed())).toBe('callout[tone=info] "hello"\n  paragraph "inside"');
+  ed().undo();
+  expect(shape(ed())).toBe('callout[tone=warn] "hello"\n  paragraph "inside"');
+});
+
+test("Mod-Shift-w outside a callout is not claimed", async () => {
+  start();
+  caret(el.querySelector("p")!, 0);
+  type(el, "plain");
+  expect(ed().run(flipTone)).toBe(false);
 });
 
 test("Mod-Shift-c turns a paragraph into a callout drawn as an aside, and back", async () => {
@@ -185,6 +206,38 @@ test("Mod-Shift-h highlights the selection, and again removes it", async () => {
   select(el.querySelector("p")!, 6, 11);
   await press(el, "h", { mod: true, shift: true });
   expect(drawn(el)).toBe("<p>hello world</p>");
+});
+
+test("toggleMark with a value replaces another value, and removes its own; markAt reads it", () => {
+  start();
+  caret(el.querySelector("p")!, 0);
+  type(el, "hello world");
+  const read = (): string | undefined => { let v: string | undefined; ed().run((s) => { v = markAt(s, highlightDef); return null; }); return v; };
+  select(el.querySelector("p")!, 6, 11);
+  ed().run(toggleMark(highlightDef, "yellow"));
+  select(el.querySelector("p")!, 6, 11);
+  expect(read()).toBe("yellow");
+  ed().run(toggleMark(highlightDef, "green"));
+  expect(drawn(el)).toBe('<p>hello <mark data-color="green">world</mark></p>');
+  select(el.querySelector("p")!, 4, 11);
+  expect(read()).toBeUndefined();
+  select(el.querySelector("p")!, 6, 11);
+  ed().run(toggleMark(highlightDef, "green"));
+  expect(drawn(el)).toBe("<p>hello world</p>");
+});
+
+test("markAt reads a plain mark over a range and at a cursor it was armed at", () => {
+  start();
+  caret(el.querySelector("p")!, 0);
+  type(el, "hello");
+  const read = (): boolean => { let v = false; ed().run((s) => { v = markAt(s, defaultMarks.bold); return null; }); return v; };
+  select(el.querySelector("p")!, 0, 5);
+  expect(read()).toBe(false);
+  ed().bold();
+  select(el.querySelector("p")!, 0, 5);
+  expect(read()).toBe(true);
+  caret(el.querySelector("p")!, 3);
+  expect(read()).toBe(true);
 });
 
 test("typing !!! and a space at the start of a paragraph makes a callout", async () => {

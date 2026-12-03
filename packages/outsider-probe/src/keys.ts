@@ -1,4 +1,4 @@
-import { join, keymap, pidEquals, setBlockType, setMark, split, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { join, keymap, markAt, pidEquals, setAttr, setBlockType, setMark, split, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
 import { calloutDef, highlightDef } from "./definitions.js";
 
 const isCallout = (block: BlockHandle | undefined): boolean => block?.type === calloutDef.name;
@@ -58,36 +58,21 @@ export const unwrapEmptyCallout: Command = (state) => {
   return setBlockType(textBlock(state))(state);
 };
 
-// Mod-Shift-h: highlights the selected range, or removes the highlight when the selection already
-// sits inside one.
-// FINDING: no public reader answers "does this range carry mark X" -- `editor.activeMarks()` only
-// knows the five built-in toggle marks and `link`, `toggleMark` takes only value-less marks, and
-// `setMark` only sets or clears. The least-bad reader an outsider has is the drawn DOM.
-// A boundary at a mark's edge sits in the neighbouring text node, so this asks whether every text
-// node the range actually covers characters of is inside a `<mark>`.
-const highlighted = (range: Range): boolean => {
-  const top = range.commonAncestorContainer;
-  const walker = document.createTreeWalker(top instanceof Element ? top : top.parentElement ?? top, NodeFilter.SHOW_TEXT);
-  let seen = false;
-  for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
-    const t = n as Text;
-    if (!range.intersectsNode(t)) continue;
-    if ((t === range.startContainer && range.startOffset === t.length) || (t === range.endContainer && range.endOffset === 0)) continue;
-    if (t.parentElement?.closest("mark") == null) return false;
-    seen = true;
-  }
-  return seen;
-};
-export const toggleHighlight = (color = "yellow"): Command => (state) => {
-  if (state.selection.kind !== "range") return null;
-  const sel = window.getSelection();
-  const marked = sel !== null && sel.rangeCount > 0 && highlighted(sel.getRangeAt(0));
-  return setMark(highlightDef, marked ? null : color)(state);
+// Mod-Shift-h: highlights the selected range, or removes the highlight when all of it has one.
+export const toggleHighlight = (color = "yellow"): Command => (state) =>
+  markAt(state, highlightDef) === undefined ? toggleMark(highlightDef, color)(state) : setMark(highlightDef, null)(state);
+
+// Mod-Shift-w: flips the tone of the callout the selection is in.
+export const flipTone: Command = (state) => {
+  const start = startBlock(state);
+  const callout = isCallout(start) ? start : start.parent;
+  return setAttr(calloutDef, "tone", callout?.attrs["tone"] === "warn" ? "info" : "warn")(state);
 };
 
 export const calloutKeys: Keymap = keymap({
   "Mod-Shift-c": [toggleCallout],
   "Mod-Shift-h": [toggleHighlight()],
+  "Mod-Shift-w": [flipTone],
   Enter: [leaveCallout, splitCallout, splitInCallout],
   Backspace: [unwrapEmptyCallout],
 });
