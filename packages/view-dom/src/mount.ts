@@ -977,6 +977,11 @@ export const mount = (
       pendingExpectedCaret = -1;
       notify();
     };
+    // A selection written without a selectionchange to follow (a command's, `select`, a remote
+    // edit's caret restore) drops the armed marks unless it is the caret they were armed at.
+    const keepArmedAt = (sel: Sel): void => {
+      if (pendingMarks !== null && (sel.lo !== sel.hi || sel.lo !== pendingExpectedCaret)) clearPending();
+    };
 
     // The nearest ancestor-or-self data-z key for `node`. render.ts/reconcile.ts's
     // invariant is that block-child elements are the ONLY elements ever carrying
@@ -1346,8 +1351,8 @@ export const mount = (
       // selectionchange is document-level: every binding's listener fires for a
       // caret move anywhere. Only the binding that OWNS the current selection
       // should act on it (route to its own pending-format bookkeeping); a caret
-      // that moved into another host is not this binding's concern.
-      if (isForeign(selAnchor())) return;
+      // that moved into another host only drops this binding's armed marks.
+      if (isForeign(selAnchor())) { if (pendingMarks !== null) clearPending(); return; }
       // A view's control is synthetic DOM before the block's text (a task's checkbox). Chromium can
       // expose `(block, 0)` as an extra keyboard stop; turn it into text-start.
       const s = window.getSelection();
@@ -1480,6 +1485,7 @@ export const mount = (
       const sel: Sel = snap.backward === true ? { ...resolved, backward: true } : resolved;
       if (opts?.showBlock === undefined) {
         writeSelection(sel);
+        keepArmedAt(sel);
         return sel;
       }
       const lo = nearestRenderedOffset(doc, map, sel.lo);
@@ -1492,6 +1498,7 @@ export const mount = (
       // that forgets `backward` is exactly how an optional field dies silently.
       const clamped: Sel = snap.backward === true ? { lo, hi, backward: true } : { lo, hi };
       writeSelection(clamped);
+      keepArmedAt(clamped);
       return clamped;
     };
 
@@ -1780,7 +1787,9 @@ export const mount = (
         redoStack = [];
         resetBurst();
       } else if (edit.selection !== undefined) {
-        writeSelection(clampSel(selOf(edit.selection) ?? before));
+        const sel = clampSel(selOf(edit.selection) ?? before);
+        writeSelection(sel);
+        keepArmedAt(sel);
       } else if (edit.nextMarks !== undefined) {
         // Empty is armed too: the next typed text gets no plain mark, whatever it would inherit.
         pendingMarks = new Set([...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined)));
@@ -3029,7 +3038,13 @@ export const mount = (
       undo: doUndo,
       redo: doRedo,
       run,
-      select: (s: NonNullable<Edit["selection"]>): boolean => { const r = selOf(s); if (r !== null) writeSelection(clampSel(r)); return r !== null; },
+      select: (s: NonNullable<Edit["selection"]>): boolean => {
+        const r = selOf(s);
+        if (r === null) return false;
+        writeSelection(clampSel(r));
+        keepArmedAt(clampSel(r));
+        return true;
+      },
       state: (): EditorState | null => { const r = resolveRange(); return r === null ? null : stateAt(r); },
       insertText,
       dispatch,

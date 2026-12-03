@@ -203,7 +203,7 @@ test("link(url) with a collapsed selection is a no-op", () => {
 
 // --- markAt, at the mounted selection ---
 
-test("markAt:an all-bold range reports {bold:true}", () => {
+test("markAt: an all-bold range reports {bold:true}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   handle.run(toggleMark(defaultMarks.bold));
@@ -212,7 +212,7 @@ test("markAt:an all-bold range reports {bold:true}", () => {
   expect(carriedMarks(handle.state())).toEqual({ bold: true });
 });
 
-test("markAt:a partially-bold range omits bold", () => {
+test("markAt: a partially-bold range omits bold", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 3); // bold only "hel"
   handle.run(toggleMark(defaultMarks.bold));
@@ -221,7 +221,7 @@ test("markAt:a partially-bold range omits bold", () => {
   expect(carriedMarks(handle.state()).bold).toBeUndefined();
 });
 
-test("markAt:a uniformly-linked range reports {link:url}", () => {
+test("markAt: a uniformly-linked range reports {link:url}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   link("https://x");
@@ -230,7 +230,7 @@ test("markAt:a uniformly-linked range reports {link:url}", () => {
   expect(carriedMarks(handle.state())).toEqual({ link: "https://x" });
 });
 
-test("markAt:a mixed-link range omits link", () => {
+test("markAt: a mixed-link range omits link", () => {
   handle = mount(root, oneBlockDoc("hello world"));
   selectRange(0, 5); // "hello"
   link("https://x");
@@ -239,7 +239,7 @@ test("markAt:a mixed-link range omits link", () => {
   expect(carriedMarks(handle.state()).link).toBeUndefined();
 });
 
-test("markAt:a collapsed caret inside a bold run reports {bold:true}", () => {
+test("markAt: a collapsed caret inside a bold run reports {bold:true}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   handle.run(toggleMark(defaultMarks.bold));
@@ -248,11 +248,11 @@ test("markAt:a collapsed caret inside a bold run reports {bold:true}", () => {
   expect(carriedMarks(handle.state())).toEqual({ bold: true });
 });
 
-test("markAt:no selection reports {}", () => {
+test("markAt: with no selection there is no state to read", () => {
   handle = mount(root, oneBlockDoc("hello"));
   clearSelection();
 
-  expect(carriedMarks(handle.state())).toEqual({});
+  expect(handle.state()).toBeNull();
 });
 
 // --- subscribe ---

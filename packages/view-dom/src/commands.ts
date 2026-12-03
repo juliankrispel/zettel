@@ -19,7 +19,8 @@ export interface EditorState {
   readonly selection: EditorSelection;
   /** A handle for a block the surface draws; undefined for any other id, a hidden block's included. */
   block(id: PositionId): BlockHandle | undefined;
-  /** Set only after a mark was toggled at this cursor: the marks the next typed text gets. */
+  /** Set only after marks were armed at this cursor: the WHOLE set of value-less marks the next
+   *  typed text gets. A value-less mark it does not name comes off that text. */
   readonly nextMarks?: ReadonlySet<string>;
   /** A fresh id; with `count`, the first of that many consecutive ids, as inserted text needs.
    *  One left unused leaves a harmless gap. */
@@ -64,7 +65,10 @@ export interface EditPoint { readonly block: PositionId; readonly offset: number
 // What a command asks for. Ops are one undo step, and `selection` is where the selection goes
 // after them (omitted, or naming a block the document no longer holds: it stays as the state had
 // it), a caret when `focus` is omitted; without ops, `selection` only moves it. With neither,
-// `nextMarks` arms the schema's plain marks it names for the next typed text.
+// `nextMarks` arms, at the caret, the WHOLE set of value-less marks the next typed text carries:
+// each it names is put on that text, and each value-less mark it does not name comes off it, even
+// one the text would carry from its neighbours. `toggleMark` builds the set from what typed text
+// would carry, so it changes only its one mark. Moving the selection drops the armed set.
 export interface Edit {
   readonly ops?: readonly Op[];
   readonly selection?: { readonly anchor: EditPoint; readonly focus?: EditPoint };

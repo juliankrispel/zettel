@@ -60,7 +60,7 @@ const SCOPE = ["model", "projection", "editor-core", "view-dom", "editor"] as co
 const IDENTIFIERS: ReadonlySet<string> = new Set([
   "defaultSchema", "defaultBlocks", "defaultMarks", "defaultInlineObjects", "defaultDefinitions",
   "defaultViews", "defaultKeys", "defaultBindings", "defaultPaste", "builtinViews", "editorSchema",
-  "TOGGLE_MARKS", "ToggleMark", "markdownTyping", "markdownPaste",
+  "markdownTyping", "markdownPaste",
 ]);
 const PACKAGES = ["@zettel/markdown", "@zettel/island-table", "@zettel/island-figure"] as const;
 const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec === p || spec.startsWith(`${p}/`));
@@ -257,12 +257,12 @@ test("scanner: a string inside a template's ${} is a string; the template's own 
 });
 
 test("scanner: a line counts once however many hits it has, and lines are numbered across multi-line literals", () => {
-  expect(unit('f("bold", "paragraph", defaultSchema, TOGGLE_MARKS);\ng("bold");')).toEqual([1, 2]);
+  expect(unit('f("bold", "paragraph", defaultSchema, markdownTyping);\ng("bold");')).toEqual([1, 2]);
   expect(unit("const t = `a\nb\nc`;\n/*\n*/\nh('bold');")).toEqual([6]);
 });
 
 test("scanner: listed identifiers count exactly, case and all; other identifiers do not", () => {
-  expect(unit("toggleMark(x);\nlet ToggleMark: T;\nconst y = a.defaultViews;\nconst defaultSchemas = 1;")).toEqual([2, 3]);
+  expect(unit("MarkdownTyping(x);\nlet markdownTyping: T;\nconst y = a.defaultViews;\nconst defaultSchemas = 1;")).toEqual([2, 3]);
 });
 
 test("scanner: a regex literal holding a quote or slash does not desynchronise the strings after it", () => {

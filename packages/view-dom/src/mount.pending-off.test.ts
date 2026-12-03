@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { applyOp, attributesAt, defaultMarks, docAtPath, doc, marker, materialize, pid, text, type Doc } from "@zettel/model";
+import { applyOp, attributesAt, defaultMarks, docAtPath, doc, marker, materialize, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
 import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
@@ -154,4 +154,102 @@ test("inside a figure caption's bold run: bold off types plain", () => {
   type("x", cap);
   const slot = docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]);
   expect([materialize(slot), marksAt(1, slot), marksAt(2, slot), marksAt(3, slot)]).toEqual([" CxAP", { bold: true }, {}, { bold: true }]);
+});
+
+// "aaBBBBcc" with BBBB bold, then a figure whose caption "CAP" is all bold, in one paragraph.
+const FIG = pid("f", 0);
+const withFigure = (): MountHandle => {
+  const plain = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
+  const caption = applyOp(plain, addMark(plain, 1, 4, "bold", pid("cb", 0), true));
+  const base = doc(marker(P, "paragraph"), text(pid("p", 1), "aaBBBBcc"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), caption));
+  return mount(root, applyOp(base, addMark(base, 3, 7, "bold", pid("m", 0), true)), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+};
+const figcaption = (): HTMLElement => root.querySelector<HTMLElement>('figcaption[data-z-slot="f:0|caption"]')!;
+const caption = (): Doc => docAtPath(handle!.getDoc(), [{ islandId: FIG, slotId: "caption" }]);
+
+test("bold off in the root, a trip into a figure caption and back: the armed state is dropped and the typed text is bold", () => {
+  handle = withFigure();
+  caret(5);
+  offBold();
+  caret(2, figcaption());
+  selectionChange();
+  caret(5);
+  selectionChange();
+  expect(bold()).toBe(true);
+  type("x");
+  expect(marksAt(5)).toEqual({ bold: true });
+});
+
+test("bold off in a figure caption, a trip into the root and back: the armed state is dropped and the typed text is bold", () => {
+  handle = withFigure();
+  caret(2, figcaption());
+  offBold();
+  caret(5);
+  selectionChange();
+  caret(2, figcaption());
+  selectionChange();
+  expect(bold()).toBe(true);
+  type("x", figcaption());
+  expect(marksAt(2, caption())).toEqual({ bold: true });
+});
+
+// Arms italic inside the bold run at offset 5, moves the selection with `move` and back with
+// `back`, neither firing selectionchange.
+const armedThenMoved = (move: () => void, back: () => void): void => {
+  handle = mount(root, marked(["bold"]));
+  caret(5);
+  handle.run(toggleMark(defaultMarks.italic));
+  expect([bold(), italic()]).toEqual([true, true]);
+  move();
+  expect([bold(), italic()]).toEqual([false, false]);
+  back();
+  expect([bold(), italic()]).toEqual([true, false]);
+  type("x");
+  expect(marksAt(5)).toEqual({ bold: true });
+};
+
+test("handle.select away from where italic was armed drops it", () => {
+  armedThenMoved(() => handle!.select({ anchor: { block: P, offset: 1 } }), () => handle!.select({ anchor: { block: P, offset: 4 } }));
+});
+
+test("a command's selection away from where italic was armed drops it", () => {
+  armedThenMoved(() => handle!.run(() => ({ selection: { anchor: { block: P, offset: 1 } } })), () => handle!.run(() => ({ selection: { anchor: { block: P, offset: 4 } } })));
+});
+
+test("a command that moves the caret and arms in one edit is not supported: an edit with a selection arms nothing", () => {
+  handle = mount(root, marked(["bold"]));
+  caret(2);
+  handle.run(() => ({ selection: { anchor: { block: P, offset: 4 } }, nextMarks: new Set<string>() }));
+  expect(bold()).toBe(true);
+});
+
+test("a remote insert before the caret moves it off where bold was toggled off: the armed state is dropped", () => {
+  handle = mount(root, marked(["bold"]));
+  caret(5);
+  offBold();
+  const d = handle.getDoc();
+  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 2, 0, [text(pid("peer", 10), "XY")])));
+  expect(bold()).toBe(true);
+  type("x");
+  expect([materialize(handle.getDoc()), marksAt(7)]).toEqual([" aXYaBBxBBcc", { bold: true }]);
+});
+
+test("a remote insert after the caret leaves it where bold was toggled off: the armed state stays", () => {
+  handle = mount(root, marked(["bold"]));
+  caret(5);
+  offBold();
+  const d = handle.getDoc();
+  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 8, 0, [text(pid("peer", 10), "XY")])));
+  expect(bold()).toBe(false);
+  type("x");
+  expect(marksAt(5)).toEqual({});
+});
+
+test("nextMarks is the whole set the typed text carries: a host arming bold inside italic suggested text types bold only", () => {
+  handle = mount(root, marked(["italic", "suggest-insert"]));
+  caret(5);
+  handle.run(() => ({ nextMarks: new Set(["bold"]) }));
+  type("x");
+  const a = attributesAt(handle.getDoc(), 5);
+  expect([a["bold"], a["italic"], a["suggest-insert"], attributesAt(handle.getDoc(), 6)["suggest-insert"]]).toEqual([true, undefined, undefined, true]);
 });

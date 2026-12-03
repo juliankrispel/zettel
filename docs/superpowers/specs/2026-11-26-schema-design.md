@@ -765,7 +765,9 @@ mount(el, doc, {
 - **`Edit`** is `{ ops?, selection?, nextMarks? }`. Ops are one undo step and the selection is
   written after them (omitted: it stays, clamped into the document). A selection alone moves the
   selection. `nextMarks` alone arms marks for the next typed text; names that are not plain
-  marks of the schema are dropped.
+  marks of the schema are dropped. It is the WHOLE set of plain marks that text carries: a plain
+  mark it does not name comes off it. `toggleMark` builds it from what typed text would carry, so
+  it changes only its one mark.
 - **Two command factories:** `toggleMark(mark: MarkDef<undefined>)` and
   `setMark(mark: MarkDef<V>, value | null)`. A valued mark passed to `toggleMark`, or a value of
   the wrong type, is a type error. Rule: what a host binds is a command or a function returning
@@ -807,7 +809,7 @@ Limits and things not established:
   already so; a test now pins it.
 - Cmd+K stays in core, because it asks the host for a URL and a command cannot ask yet. A host
   command bound to `Mod-k` runs first.
-- `activeMarks()` does not report a host's mark.
+- `activeMarks()` was removed in favour of `markAt`, which reads a host's mark too.
 - `editor.can`, `editor.keys.describe` and the conflict warning are not built.
 - `run` called from inside an `onCommit` listener runs after that change and returns `false`.
 - An `Edit.selection` naming a block the document does not hold throws after the commit.
@@ -1141,7 +1143,8 @@ added, 28 removed; whole-record walks in `mount.ts` 4 → 2.
   dropped.
 - The test call sites were moved with exact-string replacement per file; a reviewer spot-checked 18
   files. The new pins were proven red by the implementer, not by the reviewers.
-- `activeMarks`, `ToggleMark`, the ArrowLeft rule and the paste fold still name types in core.
+- The ArrowLeft rule and the paste fold still name types in core. `activeMarks` and `ToggleMark`
+  were removed in favour of `markAt`.
 - Source outside tests: 217 lines added, 511 removed (demos included).
 - Browser suites: ten full runs (1350 test runs) after the fix round, all passed. The first run of
   the branch failed four tests ten times each: the playground page no longer had `todoList`, which
