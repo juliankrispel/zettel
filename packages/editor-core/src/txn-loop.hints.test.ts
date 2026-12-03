@@ -12,7 +12,7 @@ import {
   doc, marker, text, pid, tx, spliceAt, turnInto, readingOf, fallbackCollector,
   debugSetReadingFallbackSinkForTest, debugMemoStateForTest, recomputeIndex, type Doc,
 } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const base = (): Doc => doc(
   marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "hello"),

@@ -3,10 +3,10 @@
 // whoever wrote it and whatever their name sorts as.
 import { describe, expect, test } from "vitest";
 import {
-  doc, marker, text, pid, tx, apply, spliceAt, addMark, attributesAt, materialize, isDeleted,
+  doc, marker, text, pid, tx, apply, spliceAt, attributesAt, materialize, isDeleted,
   highClock, type Doc, type Transaction,
 } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { addMark, createTxnLoop } from "@zettel/test-islands/bound";
 
 const seed = (): Doc => doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "hello world"));
 

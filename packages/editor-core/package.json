@@ -9,5 +9,6 @@
   "exports": {
     ".": { "types": "./src/index.ts", "default": "./src/index.ts" }
   },
-  "dependencies": { "@zettel/model": "workspace:*" }
+  "dependencies": { "@zettel/model": "workspace:*" },
+  "devDependencies": { "@zettel/test-islands": "workspace:*" }
 }

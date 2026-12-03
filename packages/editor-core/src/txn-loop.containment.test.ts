@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, anchorAt, materialize, type Skip } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const base = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
 

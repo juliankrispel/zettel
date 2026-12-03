@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { doc, marker, materialize, pid, setIslandAttr, spliceAt, sumTree, text, tx, type Op, type Skip } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const base = () => doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "xy"));
 const meta = (peer: string) => ({ origin: "test", peer });

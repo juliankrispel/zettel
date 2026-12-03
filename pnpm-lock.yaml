@@ -62,6 +62,10 @@ importers:
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
+    devDependencies:
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
 
   packages/fuzz:
     dependencies:

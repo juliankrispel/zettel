@@ -6,7 +6,7 @@ import {
   apply, doc, isDeleted, marker, MAX_CLOCK, pid, revive, serialize, spliceAt, text, tx,
   type Doc, type PositionId, type Transaction,
 } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const P0 = pid("m", 0); // the paragraph marker
 const H = [pid("m", 1), pid("m", 2), pid("m", 3)] as const; // "hey"

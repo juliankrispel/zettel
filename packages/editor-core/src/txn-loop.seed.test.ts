@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import { addMark, apply, createAllocator, doc, island, marker, pid, serialize, spliceAt, text, tx, type Doc, type Run } from "@zettel/model";
-import { createTxnLoop, type TxnLoop } from "./txn-loop.js";
+import { apply, createAllocator, doc, island, marker, pid, serialize, spliceAt, text, tx, type Doc, type Run } from "@zettel/model";
+import type { TxnLoop } from "./txn-loop.js";
+import { addMark, createTxnLoop } from "@zettel/test-islands/bound";
 
 const meta = { origin: "test", peer: "m" };
 const slot = (top: number): Doc => doc(text(pid("m", top - 1), "ab"));

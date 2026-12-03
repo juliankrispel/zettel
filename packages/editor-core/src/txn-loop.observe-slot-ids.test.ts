@@ -9,7 +9,7 @@ import {
   spliceAt,
   positionCount,
 } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 // The allocator-observation obligation for an island that arrives by splice: `idsInOp` walks
 // `idsInRun`'s recursion into the island's slots, so `applyExternal`/`commit` advance the session

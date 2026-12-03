@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { doc, marker, text, island, spliceAt, positionCount, materialize, pid, tx, setIslandAttr } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 // Task 8 fix round 1, Finding 2: `observeIds`'s per-txn walk used to run every transaction in
 // the call against the SAME, un-mutated `doc` -- which drops the ids a write to an island

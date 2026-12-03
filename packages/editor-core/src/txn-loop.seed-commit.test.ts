@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, materialize, pid, positionCount, spliceAt, text, tx, type Transaction } from "@zettel/model";
-import { createTxnLoop, type TxnLoop } from "./txn-loop.js";
+import type { TxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 // A seed materialises an empty slot so it can be typed into. It is an ordinary commit that is
 // not an undo step: the person did not do it.

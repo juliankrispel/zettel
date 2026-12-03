@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { apply, doc, marker, text, materialize, pid, spliceAt, tx, type Op, type Skip } from "@zettel/model";
-import { createTxnLoop } from "./txn-loop.js";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 
 // txn-loop's applyExternal -- the path a host folds every network-delivered peer transaction
 // through -- passes the host's skip sink to `apply`. This test pins that it reports a peer's
