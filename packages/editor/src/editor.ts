@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, apply, tx, highClock, pidEquals, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, viewsOf, planEdit, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
+import { mount, viewsOf, declaredViews, planEdit, defaultViews, defaultKeys, defaultPaste, todoSiblings, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { toMarkdown as markdownOf } from "@zettel/markdown";
 import { table } from "@zettel/island-table";
@@ -174,10 +174,10 @@ const schemaFor = (views: readonly View[]): Schema => createSchema({
 export const editorSchema: Schema = schemaFor(builtinViews);
 
 // The views and schema a host's options name. Views omitted with no schema -> `builtinViews`;
-// schema omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
-// when `views` is omitted too).
-const vocabulary = (opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): { views: readonly View[] | undefined; schema: Schema } => ({
-  views: opts?.views ?? (opts?.schema ? undefined : builtinViews),
+// with a schema -> the default views it declares. Schema omitted -> the default vocabulary plus
+// the definitions of `views` (`editorSchema` when `views` is omitted too).
+const vocabulary = (opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): { views: readonly View[]; schema: Schema } => ({
+  views: opts?.views ?? (opts?.schema ? declaredViews(opts.schema, defaultViews) : builtinViews),
   schema: opts?.schema ?? (opts?.views ? schemaFor(opts.views) : editorSchema),
 });
 
@@ -204,7 +204,7 @@ export const fromHtml = (html: string, opts?: { schema?: Schema | undefined; vie
   for (const el of body.querySelectorAll("script, style, noscript, template")) el.remove();
   for (const br of body.querySelectorAll("br")) br.replaceWith("\n");
   const text = body.textContent;
-  return pasted(opts, (state) => defaultPaste()({ html, text }, state), text.trim() && text);
+  return pasted(opts, (state) => defaultPaste({ siblingAttrs: todoSiblings })({ html, text }, state), text.trim() && text);
 };
 
 /** The document a paste of `markdown` into an empty editor made with the same `schema` and `views`
@@ -395,20 +395,20 @@ export const createEditor = (opts?: {
   // marker id, never from tree order). Omitted -> every block renders, unchanged.
   showBlock?: (blockType: string) => boolean;
   // Pass-through to core view-dom `mount`'s own `paste` option: the handlers a paste asks, in
-  // order. Omitted -> `[markdownPaste, defaultPaste()]`: rich HTML, else recognised Markdown, else
-  // plain text (`markdownPaste` returns null beside rich HTML).
+  // order. Omitted -> `[markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })]`: rich HTML,
+  // else recognised Markdown, else plain text (`markdownPaste` returns null beside rich HTML);
+  // lines pasted beside a todo item are todos.
   paste?: readonly PasteHandler[];
   // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
   // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
-  // edge rules follow it; some key gestures (the Enter and Backspace rules, block insertion)
-  // still write the default vocabulary's type names until those commands move to the schema.
-  // Rich paste writes a block type the schema does not know as its text block. Omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
+  // edge rules follow it; the default `keys` are the default vocabulary's commands and name its
+  // types. Rich paste writes a block type the schema does not know as its text block. Omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
   // when `views` is omitted too). Passed -> used as given, and it must declare every listed
   // entry exactly (`mount` throws otherwise).
   schema?: Schema;
   // The views passed to `mount`. Omitted with no `schema` -> `builtinViews`. Omitted with a
-  // `schema` -> none passed, so `mount` draws the default views that schema declares, and its
-  // islands as the placeholder until listed. Passed -> exactly these: a list without `defaultViews`
+  // `schema` -> the default views that schema declares, so its islands draw as the placeholder
+  // until listed. Passed -> exactly these: a list without `defaultViews`
   // draws no bold, link or mention, though they can still be written, and reads none of them
   // from pasted HTML (a view's `fromHtml` is what reads); `[...builtinViews, mine]` adds to the
   // built-ins.
@@ -501,9 +501,9 @@ export const createEditor = (opts?: {
         onSkip?: SkipSink;
         paste: readonly PasteHandler[];
         schema: Schema;
-        views: readonly View[] | undefined;
+        views: readonly View[];
         keys: readonly Keymap[];
-      } = { peer, decorations, schema, views, keys: opts?.keys ?? [markdownTyping, ...defaultKeys], paste: opts?.paste ?? [markdownPaste, defaultPaste()] };
+      } = { peer, decorations, schema, views, keys: opts?.keys ?? [markdownTyping, ...defaultKeys], paste: opts?.paste ?? [markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })] };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;

@@ -13,11 +13,10 @@ import {
   type Doc,
   type Run,
 } from "@zettel/model";
-import { addMark, projector } from "@zettel/test-islands/bound";
+import { addMark, projector, reconcile, render } from "@zettel/test-islands/bound";
 import type { BlockNode } from "@zettel/projection";
-import { render, zid } from "./render.js";
+import { zid } from "./render.js";
 import { domPointToOffset } from "./selection.js";
-import { reconcile } from "./reconcile.js";
 import { rootBlocks } from "@zettel/projection";
 
 // M3.1a headline evidence: reconcile's DOM touches are O(dirty), not O(document size).

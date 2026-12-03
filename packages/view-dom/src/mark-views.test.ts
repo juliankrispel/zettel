@@ -5,10 +5,8 @@
 import { afterEach, expect, test } from "vitest";
 import { applyOp, createSchema, defaultDefinitions, defineMark, doc, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { render, renderInert } from "./render.js";
-import { reconcile } from "./reconcile.js";
 import type { MountHandle } from "./mount.js";
-import { addMark, mount } from "@zettel/test-islands/bound";
+import { addMark, mount, reconcile, render, renderInert } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import type { Mark, View } from "./islands/island-view.js";
 

@@ -1,13 +1,14 @@
 import { marker, text, type Allocator, type PositionId, type Run, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
-import { claimed, landPaste, richHtml, type Edit, type EditorState, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
+import { claimed, landPaste, richHtml, todoSiblings, type Edit, type EditorState, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
 
 /** Pastes the clipboard's text as the blocks and marks it writes in Markdown, landing where
- *  `defaultPaste()` lands HTML. Null when the text is not recognised Markdown, and when the
- *  clipboard's HTML is rich for the surface's views: that paste is left to the handlers after it
- *  (`defaultPaste()` reads the HTML; listed alone, core lands the plain text).
- *  List it BEFORE `defaultPaste()`: that handler claims multi-line text in a block that holds
- *  the text block (a quote's own text) or a todo item, so listed after it, Markdown pasted there is never read. */
+ *  `defaultPaste()` lands HTML; lines beside a todo item are todos. Null when the text is not
+ *  recognised Markdown, and when the clipboard's HTML is rich for the surface's views: that paste
+ *  is left to the handlers after it (`defaultPaste()` reads the HTML; listed alone, core lands the
+ *  plain text). List it BEFORE `defaultPaste()`: that handler claims multi-line text in a block
+ *  that holds the text block (a quote's own text), or among siblings it gives attributes, so
+ *  listed after it, Markdown pasted there is never read. */
 export const markdownPaste: PasteHandler = (clipboard, state) => {
   const paste = recognised(clipboard.text);
   if (paste === undefined || richHtml(clipboard, state)) return null;
@@ -16,7 +17,7 @@ export const markdownPaste: PasteHandler = (clipboard, state) => {
 
 /** `source` read as Markdown, as blocks or (`block` false) as inline text, landed where a paste lands. */
 export const landMarkdown = (state: EditorState, source: string, block = true): Edit | null =>
-  landPaste(state, block, (alloc, at, parent) => markdownContent({ block }, source, alloc, at, parent, state.schema, state.views));
+  landPaste(state, block, (alloc, at, parent) => markdownContent({ block }, source, alloc, at, parent, state.schema, state.views), todoSiblings(state));
 
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|\s*$/;
 

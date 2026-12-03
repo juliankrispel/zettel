@@ -7,9 +7,7 @@ import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
-import { defaultViews } from "./default-views.js";
 import { keyOf, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type PasteHandler, type Point, type EditorSelection } from "./commands.js";
-import { defaultKeys } from "./default-keys.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
@@ -368,8 +366,12 @@ const declares = (schema: Schema, d: View["definition"]): boolean | undefined =>
   return theirs && Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : d.kind !== "island");
 };
 
-/** The views a surface on `schema` draws and reads with: `views`, else the default views `schema`
- *  declares as they are. Throws for a listed view `schema` does not declare as it does, or lists twice. */
+/** Of `views`, those `schema` declares as they do. */
+export const declaredViews = (schema: Schema, views: readonly View[]): readonly View[] =>
+  views.filter((v) => declares(schema, v.definition) === true);
+
+/** The views a surface on `schema` draws and reads with: `views`, else none. Throws for a listed
+ *  view `schema` does not declare as it does, or lists twice. */
 export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[] => {
   const listed = new Set<string>();
   for (const { definition } of views ?? []) {
@@ -380,7 +382,7 @@ export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[
     if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
     listed.add(`${kind} ${name}`);
   }
-  return views ?? defaultViews.filter((v) => declares(schema, v.definition) === true);
+  return views ?? [];
 };
 
 // The model-authoritative beforeinput loop. Every controlled input event is
@@ -428,26 +430,22 @@ export const mount = (
     showBlock?: (blockType: string) => boolean;
     // The vocabulary this surface reads and edits against. Reading (the projector and every
     // island slot's reading), the rendering of structure, split, repair, plain paste and mark
-    // edge rules follow this schema. Some key gestures still write the default vocabulary's type
-    // names whatever the schema says: the Enter and Backspace rules and block insertion, until
-    // those commands move to the schema. Rich paste writes a block type the schema does not know
-    // as its text block, and drops a mark or attribute it does not declare.
+    // edge rules follow this schema; a gesture `keys` does not claim writes no other type than it
+    // names. Rich paste writes a block type the schema does not know as its text block, and drops
+    // a mark or attribute it does not declare.
     schema: Schema;
     // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
     // the schema does not declare, one listed twice, or one that declares a mark's value or an
     // attribute or prop with a different type than the schema does, throws before anything is
     // drawn; a name only one side declares is fine, except that the schema must declare every
-    // attribute of a listed island, whose view can write them. Omitted -> the entries of `defaultViews` the
-    // schema declares without that disagreement.
+    // attribute of a listed island, whose view can write them. Omitted -> none.
     // A block with no listed view is a `<div data-block-type>`; a mark with none draws its text
     // unwrapped; an island or inline object with none is the one-character `￼` placeholder,
-    // silently. A passed list is used exactly: one without `defaultViews` draws every block as
-    // that div and no bold, link or mention, though they can still be written;
-    // `[...defaultViews, mine]` adds to them.
+    // silently. Bold, link or mention with no view can still be written.
     views?: readonly View[] | undefined;
     // What each key does, for every editing surface of this mount: for a key, the commands of
     // each keymap in list order, then in array order; the first to return an edit wins. A key
-    // nothing claims does what it always did. Omitted -> `defaultKeys`. A key the surface takes
+    // nothing claims does what it always did. Omitted -> none. A key the surface takes
     // before asking any keymap, or an `input:` type other than `format…`, throws.
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
@@ -465,12 +463,13 @@ export const mount = (
     // undo step. Not asked over a range covering a block `showBlock` hides, nor for an empty
     // clipboard. Unclaimed, the plain text lands: each further line a block of the schema's text
     // block under the caret block's parent when that parent (or the top level) can hold it, else
-    // of the caret block's own type there. Omitted -> `[defaultPaste()]`, which reads no Markdown:
-    // `@zettel/editor`'s `markdownPaste`, listed before it, does.
+    // of the caret block's own type there. Omitted -> `[defaultPaste()]`, which reads no Markdown
+    // (`@zettel/editor`'s `markdownPaste`, listed before it, does) and gives pasted siblings no
+    // attributes (`defaultPaste({ siblingAttrs: todoSiblings })` makes todos beside a todo item).
     paste?: readonly PasteHandler[];
   },
 ): MountHandle => {
-  const { schema, keys = defaultKeys, paste = [defaultPaste()] } = opts;
+  const { schema, keys = [], paste = [defaultPaste()] } = opts;
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {

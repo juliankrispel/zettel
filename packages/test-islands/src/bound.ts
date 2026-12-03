@@ -6,6 +6,8 @@
 import * as M from "@zettel/model";
 import * as P from "@zettel/projection";
 import { segment as segmentWith } from "@zettel/projection/src/segment.js";
+// Not exported by the package (its `exports` field names the index and `./island-view` only).
+import { reconcile as reconcileWith } from "../../view-dom/src/reconcile.js";
 import * as C from "@zettel/editor-core";
 import * as V from "@zettel/view-dom";
 import * as D from "@zettel/markdown";
@@ -43,7 +45,19 @@ export const diffReading = (doc: Doc, changes: P.ChangeSet, decorations?: Decora
 export const createTxnLoop = (doc: Doc, opts?: Bag<Arg<typeof C.createTxnLoop, 1>>) => C.createTxnLoop(doc, bag(opts));
 export const planEdit = (doc: Doc, alloc: Allocator, intent: V.Intent, group: string | undefined, spans: Arg<typeof V.planEdit, 4>, schema = s) =>
   V.planEdit(doc, alloc, intent, group, spans, schema);
-export const mount = (root: Arg<typeof V.mount, 0>, doc: Doc, opts?: Bag<Arg<typeof V.mount, 2>>) => V.mount(root, doc, bag(opts));
-export const toHtml = (doc: Doc, opts?: Bag<Arg<typeof V.toHtml, 1>>) => V.toHtml(doc, bag(opts));
+// The views a surface drew when it was passed none: the default views its schema declares.
+const viewsFor = <O extends { readonly schema: Schema; readonly views?: readonly V.View[] | undefined }>(o: O) =>
+  ({ ...o, views: o.views ?? V.declaredViews(o.schema, V.defaultViews) });
+// `mount` with the vocabulary it filled in when passed none: the default keys, views and todo-aware paste.
+export const mount = (root: Arg<typeof V.mount, 0>, doc: Doc, opts?: Bag<Arg<typeof V.mount, 2>>) =>
+  V.mount(root, doc, { keys: V.defaultKeys, paste: [V.defaultPaste({ siblingAttrs: V.todoSiblings })], ...viewsFor(bag(opts)) });
+export const toHtml = (doc: Doc, opts?: Bag<Arg<typeof V.toHtml, 1>>) => V.toHtml(doc, viewsFor(bag(opts)));
+// The renderers, with the views they drew when passed none: every default view.
+type Views = { readonly views?: readonly V.View[] | undefined };
+const allViews = <O extends Views>(o: O | undefined) => ({ ...o, views: o?.views ?? V.defaultViews });
+export const render = (tree: Arg<typeof V.render, 0>, opts?: Arg<typeof V.render, 1>) => V.render(tree, allViews(opts));
+export const renderInert = (tree: Arg<typeof V.renderInert, 0>, opts?: Arg<typeof V.renderInert, 1>) => V.renderInert(tree, allViews(opts));
+export const reconcile = (root: Arg<typeof reconcileWith, 0>, tree: Arg<typeof reconcileWith, 1>, prev?: Arg<typeof reconcileWith, 2>, opts?: Arg<typeof reconcileWith, 3>) =>
+  reconcileWith(root, tree, prev, allViews(opts));
 export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema = s, writers?: Arg<typeof D.fromDoc, 3>) => D.fromDoc(doc, onSkip, schema, writers);
 export const toMarkdown = (doc: Doc, opts?: Bag<Arg<typeof D.toMarkdown, 1>>) => D.toMarkdown(doc, bag(opts));

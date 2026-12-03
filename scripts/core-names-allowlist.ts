@@ -22,14 +22,13 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/model/src/default-schema.ts": 33,
   "packages/model/src/ops.ts": 2,
   "packages/projection/src/adjacent-lists.ts": 2,
-  "packages/view-dom/src/clipboard-html.ts": 2,
   "packages/view-dom/src/default-keys.ts": 20,
   "packages/view-dom/src/default-paste.ts": 1,
   "packages/view-dom/src/default-views.ts": 22,
   "packages/view-dom/src/index.ts": 4,
   "packages/view-dom/src/input.ts": 4,
-  "packages/view-dom/src/mount.ts": 14,
-  "packages/view-dom/src/render.ts": 3,
+  "packages/view-dom/src/mount.ts": 11,
+  "packages/view-dom/src/render.ts": 1,
 };
 
 // Hits read and judged NOT to name a built-in type: the same characters used as something else

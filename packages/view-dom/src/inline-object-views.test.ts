@@ -3,9 +3,8 @@
 // one position and never reads its interior as the block's own text.
 import { afterEach, expect, test } from "vitest";
 import { createSchema, defaultDefinitions, defineInlineObject, doc, inlineObject, marker, pid, positionCount, spliceAt, text, type AttrType, type Doc, type Schema } from "@zettel/model";
-import { project } from "@zettel/test-islands/bound";
-import { render } from "./render.js";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project, render } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import { view, type InlineObject } from "./islands/island-view.js";

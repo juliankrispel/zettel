@@ -5,9 +5,7 @@ import {
   sumTree, spliceAt, createAllocator, offsetOf, serializePositionId, type Doc,
 } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
-import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
-import { render } from "./render.js";
-import { reconcile } from "./reconcile.js";
+import { addMark, project, projector, reconcile, removeMark, render } from "@zettel/test-islands/bound";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 
 test("reconciling details preserves its native open state and disclosure DOM", () => {

@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 //
 // Exempt: `@zettel/markdown` and any file inside packages/markdown, which are vocabulary and move
 // with the kit. NOT listed: default-paste.ts, whose landing rules stay in core and use the model's
-// `apply`, `tx` and the input planner; only its todo-box function moves.
+// `apply`, `tx` and the input planner; its todo-box function (`todoSiblings`) is in default-keys.ts.
 //
-// KNOWN BLIND SPOTS (a regex, not a parser): a default or namespace import, an `import()` and a
-// re-export from a kit file are not read; the first two fail the shape check below.
+// KNOWN BLIND SPOTS (a regex, not a parser): a default or namespace import is not read, and fails
+// the shape check below; an `import()` fails outright.
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "packages/editor/src/index.ts";

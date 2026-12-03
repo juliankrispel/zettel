@@ -1,5 +1,5 @@
 import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, defaultMarks, defaultSchema, type Doc } from "@zettel/model";
-import { mount, promptLink, render, toggleList, toggleMark, toggleTodoList } from "../src/index.js";
+import { declaredViews, defaultKeys, defaultPaste, defaultViews, mount, promptLink, render, todoSiblings, toggleList, toggleMark, toggleTodoList } from "../src/index.js";
 import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
@@ -171,7 +171,10 @@ const decorationsProvider = (d: Doc): readonly Decoration[] => [...tokenizeDecor
 const host = document.getElementById("editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
-const handle = mount(host as HTMLElement, start, { decorations: decorationsProvider, schema: defaultSchema });
+const views = declaredViews(defaultSchema, defaultViews);
+const handle = mount(host as HTMLElement, start, {
+  decorations: decorationsProvider, schema: defaultSchema, views, keys: defaultKeys, paste: [defaultPaste({ siblingAttrs: todoSiblings })],
+});
 // Extend the mount handle with the tokenizer's own retokenize counter for the
 // e2e (mount's MountHandle has no `retokenized` -- that's @zettel/editor's
 // Editor API, which this raw-mount playground doesn't use -- so the hand
@@ -197,7 +200,7 @@ const editorHandle = Object.assign(handle, { retokenized: (): number => retokeni
 const panel = document.getElementById("track-changes")!;
 const renderPanel = (): void => {
   const doc = handle.getDoc();
-  const { root } = render(project(doc, undefined, { showDeleted: true, schema: defaultSchema }));
+  const { root } = render(project(doc, undefined, { showDeleted: true, schema: defaultSchema }), { views });
   root.setAttribute("contenteditable", "false"); // render() defaults to true; this panel is read-only
   // Strip `data-z` -- purposeless here: reconcile.ts's block-matching key (render.ts's
   // `zid`) only matters for a LIVE mount, and this panel is never reconciled, just fully

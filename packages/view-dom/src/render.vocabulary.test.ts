@@ -4,8 +4,7 @@
 // file follows for adding a block type (a mounted tag assertion).
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, applyOp } from "@zettel/model";
-import { addMark, mount, project } from "@zettel/test-islands/bound";
-import { render } from "./render.js";
+import { addMark, mount, project, render } from "@zettel/test-islands/bound";
 
 test("an ordered-list block mounts as <ol>, not the <p> fallback", () => {
   const d = doc(

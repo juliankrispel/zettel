@@ -7,7 +7,7 @@ import type { View } from "./islands/island-view.js";
 // slot's keys, an island's key, and editability. An attribute a view wrote stays.
 const BOOKKEEPING = ["data-z", "data-z-shadow", "data-z-slot", "data-z-island", "contenteditable"];
 
-/** The document as HTML: what the views (`defaultViews` when omitted), read against `schema`,
+/** The document as HTML: what the views (none when omitted), read against `schema`,
  *  draw when told they draw output (`ctx.editable` false), less render.ts's own attributes. Needs a
  *  `document`. NOT sanitised: the HTML is what the views draw, and a view that writes attributes or
  *  elements from document data is responsible for them. */

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp } from "@zettel/model";
-import { addMark, project } from "@zettel/test-islands/bound";
+import { addMark, project, render } from "@zettel/test-islands/bound";
 import type { Decoration } from "@zettel/projection";
-import { render } from "./render.js";
 
 // offsets: marker@0, text spans 1..3 ("hi")
 const decoDoc = () => doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, inlineObject, pid } from "@zettel/model";
-import { project } from "@zettel/test-islands/bound";
-import { render } from "./render.js";
+import { project, render } from "@zettel/test-islands/bound";
 
 // A MENTION CHIP PRINTS THE WHOLE PEER NAME. It used to print the first segment only, so
 // `cc/perf` painted as `@cc` -- which read as the name being stripped although the object held

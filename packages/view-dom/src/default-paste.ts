@@ -3,26 +3,24 @@ import { declared, htmlContent, htmlPasteOf, type PasteMark } from "./clipboard-
 import { offsetAt, type BlockHandle, type Clipboard, type EditPoint, type Edit, type EditorState, type PasteHandler } from "./commands.js";
 import { planEdit } from "./input.js";
 
-// THE DEFAULT PASTE: what pasting does with the default vocabulary, beyond core's plain text.
+// THE DEFAULT PASTE: what pasting does beyond core's plain text, for any schema.
 //
 // Clipboard HTML is read through the surface's views and lands where `landPaste` says. Plain text
 // needs this handler only where the place decides it: lines in a block that holds the text block
-// are its text blocks, lines in a todo item are todos, and a line's leading indentation among
-// siblings of the caret's own type is dropped. Anything else is null, and core lands it.
-export const defaultPaste = (): PasteHandler => (clipboard, state) => {
+// are its text blocks, lines among siblings get `siblingAttrs` (none when omitted), and a line's
+// leading indentation among siblings of the caret's own type is dropped. Anything else is null,
+// and core lands it.
+export const defaultPaste = (opts?: {
+  /** The attributes each block of the caret block's type a paste makes among its siblings gets, where it brings none. */
+  readonly siblingAttrs?: ((state: EditorState) => AttrValues<AttrTypes>) | undefined;
+}): PasteHandler => (clipboard, state) => {
+  const siblingAttrs = opts?.siblingAttrs?.(state) ?? {};
   const html = htmlPasteOf(clipboard.html, clipboard.text, state.views);
-  const read = html && landPaste(state, html.block, (alloc, at, parent) => htmlContent(html, alloc, at, parent, state.schema, state.views));
+  const read = html && landPaste(state, html.block, (alloc, at, parent) => htmlContent(html, alloc, at, parent, state.schema, state.views), siblingAttrs);
   // HTML that builds no content at all (markup with nothing this editor can place) is not a
   // paste of nothing: the plain text beside it still holds the words. An empty transaction is
   // refused by the client ("transaction allocated no ids") -- measured in WebKit on a Google Docs list.
-  return read ?? plain(state, clipboard.text, todoSiblings(state));
-};
-
-// THE VOCABULARY PART, which moves to the kit: what a paste makes beside a todo item is todos,
-// each with an empty box unless it brings its own.
-const todoSiblings = (state: EditorState): AttrValues<AttrTypes> => {
-  const s = state.selection;
-  return typeof (s.kind === "range" ? s.start.block : s.block).attrs["checked"] === "boolean" ? { checked: false } : {};
+  return read ?? plain(state, clipboard.text, siblingAttrs);
 };
 
 /** Whether the clipboard's HTML is rich for the surface's views: what `defaultPaste()` reads
@@ -38,13 +36,13 @@ export const richHtml = (clipboard: Clipboard, state: EditorState): boolean =>
  *  takes its paste as children). The text after a range is a text block under the range's last
  *  block when that block holds text and the text block, else a block of the last block's type
  *  beside it; the caret ends the pasted content. `block` says whether the content is blocks or inline text. Each block
- *  of the caret block's type the paste makes among its siblings gets `siblingAttrs` (by default, a todo item's empty
- *  box), where it brings none of its own. Null when `build` returns null or builds nothing. */
+ *  of the caret block's type the paste makes among its siblings gets `siblingAttrs` (none when omitted), where it
+ *  brings none of its own. Null when `build` returns null or builds nothing. */
 export const landPaste = (
   state: EditorState,
   block: boolean,
   build: (alloc: Allocator, at: number, parent: PositionId | undefined) => { content: Run[]; marks: PasteMark[] } | null,
-  siblingAttrs: AttrValues<AttrTypes> = todoSiblings(state),
+  siblingAttrs: AttrValues<AttrTypes> = {},
 ): Edit | null => {
   const { doc, schema } = state;
   const { lo, hi, first, last, start, offAt, mode, attrs } = placeOf(state, siblingAttrs);

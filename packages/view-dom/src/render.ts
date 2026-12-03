@@ -1,13 +1,12 @@
 import { canonicalJson, liveBlockIds, serializePositionId, type AttrType, type BlockDef, type IslandDef, type AttrTypes, type AttrValue, type AttrValues, type Doc, type PositionId, type Attrs, type IslandStep, type Path, type Props } from "@zettel/model";
 import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
 import type { Block, InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
-import { defaultViews } from "./default-views.js";
 
 // The listed views, found once: blocks, islands and inline objects by name, and the marks in list order,
 // those that declare a value apart from those that do not (they nest differently, see
 // captureInline). `setAttr` is what a view's `ctx.setAttr` hands its block's or island's element to
 // once the name is checked: a mount's commit, or nothing. Maps, so a type named `constructor` or
-// `toString` finds no view rather than a function. Omitted views are `defaultViews`.
+// `toString` finds no view rather than a function. Omitted views are none.
 export type SetAttr = (definition: BlockDef | IslandDef, el: HTMLElement, id: PositionId, name: string, value: string | number | boolean) => void;
 export interface ViewsByType {
   readonly blocks: ReadonlyMap<string, Block>;
@@ -29,7 +28,7 @@ export const fitting = (values: Readonly<Record<string, unknown>>, declared: Att
   }));
 const carriesOnly = (node: IslandNode, shown: AttrValues<AttrTypes>): node is IslandNode & { readonly attrs: AttrValues<AttrTypes> } =>
   Object.keys(node.attrs).length === Object.keys(shown).length;
-export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr, editable = true): ViewsByType => {
+export const viewsByType = (views: readonly View[] = [], setAttr?: SetAttr, editable = true): ViewsByType => {
   const blocks = new Map<string, Block>();
   const islands = new Map<string, Island>();
   const objects = new Map<string, (props: Props) => HTMLElement | null>();
@@ -556,7 +555,8 @@ const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, byType: View
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, byType: ViewsByType): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, byType) : renderBlock(c, map, byType);
 
-// `views`: the views this surface draws, `defaultViews` when omitted. A mark with no listed view
+// `views`: the views this surface draws, none when omitted. A block with no listed view is a
+// `<div data-block-type>`; a mark with no listed view
 // draws its text unwrapped; an island or inline object with none is the `￼` placeholder,
 // silently. They are threaded through to renderBlock and on to captureInline.
 export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): { root: HTMLElement; map: OffsetMap } => {

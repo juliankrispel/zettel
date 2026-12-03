@@ -1,5 +1,5 @@
 import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, defaultSchema, type Doc } from "@zettel/model";
-import { defaultKeys, keymap, mount, promptLink } from "../src/index.js";
+import { declaredViews, defaultKeys, defaultPaste, defaultViews, keymap, mount, promptLink, todoSiblings } from "../src/index.js";
 
 // Demo/tracer harness: mounts the model-authoritative contenteditable loop on
 // a real DOM element and exposes instrumentation on `window` for the
@@ -71,6 +71,8 @@ const handle = mount(host as HTMLElement, start, {
     const v = (window as any).__nextPromptResult;
     return v === undefined ? null : v;
   })] }), ...defaultKeys],
+  views: declaredViews(defaultSchema, defaultViews),
+  paste: [defaultPaste({ siblingAttrs: todoSiblings })],
 });
 
 (window as any).__editor = handle;

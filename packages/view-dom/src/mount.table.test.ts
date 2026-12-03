@@ -4,7 +4,8 @@ import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc
 import {
   tableIsland, cellKey, addRow, addColumn, removeRow, removeColumn, builtinIslandsForTest, testSchema,
 } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 
 // Task 6 (editable-table-cells slice): a beforeinput inside a `ce=true` <td>

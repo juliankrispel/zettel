@@ -1,7 +1,7 @@
 // Zettel kitchen sink: one document in two editors that send each other their changes, a toolbar
 // for each, and the first editor's document as HTML, Markdown and an outline. Public surface only.
 import {
-  builtinViews, defaultMarks, fromHtml, landPaste, markAt, promptLink, toHtml, toMarkdown,
+  builtinViews, defaultMarks, fromHtml, landPaste, markAt, promptLink, todoSiblings, toHtml, toMarkdown,
   type BlockHandle, type Editor, type EditorState, type Transaction,
 } from "@zettel/editor";
 import { doc, island, marker, outline, pid, text } from "@zettel/editor/testing";
@@ -50,7 +50,7 @@ const { ops } = landPaste(a.editor.state!, true, (alloc) => ({ marks: [], conten
   marker(alloc.alloc(1)[0]!, "paragraph"),
   island(alloc.alloc(1)[0]!, "figure", {}, { media: para("media", "(media)"), caption: para("caption", "A figure and its caption") }),
   marker(alloc.alloc(1)[0]!, "paragraph"), text(alloc.alloc(8)[0]!, "The end."),
-] }))!;
+] }), todoSiblings(a.editor.state!))!;
 for (const side of sides) side.editor.applyExternal({ ops: ops!, meta: { origin: "seed", peer: "a" } });
 window.getSelection()!.removeAllRanges();
 

@@ -1,6 +1,5 @@
 import { addMark, apply, doc, marker, text, tx, type Allocator, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { attrFits } from "@zettel/projection";
-import { defaultViews } from "./default-views.js";
 import type { Block, Island, Mark, PasteCtx, View } from "./islands/island-view.js";
 
 export interface HtmlPaste {
@@ -168,7 +167,7 @@ class Reader {
   }
 }
 
-export const htmlPasteOf = (source: string, plain: string, views: readonly View[] = defaultViews): HtmlPaste | undefined => {
+export const htmlPasteOf = (source: string, plain: string, views: readonly View[]): HtmlPaste | undefined => {
   if (source.length === 0) return undefined;
   const body = parsedBody(source);
   if (body === null) return undefined;

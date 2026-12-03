@@ -1,11 +1,11 @@
 export const VIEW_DOM = "0.0.0";
 
-export { mount, viewsOf, type MountHandle, type CommitOrigin, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
+export { mount, viewsOf, declaredViews, type MountHandle, type CommitOrigin, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 export { keymap, toggleMark, setMark, markAt, setAttr, deleteText, insertText, insertBlock, moveBlock, removeBlock, retype, setBlockAttr, markText, islandAt, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler } from "./commands.js";
 export { defaultPaste, landPaste, richHtml } from "./default-paste.js";
 export { claimed, type PasteMark } from "./clipboard-html.js";
-export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList } from "./default-keys.js";
+export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList, todoSiblings } from "./default-keys.js";
 export { render, renderInert } from "./render.js";
 export { toHtml } from "./to-html.js";
 export { defaultViews, safeHref } from "./default-views.js";

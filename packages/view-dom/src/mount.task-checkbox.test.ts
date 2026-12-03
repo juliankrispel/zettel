@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, marker, offsetOf, pid, sumTree, text, type Doc } from "@zettel/model";
-import { addMark, mount, project } from "@zettel/test-islands/bound";
+import { addMark, mount, project, render } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { render } from "./render.js";
 
 // The default task item's box belongs to its view: core never repairs it. What keeps it showing the
 // item's state is that a click on it is prevented, so the browser reverts the box, and the click

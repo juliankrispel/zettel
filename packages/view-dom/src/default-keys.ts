@@ -343,3 +343,10 @@ export const defaultBindings = {
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];
+
+// What a paste makes beside a todo item is todos, each with an empty box unless it brings its own:
+// `defaultPaste({ siblingAttrs: todoSiblings })`, or `landPaste`'s last argument.
+export const todoSiblings = (state: EditorState): AttrValues<AttrTypes> => {
+  const s = state.selection;
+  return typeof (s.kind === "range" ? s.start.block : s.block).attrs["checked"] === "boolean" ? { checked: false } : {};
+};

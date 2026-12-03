@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test, describe } from "vitest";
 import { doc, marker, text, inlineObject, island, pid, applyOp, offsetOf, type Doc } from "@zettel/model";
-import { addMark, project } from "@zettel/test-islands/bound";
-import { render } from "./render.js";
+import { addMark, project, render } from "@zettel/test-islands/bound";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import type { OffsetMap, OffsetMapEntry } from "./render.js";
 import { figure } from "@zettel/island-figure";
