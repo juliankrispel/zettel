@@ -129,6 +129,15 @@ test("Backspace at the start of an empty callout turns it back into a paragraph"
   expect(shape(ed())).toBe("paragraph");
 });
 
+test("Enter in an empty callout with nothing inside makes a paragraph inside it", async () => {
+  await calloutOf("");
+  const aside = el.querySelector("aside")!;
+  window.getSelection()!.setBaseAndExtent(aside, 1, aside, 1); // after the tone button
+  await press(el, "Enter");
+  type(el, "x");
+  expect(shape(ed())).toBe('callout\n  paragraph "x"');
+});
+
 test("a list typed inside a callout stays inside it", async () => {
   await calloutOf("hello");
   caret(el.querySelector("aside")!, TONE + 5);

@@ -454,6 +454,103 @@ test("keys: [] and Enter in a details child", () => {
   expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['details "Why"\n  paragraph "a"\nparagraph "b"', { from: 7, to: 7 }, { type: "paragraph", parent: "root" }]);
 });
 
+// Enter through the default keys, in and around containers: the drawn shape, the caret, and the
+// type and stored parent of the block the caret lands in.
+const P = (c: string, n = 0) => pid(c, n);
+for (const [where, d, lo, hi, after] of [
+  ["on the empty last paragraph of a details", doc(
+    marker(D, "details"), text(P("d", 1), "Why"),
+    marker(P("p"), "paragraph", {}, D),
+    marker(P("z"), "paragraph"), text(P("z", 1), "z"),
+  ), 5, 5, ['details "Why"\n  paragraph\n  paragraph\nparagraph "z"', 6, "d:0"]],
+  ["on an empty middle paragraph of a quote", doc(
+    marker(Q, "blockquote"),
+    marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
+    marker(P("e"), "paragraph", {}, Q),
+    marker(P("b"), "paragraph", {}, Q), text(P("b", 1), "b"),
+  ), 4, 4, ['blockquote\n  paragraph "a"\n  paragraph "b"\nparagraph', 4, "root"]],
+  ["in an empty quote with nothing inside, inside a details", doc(
+    marker(D, "details"), text(P("d", 1), "W"),
+    marker(Q, "blockquote", {}, D),
+    marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
+  ), 3, 3, ['details "W"\n  paragraph "x"\nparagraph', 3, "root"]],
+  ["mid-text in a details summary", doc(
+    marker(D, "details"), text(P("d", 1), "Why"),
+    marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
+  ), 2, 2, ['details "W"\n  paragraph "x"\nparagraph "hy"', 3, "root"]],
+  ["at the end of a details summary", doc(
+    marker(D, "details"), text(P("d", 1), "Why"),
+    marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
+  ), 4, 4, ['details "Why"\n  paragraph "x"\nparagraph', 5, "root"]],
+  ["on an empty last heading of a quote", doc(
+    marker(Q, "blockquote"),
+    marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
+    marker(P("h"), "heading", {}, Q),
+    marker(P("z"), "paragraph"), text(P("z", 1), "z"),
+  ), 4, 4, ['blockquote\n  paragraph "a"\nparagraph\nparagraph "z"', 4, "root"]],
+  ["mid-text in a paragraph inside a list item", doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(P("p"), "paragraph", {}, A), text(P("p", 1), "bc"),
+    marker(B, "list-item", {}, L), text(P("b", 1), "d"),
+  ), 5, 5, ['list\n  list-item "a"\n    paragraph "b"\n  list-item "d"\nparagraph "c"', 6, "root"]],
+  ["on an empty last paragraph inside a list item", doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(P("p"), "paragraph", {}, A),
+    marker(B, "list-item", {}, L), text(P("b", 1), "d"),
+  ), 4, 4, ['list\n  list-item "a"\n    paragraph\n  list-item "d"\nparagraph', 5, "root"]],
+  ["mid-text in a list item with no parent", doc(
+    marker(A, "list-item"), text(P("a", 1), "ab"),
+  ), 2, 2, ['list\n  list-item "a"\nparagraph "b"', 3, "root"]],
+  ["on the empty last line of a quote inside a details", doc(
+    marker(D, "details"), text(P("d", 1), "W"),
+    marker(Q, "blockquote", {}, D),
+    marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
+    marker(P("e"), "paragraph", {}, Q),
+    marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
+  ), 6, 6, ['details "W"\n  blockquote\n    paragraph "a"\n  paragraph "x"\nparagraph', 6, "root"]],
+  ["over a range in a quoted paragraph", doc(
+    marker(Q, "blockquote"),
+    marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "abcd"),
+  ), 3, 5, ['blockquote\n  paragraph "a"\n  paragraph "d"', 4, "q:0"]],
+  ["on an empty last top-level paragraph", doc(
+    marker(P("a"), "paragraph"), text(P("a", 1), "a"),
+    marker(P("e"), "paragraph"),
+  ), 3, 3, ['paragraph "a"\nparagraph\nparagraph', 4, "root"]],
+] as const) {
+  test(`pin: Enter ${where}`, () => {
+    start(d);
+    select(lo, hi);
+    expect(enter().defaultPrevented).toBe(true);
+    const [drawn, caret, parent] = after;
+    expect([shape(), h().selectionOffsets(), newBlock()]).toEqual([drawn, { from: caret, to: caret }, { type: "paragraph", parent }]);
+  });
+}
+
+// Shift-Tab, Backspace at the start and Enter in an empty item, on the first of two items of a
+// list inside a quote: [shape, caret, block at the caret].
+const listInQuote = (first: string): Doc => doc(
+  marker(Q, "blockquote"),
+  marker(L, "list", {}, Q),
+  marker(A, "list-item", {}, L), text(P("a", 1), first),
+  marker(B, "list-item", {}, L), text(P("b", 1), "b"),
+);
+const key = (k: string, shiftKey = false): void => { root.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, cancelable: true, bubbles: true })); };
+for (const [gesture, first, act, after] of [
+  ["Shift-Tab", "a", () => key("Tab", true), ['blockquote\nlist\n  list-item "a"\n    list\n      list-item "b"', "list-item"]],
+  ["Backspace at the start", "a", () => key("Backspace"), ['blockquote\nlist\n  list-item "a"\n    list\n      list-item "b"', "list-item"]],
+  ["Enter in the empty item", "", () => enter(), ['blockquote\nlist\n  list-item\n    list\n      list-item "b"', "list-item"]],
+] as const) {
+  test(`pin: ${gesture} on the first item of a list inside a quote`, () => {
+    start(listInQuote(first));
+    select(3);
+    act();
+    const [drawn, type] = after;
+    expect([shape(), h().selectionOffsets(), newBlock()]).toEqual([drawn, { from: 2, to: 2 }, { type, parent: "root" }]);
+  });
+}
+
 test("Enter in a list inside a table cell splits in that cell", () => {
   const T = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
   const path = [{ islandId: T, slotId: cellKey(ROW, COL) }];
