@@ -513,7 +513,7 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
 
 // M3.1c bug-fix slice ("list-outdent-split"): reproduces the EXACT reported
 // bug in a REAL browser and proves Task 1's fix (commit d9cc9fc,
-// now splitListOps in ../src/default-keys.ts) holds end to end. The bug: un-listing a
+// now splitList in ../src/default-keys.ts) holds end to end. The bug: un-listing a
 // TOP-LEVEL list-item (Shift+Tab on the first item -- no previous sibling to
 // indent under, so outdentItem un-lists it instead) used to TELEPORT the
 // resulting paragraph to the BOTTOM of the editor, below the remaining list

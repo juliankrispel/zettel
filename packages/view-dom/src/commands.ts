@@ -1,4 +1,5 @@
-import { addMark, applyOp, attributesAt, findIsland, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
+import { attrFits } from "@zettel/projection";
+import { addMark, applyOp, attributesAt, findIsland, indent, isDeleted, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -107,6 +108,12 @@ const at = (doc: Doc, id: PositionId): number => {
   return off;
 };
 
+// Where `id` stands in `doc`; null when `doc` never held it or has deleted it.
+const liveAt = (doc: Doc, id: PositionId): number | null => {
+  const off = offsetOf(doc, id);
+  return off === null || isDeleted(doc, id) ? null : off;
+};
+
 // A point's offset in its document.
 export const offsetAt = (doc: Doc, p: Point): number => at(doc, p.block.id) + 1 + p.offset;
 
@@ -143,11 +150,12 @@ export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor"
 export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === s.block.length;
 
 // Joins `block` onto the block before it: its text follows that block's text, its children become
-// that block's children, and the caret lands at the join. Null when no drawn block is before it,
-// when the block before holds no text of its own, or when the schema does not let that block hold
-// the children.
+// that block's children, and the caret lands at the join. Null for a block the document has
+// deleted, when no drawn block is before it, when the block before holds no text of its own, or
+// when the schema does not let that block hold the children.
 export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   const { doc, schema } = state;
+  if (liveAt(doc, block.id) === null) return null;
   const before = blockBefore(state, block);
   if (before === undefined || schema.block(before.type)?.text === false) return null;
   if (block.children.some((child) => !schema.canContain(before.type, child.type))) return null;
@@ -183,11 +191,12 @@ export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
 };
 
 // Deletes positions `from` to `to` of `block`'s own text; the caret lands at `from`. Null for an
-// empty range or one outside the block.
+// empty range or one outside the block, and for a block the document has deleted.
 export const deleteText = (state: EditorState, block: BlockHandle, from: number, to: number): Edit | null => {
-  if (from < 0 || to > block.length || from >= to) return null;
+  const off = liveAt(state.doc, block.id);
+  if (off === null || from < 0 || to > block.length || from >= to) return null;
   return {
-    ops: [spliceAt(state.doc, at(state.doc, block.id) + 1 + from, to - from, [], undefined, undefined, state.id())],
+    ops: [spliceAt(state.doc, off + 1 + from, to - from, [], undefined, undefined, state.id())],
     selection: { anchor: { block: block.id, offset: from } },
   };
 };
@@ -195,12 +204,13 @@ export const deleteText = (state: EditorState, block: BlockHandle, from: number,
 // Inserts `text` at position `offset` of `block`'s own text; the caret lands after it. It takes the
 // marks text typed there takes from the text around it; marks armed for the next typed text are
 // not applied. Null for empty text, an offset that is not a whole position inside the block, a
-// block whose definition holds no text, or a line break in a block not declared multiline.
+// block whose definition holds no text or that the document has deleted, or a line break in a
+// block not declared multiline.
 export const insertText = (state: EditorState, block: BlockHandle, offset: number, text: string): Edit | null => {
-  const def = state.schema.block(block.type);
-  if (!Number.isInteger(offset) || offset < 0 || offset > block.length || text.length === 0 || def?.text !== true || (text.includes("\n") && def.multiline !== true)) return null;
+  const def = state.schema.block(block.type), off = liveAt(state.doc, block.id);
+  if (off === null || !Number.isInteger(offset) || offset < 0 || offset > block.length || text.length === 0 || def?.text !== true || (text.includes("\n") && def.multiline !== true)) return null;
   return {
-    ops: [spliceAt(state.doc, at(state.doc, block.id) + 1 + offset, 0, [textRun(state.id(text.length), text)])],
+    ops: [spliceAt(state.doc, off + 1 + offset, 0, [textRun(state.id(text.length), text)])],
     selection: { anchor: { block: block.id, offset: offset + text.length } },
   };
 };
@@ -208,70 +218,92 @@ export const insertText = (state: EditorState, block: BlockHandle, offset: numbe
 // The helpers below change blocks. Each builds its ops against `state`, naming blocks by id, so
 // the ops of several, built against one state, make one edit in the order they are listed; a block
 // one of them makes is named by the `id` `insertBlock` returns. The schema's nesting is not
-// checked: the edit as a whole is what must fit it.
+// checked: the edit as a whole is what must fit it. Each is null for a block the document has
+// deleted.
 const idOf = (b: BlockHandle | PositionId): PositionId => ("id" in b ? b.id : b);
+// Whether a parent is one the document has deleted: a handle not live, or an id it deleted. An id
+// it never held names a block this edit makes.
+const deleted = (doc: Doc, b: BlockHandle | PositionId): boolean => ("id" in b ? liveAt(doc, b.id) === null : offsetOf(doc, b) !== null && isDeleted(doc, b));
+// Whether `value` is one the schema's attribute `name` of `attrs` takes.
+const takes = (attrs: AttrTypes | undefined, name: string, value: unknown): boolean =>
+  attrs !== undefined && Object.hasOwn(attrs, name) && attrFits(value, attrs[name]!);
 
 // A new block of type `def` just before `where`, or at a point of a block's text, what follows the
 // point moving into it; inside `as.parent` (the top level when undefined), with `as.attrs` and
-// `as.text`. The caret lands at the end of its text. Null when the schema does not declare `def`,
-// for text in a block that holds none or a line break in one not multiline, and for a point that
-// is not a whole position of its block.
+// `as.text`. The caret lands at the end of its text. Null when the schema does not declare `def`
+// or one of `as.attrs` as given, for text in a block that holds none or a line break in one not
+// multiline, for a point that is not a whole position of its block, and for a `where` or `parent`
+// the document has deleted.
 export const insertBlock = <A extends AttrTypes>(state: EditorState, where: BlockHandle | Point, def: BlockDef<A>, as?: {
   readonly parent?: BlockHandle | PositionId | undefined;
-  readonly attrs?: AttrValues<A> | undefined;
+  readonly attrs?: ([keyof A] extends [never] ? never : AttrValues<A>) | undefined;
   readonly text?: string | undefined;
 }): (Edit & { readonly id: PositionId; readonly ops: readonly Op[] }) | null => {
   const { doc } = state, d = state.schema.block(def.name), text = as?.text ?? "";
-  if (d === undefined || (text !== "" && (!d.text || (text.includes("\n") && d.multiline !== true)))) return null;
+  const attrs = Object.entries<AttrValue<AttrType> | undefined>(as?.attrs ?? {}).filter(([, value]) => value !== undefined);
+  const off = liveAt(doc, "offset" in where ? where.block.id : where.id);
+  if (d === undefined || off === null || (as?.parent !== undefined && deleted(doc, as.parent)) || attrs.some(([name, value]) => !takes(d.attrs, name, value))) return null;
+  if (text !== "" && (!d.text || (text.includes("\n") && d.multiline !== true))) return null;
   if ("offset" in where && (!Number.isInteger(where.offset) || where.offset < 0 || where.offset > where.block.length)) return null;
   const id = state.id();
   const content: Run[] = [marker(id, def.name, {}, as?.parent === undefined ? undefined : idOf(as.parent))];
   if (text !== "") content.push(textRun(state.id(text.length), text));
-  const ops: Op[] = [spliceAt(doc, "offset" in where ? offsetAt(doc, where) : at(doc, where.id), 0, content)];
-  for (const [name, value] of Object.entries(as?.attrs ?? {})) if (value !== undefined) ops.push(setIslandAttr(id, name, value, state.id()));
+  const ops: Op[] = [spliceAt(doc, "offset" in where ? off + 1 + where.offset : off, 0, content)];
+  for (const [name, value] of attrs) ops.push(setIslandAttr(id, name, value, state.id()));
   return { id, ops, selection: { anchor: { block: id, offset: text.length } } };
 };
 
 // Moves `block` inside `parent` (the top level when undefined), a block this edit may make. Null
-// when `parent` is the block or drawn inside it.
+// when `parent`, by handle or by the id of a block the state draws, is the block or drawn inside
+// it, and when the document has deleted either.
 export const moveBlock = (state: EditorState, block: BlockHandle, parent: BlockHandle | PositionId | undefined): Edit | null => {
   const inside = (b: BlockHandle | undefined): boolean => b !== undefined && (pidEquals(b.id, block.id) || inside(b.parent));
-  if (parent !== undefined && ("id" in parent ? inside(parent) : pidEquals(parent, block.id))) return null;
+  const drawn = parent === undefined || "id" in parent ? parent : state.block(parent);
+  if (liveAt(state.doc, block.id) === null || (parent !== undefined && (deleted(state.doc, parent) || pidEquals(idOf(parent), block.id) || inside(drawn)))) return null;
   return { ops: [indent(state.doc, block.id, parent === undefined ? ROOT : idOf(parent), state.id())] };
 };
 
-// Deletes `block`'s marker: its text joins the block before it. Null for the document's first
-// block when it holds text.
+// Deletes `block`'s marker: its text joins the block before it. Its children, if any are left,
+// keep naming it as their parent, and the reading draws them where it draws a block whose parent
+// is gone. Null when it holds text and the block before it is not drawn or holds no text (the
+// document's first block included), and for a block the document has deleted.
 export const removeBlock = (state: EditorState, block: BlockHandle): Edit | null => {
-  const off = at(state.doc, block.id);
-  return off === 0 && block.length > 0 ? null : { ops: [spliceAt(state.doc, off, 1, [], undefined, undefined, state.id())] };
+  const off = liveAt(state.doc, block.id);
+  const before = block.length > 0 && off !== null ? blockBefore(state, block) : undefined;
+  if (off === null || (block.length > 0 && state.schema.block(before?.type ?? "")?.text !== true)) return null;
+  return { ops: [spliceAt(state.doc, off, 1, [], undefined, undefined, state.id())] };
 };
 
 // `block` becomes a `def` where it stands, its text, attributes and children kept. Null when the
-// schema does not declare `def`.
+// schema does not declare `def`, and for a block the document has deleted.
 export const retype = (state: EditorState, block: BlockHandle, def: BlockDef): Edit | null =>
-  state.schema.block(def.name) === undefined ? null : { ops: [turnInto(state.doc, block.id, def.name, state.id())] };
+  state.schema.block(def.name) === undefined || liveAt(state.doc, block.id) === null ? null : { ops: [turnInto(state.doc, block.id, def.name, state.id())] };
 
 // Sets attribute `name` of `block`, as `def` declares it; the block may become a `def` in the same
-// edit. Null when the schema's `def` declares no such attribute.
+// edit. Null when the schema's `def` declares no such attribute or does not take `value`, and for
+// a block the document has deleted.
 export const setBlockAttr = <A extends AttrTypes, K extends keyof A & string>(state: EditorState, block: BlockHandle, def: BlockDef<A>, name: K, value: AttrValue<A[K]>): Edit | null =>
-  Object.hasOwn(state.schema.block(def.name)?.attrs ?? {}, name) ? { ops: [setIslandAttr(block.id, name, value, state.id())] } : null;
+  takes(state.schema.block(def.name)?.attrs, name, value) && liveAt(state.doc, block.id) !== null ? { ops: [setIslandAttr(block.id, name, value, state.id())] } : null;
 
 // Marks positions `from` to `to` of `block`'s own text with `mark`, with `value` when the mark
-// declares one. Null for an empty range or one outside the block, and for a mark the schema does
-// not declare.
+// declares one. Null unless `from` and `to` are whole positions of the block with `from` before
+// `to`, for a mark the schema does not declare or a value of another type than it declares, and
+// for a block the document has deleted.
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<undefined>): Edit | null;
 export function markText<V extends "string" | "number" | "boolean">(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<V>, value: AttrValue<V>): Edit | null;
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef, value: unknown = true): Edit | null {
-  if (!Number.isInteger(from) || from < 0 || to > block.length || from >= to || state.schema.mark(mark.name) === undefined) return null;
-  const base = at(state.doc, block.id) + 1;
-  return { ops: [addMark(state.doc, base + from, base + to, mark.name, state.id(), value, undefined, state.schema)] };
+  const declared = state.schema.mark(mark.name), off = liveAt(state.doc, block.id);
+  if (off === null || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > block.length || from >= to) return null;
+  if (declared === undefined || (declared.value === undefined ? value !== true : !attrFits(value, declared.value))) return null;
+  return { ops: [addMark(state.doc, off + 1 + from, off + 1 + to, mark.name, state.id(), value, undefined, state.schema)] };
 }
 
-// The island at position `offset` of `block`'s text; undefined when there is none.
+// The island at position `offset` of `block`'s text; undefined when there is none, and for a block
+// the document has deleted.
 export const islandAt = (state: EditorState, block: BlockHandle, offset: number): { readonly id: PositionId; readonly type: string } | undefined => {
-  if (!Number.isInteger(offset) || offset < 0 || offset >= block.length) return undefined;
-  const hit = findIsland(state.doc, positionIdAt(state.doc, at(state.doc, block.id) + 1 + offset))?.island;
+  const off = liveAt(state.doc, block.id);
+  if (off === null || !Number.isInteger(offset) || offset < 0 || offset >= block.length) return undefined;
+  const hit = findIsland(state.doc, positionIdAt(state.doc, off + 1 + offset))?.island;
   return hit && { id: hit.id, type: hit.islandType };
 };
 

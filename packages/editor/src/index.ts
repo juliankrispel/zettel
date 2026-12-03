@@ -17,7 +17,7 @@ export {
   type Transaction, type Allocator, type Splice, type MarkChange, type Run, type IslandRun, type Definitions, type AttrValue,
 } from "@zettel/model";
 // The runs a paste builds for `landPaste`: a block's marker and its text.
-export { marker, text, type MarkerRun, type TextRun, type Attrs } from "@zettel/model";
+export { marker, text, type MarkerRun, type TextRun } from "@zettel/model";
 export { markdownWriter, type MarkdownWriter, type BlockWriter, type MarkWriter } from "@zettel/markdown";
 export { markdownTyping } from "./markdown-typing.js";
 export { markdownPaste } from "./markdown-paste.js";

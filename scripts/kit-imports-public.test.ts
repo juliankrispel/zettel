@@ -59,6 +59,36 @@ const kitModule = (dir: string, from: string): boolean =>
 const privateImports = (file: string, src: string, allowed: ReadonlySet<string>): string[] =>
   importsOf(src).filter((i) => !kitModule(dirname(file), i.from)).flatMap((i) => i.names.filter((n) => !allowed.has(n)).map((n) => `${n} from "${i.from}"`));
 
+/** What is wrong with `kit`'s imports, given the names the index exports: one line each. */
+const violations = (kit: readonly { readonly file: string; readonly src: string }[], index: ReadonlySet<string>): string[] => {
+  // The kit's own names: those a kit file declares, or re-exports from another kit file.
+  const isKit = (dir: string, from: string): boolean => from.startsWith(".") && kit.some(({ file }) => resolve(REPO, file) === resolve(REPO, dir, from).replace(/\.js$/, ".ts"));
+  const own = kit.flatMap(({ file, src }) => [
+    ...[...src.matchAll(/export\s+(?:const|function|type|interface|class)\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1]!),
+    ...[...src.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)].flatMap((m) => (isKit(dirname(file), m[2]!) ? names(m[1]!, "right") : [])),
+  ]);
+  const allowed = new Set([...index, ...own]);
+  return kit.flatMap(({ file, src }) => [
+    // Every import is one the reader reads: no default, namespace or side-effect import, no import().
+    ...((src.match(/^import\s/gm)?.length ?? 0) === importsOf(src).length ? [] : [`${file}: an import the reader cannot read`]),
+    ...(/\bimport\s*\(/.test(src) ? [`${file}: a dynamic import()`] : []),
+    ...(importsOf(src).length > 0 ? [] : [`${file}: read no import`]),
+    ...privateImports(file, src, allowed).map((n) => `${file}: ${n}`),
+  ]);
+};
+
+test("a name a kit file re-exports from a package is not the kit's own", () => {
+  expect(violations([
+    { file: "packages/view-dom/src/a.ts", src: 'import { x } from "@zettel/editor";\nexport { spliceAt } from "@zettel/model";' },
+    { file: "packages/view-dom/src/b.ts", src: 'import { spliceAt } from "@zettel/model";' },
+  ], new Set(["x"]))).toEqual(['packages/view-dom/src/b.ts: spliceAt from "@zettel/model"']);
+});
+
+test("a dynamic import in a kit file fails", () => {
+  expect(violations([{ file: "packages/view-dom/src/a.ts", src: 'import { x } from "@zettel/editor";\nconst m = await import("@zettel/model");' }], new Set(["x"])))
+    .toEqual(["packages/view-dom/src/a.ts: a dynamic import()"]);
+});
+
 test("the reader: brace lists, aliases, type imports and multi-line imports", () => {
   const src = 'import { a, type B, c as d } from "@zettel/model";\nimport type {\n  E,\n  F as G,\n} from "./x.js";\nexport { h, i as j, type K } from "y";\nexport const L = 1;';
   expect(importsOf(src)).toEqual([{ names: ["a", "B", "c"], from: "@zettel/model" }, { names: ["E", "F"], from: "./x.js" }]);
@@ -70,14 +100,5 @@ test("the reader: brace lists, aliases, type imports and multi-line imports", ()
 test("every kit file imports only names @zettel/editor exports, or the kit's own", () => {
   const index = exportsOf(read(INDEX));
   expect([index.size > 100, ["createEditor", "insertBlock", "project", "marker", "EditorState"].filter((n) => !index.has(n))], "the index was read").toEqual([true, []]);
-  const allowed = new Set([...index, ...KIT.flatMap((f) => [...exportsOf(read(f))])]);
-  const found: string[] = [];
-  for (const file of KIT) {
-    const src = read(file);
-    // Every import is one the reader reads: no default, namespace or side-effect import.
-    expect(src.match(/^import\s/gm)?.length ?? 0, `${file}: an import the reader cannot read`).toBe(importsOf(src).length);
-    expect(importsOf(src).length, `${file}: read no import`).toBeGreaterThan(0);
-    found.push(...privateImports(file, src, allowed).map((n) => `${file}: ${n}`));
-  }
-  expect(found, "A kit file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
+  expect(violations(KIT.map((file) => ({ file, src: read(file) })), index), "A kit file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
 });

@@ -10,7 +10,7 @@ import { toggleList } from "./default-keys.js";
 // of the list, instead of leaving it in place -- because the projection's
 // buildForestFromCorrectedParents orders sibling/root blocks by their
 // marker's DOCUMENT position, and the un-listed item's marker sits AFTER the
-// `list` marker in the document. The fix (splitListOps in default-keys.ts):
+// `list` marker in the document. The fix (splitList in default-keys.ts):
 // relocate the SAME-list siblings that come AFTER the leaving item into a
 // NEW root `list` marker inserted just before the first of them, so document
 // order matches render order; and remove the original list if it has no
@@ -336,7 +336,7 @@ test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list -- trailing 
 
   // "a" no longer owns a sub-list -- "b" was its ONLY pre-item, so removing
   // "b" leaves "a"'s old sub-list childless and it is spliced out (mirrors
-  // the top-level branch's own childless-removal via splitListOps).
+  // the top-level branch's own childless-removal via splitList).
   const outerUl = root.querySelector("ul")!;
   expect(outerUl.children).toHaveLength(2); // item1 ("a"), item "b" (promoted)
   const item1Li = outerUl.children[0]!;

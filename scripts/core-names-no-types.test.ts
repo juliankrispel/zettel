@@ -14,7 +14,7 @@ import { ALLOWED, NOT_A_NAME_HERE } from "./core-names-allowlist.js";
 // SCOPE: every `*.ts` under packages/{model,projection,editor-core,view-dom,editor}/src, except
 // `*.test.ts`, `*.fixture.ts` and `*.d.ts`. Files that ARE the default vocabulary or its
 // default behaviour (default-schema.ts, default-views.ts, default-keys.ts, default-paste.ts,
-// markdown-typing.ts, markdown-paste.ts, keybindings.ts) are counted like any other: they reach
+// markdown-typing.ts, markdown-paste.ts) are counted like any other: they reach
 // zero by moving out.
 //
 // WHAT COUNTS, per line (a line counts once however many hits it has):

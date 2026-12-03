@@ -1746,7 +1746,14 @@ export const mount = (
             };
             const s = selection;
             if (s.kind === "cursor") return { kind: "cursor", ...kept(s) };
-            if (s.kind === "island") return { ...s, block: kept({ block: s.block, offset: 0 }).block };
+            if (s.kind === "island") {
+              // The island's own place now: the block it stands in and its offset there.
+              const at = next.store.isDeleted(s.island.id) ? null : offsetOf(next, s.island.id);
+              const owner = at === null ? null : next.store.blockAt(at);
+              const moved = owner === null ? undefined : block(owner);
+              if (at === null || moved === undefined) throw new Error(`after: the selected island ${s.island.id.peer}:${s.island.id.counter} is no longer drawn`);
+              return { ...s, block: moved, offset: at - offsetOf(next, moved.id)! - 1 };
+            }
             const start = kept(s.start), end = kept(s.end);
             return s.anchor === s.start ? { kind: "range", anchor: start, focus: end, start, end } : { kind: "range", anchor: end, focus: start, start, end };
           })!;

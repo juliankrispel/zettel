@@ -10,7 +10,7 @@ import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
-import { insertBlock, insertText, islandAt, keymap, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
+import { deleteText, insertBlock, insertText, islandAt, join, keymap, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
 import { defaultKeys, promptLink } from "./default-keys.js";
 import { offsetAt } from "./index.js";
 
@@ -796,4 +796,63 @@ test("Tab on a selected island in a list item nests the item and keeps the islan
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true }));
   const moved = offsetOf(h().getDoc(), FIG)!;
   expect([moved > at, h().selectionOffsets()]).toEqual([true, { from: moved, to: moved + 1 }]);
+});
+
+test("every helper is null for a block the document has deleted, and for a parent it has deleted", () => {
+  start(paragraphThenList());
+  const before = stateAt(1);
+  const stale = before.block(ITEM_B)!;
+  h().run(() => removeBlock(before, stale));
+  const s = stateAt(1), a = s.block(ITEM_A)!;
+  const d = h().getDoc();
+  expect([
+    removeBlock(s, stale), markText(s, stale, 0, 1, defaultMarks.bold), moveBlock(s, stale, undefined), moveBlock(s, a, stale),
+    insertBlock(s, stale, defaultBlocks.paragraph), insertBlock(s, { block: stale, offset: 0 }, defaultBlocks.paragraph),
+    insertBlock(s, a, defaultBlocks.paragraph, { parent: stale }), retype(s, stale, defaultBlocks.heading),
+    setBlockAttr(s, stale, defaultBlocks["list-item"], "checked", true), islandAt(s, stale, 0) ?? null,
+    join(s, stale), deleteText(s, stale, 0, 1), insertText(s, stale, 0, "x"),
+  ]).toEqual(Array(13).fill(null));
+  expect(h().getDoc()).toBe(d);
+});
+
+test("removeBlock is null where its text would join a block that holds none: a list's first item", () => {
+  start(paragraphThenList());
+  const s = stateAt(1);
+  expect(removeBlock(s, s.block(ITEM_A)!)).toBeNull();
+});
+
+test("moveBlock is null into a block inside it named by id, as by handle", () => {
+  start(paragraphThenList());
+  const s = stateAt(1);
+  expect(moveBlock(s, s.block(LIST)!, ITEM_A)).toBeNull();
+});
+
+test("markText is null for an end that is not a whole position", () => {
+  start(paragraphThenList());
+  const s = stateAt(1), a = s.block(ITEM_A)!;
+  expect([markText(s, a, 0, 1.5, defaultMarks.bold), markText(s, a, 0, Number.NaN, defaultMarks.bold), markText(s, a, 0.5, 1, defaultMarks.bold)]).toEqual([null, null, null]);
+});
+
+test("values the schema would refuse are null: an attribute of the wrong type or undeclared, a mark value of the wrong type", () => {
+  start(paragraphThenList());
+  const s = stateAt(1), a = s.block(ITEM_A)!;
+  expect([
+    setBlockAttr(s, a, defaultBlocks["list-item"], "checked", "yes" as unknown as boolean),
+    insertBlock(s, a, defaultBlocks["ordered-list"], { attrs: { start: "one" as unknown as number } }),
+    insertBlock(s, a, defaultBlocks["ordered-list"], { attrs: { bogus: 1 } as never }),
+    markText(s, a, 0, 1, defaultMarks.link, 7 as unknown as string),
+  ]).toEqual([null, null, null, null]);
+  expect(insertBlock(s, a, defaultBlocks["ordered-list"], { attrs: { start: 3 } })).not.toBeNull();
+  // @ts-expect-error a definition that declares no attribute takes none
+  expect(insertBlock(s, a, defaultBlocks.paragraph, { attrs: { bogus: 1 } })).toBeNull();
+});
+
+test("after: a selected island's offset follows the island", () => {
+  const FIG = pid("f", 0);
+  handle = mount(root, doc(marker(PARA, "paragraph"), text(pid("p", 1), "a"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), {
+    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+  });
+  const state = stateAt(2, 3);
+  const next = state.after(insertText(state, state.block(PARA)!, 0, "xy")!.ops!);
+  expect(next.selection.kind === "island" && [next.selection.offset, islandAt(next, next.selection.block, next.selection.offset)?.id]).toEqual([3, FIG]);
 });
