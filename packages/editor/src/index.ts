@@ -3,7 +3,7 @@ export { createEditor, editorSchema, builtinViews, toHtml, toMarkdown, fromHtml,
 
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "@zettel/view-dom";
 export {
-  keymap, toggleMark, setMark, markAt, setAttr, deleteText, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList, defaultPaste, landPaste, richHtml, claimed,
+  keymap, toggleMark, setMark, markAt, setAttr, deleteText, insertText, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList, defaultPaste, landPaste, richHtml, claimed,
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler, type PasteMark,
   type Sel, type CommitOrigin, type ActiveMarks, type ActiveSelection,
 } from "@zettel/view-dom";

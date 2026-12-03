@@ -1,4 +1,4 @@
-import { addMark, applyOp, attributesAt, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, indent, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
 
 // What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
@@ -191,6 +191,17 @@ export const deleteText = (state: EditorState, block: BlockHandle, from: number,
   };
 };
 
+// Inserts `text` at position `offset` of `block`'s own text; the caret lands after it. It takes the
+// marks text typed there takes from the text around it; marks armed for the next typed text are
+// not applied. Null for empty text or an offset outside the block.
+export const insertText = (state: EditorState, block: BlockHandle, offset: number, text: string): Edit | null => {
+  if (!(offset >= 0 && offset <= block.length) || text.length === 0) return null;
+  return {
+    ops: [spliceAt(state.doc, at(state.doc, block.id) + 1 + offset, 0, [textRun(state.id(text.length), text)])],
+    selection: { anchor: { block: block.id, offset: offset + text.length } },
+  };
+};
+
 // Sets attribute `name` on each selected block of type `block`, or on the nearest block of that
 // type a selected block is drawn inside. Null when there is none, or the schema declares no such
 // attribute on it.
@@ -211,7 +222,7 @@ export const setAttr = <A extends AttrTypes, K extends keyof A & string>(block: 
 // The marks a character typed at the cursor would get, read off one typed in a copy.
 const typedAt = (state: EditorState, cursor: Point): Readonly<Record<string, unknown>> => {
   const at = offsetAt(state.doc, cursor);
-  return attributesAt(applyOp(state.doc, spliceAt(state.doc, at, 0, [text(state.id(), "x")])), at);
+  return attributesAt(applyOp(state.doc, spliceAt(state.doc, at, 0, [textRun(state.id(), "x")])), at);
 };
 
 // The mark as the selection carries it. A range: the one value every position has (a plain mark:

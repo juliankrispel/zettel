@@ -8,7 +8,7 @@ import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema }
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
-import { keymap, selectedBlocks, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
+import { insertText, keymap, selectedBlocks, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
 import { defaultKeys, promptLink } from "./default-keys.js";
 import { offsetAt } from "./index.js";
 
@@ -616,4 +616,45 @@ test("stay claims a key and changes nothing", () => {
   start(d, { keys: [keymap({ "Mod-j": [stay] })] });
   select(1);
   expect([press("j").defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+});
+
+// ── insertText ──
+
+// insertText at the cursor's block, `offset` into it.
+const insertAt = (offset: number, s: string): Command => (state) =>
+  state.selection.kind === "cursor" ? insertText(state, state.selection.block, offset, s) : null;
+
+test("insertText inserts at an offset of the block's own text, the caret after it, as one undo step", () => {
+  start(oneBlock("hello"));
+  select(5);
+  expect(h().run(insertAt(2, "XY"))).toBe(true);
+  expect([materialize(h().getDoc()), h().selectionOffsets()]).toEqual([" heXYllo", { from: 5, to: 5 }]);
+  h().undo();
+  expect(materialize(h().getDoc())).toBe(" hello");
+});
+
+test("insertText's text takes the marks typed text takes there: at the start, inside and at the end of a bold link", () => {
+  const d0 = oneBlock("hello");
+  const d1 = applyOp(d0, addMark(d0, 1, 6, "bold", pid("k", 1), true, undefined, schema));
+  const d = applyOp(d1, addMark(d1, 1, 6, "link", pid("k", 2), "https://x", undefined, schema));
+  for (const at of [0, 2, 5]) {
+    start(d);
+    select(at);
+    h().run(insertAt(at, "x"));
+    const inserted = marksAt(1 + at);
+    start(d);
+    select(at);
+    input("insertText", "x");
+    expect([at, inserted]).toEqual([at, marksAt(1 + at)]);
+  }
+  // At the end: bold grows over typed text, a link does not.
+  expect([marksAt(6)["bold"], marksAt(6)["link"]]).toEqual([true, undefined]);
+});
+
+test("insertText is null for empty text and for an offset outside the block", () => {
+  start(oneBlock("hello"));
+  const state = stateAt(1);
+  const block = state.block(pid("a", 0))!;
+  expect([insertText(state, block, 2, ""), insertText(state, block, -1, "x"), insertText(state, block, 6, "x"), insertText(state, block, Number.NaN, "x")]).toEqual([null, null, null, null]);
+  expect(insertText(state, block, 5, "x")).not.toBeNull();
 });
