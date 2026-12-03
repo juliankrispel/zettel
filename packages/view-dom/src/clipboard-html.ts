@@ -279,15 +279,17 @@ class Builder {
    *  reads every child inline, except a child an island or block view claims, which is a block
    *  after it; one that may contain blocks takes its inline nodes as its own text and its
    *  block-level children as its children. One that holds no text reads every child node as its
-   *  children. Whichever view claims them, a <pre> is read verbatim, a list by its items, and a
-   *  <details> takes its text from its <summary>. */
+   *  children. Whichever view claims them, a <pre> is read verbatim, a list whose block may
+   *  contain one by its items, each of the first block it may contain unless a view claims the
+   *  `<li>`, and a <details> takes its text from its <summary>. */
   private claimBlock(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
     const found = this.r.block(el);
     if (found === null) return false;
     flush();
     const { definition: { name, text, contains }, attrs } = found;
     if (el.tagName === "PRE") { this.block(name, { text: el.textContent ?? "", marks: [] }, parent, attrs, true); return true; }
-    if (el.tagName === "UL" || el.tagName === "OL") { this.listChildren(el, this.block(name, undefined, parent, attrs)); return true; }
+    const item = this.schema.block(name)?.contains[0];
+    if ((el.tagName === "UL" || el.tagName === "OL") && item !== undefined) { this.listChildren(el, this.block(name, undefined, parent, attrs), item); return true; }
     const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
     const viewClaims = (node: Node): boolean => node instanceof HTMLElement && (this.r.island(node) !== null || this.r.block(node) !== null);
     const own = summary ? [...summary.childNodes]
@@ -380,14 +382,16 @@ class Builder {
    * A list's children. Google Docs (and some other exporters) write a sub-list as a `<ul>`
    * directly inside the parent `<ul>`, beside the `<li>`s rather than inside one: that sub-list
    * belongs to the item before it. Reading only `:scope > li` dropped every nested item.
+   * An `<li>` is the block of the view that claims it, else an `item`; so is an item made to hold
+   * a sub-list that comes before any `<li>`.
    */
-  listChildren(el: HTMLElement, list: PositionId): void {
+  listChildren(el: HTMLElement, list: PositionId, item: string): void {
     let last: PositionId | null = null;
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (child.tagName === "LI") {
-        last = this.listItem(child, list);
+        last = this.listItem(child, list, this.r.block(child)?.definition.name ?? item);
       } else if (child.tagName === "UL" || child.tagName === "OL") {
-        last ??= this.block("list-item", undefined, list);
+        last ??= this.block(item, undefined, list);
         this.blocks([child], last);
       }
     }
@@ -396,12 +400,12 @@ class Builder {
   /**
    * One `<li>`. A list item holds text and nested lists, never paragraphs, so text that arrives
    * wrapped in a block (`<li><p>red</p></li>`, which Google Docs and many editors emit) is the
-   * item's own text; a second text block in the same `<li>` becomes the next item. `make` mints
-   * the item that carries the `<li>`'s attributes.
+   * item's own text; a second text block in the same `<li>` becomes the next item, a `type` as it
+   * is. `make` mints the item that carries the `<li>`'s attributes.
    */
-  listItem(el: HTMLElement, parent: PositionId): PositionId {
+  listItem(el: HTMLElement, parent: PositionId, type: string): PositionId {
     const attrs = { ...this.r.block(el)?.attrs };
-    const make = (value: InlineContent = { text: "", marks: [] }): PositionId => this.block("list-item", value, parent, attrs);
+    const make = (value: InlineContent = { text: "", marks: [] }): PositionId => this.block(type, value, parent, attrs);
     const own = this.r.blockInline(this.r.directInlineNodes(el));
     const blockKids = ([...el.children] as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
     let id: PositionId | null = null;
@@ -412,8 +416,8 @@ class Builder {
     if (own.text.trim().length > 0 || blockKids.length === 0) id = make(trimmed(own));
     for (const child of blockKids) {
       const lifted = textOf(child);
-      if (lifted !== null) { id = id === null ? make(trimmed(lifted)) : this.block("list-item", trimmed(lifted), parent); continue; }
-      if (this.r.wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, () => id, (next) => { id = next; }, make); continue; }
+      if (lifted !== null) { id = id === null ? make(trimmed(lifted)) : this.block(type, trimmed(lifted), parent); continue; }
+      if (this.r.wrapsBlocks(child) || child.tagName === "DIV") { this.listItemBlocks(child, parent, type, () => id, (next) => { id = next; }, make); continue; }
       id ??= make();
       this.blocks([child], id);
     }
@@ -421,11 +425,11 @@ class Builder {
   }
 
   /** A wrapper inside an `<li>` (`<div>`, or an inline element around blocks): its blocks read as the item's. */
-  private listItemBlocks(el: HTMLElement, parent: PositionId, current: () => PositionId | null, set: (id: PositionId) => void, make: (value?: InlineContent) => PositionId): void {
+  private listItemBlocks(el: HTMLElement, parent: PositionId, type: string, current: () => PositionId | null, set: (id: PositionId) => void, make: (value?: InlineContent) => PositionId): void {
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (TEXT_BLOCKS.has(child.tagName)) {
         const value = trimmed(this.r.blockInline(child.childNodes));
-        set(current() === null ? make(value) : this.block("list-item", value, parent));
+        set(current() === null ? make(value) : this.block(type, value, parent));
       } else if (this.r.blockLevel(child)) {
         const id = current() ?? make();
         set(id);

@@ -34,7 +34,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/projection/src/projector.ts": 2,
   "packages/projection/src/repairs.ts": 2,
   "packages/projection/src/segment.ts": 2,
-  "packages/view-dom/src/clipboard-html.ts": 6,
+  "packages/view-dom/src/clipboard-html.ts": 2,
   "packages/view-dom/src/default-keys.ts": 21,
   "packages/view-dom/src/default-paste.ts": 1,
   "packages/view-dom/src/default-views.ts": 22,
