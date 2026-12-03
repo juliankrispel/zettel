@@ -1,7 +1,6 @@
 import { addMark, attributesAt, defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, ROOT, setIslandAttr, spliceAt, text, turnInto, type AttrTypes, type AttrValues, type BlockDef, type Op, type PositionId } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, type ListFamily } from "@zettel/projection";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, offsetAt, selectedBlocks, setMark, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
-import { uniformLinkValue } from "./input.js";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, markAt, offsetAt, selectedBlocks, setMark, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 
 const bold = toggleMark(defaultMarks.bold);
 const italic = toggleMark(defaultMarks.italic);
@@ -323,9 +322,8 @@ export const wrapInDetails: Command = (state) => {
 // empty answer removes the link. Nothing changes when the person cancels, at a cursor or island,
 // or on a schema without the link mark.
 export const promptLink = (ask: (current: string | undefined) => string | null = (current) => window.prompt("Link URL:", current ?? "")): Command => (state) => {
-  const { doc, schema, selection: s } = state;
-  if (s.kind !== "range" || schema.mark(link.name)?.value !== "string") return {};
-  const url = ask(uniformLinkValue(doc, offsetAt(doc, s.start), offsetAt(doc, s.end)));
+  if (state.selection.kind !== "range" || state.schema.mark(link.name)?.value !== "string") return {};
+  const url = ask(markAt(state, link));
   return url === null ? {} : setMark(link, url || null)(state);
 };
 

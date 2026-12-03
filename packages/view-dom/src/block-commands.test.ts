@@ -485,6 +485,23 @@ test("Cmd+K with an empty answer removes the link, and the prompt shows the rang
   expect([asked, attributesAt(h().getDoc(), 1)["link"], h().selectionOffsets(), h().bailed()]).toEqual([["https://x"], undefined, { from: 1, to: 6 }, 0]);
 });
 
+test("Cmd+K shows the range's URL only when every position of it carries that one URL", () => {
+  // "hello" 1..6: "he" links to x, "llo" to y.
+  const d0 = linkDoc();
+  const d1 = applyOp(d0, addMark(d0, 1, 3, "link", pid("k", 1), "https://x", undefined, testSchema));
+  const d = applyOp(d1, addMark(d1, 3, 6, "link", pid("k", 2), "https://y", undefined, testSchema));
+  const asked: (string | undefined)[] = [];
+  for (const [lo, hi] of [[1, 3], [2, 3], [3, 6], [1, 4], [1, 6]] as const) {
+    start(d, asking((current) => { asked.push(current); return null; }));
+    select(lo, hi);
+    cmdK();
+  }
+  start(linkDoc(), asking((current) => { asked.push(current); return null; }));
+  select(1, 6);
+  cmdK();
+  expect(asked).toEqual(["https://x", "https://x", "https://y", undefined, undefined, undefined]);
+});
+
 test("promptLink bound by a host asks its own question", () => {
   const asked: (string | undefined)[] = [];
   start(linkDoc(), { keys: [keymap({ "Mod-k": [promptLink((current) => { asked.push(current); return "https://y"; })] })] });
