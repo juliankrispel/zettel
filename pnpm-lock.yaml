@@ -106,6 +106,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../projection
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../view-dom

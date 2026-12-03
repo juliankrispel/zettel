@@ -12,6 +12,7 @@
   "devDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
+    "@zettel/test-islands": "workspace:*",
     "@zettel/view-dom": "workspace:*"
   }
 }

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import {
-  apply, createAllocator, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, indent, invert, liveBlockIds, marker,
+  apply, createAllocator, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, indent, liveBlockIds, marker,
   materialize, pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
 } from "@zettel/model";
-import { islandSlotDocs, project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { mount, render, type MountHandle } from "@zettel/view-dom";
+import { islandSlotDocs, type BlockNode, type IslandNode } from "@zettel/projection";
+import { render, type MountHandle } from "@zettel/view-dom";
+import { invert, mount, project } from "@zettel/test-islands/bound";
 import { addColumn, addRow, cellKey, removeColumn, removeRow, table, tableIsland } from "./index.js";
 
 const T = pid("t", 0);
