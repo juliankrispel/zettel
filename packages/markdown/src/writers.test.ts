@@ -5,6 +5,7 @@ import {
   type Doc, type Skip,
 } from "@zettel/model";
 import { markdownWriter, toMarkdown, type MarkdownWriter } from "./from-doc.js";
+import { parseMarkdown as parse } from "./parse.js";
 
 const calloutDef = defineBlock("callout", { contains: ["paragraph", "list", "ordered-list"], attrs: { tone: ["info", "warn"] } });
 const highlightDef = defineMark("highlight", { expands: true, value: "string" });
@@ -76,13 +77,10 @@ test("a host mark never puts a delimiter inside inline code: an edge inside it m
   expect(write(para("a code b", [2, 6, "code", true], [0, 4, "highlight", "y"]), [highlightMd]).md).toBe("==a `code`== b\n");
 });
 
-test("inside a host mark, the delimiters' own characters are escaped, and other specials only where they would read as Markdown", () => {
-  expect(write(para("x *_[== y", [2, 7, "highlight", "y"]), [highlightMd]).md).toBe("x ==*_[\\=\\=== y\n");
+test("inside a host mark, the delimiters' own characters are written as is, and other specials escaped only where they would read as Markdown", () => {
+  expect(write(para("x *_[== y", [2, 7, "highlight", "y"]), [highlightMd]).md).toBe("x ==*_[==== y\n");
   expect(write(para("a *b* c", [2, 5, "highlight", "y"]), [highlightMd]).md).toBe("a ==\\*b\\*== c\n");
-  // Characters a delimiter does not use are left alone; those it uses are escaped across the whole
-  // block, outside the mark too.
-  expect(write(para("a == b", [0, 1, "kbd", true]), [kbdMd]).md).toBe("<kbd>a</kbd> == b\n");
-  expect(write(para("a/b c", [4, 5, "kbd", true]), [kbdMd]).md).toBe("a\\/b <kbd>c</kbd>\n");
+  expect(write(para("a/b c", [4, 5, "kbd", true]), [kbdMd]).md).toBe("a/b <kbd>c</kbd>\n");
 });
 
 test("adjacent runs of one host mark with one value get one pair of delimiters", () => {
@@ -121,15 +119,53 @@ test("a writer for a type Markdown already spells is not asked: the built-in spe
   expect(write(para("ab", [0, 1, "bold", true]), [paragraphMd, boldMd])).toEqual({ md: "**a**b\n", skips: [] });
 });
 
-// KNOWN GAP, not a choice: `serialize` writes only lists inside a list item and throws for any
-// other child, as it already did for a paragraph there. An unknown or host block inside a list item
-// now reaches it (it used to be dropped), so it throws too.
-test("a block inside a list item that is not a list still throws, a host block and an unknown one included", () => {
-  const l = pid("l", 0), i = pid("l", 1);
-  const inItem = (type: string) => doc(marker(l, "list"), marker(i, "list-item", {}, l), text(pid("l", 2), "item"), marker(pid("l", 10), type, {}, i), text(pid("l", 11), "x"));
-  expect(() => write(inItem("paragraph"), [], defaultSchema)).toThrow("unsupported block inside a list item: paragraph");
-  expect(() => write(inItem("panel"), [], defaultSchema)).toThrow("unsupported block inside a list item: paragraph");
-  expect(() => write(inItem("callout"), [calloutMd], defaultSchema)).toThrow("unsupported block inside a list item: raw");
+// A list item's child that is not a list is written under it as continuation content, indented to
+// the item's content column. `parse` does not read that nesting back; each test pins what it reads.
+const l = pid("l", 0), i = pid("l", 1);
+const inItem = (type: string, body: string, listType = "list") =>
+  doc(marker(l, listType), marker(i, "list-item", {}, l), text(pid("l", 2), "item"), marker(pid("l", 10), type, {}, i), text(pid("l", 11), body));
+const list = (ordered: boolean, ...texts: string[]) => ({ kind: "list", ordered, items: texts.map((t) => ({ inline: { text: t, spans: [] }, children: [] })) });
+const paragraph = (t: string, spans: readonly object[] = []) => ({ kind: "paragraph", inline: { text: t, spans } });
+
+test("a paragraph inside a list item", () => {
+  const { md } = write(inItem("paragraph", "x"), [], defaultSchema);
+  expect(md).toBe("- item\n\n  x\n");
+  expect(parse(md)).toEqual([list(false, "item"), paragraph("x")]);
+});
+
+test("a code block inside a list item: every fence line is indented", () => {
+  const { md } = write(inItem("code", "let a\nlet b"), [], defaultSchema);
+  expect(md).toBe("- item\n\n  ```\n  let a\n  let b\n  ```\n");
+  // The indented fence is not read as a fence: one paragraph, all of it an inline code span.
+  expect(parse(md)).toEqual([list(false, "item"), paragraph("let a let b", [{ type: "code", from: 0, to: 11 }])]);
+});
+
+test("a host block with a writer inside a list item, and an unknown one without", () => {
+  const { md } = write(inItem("callout", "x"), [calloutMd], defaultSchema);
+  expect(md).toBe("- item\n\n  > [!info]\n  > x\n");
+  // The indented `>` lines are not read as a quote: one paragraph holding them.
+  expect(parse(md)).toEqual([list(false, "item"), paragraph("> [!info] > x")]);
+  expect(write(inItem("panel", "x"), [], defaultSchema)).toEqual({ md: "- item\n\n  x\n", skips: [{ code: "no-markdown-spelling", detail: "block type 'panel'" }] });
+});
+
+test("a child followed by a nested list, then a sibling item", () => {
+  const n = pid("l", 20);
+  const d = doc(
+    marker(l, "list"), marker(i, "list-item", {}, l), text(pid("l", 2), "one"),
+    marker(pid("l", 10), "paragraph", {}, i), text(pid("l", 11), "p"),
+    marker(n, "list", {}, i), marker(pid("l", 21), "list-item", {}, n), text(pid("l", 22), "n"),
+    marker(pid("l", 30), "list-item", {}, l), text(pid("l", 31), "two"),
+  );
+  const { md } = write(d, [], defaultSchema);
+  expect(md).toBe("- one\n\n  p\n  - n\n- two\n");
+  // The nested item and the sibling are read as one flat list after the paragraph.
+  expect(parse(md)).toEqual([list(false, "one"), paragraph("p"), list(false, "n", "two")]);
+});
+
+test("an ordered list item's child is indented to its marker's width, 3", () => {
+  const { md } = write(inItem("paragraph", "x", "ordered-list"), [], defaultSchema);
+  expect(md).toBe("1. item\n\n   x\n");
+  expect(parse(md)).toEqual([list(true, "item"), paragraph("x")]);
 });
 
 test("writers are typed from their definitions", () => {

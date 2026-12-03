@@ -83,11 +83,10 @@ const italicDelim = (allSpans: readonly Span[], inline: Inline, span: Span): str
 // escape everywhere; a lone `*` needs no armour). `escapeSpecials` selects between the fast path
 // (no escaping — tried first) and the safe fallback; see inlineText below for how the choice is
 // made and self-verified.
-// `host` writes host marks' delimiters, and escapes the ASCII punctuation they use wherever it is
-// literal text; without it, host marks write nothing, which is the draft inlineText checks.
+// `host` writes host marks' delimiters, as is; without it, host marks write nothing, which is the
+// draft inlineText checks.
 const inlineTextRaw = (inline: Inline, escapeSpecials: boolean, host: boolean): string => {
   const spans = canonicalizeSpans(inline.spans);
-  const hostChars = new Set(spans.flatMap((s) => (host && s.type === "host" ? [...s.open + s.close] : [])).filter((c) => /[!-/:-@[-`{-~]/.test(c)));
   const opens = new Map<number, Span[]>();
   const closes = new Map<number, Span[]>();
   for (const s of spans) {
@@ -158,9 +157,9 @@ const inlineTextRaw = (inline: Inline, escapeSpecials: boolean, host: boolean): 
         // provably correct (an escaped character can never open, close, or extend anything), and
         // — per PIN 1's own test — the widened property (spans and specials both, 500 runs) is
         // what checks the boundary is drawn in the right place; it now passes with this in.
-        out += ESCAPABLE_INLINE.has(c) || hostChars.has(c) ? `\\${c}` : c;
+        out += ESCAPABLE_INLINE.has(c) ? `\\${c}` : c;
       } else {
-        out += hostChars.has(c) ? `\\${c}` : c;
+        out += c;
       }
     }
   }
@@ -272,8 +271,10 @@ const listLines = (items: readonly ListItem[], ordered: boolean, depth: number, 
     const content = inlineText(item.inline);
     out.push(`${"  ".repeat(depth)}${bullet}${task}${item.checked === undefined ? escapeTaskMarker(content) : content}`);
     for (const child of item.children) {
-      if (child.kind !== "list") throw new Error(`unsupported block inside a list item: ${child.kind}`);
-      listLines(child.items, child.ordered, depth + 1, out);
+      if (child.kind === "list") listLines(child.items, child.ordered, depth + 1, out);
+      // Any other child is continuation content: a blank line, then its lines indented to the
+      // item's content column (the width of the item's own marker at this depth).
+      else out.push("", ...blockText(child).split("\n").map((l) => (l === "" ? l : " ".repeat(2 * depth + bullet.length) + l)));
     }
   });
 };
