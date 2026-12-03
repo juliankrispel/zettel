@@ -20,15 +20,16 @@ export const joinListItem: Command = (state) => {
 };
 
 // Backspace at the start of a top-level block with no children, just after the last block inside
-// a details, joins it onto that block. An empty block after one that ends in an island is left to
-// the editor, which selects the island.
+// a details, joins it onto that block. An empty block after one that ends in an island a view
+// draws is left to the editor, which selects the island.
 export const joinAfterDetails: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined || s.block.children.length > 0) return null;
   const before = blockBefore(state, s.block);
   if (before === undefined || before.parent?.type !== "details") return null;
-  const last = before.length > 0 ? positionIdAt(state.doc, offsetAt(state.doc, { block: before, offset: before.length - 1 })) : undefined;
-  return s.block.isEmpty && last !== undefined && findIsland(state.doc, last) !== undefined ? null : join(state, s.block);
+  const last = before.length > 0 ? findIsland(state.doc, positionIdAt(state.doc, offsetAt(state.doc, { block: before, offset: before.length - 1 })))?.island : undefined;
+  const drawn = last !== undefined && state.views.some(({ definition: d }) => d.kind === "island" && d.name === last.islandType);
+  return s.block.isEmpty && drawn ? null : join(state, s.block);
 };
 
 // Delete at the end of a list item pulls the block that follows it into it when that block holds

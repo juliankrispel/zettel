@@ -187,6 +187,14 @@ test("Shift+Backspace in that empty paragraph selects the figure too; a paragrap
   ]);
 });
 
+test("an empty paragraph after a details whose last paragraph ends in a figure no view draws: Backspace joins it into the details, since there is no figure to select", () => {
+  const D = pid("d", 0);
+  handle = mount(root, doc(marker(D, "details"), text(pid("s", 0), "S"), marker(pid("p", 0), "paragraph", {}, D), figure(), marker(pid("e", 0), "paragraph")), { views: defaultViews, schema: testSchema });
+  placeCaretAtStart(root.querySelector<HTMLElement>(":scope > p")!);
+  expect(fireBackspaceKey().defaultPrevented).toBe(true);
+  expect([live(handle.getDoc()), handle.selectionOffsets()]).toEqual([["details", "text", "paragraph", "island"], { from: 4, to: 4 }]);
+});
+
 test("an empty paragraph after a figure, with a host command bound on Backspace: the keymaps come first, so the command is asked and claims, and the figure is not selected", () => {
   let asked = 0;
   handle = mount(root, voidThenBlock(figure()), { ...withIslands, keys: [keymap({ Backspace: [() => { asked++; return {}; }] })] });

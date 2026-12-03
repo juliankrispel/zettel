@@ -3,7 +3,9 @@
 // means "let me out". Shape A (Task 0): a fence is one block holding its own
 // newlines, so a split here would cut one code block into two.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { attributesAt, createSchema, defaultDefinitions, defineBlock, doc, marker, text, pid, materialize, type BlockDef, type Doc, type Schema } from "@zettel/model";
+import { attributesAt, createSchema, defaultDefinitions, defineBlock, doc, marker, text, pid, materialize, materializeRange, type BlockDef, type Doc, type Schema } from "@zettel/model";
+import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
+import { defaultViews } from "./default-views.js";
 import { project, type ChildNode } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -280,6 +282,17 @@ test("a block named code that is not declared multiline splits on Enter, as a he
     [" a b after", ["code", "paragraph", "paragraph"], { from: 3, to: 3 }, true, " ab after"],
     [" ab after", ["code", "paragraph"], { from: 2, to: 2 }, true, " ab after"],
   ]);
+});
+
+test("Enter after a fence's line break with a figure after the caret adds a line: the caret is not at the end of the fence", () => {
+  // code 0, "ab\n" 1..3, figure 4, paragraph 5: the caret after the "\n" is 4.
+  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "ab\n"), figureIsland(pid("f", 0), doc(marker(pid("m", 0), "paragraph")), doc(marker(pid("c", 0), "paragraph"))), marker(pid("a", 500), "paragraph"), text(pid("a", 501), "after"));
+  handle = mount(root, d, { peer: "v", schema: testSchema, views: [...defaultViews, ...builtinIslandsForTest] });
+  handle.debugWriteSelection({ lo: 4, hi: 4 });
+  fire("insertParagraph");
+  const after = handle.getDoc();
+  expect([materializeRange(after, 1, 5), project(after, undefined, { schema: testSchema }).children.map((b) => b.blockType), handle.selectionOffsets()])
+    .toEqual(["ab\n\n", ["code", "paragraph"], { from: 5, to: 5 }]);
 });
 
 test("Shift+Enter in a paragraph is still refused, as it always was", () => {

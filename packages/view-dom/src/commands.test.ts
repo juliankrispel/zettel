@@ -658,3 +658,13 @@ test("insertText is null for empty text and for an offset outside the block", ()
   expect([insertText(state, block, 2, ""), insertText(state, block, -1, "x"), insertText(state, block, 6, "x"), insertText(state, block, Number.NaN, "x")]).toEqual([null, null, null, null]);
   expect(insertText(state, block, 5, "x")).not.toBeNull();
 });
+
+test("insertText is null for an offset that is not a whole position, in a block that holds no text or that the schema does not know, and for a line break outside a multiline block", () => {
+  start(doc(...paragraphThenList().store.runs(), marker(pid("c", 0), "code"), text(pid("c", 1), "cc")));
+  const state = stateAt(1);
+  const para = state.block(PARA)!, list = state.block(LIST)!, code = state.block(pid("c", 0))!;
+  expect([
+    insertText(state, para, 1.5, "x"), insertText(state, list, 0, "x"), insertText(state, { ...para, type: "ghost" }, 1, "x"),
+    insertText(state, para, 1, "a\nb"), insertText(state, code, 1, "a\nb") === null,
+  ]).toEqual([null, null, null, null, false]);
+});

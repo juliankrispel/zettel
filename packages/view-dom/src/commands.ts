@@ -193,9 +193,11 @@ export const deleteText = (state: EditorState, block: BlockHandle, from: number,
 
 // Inserts `text` at position `offset` of `block`'s own text; the caret lands after it. It takes the
 // marks text typed there takes from the text around it; marks armed for the next typed text are
-// not applied. Null for empty text or an offset outside the block.
+// not applied. Null for empty text, an offset that is not a whole position inside the block, a
+// block whose definition holds no text, or a line break in a block not declared multiline.
 export const insertText = (state: EditorState, block: BlockHandle, offset: number, text: string): Edit | null => {
-  if (!(offset >= 0 && offset <= block.length) || text.length === 0) return null;
+  const def = state.schema.block(block.type);
+  if (!Number.isInteger(offset) || offset < 0 || offset > block.length || text.length === 0 || def?.text !== true || (text.includes("\n") && def.multiline !== true)) return null;
   return {
     ops: [spliceAt(state.doc, at(state.doc, block.id) + 1 + offset, 0, [textRun(state.id(text.length), text)])],
     selection: { anchor: { block: block.id, offset: offset + text.length } },

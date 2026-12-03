@@ -280,16 +280,16 @@ class Builder {
    *  after it; one that may contain blocks takes its inline nodes as its own text and its
    *  block-level children as its children. One that holds no text reads every child node as its
    *  children. Whichever view claims them, a <pre> is read verbatim, a list whose block may
-   *  contain one by its items, each of the first block it may contain unless a view claims the
-   *  `<li>`, and a <details> takes its text from its <summary>. */
+   *  contain one that holds text by its items, each of the first such block unless a view claims
+   *  the `<li>` as a block the list may contain, and a <details> takes its text from its <summary>. */
   private claimBlock(el: HTMLElement, parent: PositionId | undefined, flush: () => void): boolean {
     const found = this.r.block(el);
     if (found === null) return false;
     flush();
     const { definition: { name, text, contains }, attrs } = found;
     if (el.tagName === "PRE") { this.block(name, { text: el.textContent ?? "", marks: [] }, parent, attrs, true); return true; }
-    const item = this.schema.block(name)?.contains[0];
-    if ((el.tagName === "UL" || el.tagName === "OL") && item !== undefined) { this.listChildren(el, this.block(name, undefined, parent, attrs), item); return true; }
+    const item = this.schema.block(name)?.contains.find((type) => this.schema.block(type)?.text === true);
+    if ((el.tagName === "UL" || el.tagName === "OL") && item !== undefined) { this.listChildren(el, this.block(name, undefined, parent, attrs), name, item); return true; }
     const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
     const viewClaims = (node: Node): boolean => node instanceof HTMLElement && (this.r.island(node) !== null || this.r.block(node) !== null);
     const own = summary ? [...summary.childNodes]
@@ -382,14 +382,15 @@ class Builder {
    * A list's children. Google Docs (and some other exporters) write a sub-list as a `<ul>`
    * directly inside the parent `<ul>`, beside the `<li>`s rather than inside one: that sub-list
    * belongs to the item before it. Reading only `:scope > li` dropped every nested item.
-   * An `<li>` is the block of the view that claims it, else an `item`; so is an item made to hold
-   * a sub-list that comes before any `<li>`.
+   * An `<li>` is the block of the view that claims it where a `type` list may contain that block,
+   * else an `item`; an item made to hold a sub-list that comes before any `<li>` is an `item`.
    */
-  listChildren(el: HTMLElement, list: PositionId, item: string): void {
+  listChildren(el: HTMLElement, list: PositionId, type: string, item: string): void {
     let last: PositionId | null = null;
     for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
       if (child.tagName === "LI") {
-        last = this.listItem(child, list, this.r.block(child)?.definition.name ?? item);
+        const claimed = this.r.block(child)?.definition.name;
+        last = this.listItem(child, list, claimed !== undefined && this.schema.canContain(type, claimed) ? claimed : item);
       } else if (child.tagName === "UL" || child.tagName === "OL") {
         last ??= this.block(item, undefined, list);
         this.blocks([child], last);

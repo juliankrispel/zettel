@@ -2,7 +2,8 @@
 // What the HTML reader makes of lists: each item's block type, its parent, its text and its marks,
 // with the ids it was given, so a change to how items are named shows here.
 import { expect, test } from "vitest";
-import { createAllocator, createSchema, defaultDefinitions, defaultSchema, defineBlock, type Schema } from "@zettel/model";
+import { createAllocator, createSchema, defaultBlocks, defaultDefinitions, defaultSchema, defineBlock, doc, type Schema } from "@zettel/model";
+import { project } from "@zettel/projection";
 import { htmlContent } from "./clipboard-html.js";
 import { defaultViews } from "./default-views.js";
 import { view, type View } from "./islands/island-view.js";
@@ -41,8 +42,47 @@ test("a second paragraph in an item, and paragraphs in a wrapper inside an item,
 const step = view(defineBlock("step"), () => document.createElement("li"), { fromHtml: (el) => el.tagName === "LI" ? {} : null });
 const stepSchema = createSchema({ name: "steps", version: 1, textBlock: "paragraph", use: [defaultDefinitions, step.definition] });
 
-test("an <li> a host view claims becomes that view's block, and so do the items made from its second paragraph", () => {
+// The same, with a list that may contain `step`.
+const stepListSchema = createSchema({
+  name: "steps", version: 1, textBlock: "paragraph",
+  use: [defaultDefinitions.filter((d) => d !== defaultBlocks.list), defineBlock("list", { text: false, contains: ["list-item", "step"] }), step.definition],
+});
+
+test("an <li> a host view claims becomes that view's block where the list may contain it, and so do the items made from its second paragraph", () => {
   const views = [step, ...defaultViews];
-  expect(read("<ul><li>a</li><li><p>b</p><p>c</p></li></ul>", views, stepSchema)).toEqual(["list#0^-", "step#1^0", '"a"', "step#3^0", '"b"', "step#5^0", '"c"']);
-  expect(read("<ul><li><div><p>a</p><p>b</p></div></li></ul>", views, stepSchema)).toEqual(["list#0^-", "step#1^0", '"a"', "step#3^0", '"b"']);
+  expect(read("<ul><li>a</li><li><p>b</p><p>c</p></li></ul>", views, stepListSchema)).toEqual(["list#0^-", "step#1^0", '"a"', "step#3^0", '"b"', "step#5^0", '"c"']);
+  expect(read("<ul><li><div><p>a</p><p>b</p></div></li></ul>", views, stepListSchema)).toEqual(["list#0^-", "step#1^0", '"a"', "step#3^0", '"b"']);
+});
+
+test("an <li> a host view claims, in a list that may not contain that view's block, is the list's own item, inside the list", () => {
+  const out = htmlContent({ source: "<ul><li>a</li><li>b</li></ul>", plain: "", block: true }, createAllocator("p"), 0, undefined, stepSchema, [step, ...defaultViews])!;
+  const tree = project(doc(...out.content), undefined, { schema: stepSchema }).children.map((n) => [n.blockType, n.children.map((c) => c.blockType)]);
+  expect([read("<ul><li>a</li><li>b</li></ul>", [step, ...defaultViews], stepSchema), tree]).toEqual([
+    ["list#0^-", "list-item#1^0", '"a"', "list-item#3^0", '"b"'],
+    [["list", ["list-item", "list-item"]]],
+  ]);
+});
+
+// A host list drawn as <ul>, holding `entry` items no view claims.
+const hostList = (contains: readonly string[]): [readonly View[], Schema] => {
+  const bullets = view(defineBlock("bullets", { text: false, contains }), () => document.createElement("ul"), { fromHtml: (el) => el.tagName === "UL" ? {} : null });
+  const paragraph = defaultViews.find((v) => v.definition.name === "paragraph")!;
+  return [[bullets, paragraph], createSchema({
+    name: "host", version: 1, textBlock: "paragraph",
+    use: [defaultBlocks.paragraph, bullets.definition, defineBlock("entry"), defineBlock("group", { text: false, contains: ["entry"] })],
+  })];
+};
+
+test("an unclaimed <li> is the first block the list may contain that holds text", () => {
+  expect([read("<ul><li>a</li></ul>", ...hostList(["entry"])), read("<ul><li>a</li></ul>", ...hostList(["group", "entry"]))]).toEqual([
+    ["bullets#0^-", "entry#1^0", '"a"'],
+    ["bullets#0^-", "entry#1^0", '"a"'],
+  ]);
+});
+
+test("a list whose block may contain no block that holds text is read as any other claimed block", () => {
+  expect([read("<ul><li>a</li></ul>", ...hostList([])), read("<ul><li>a</li></ul>", ...hostList(["group"]))]).toEqual([
+    ["bullets#0^-", "paragraph#1^0", '"a"'],
+    ["bullets#0^-", "paragraph#1^0", '"a"'],
+  ]);
 });
