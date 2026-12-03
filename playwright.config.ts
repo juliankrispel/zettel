@@ -33,6 +33,12 @@ export default defineConfig({
       testMatch: ["**/quote-boundaries.e2e.ts", "**/task-checkbox.e2e.ts", "**/typing.e2e.ts"],
       use: { ...devices["Desktop Safari"] },
     },
+    // The kitchen-sink page, built on request by its own esbuild server below.
+    {
+      name: "kitchen-sink",
+      testDir: "packages/kitchen-sink/e2e",
+      use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:5600" },
+    },
   ],
   // Serves the view-dom demo pages only.
   //
@@ -44,9 +50,13 @@ export default defineConfig({
   // here for ten days. `reuseExistingServer` keeps a focused
   // `--project=view-dom` run cheap when one is already up; when it is not, the build cost is
   // the price of one command that runs everything.
-  webServer: {
+  webServer: [{
     command: "pnpm demo:build:m1-ime && pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && pnpm demo:build:figure && pnpm demo:build:typing && pnpm demo:build:paste-views && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599 < /dev/zero",
     url: "http://127.0.0.1:5599",
     reuseExistingServer: true,
-  },
+  }, {
+    command: "npx esbuild packages/kitchen-sink/src/main.ts --bundle --format=esm --outdir=packages/kitchen-sink/public --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600 < /dev/zero",
+    url: "http://127.0.0.1:5600",
+    reuseExistingServer: true,
+  }],
 });

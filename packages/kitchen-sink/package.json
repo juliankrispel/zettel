@@ -1,0 +1,10 @@
+{
+  "name": "@zettel/kitchen-sink",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "serve": "esbuild src/main.ts --bundle --format=esm --outdir=public --servedir=public --serve=127.0.0.1:5600"
+  },
+  "dependencies": { "@zettel/editor": "workspace:*", "@zettel/outsider-probe": "workspace:*" }
+}

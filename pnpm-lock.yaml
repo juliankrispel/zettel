@@ -106,6 +106,15 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
 
+  packages/kitchen-sink:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@zettel/outsider-probe':
+        specifier: workspace:*
+        version: link:../outsider-probe
+
   packages/markdown:
     devDependencies:
       '@zettel/model':
