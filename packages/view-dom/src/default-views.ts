@@ -41,6 +41,12 @@ const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
   box.type = "checkbox";
   box.checked = checked;
   box.toggleAttribute("checked", checked);
+  // As output, the state shows in a box no one can change.
+  if (!ctx.editable) {
+    box.disabled = true;
+    li.append(box);
+    return li;
+  }
   box.className = "z-task-checkbox";
   box.setAttribute("data-z-task-checkbox", "true");
   box.setAttribute("contenteditable", "false");
@@ -67,6 +73,10 @@ const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
 const details = view(defaultBlocks.details, (_attrs, ctx) => {
   const el = document.createElement("details");
   const summary = document.createElement("summary");
+  ctx.text(summary);
+  el.append(summary);
+  // As output, the summary alone: no toggle, nothing listening.
+  if (!ctx.editable) return el;
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "z-details-toggle";
@@ -93,8 +103,6 @@ const details = view(defaultBlocks.details, (_attrs, ctx) => {
   document.addEventListener("selectionchange", reveal);
   summary.addEventListener("click", (event) => event.preventDefault());
   summary.append(toggle);
-  el.append(summary);
-  ctx.text(summary);
   return el;
 }, { fromHtml: (el) => tagged(el, "DETAILS") ? {} : null });
 

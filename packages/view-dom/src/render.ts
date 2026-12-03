@@ -16,6 +16,7 @@ export interface ViewsByType {
   readonly valued: readonly Mark[];
   readonly plain: readonly Mark[];
   readonly setAttr?: SetAttr | undefined;
+  readonly editable: boolean;
 }
 // A value, when it fits the declared type.
 const fit = (value: unknown, type: AttrType): AttrValue<AttrType> | undefined =>
@@ -28,7 +29,7 @@ export const fitting = (values: Readonly<Record<string, unknown>>, declared: Att
   }));
 const carriesOnly = (node: IslandNode, shown: AttrValues<AttrTypes>): node is IslandNode & { readonly attrs: AttrValues<AttrTypes> } =>
   Object.keys(node.attrs).length === Object.keys(shown).length;
-export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr): ViewsByType => {
+export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: SetAttr, editable = true): ViewsByType => {
   const blocks = new Map<string, Block>();
   const islands = new Map<string, Island>();
   const objects = new Map<string, (props: Props) => HTMLElement | null>();
@@ -46,7 +47,7 @@ export const viewsByType = (views: readonly View[] = defaultViews, setAttr?: Set
       case "mark": (v.definition.value === undefined ? plain : valued).push(v as Mark); break;
     }
   }
-  return { blocks, islands, objects, valued, plain, setAttr };
+  return { blocks, islands, objects, valued, plain, setAttr, editable };
 };
 
 // A view's `ctx.setAttr`: checks the name and value against what `definition` declares, refuses
@@ -87,6 +88,7 @@ export const blockElement = (blockType: string, attrs: Readonly<Record<string, u
       el = entry.view(fitting(attrs ?? {}, entry.definition.attrs), {
         setAttr: setAttrOf(byType, entry.definition, id, drawn),
         text: (host) => { if (!drawn.done) drawn.host = host; },
+        editable: byType.editable,
       });
     } finally {
       drawn.done = true;
@@ -240,6 +242,7 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 // throws. `drawn.el` is the element `render` returned, which `setAttr` hands to `byType.setAttr`.
 const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: Drawn): IslandRenderCtx => ({
   zid,
+  editable: byType.editable,
   setAttr: setAttrOf(byType, byType.islands.get(node.islandType)!.definition, node.id, drawn),
   blocks: (key) => {
     if (drawn.done) return [];
@@ -581,11 +584,12 @@ export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefi
 // one anyway would be public surface with no purpose, and callers that construct their own
 // throwaway map internally (as this function does) already get the caret-filler/list-shadow
 // behaviour `renderChild` provides without exposing that map outward.
-// `views` as for `render`.
-export const renderInert = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): HTMLElement => {
+// `views` as for `render`. `editable: false` tells the views they draw output (`toHtml`), not a
+// surface; omitted, they draw as for an editor.
+export const renderInert = (tree: ProjTree, opts?: { views?: readonly View[] | undefined; editable?: boolean | undefined }): HTMLElement => {
   const root = document.createElement("div");
   const map: OffsetMap = { blocks: new Map() };
-  const byType = viewsByType(opts?.views);
+  const byType = viewsByType(opts?.views, undefined, opts?.editable);
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, byType)));
   return root;
 };

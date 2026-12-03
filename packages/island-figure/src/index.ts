@@ -45,7 +45,7 @@ const definition = defineIsland("figure", { attrs: { width: "number" } });
 const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   const el = document.createElement("figure");
   const islandZid = ctx.zid(node.id);
-  el.tabIndex = 0;
+  if (ctx.editable) el.tabIndex = 0;
   el.style.marginInline = "0";
   el.style.maxWidth = "100%";
 
@@ -64,14 +64,25 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
     const width = node.attrs.width;
     if (isImageWidth(width)) image.style.width = `${width}px`;
 
-    const failure = document.createElement("span");
-    failure.hidden = true;
-    failure.className = "asset-image-error";
-    media.append(image, failure);
+    media.append(image);
+    if (ctx.editable) {
+      const failure = document.createElement("span");
+      failure.hidden = true;
+      failure.className = "asset-image-error";
+      media.append(failure);
+    }
   } else {
     ctx.slot(MEDIA, media, { editable: false });
   }
   el.appendChild(media);
+
+  // As output: the image, and the caption when it has text. No handle, status or listener.
+  if (!ctx.editable) {
+    const caption = document.createElement("figcaption");
+    ctx.slot(CAPTION, caption);
+    if (caption.textContent !== "") el.appendChild(caption);
+    return el;
+  }
 
   // The media is the figure's atomic selection target. Native contenteditable does not
   // select a ce=false descendant when it is clicked, so Delete/Backspace otherwise has no

@@ -44,6 +44,9 @@ export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
    *  (`render`, `renderInert`, bare `reconcile`), and nothing once this element has left the
    *  mount (rebuilt, or the island deleted). Inside another change it runs after that change. */
   readonly setAttr: <K extends keyof A & string>(name: K, value: AttrValue<A[K]>) => void;
+  /** True when drawn for an editor; false when drawn as output (`toHtml`): draw the content only,
+   *  with no controls, listeners, network requests or editing-only attributes. */
+  readonly editable: boolean;
 }
 
 // What an island package exports and a host lists in `views` for `mount`, `render`, `renderInert`
@@ -91,6 +94,8 @@ export interface BlockCtx<A extends AttrTypes = AttrTypes> {
   /** Names the element inside the view's output that holds the block's own text. Not called: the
    *  text goes directly in the returned element. Child blocks always go in the returned element. */
   readonly text: (el: HTMLElement) => void;
+  /** As an island's `editable`: false when drawn as output, with no controls or listeners. */
+  readonly editable: boolean;
 }
 
 // A block's view: the block's element, given the attributes its definition declares that the block

@@ -28,11 +28,13 @@ export const fileCardHtml = (props: { asset?: unknown; name?: unknown; bytes?: u
 
 // The file card a host lists in `views` and its schema declares; without it listed the island
 // is drawn as the `￼` placeholder, with no error.
-export const file = view(defineIsland("file"), node => {
+export const file = view(defineIsland("file"), (node, ctx) => {
   const card = document.createElement("div");
   card.className = "file-element";
-  card.tabIndex = 0;
   card.innerHTML = fileCardHtml(node.props);
+  // As output, the download link alone: no status, no request, no listener.
+  if (!ctx.editable) return card;
+  card.tabIndex = 0;
   const link = card.querySelector<HTMLAnchorElement>("a.file-download");
   if (link) bindFileStatus(link);
   // Focusing the card selects its opaque position; the link retains native download behavior.

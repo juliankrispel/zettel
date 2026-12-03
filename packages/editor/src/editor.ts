@@ -170,7 +170,9 @@ const vocabulary = (opts?: { schema?: Schema | undefined; views?: readonly View[
   schema: opts?.schema ?? (opts?.views ? schemaFor(opts.views) : editorSchema),
 });
 
-/** The document as HTML, drawn by the views an editor with the same `schema` and `views` draws. */
+/** The document as HTML, drawn as output by the views an editor with the same `schema` and `views`
+ *  draws. NOT sanitised: the HTML is what the views draw, and a view that writes attributes or
+ *  elements from document data is responsible for them. */
 export const toHtml = (doc: Doc, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): string => viewToHtml(doc, vocabulary(opts));
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.

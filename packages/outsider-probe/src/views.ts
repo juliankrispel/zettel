@@ -3,13 +3,14 @@ import { calloutDef, highlightDef } from "./definitions.js";
 
 export type Tone = "info" | "warn";
 
-// `<aside class="callout" data-tone=…>` with a button that flips the tone. The block's own text
+// `<aside class="callout" data-tone=…>` with a button that flips the tone, drawn only in an editor. The block's own text
 // and its child blocks are put after the button by core.
 export const callout = view(calloutDef, (attrs, ctx) => {
   const tone: Tone = attrs.tone ?? "info";
   const aside = document.createElement("aside");
   aside.className = "callout";
   aside.dataset["tone"] = tone;
+  if (!ctx.editable) return aside;
   const flip = document.createElement("button");
   flip.type = "button";
   flip.className = "callout-tone";
