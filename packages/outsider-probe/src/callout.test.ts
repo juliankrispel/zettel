@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Editor } from "@zettel/editor";
+import { doc, marker, pid, text } from "@zettel/editor/testing";
 import { createCalloutEditor } from "./index.js";
 import { caret, drawn, press, select, shape, type } from "./harness.js";
 
@@ -29,6 +30,14 @@ test("the views extend the default schema: callout is allowed at the top level a
   expect(ed().schema.data.root).toContain("callout");
   expect(ed().schema.block("callout")?.contains).toEqual(["paragraph", "list", "ordered-list"]);
   expect(ed().schema.mark("highlight")).toEqual({ kind: "mark", name: "highlight", expands: true, value: "string" });
+});
+
+test("a test starts from a document built by hand", () => {
+  // FINDING: the builders cannot give a block an attribute: `marker`'s third argument is not where
+  // `tone` is read from, so a starting state with a tone still has to be clicked or pasted.
+  editor = createCalloutEditor({ peer: "me", doc: doc(marker(pid("a", 0), "callout"), text(pid("a", 1), "hello")) }).mount(el);
+  expect(shape(ed())).toBe('callout "hello"');
+  expect(el.querySelector("aside")!.dataset["tone"]).toBe("info");
 });
 
 test("Mod-Shift-c turns a paragraph into a callout drawn as an aside, and back", async () => {
@@ -124,21 +133,21 @@ test("Enter on an empty list item inside a callout puts a bare list item at the 
   expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n    list-item "two"');
   await press(el, "Enter");
   await press(el, "Enter");
-  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n    list-item "two"\nlist-item');
+  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n    list-item "two"\n(list)\n  list-item');
   expect(drawn(el)).toBe('<aside class="callout" data-tone="info"><button type="button" class="callout-tone">info</button>hello<ul><li>one</li><li>two</li></ul></aside><ul><li><br></li></ul>');
 });
 
 test("Shift-Tab on a list item inside a callout puts it at the top level", async () => {
   await calloutWithList();
   await press(el, "Tab", { shift: true });
-  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\nlist-item "two"');
+  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n(list)\n  list-item "two"');
 });
 
 test("Backspace at the start of the first list item inside a callout puts it at the top level, with the rest of the list under it", async () => {
   await calloutWithList();
   caret(el.querySelector("aside li")!, 0);
   await press(el, "Backspace");
-  expect(shape(ed())).toBe('callout "hello"\nlist-item "one"\n  list\n    list-item "two"');
+  expect(shape(ed())).toBe('callout "hello"\n(list)\n  list-item "one"\n    list\n      list-item "two"');
 });
 
 // SURPRISE: none of the probe's Enter commands claims an empty paragraph that is not the last, and

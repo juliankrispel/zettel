@@ -1,7 +1,4 @@
-// Test helpers built from the public surface only. FINDING: the editor's own tests build documents
-// with model's `doc`/`marker`/`pid`/`text` and read them with projection's `project`; none of that
-// is exported, so documents here are made by typing and pasting, and read through a probe command.
-import type { BlockHandle, Editor, EditorState } from "@zettel/editor";
+// Test helpers built from the public surface only.
 
 export const input = (on: Element, inputType: string, data: string | null = null): InputEvent => {
   const e = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
@@ -61,23 +58,4 @@ export const drawn = (el: Element): string => {
   return copy.innerHTML;
 };
 
-// The document as the surface reads it: one line per block, `type[attrs] "text"`, children
-// indented. Read through a command that captures the state and changes nothing.
-export const shape = (editor: Editor): string => {
-  let state: EditorState | undefined;
-  editor.run((s) => { state = s; return null; });
-  if (state === undefined) throw new Error("probe command never ran");
-  const at: EditorState = state;
-  const lines: string[] = [];
-  const walk = (b: BlockHandle, depth: number): void => {
-    const attrs = Object.entries(b.attrs).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${String(v)}`).join(",");
-    lines.push(`${"  ".repeat(depth)}${b.type}${attrs === "" ? "" : `[${attrs}]`}${b.text === "" ? "" : ` "${b.text}"`}`);
-    for (const c of b.children) walk(c, depth + 1);
-  };
-  for (const r of editor.doc.store.runs()) {
-    if (r.kind !== "marker" || r.deleted) continue;
-    const b = at.block(r.id);
-    if (b !== undefined && b.parent === undefined) walk(b, 0);
-  }
-  return lines.join("\n");
-};
+export { outline as shape } from "@zettel/editor/testing";
