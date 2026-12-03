@@ -7,6 +7,7 @@ export { defaultPaste, landPaste, richHtml } from "./default-paste.js";
 export { claimed, type PasteMark } from "./clipboard-html.js";
 export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList } from "./default-keys.js";
 export { render, renderInert } from "./render.js";
+export { toHtml } from "./to-html.js";
 export { defaultViews, safeHref } from "./default-views.js";
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "./islands/island-view.js";
 // `renderInert` (not `renderChild`/`renderBlock`/`OffsetMap`) is the public surface for a

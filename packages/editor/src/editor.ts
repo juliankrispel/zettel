@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
+import { mount, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
@@ -161,6 +161,17 @@ const schemaFor = (views: readonly View[]): Schema => createSchema({
 
 // The schema of the built-in views.
 export const editorSchema: Schema = schemaFor(builtinViews);
+
+// The views and schema a host's options name. Views omitted with no schema -> `builtinViews`;
+// schema omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
+// when `views` is omitted too).
+const vocabulary = (opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): { views: readonly View[] | undefined; schema: Schema } => ({
+  views: opts?.views ?? (opts?.schema ? undefined : builtinViews),
+  schema: opts?.schema ?? (opts?.views ? schemaFor(opts.views) : editorSchema),
+});
+
+/** The document as HTML, drawn by the views an editor with the same `schema` and `views` draws. */
+export const toHtml = (doc: Doc, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): string => viewToHtml(doc, vocabulary(opts));
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
@@ -357,10 +368,9 @@ export const createEditor = (opts?: {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
   // passes the built-in views when the host names neither a schema nor views, so a consumer
   // using `@zettel/editor` gets working islands out of the box.
-  const views = opts?.views ?? (opts?.schema ? undefined : builtinViews);
+  const { views, schema } = vocabulary(opts);
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
-  const schema = opts?.schema ?? (opts?.views ? schemaFor(opts.views) : editorSchema);
   const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;

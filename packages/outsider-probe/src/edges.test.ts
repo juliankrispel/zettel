@@ -2,7 +2,7 @@
 // What the public surface does at the edges of the probe: serialising, error messages, and the
 // defaults that surprised.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { builtinViews, createEditor, deserialize, serialize, view, type Editor } from "@zettel/editor";
+import { builtinViews, createEditor, deserialize, serialize, toHtml, view, type Editor } from "@zettel/editor";
 import { callout, calloutDef, createCalloutEditor, highlight } from "./index.js";
 import { caret, drawn, firePaste, press, select, shape, type } from "./harness.js";
 
@@ -42,10 +42,15 @@ test("serialize/deserialize carry the callout, its tone and the highlight into a
   expect(drawn(el)).toBe('<aside class="callout" data-tone="warn"><button type="button" class="callout-tone">warn</button>note<p><mark data-color="yellow">inner</mark></p></aside>');
 });
 
-// MISSING EXPORT: nothing in @zettel/editor turns a Doc into HTML. view-dom's `renderInert` is
-// not re-exported, so the only HTML an outsider can get is a mounted editor's live DOM, which
-// carries the mount's data-z/contenteditable bookkeeping and the views' own controls.
-test.skip("the document as HTML -- needs `renderInert` (view-dom) re-exported from @zettel/editor", () => {});
+test("the document as HTML: the callout and the highlight drawn by their views, without the tone button, and it pastes back", async () => {
+  await sample();
+  const html = toHtml(ed().doc, { views: [...builtinViews, callout, highlight] });
+  expect(html).toBe('<aside class="callout" data-tone="warn">note<p><mark data-color="yellow">inner</mark></p></aside>');
+  start();
+  firePaste(el, "note\ninner", html);
+  expect(shape(ed())).toBe('callout[tone=warn] "note"\n  paragraph "inner"');
+  expect(el.querySelector<HTMLElement>("aside p mark")?.dataset["color"]).toBe("yellow");
+});
 
 // MISSING EXPORT: nothing in @zettel/editor turns a Doc into Markdown. @zettel/markdown's
 // `fromDoc(doc, onSkip, schema)`/`serialize(blocks)` are not re-exported, and `fromDoc` builds a
