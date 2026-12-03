@@ -1,9 +1,10 @@
 import fc from "fast-check";
 import { expect, test } from "vitest";
 import {
-  pid, text, marker, doc, addMark, removeMark, tx, apply, attributesAt, positionCount,
+  pid, text, marker, doc, tx, apply, attributesAt, positionCount,
   arrayStore, sumTree, spliceAt, applyOp, resolveAnchor, type Doc, type Run, type Op, type RunStore,
 } from "@zettel/model";
+import { addMark, removeMark } from "@zettel/test-islands/bound";
 import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
 
 test("mark index attrsAt == attributesAt at every offset (overlapping marks)", () => {

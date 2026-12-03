@@ -1,6 +1,7 @@
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
-import { project, type Decoration } from "./index.js";
+import { doc, marker, text, pid, applyOp } from "@zettel/model";
+import type { Decoration } from "./index.js";
+import { addMark, project } from "@zettel/test-islands/bound";
 import { rootBlocks } from "./tree.js";
 
 // helper: flatten a block's inline TextNodes to [{text, class}]

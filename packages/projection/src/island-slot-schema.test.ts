@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { apply, createSchema, defineBlock, doc, island, marker, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
+import { project, projector } from "@zettel/test-islands/bound";
 import type { IslandNode, ProjTree } from "./tree.js";
 
 // An island slot's content is read with the same schema as the doc that holds it. The slot

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, applyOp, addMark, island, inlineObject } from "@zettel/model";
+import { pid, text, marker, doc, applyOp, island, inlineObject } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
-import { project } from "./project.js";
+import { addMark, project } from "@zettel/test-islands/bound";
 import type { TextNode } from "./tree.js";
 import { rootBlocks } from "./tree.js";
 

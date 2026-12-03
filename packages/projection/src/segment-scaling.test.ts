@@ -16,9 +16,9 @@
 // the per-offset re-resolution is back.
 import { expect, test } from "vitest";
 import {
-  pid, text, marker, doc, addMark, tx, apply, type Doc, type RunStore,
+  pid, text, marker, doc, tx, apply, type Doc, type RunStore,
 } from "@zettel/model";
-import { project } from "./project.js";
+import { addMark, project } from "@zettel/test-islands/bound";
 
 // Count `offsetOf` calls without perturbing anything else about the store: a Proxy forwards
 // every other member (including `lineage`, which the projector's succession check reads by

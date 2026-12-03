@@ -4,8 +4,7 @@
 // because the table alone cannot show whether a rule is enforced: see the root note below.
 import { expect, test } from "vitest";
 import { pid, marker, text, doc, defaultSchema, ROOT } from "@zettel/model";
-import { corrections } from "./repairs.js";
-import { project } from "./project.js";
+import { corrections, project } from "@zettel/test-islands/bound";
 
 test("an ordered-list containing list-items needs no correction", () => {
   const ol = pid("a", 0);

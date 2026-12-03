@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { pid, marker, text, doc, apply, tx, island, spliceAt, requireIsland, type Doc } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
+import { project, projector } from "@zettel/test-islands/bound";
 import { rootBlocks, type IslandNode, type ProjTree, type TextNode } from "./tree.js";
 
 const ID = pid("u", 0);

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { pid, text, doc, addMark, tx, apply, attributesAt, positionCount, type Doc } from "@zettel/model";
+import { pid, text, doc, tx, apply, attributesAt, positionCount, type Doc } from "@zettel/model";
+import { addMark } from "@zettel/test-islands/bound";
 import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
 
 const base: Doc = doc(text(pid("t", 0), "abcdef"));

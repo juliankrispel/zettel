@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { pid, marker, text, doc, spliceAt, turnInto, indent, tx, apply, type Transaction } from "@zettel/model";
-import { project } from "./project.js";
+import { project } from "@zettel/test-islands/bound";
 import type { ChildNode } from "./tree.js";
 
 const meta = (a: string) => ({ origin: a, peer: a });

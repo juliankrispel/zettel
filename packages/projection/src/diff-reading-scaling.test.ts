@@ -9,7 +9,7 @@
 // of the WALK ONLY -- if the count grows with the number of writes, the per-run scan is back.
 import { expect, test } from "vitest";
 import { pid, text, marker, doc, type Doc, type RunStore } from "@zettel/model";
-import { diffReading } from "./diff-reading.js";
+import { diffReading } from "@zettel/test-islands/bound";
 import type { ChangeSet } from "./change-set.js";
 
 // The store is a FROZEN object of closures, so a Proxy trips the invariant check on its

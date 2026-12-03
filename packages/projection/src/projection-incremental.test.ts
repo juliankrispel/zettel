@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, undo, createAllocator, type Doc, type Run, type PositionId } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
+import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, createAllocator, type Doc, type Run, type PositionId } from "@zettel/model";
+import { project, projector, undo } from "@zettel/test-islands/bound";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 import { rootBlocks } from "./tree.js";
 

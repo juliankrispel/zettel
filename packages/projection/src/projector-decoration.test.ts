@@ -1,9 +1,8 @@
 import { expect, test } from "vitest";
 import {
-  pid, text, marker, doc, apply, tx, spliceAt, sumTree, addMark, attributesAt, attrsEqual, type Doc,
+  pid, text, marker, doc, apply, tx, spliceAt, sumTree, attributesAt, attrsEqual, type Doc,
 } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
+import { addMark, project, projector } from "@zettel/test-islands/bound";
 import type { Decoration } from "./segment.js";
 import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
 import { rootBlocks } from "./tree.js";

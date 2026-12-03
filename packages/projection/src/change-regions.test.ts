@@ -6,7 +6,7 @@
 // because `revise` diffs at the character and reuses the letters the two versions share.
 import { expect, test } from "vitest";
 import { pid, text, marker, doc } from "@zettel/model";
-import { project } from "./project.js";
+import { project } from "@zettel/test-islands/bound";
 import { rootBlocks } from "./tree.js";
 import { diffPieces } from "./change-regions.js";
 import type { BlockNode } from "./tree.js";

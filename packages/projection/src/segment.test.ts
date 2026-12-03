@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { pid, text, marker, doc } from "@zettel/model";
-import { segment } from "./segment.js";
+import { segment } from "@zettel/test-islands/bound";
 
 test("segment yields marker + inline items in document order with effective blockType", () => {
   const d = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));

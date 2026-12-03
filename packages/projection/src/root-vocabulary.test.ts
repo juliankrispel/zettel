@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { defaultSchema, doc, marker, pid, ROOT, text } from "@zettel/model";
-import { project } from "./project.js";
+import { project } from "@zettel/test-islands/bound";
 
 // The default schema's root row is the answer to "what may a document contain at top level". It is read
 // by the serializer, the input rules, and the shadow-container enclosure

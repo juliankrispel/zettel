@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { pid, text, marker, doc, applyOp, type Doc } from "@zettel/model";
-import { project } from "./project.js";
-import { diffReading } from "./diff-reading.js";
+import { diffReading, project } from "@zettel/test-islands/bound";
 import { rootBlocks } from "./tree.js";
 import type { TextNode, ProjTree } from "./tree.js";
 

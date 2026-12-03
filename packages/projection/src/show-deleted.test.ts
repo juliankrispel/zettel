@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid, text, marker, doc, applyOp } from "@zettel/model";
 import { segment } from "./segment.js";
-import { project } from "./project.js";
+import { project } from "@zettel/test-islands/bound";
 import type { TextNode } from "./tree.js";
 import { rootBlocks } from "./tree.js";
 

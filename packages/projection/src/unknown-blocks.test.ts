@@ -1,8 +1,6 @@
 import { expect, test } from "vitest";
 import { apply, createSchema, defineBlock, doc, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
-import { readBlockProjection } from "./block-reading.js";
+import { project, projector, readBlockProjection } from "@zettel/test-islands/bound";
 import type { Decoration } from "./segment.js";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 

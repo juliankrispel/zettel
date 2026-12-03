@@ -1,8 +1,6 @@
 import { expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, turnInto, type Doc, type PositionId } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
-import { readBlockProjection } from "./block-reading.js";
+import { applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, turnInto, type Doc, type PositionId } from "@zettel/model";
+import { addMark, project, projector, readBlockProjection } from "@zettel/test-islands/bound";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 
 // A block's declared attributes are read from marks over its marker and land on the node as

@@ -15,10 +15,10 @@
 // again"), independent of how the projector chooses to report its work.
 import { expect, test } from "vitest";
 import {
-  pid, text, marker, doc, addMark, tx, apply, type Doc, type RunStore,
+  pid, text, marker, doc, tx, apply, type Doc, type RunStore,
 } from "@zettel/model";
 import { probeIsland, setFlag, testSchema } from "@zettel/test-islands";
-import { projector } from "./projector.js";
+import { addMark, projector } from "@zettel/test-islands/bound";
 
 // Same spread-clone technique as segment-scaling.test.ts — the store is frozen, so a Proxy
 // trips its non-configurable-member invariant.

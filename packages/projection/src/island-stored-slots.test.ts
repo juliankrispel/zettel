@@ -3,7 +3,7 @@ import { pid, marker, text, doc, apply, tx, setIslandAttr, island } from "@zette
 import { figureIsland, testSchema } from "@zettel/test-islands";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
-import { corrections } from "./repairs.js";
+import { corrections } from "@zettel/test-islands/bound";
 import { rootBlocks, type IslandNode, type ProjTree } from "./tree.js";
 import type { TextNode } from "./tree.js";
 

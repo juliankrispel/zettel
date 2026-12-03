@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { apply, defaultSchema, doc, marker, pid, text, type PositionId } from "@zettel/model";
-import { project } from "./project.js";
+import { project } from "@zettel/test-islands/bound";
 import type { ChildNode, ProjTree } from "./tree.js";
 
 // The invariant this slice installs, stated as an executable oracle:

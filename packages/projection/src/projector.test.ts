@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, apply, tx, spliceAt, addMark, sumTree, type Doc } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
+import { pid, text, marker, doc, apply, tx, spliceAt, sumTree, type Doc } from "@zettel/model";
+import { addMark, project, projector } from "@zettel/test-islands/bound";
 
 test("projector matches fresh project on first call and after an edit", () => {
   const p = projector();

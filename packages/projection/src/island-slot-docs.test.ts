@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { addMark, apply, doc, marker, pid, spliceAt, text, tx, type Doc, type IslandRun, type Path } from "@zettel/model";
+import { apply, doc, marker, pid, spliceAt, text, tx, type Doc, type IslandRun, type Path } from "@zettel/model";
 import { PROBE_TYPE, cellKey, probeIsland, tableIsland } from "@zettel/test-islands";
-import { islandSlotDocs, project, projector, type ChildNode, type IslandNode, type ProjTree } from "./index.js";
+import { addMark, project, projector } from "@zettel/test-islands/bound";
+import { islandSlotDocs, type ChildNode, type IslandNode, type ProjTree } from "./index.js";
 
 const islandNodes = (tree: ProjTree): IslandNode[] => {
   const out: IslandNode[] = [];

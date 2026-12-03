@@ -1,8 +1,6 @@
 import { expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, pid, text } from "@zettel/model";
-import { project } from "./project.js";
-import { projector } from "./projector.js";
-import { diffReading } from "./diff-reading.js";
+import { diffReading, project, projector } from "@zettel/test-islands/bound";
 import type { ChangeSet } from "./change-set.js";
 import type { ProjTree } from "./tree.js";
 

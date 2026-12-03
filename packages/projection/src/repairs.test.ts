@@ -1,8 +1,7 @@
 import { expect, test } from "vitest";
 import { pid, marker, text, doc, apply } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
-import { corrections } from "./repairs.js";
-import { project } from "./project.js";
+import { corrections, project } from "@zettel/test-islands/bound";
 
 test("corrections reports a repair for an orphaned parent", () => {
   const d = doc(marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "x"));
