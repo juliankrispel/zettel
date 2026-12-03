@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { doc, marker, text, island } from "./fixtures.js";
 import { applyOp, spliceAt, type Op } from "./ops.js";
-import { addMark } from "./marks.js";
+import { addMark } from "@zettel/test-islands/bound";
 import { serialize } from "./serialize.js";
 import type { Doc } from "./doc.js";
 import { addRow, tableIsland } from "@zettel/test-islands";

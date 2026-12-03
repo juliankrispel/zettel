@@ -9,7 +9,8 @@
 import { expect, test } from "vitest";
 import { pid, serializePositionId } from "./ids.js";
 import { doc, marker, text } from "./fixtures.js";
-import { addMark, indent, retireMark, turnInto } from "./marks.js";
+import { indent, retireMark, turnInto } from "./marks.js";
+import { addMark } from "@zettel/test-islands/bound";
 import { revive, spliceAt, type Op } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 import { effectiveOf, foldTxn, recomputeIndex, type IndexState } from "./reading-index.js";

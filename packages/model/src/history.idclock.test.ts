@@ -1,9 +1,10 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
-  doc, marker, text, pid, apply, attributesAt, tx, addMark, removeMark, createAllocator,
-  emptyHistory, commit, undo, redo, positionCount, type Doc, type History,
+  doc, marker, text, pid, apply, attributesAt, tx, createAllocator,
+  emptyHistory, commit, positionCount, type Doc, type History,
 } from "./index.js";
+import { addMark, removeMark, undo, redo } from "@zettel/test-islands/bound";
 
 const D = () => doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hello"));
 

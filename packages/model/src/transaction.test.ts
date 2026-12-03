@@ -3,7 +3,8 @@ import { pid } from "./ids.js";
 import { text, doc, island } from "./fixtures.js";
 import { materialize, type Doc } from "./doc.js";
 import { spliceAt } from "./ops.js";
-import { apply, invert, compose, tx } from "./transaction.js";
+import { apply, compose, tx } from "./transaction.js";
+import { invert } from "@zettel/test-islands/bound";
 
 const meta = { origin: "test", peer: "a" };
 

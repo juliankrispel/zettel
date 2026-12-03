@@ -5,8 +5,9 @@ import type { Doc } from "./doc.js";
 import { materialize } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
-import { addMark, attributesAt, setIslandAttr } from "./marks.js";
-import { emptyHistory, commit, undo, redo, topUnitToUndo, topUnitToRedo } from "./history.js";
+import { attributesAt, setIslandAttr } from "./marks.js";
+import { emptyHistory, commit, topUnitToUndo, topUnitToRedo } from "./history.js";
+import { addMark, undo, redo } from "@zettel/test-islands/bound";
 import type { EntryKind, HistoryEntry } from "./history.js";
 
 // Hand-built entry for pure net-derivation tests (Task 1): topUnitToUndo/topUnitToRedo are

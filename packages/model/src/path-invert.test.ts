@@ -4,8 +4,9 @@ import { text, doc } from "./fixtures.js";
 import { docAtPath } from "./islands.js";
 import { tableIsland, cellKey } from "@zettel/test-islands";
 import { spliceAt } from "./ops.js";
-import { tx, apply, invert } from "./transaction.js";
-import { addMark, attributesAt } from "./marks.js";
+import { tx, apply } from "./transaction.js";
+import { attributesAt } from "./marks.js";
+import { addMark, invert } from "@zettel/test-islands/bound";
 import type { Path } from "./islands.js";
 
 // A 1x1 table whose single cell holds "AB".

@@ -1,8 +1,9 @@
 import { test, expect } from "vitest";
 import { pid, createAllocator } from "./ids.js";
 import { doc, text } from "./fixtures.js";
-import { apply, invert, tx, type Transaction } from "./transaction.js";
-import { addMark, removeMark, attributesAt } from "./marks.js";
+import { apply, tx, type Transaction } from "./transaction.js";
+import { attributesAt } from "./marks.js";
+import { addMark, removeMark, invert } from "@zettel/test-islands/bound";
 import type { Doc } from "./doc.js";
 import { positionCount } from "./doc.js";
 

@@ -4,7 +4,8 @@ import { text, doc } from "./fixtures.js";
 import { anchorAt } from "./anchor.js";
 import { attributesAt, retiredSet, isLiveClaim, retireMark, type MarkOp } from "./marks.js";
 import { createAllocator, serializePositionId } from "./ids.js";
-import { apply, invert, tx } from "./transaction.js";
+import { apply, tx } from "./transaction.js";
+import { invert } from "@zettel/test-islands/bound";
 import { markAuthorOf } from "./attribution.js";
 
 // Retirement by name. A `remove` that names the op id it retires wins regardless of

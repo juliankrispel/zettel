@@ -4,9 +4,10 @@
 // reading index's fold make the same choice, so they cannot disagree on a winner.
 import { describe, expect, test } from "vitest";
 import {
-  apply, addMark, deserialize, doc, effectiveOf, foldTxn, highClock, isDeleted, marker, pid, recomputeIndex,
+  apply, deserialize, doc, effectiveOf, foldTxn, highClock, isDeleted, marker, pid, recomputeIndex,
   serialize, serializePositionId, text, turnInto, type Doc, type Transaction,
 } from "./index.js";
+import { addMark } from "@zettel/test-islands/bound";
 
 const clocked = (peer: string, counter: number, clock: number) => ({ peer, counter, clock });
 const cold = (d: Doc): Doc => deserialize(serialize(d));

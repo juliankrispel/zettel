@@ -1,13 +1,14 @@
 import { test, expect } from "vitest";
 import { pid, createAllocator } from "./ids.js";
 import { doc, text } from "./fixtures.js";
-import { tx, apply, invert, type Transaction } from "./transaction.js";
-import { attributesAt, addMark } from "./marks.js";
+import { tx, apply, type Transaction } from "./transaction.js";
+import { attributesAt } from "./marks.js";
 import { spliceAt } from "./ops.js";
 import { type Doc, positionCount } from "./doc.js";
 import { docAtPath, type Path } from "./islands.js";
 import type { IslandRun } from "./runs.js";
-import { emptyHistory, commit, undo, redo } from "./history.js";
+import { emptyHistory, commit } from "./history.js";
+import { addMark, invert, undo, redo } from "@zettel/test-islands/bound";
 import { tableIsland, cellKey } from "@zettel/test-islands";
 
 // Effective-marks + live-atoms dump (live-only: undo-of-insert leaves an in-place tombstone,

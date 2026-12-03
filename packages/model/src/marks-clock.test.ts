@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { doc, marker, text } from "./fixtures.js";
-import { addMark, attributesAt, retireMark, turnInto, type MarkOp } from "./marks.js";
+import { attributesAt, retireMark, turnInto, type MarkOp } from "./marks.js";
+import { addMark } from "@zettel/test-islands/bound";
 import { markAuthorOf } from "./attribution.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { effectiveOf, foldTxn, recomputeIndex } from "./reading-index.js";

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
-  addMark, apply, deserialize, doc, highClock, island, marker, pid, propsIds, serialize, text, tx, withClock,
+  apply, deserialize, doc, highClock, island, marker, pid, propsIds, serialize, text, tx, withClock,
   type Doc, type Transaction,
 } from "./index.js";
+import { addMark } from "@zettel/test-islands/bound";
 
 const mkBase = (): Doc => doc(text(pid("t", 0), "abcdef"));
 // A copy no one has read: highClock on it can only walk.

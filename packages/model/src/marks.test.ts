@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
 import { applyOp, spliceAt } from "./ops.js";
-import { attributesAt, addMark, removeMark } from "./marks.js";
+import { attributesAt } from "./marks.js";
+import { addMark, removeMark } from "@zettel/test-islands/bound";
 
 const base = doc(text(pid("base", 0), "abcd")); // offsets 0..3
 

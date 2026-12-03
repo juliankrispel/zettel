@@ -10,9 +10,10 @@
 // See docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pins 1-3).
 import { test, expect } from "vitest";
 import {
-  doc, text, pid, apply, tx, addMark, attributesAt, createAllocator, emptyHistory, commit, undo,
+  doc, text, pid, apply, tx, attributesAt, createAllocator, emptyHistory, commit,
   pidCompare, type Doc, type Transaction, type MarkChange, type Allocator, type PositionId, type Op,
 } from "./index.js";
+import { addMark, undo } from "@zettel/test-islands/bound";
 
 // Model-level mirror of mount.ts's `idsInOp` (Pin 1), scoped to the splice/mark ops
 // these gates use (no islands here -- the DOM-layer test file above already covers the

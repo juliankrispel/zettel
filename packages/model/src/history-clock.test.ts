@@ -2,9 +2,10 @@ import { describe, expect, test } from "vitest";
 import { createAllocator, pid, type PositionId } from "./ids.js";
 import { doc, text } from "./fixtures.js";
 import { isDeleted, type Doc } from "./doc.js";
-import { addMark, attributesAt } from "./marks.js";
+import { attributesAt } from "./marks.js";
 import { apply, type Transaction } from "./transaction.js";
-import { commit, emptyHistory, redo, undo, type History } from "./history.js";
+import { commit, emptyHistory, type History } from "./history.js";
+import { addMark, redo, undo } from "@zettel/test-islands/bound";
 import { serialize } from "./serialize.js";
 import { marker, materialize, positionCount, spliceAt } from "./index.js";
 
