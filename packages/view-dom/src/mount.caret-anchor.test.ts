@@ -16,7 +16,8 @@
 // that test) -- that's the RED this primitive fixes.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // marker at offset 0, "abcdefgh" at offsets 1..8 (positionCount = 9).
 const baseDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));

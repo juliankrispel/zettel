@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
 import {
-  doc, marker, text, pid, applyOp, addMark, removeMark,
+  doc, marker, text, pid, applyOp,
   sumTree, spliceAt, createAllocator, offsetOf, serializePositionId, type Doc,
 } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
-import { project, projector } from "@zettel/projection";
+import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";

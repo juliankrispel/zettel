@@ -2,7 +2,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 
 // Fix round 2: the with-a-view island composition gate below needs a REAL island view

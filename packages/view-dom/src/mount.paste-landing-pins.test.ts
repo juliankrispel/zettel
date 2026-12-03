@@ -6,8 +6,8 @@
 // parent it was written under; and, when any is drawn, the bold.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { apply, createSchema, defaultDefinitions, defineBlock, doc, marker, pid, setIslandAttr, text, tx, type Doc } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
 

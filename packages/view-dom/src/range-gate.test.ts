@@ -13,20 +13,16 @@ import {
   isDeleted,
   attributesAt,
   attrsEqual,
-  addMark,
   emptyHistory,
   commit,
-  undo,
   apply,
   doc as fixtureDoc,
   type Doc,
   type Run,
 } from "@zettel/model";
-import { projector } from "@zettel/projection";
+import { addMark, mount, planEdit, projector, undo } from "@zettel/test-islands/bound";
 import { reconcile } from "./reconcile.js";
-import { planEdit } from "./input.js";
 import { zid } from "./render.js";
-import { mount } from "./mount.js";
 import { rootBlocks } from "@zettel/projection";
 
 // M3.1b GATE task: cross-block range operations (delete/type-over) plus the

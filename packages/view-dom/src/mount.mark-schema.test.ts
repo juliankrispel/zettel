@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { attributesAt, createSchema, defaultMarks, defineBlock, defineMark, doc, marker, materialize, pid, text } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 
 // A mark toggled through the mount is written with the edge rule of the mount's schema. Under

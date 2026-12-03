@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // This file closes a coverage gap flagged by the Task-1 review: every other
 // view-dom test exercises intentOf/planEdit directly (input.test.ts) or drives

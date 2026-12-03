@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { keymap } from "./commands.js";
 import { defaultKeys, promptLink } from "./default-keys.js";
 

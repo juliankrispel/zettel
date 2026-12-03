@@ -2,7 +2,6 @@
 import { expect, test, vi } from "vitest";
 import * as model from "@zettel/model";
 import {
-  addMark,
   sumTree,
   arrayStore,
   marker,
@@ -14,7 +13,7 @@ import {
   type Doc,
   type Run,
 } from "@zettel/model";
-import { projector } from "@zettel/projection";
+import { addMark, projector } from "@zettel/test-islands/bound";
 import type { BlockNode } from "@zettel/projection";
 import { render, zid } from "./render.js";
 import { domPointToOffset } from "./selection.js";

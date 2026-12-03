@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect } from "vitest";
 import { doc, marker, text, pid } from "@zettel/model";
-import { mount } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 test("G-C1: heading -> h1 renders as <h1> (regression guard for the existing mapping)", () => {
   const d = doc(marker(pid("a", 0), "heading"), text(pid("a", 1), "Title"));

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 // A real contenteditable and real key events, with no live record or server involved.
 const bundle = buildSync({
   stdin: { contents: `
-    import { mount } from './mount.ts';
+    import { mount } from '@zettel/test-islands/bound';
     import { doc, marker, text, pid, materialize } from '@zettel/model';
     window.setup = (nested, body = "quoted", after = "after", kind = "blockquote") => {
       window.quoteEditor?.destroy();

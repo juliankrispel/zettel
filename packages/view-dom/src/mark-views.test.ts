@@ -3,11 +3,12 @@
 // by adjacent runs carrying the same value, in list order; marks that declare none nest inside,
 // one element per run, in list order. A mark with no listed view draws its text unwrapped.
 import { afterEach, expect, test } from "vitest";
-import { addMark, applyOp, createSchema, defaultDefinitions, defineMark, doc, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
+import { applyOp, createSchema, defaultDefinitions, defineMark, doc, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render, renderInert } from "./render.js";
 import { reconcile } from "./reconcile.js";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { addMark, mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import type { Mark, View } from "./islands/island-view.js";
 

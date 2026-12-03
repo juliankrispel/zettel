@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { doc, marker, text, pid, applyOp } from "@zettel/model";
+import { addMark, project } from "@zettel/test-islands/bound";
 import type { Decoration } from "@zettel/projection";
 import { render } from "./render.js";
 

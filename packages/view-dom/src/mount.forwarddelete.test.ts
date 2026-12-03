@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { toggleList } from "./default-keys.js";
 
 // Slice: forward Delete at a list-item's content END pulls the NEXT content

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, blockTypeAt, doc, marker, offsetOf, parentAt, pid, text } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import { applyOp, attributesAt, blockTypeAt, doc, marker, offsetOf, parentAt, pid, text } from "@zettel/model";
+import type { MountHandle } from "./mount.js";
+import { addMark, mount } from "@zettel/test-islands/bound";
 import { toggleTodoList } from "./default-keys.js";
 
 let root: HTMLElement;

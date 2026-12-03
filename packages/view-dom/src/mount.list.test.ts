@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, isDeleted } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { toggleList } from "./default-keys.js";
 
 // Task 1 of the m3.1c-list-input slice: toggleList() -- a paragraph <->

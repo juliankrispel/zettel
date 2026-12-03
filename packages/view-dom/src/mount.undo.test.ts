@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, emptyHistory, commit, spliceAt, tx } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // Task 3: session History wired into mount, with burst coalescing, view-side
 // selection snapshots, and exactly-once undo/redo routing (Cmd+Z /

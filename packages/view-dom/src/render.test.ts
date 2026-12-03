@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
-import { project, rootBlocks } from "@zettel/projection";
+import { rootBlocks } from "@zettel/projection";
+import { addMark, project } from "@zettel/test-islands/bound";
 import type { ProjTree } from "@zettel/projection";
 import { render, renderInert } from "./render.js";
 import { safeHref } from "./default-views.js";

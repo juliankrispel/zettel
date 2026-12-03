@@ -4,7 +4,7 @@ import {
   apply, createSchema, defaultDefinitions, defineIsland, doc, docAtPath, indent, island, marker, offsetOf, pid, positionCount, revive, spliceAt, text, tx,
   type Doc, type Op, type PositionId,
 } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";

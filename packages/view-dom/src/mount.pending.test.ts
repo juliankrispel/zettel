@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, defaultMarks } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 
 // Task 1 (m3.2b-pending-format): pending STATE + activeMarks() reflection only

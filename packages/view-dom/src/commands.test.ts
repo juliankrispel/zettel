@@ -5,7 +5,8 @@ import {
   type Doc, type Skip,
 } from "@zettel/model";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
 import { insertText, keymap, selectedBlocks, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";

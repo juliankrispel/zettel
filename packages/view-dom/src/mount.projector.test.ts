@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect } from "vitest";
 import { sumTree, marker, text, pid, materialize } from "@zettel/model";
-import { mount } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // Smoke test (Task 1): the mount loop must work identically on a sumTree-backed
 // doc, not just the arrayStore `doc(...)` fixture other view-dom tests use. This

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, sumTree, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // Task 2 of the m3.1c-nested-selection slice: proves the LIVE loop through
 // mount() for a nested block (list > list-item), not just domPointToOffset /

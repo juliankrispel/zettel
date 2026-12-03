@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, inlineObject, pid } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 
 // A MENTION CHIP PRINTS THE WHOLE PEER NAME. It used to print the first segment only, so

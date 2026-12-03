@@ -5,7 +5,8 @@
 // route client-minted same-peer ids through applyExternal for exactly this effect.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, createAllocator, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 const base: Doc = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abc"));
 

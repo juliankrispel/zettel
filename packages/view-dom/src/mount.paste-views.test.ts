@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, apply, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
-import { project, rootBlocks } from "@zettel/projection";
+import { apply, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
+import { rootBlocks } from "@zettel/projection";
+import { addMark, mount, project } from "@zettel/test-islands/bound";
 import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { defaultPaste } from "./default-paste.js";
 import type { EditorState } from "./commands.js";

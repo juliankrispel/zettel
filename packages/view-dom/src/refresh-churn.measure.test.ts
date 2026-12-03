@@ -18,7 +18,8 @@
 // intended `<ul data-z="a:0"><li data-z="a:10">alpha</li><li data-z="a:20">bravo</li></ul>`.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 const leafDoc = (): Doc => doc(
   marker(pid("a", 0), "paragraph"), text(pid("a", 1), "alpha bravo"),

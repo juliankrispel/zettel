@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, pid, text, applyOp, addMark } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { doc, marker, pid, text, applyOp } from "@zettel/model";
+import { addMark, project } from "@zettel/test-islands/bound";
 import { captureInline, viewsByType } from "./render.js";
 
 test("a suggest-insert run paints as <ins class=zsuggest>, a suggest-delete run as <del class=zsuggest> (spec §5)", () => {

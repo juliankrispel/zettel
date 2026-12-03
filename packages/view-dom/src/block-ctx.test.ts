@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, marker, offsetOf, pid, setIslandAttr, text, tx, type Doc, type Path, type PositionId } from "@zettel/model";
+import { applyOp, attributesAt, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, marker, offsetOf, pid, setIslandAttr, text, tx, type Doc, type Path, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { blockModelTextOf, blockTextOf } from "./block-text.js";
 import { defaultViews } from "./default-views.js";
 import { view, type BlockCtx } from "./islands/island-view.js";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { addMark, mount } from "@zettel/test-islands/bound";
 import { render, renderInert } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 

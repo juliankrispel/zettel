@@ -84,8 +84,8 @@ import {
   doc, pid, text, marker, inlineObject, sumTree, materialize, readingOf, debugSetReadingFallbackSinkForTest,
   type Doc, type Run, type RunStore, type PositionId, type Chunk,
 } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 
 // The aged-record shape (packages/fuzz/src/aged-record.ts), copied rather than imported:
 // @zettel/fuzz is not a dependency of this package.

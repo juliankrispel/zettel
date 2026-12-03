@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { render } from "./render.js";
 
 // A block type comes from the doc, so a peer can write one named like an Object.prototype key.

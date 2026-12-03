@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { sumTree, marker, text, pid, spliceAt, applyOp, createAllocator, type Doc } from "@zettel/model";
-import { projector } from "@zettel/projection";
+import { projector } from "@zettel/test-islands/bound";
 import { reconcile } from "./reconcile.js";
 import { rootBlocks } from "@zettel/projection";
 

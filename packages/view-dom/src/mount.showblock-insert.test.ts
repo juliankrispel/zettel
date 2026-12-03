@@ -14,7 +14,8 @@
 // object literal (mount.ts:2600-2670): no `type` identifier appears anywhere on either.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, spliceAt, positionCount, materialize, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

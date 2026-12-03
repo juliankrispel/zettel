@@ -3,9 +3,9 @@
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { addMark, apply, createSchema, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, highClock, island, marker, offsetOf, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { mount, project } from "@zettel/test-islands/bound";
 import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { defaultPaste } from "./default-paste.js";
 import { view, type Island, type View } from "./islands/island-view.js";

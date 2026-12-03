@@ -3,9 +3,8 @@
 // and the `code` MARK. Companion to render.heading-2.test.ts, which is the precedent this
 // file follows for adding a block type (a mounted tag assertion).
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount } from "./mount.js";
+import { doc, marker, text, pid, applyOp } from "@zettel/model";
+import { addMark, mount, project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 
 test("an ordered-list block mounts as <ol>, not the <p> fallback", () => {

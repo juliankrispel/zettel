@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, materialize, apply, createAllocator } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { planEdit, intentOf, isComposition } from "./input.js";
+import { planEdit, project } from "@zettel/test-islands/bound";
+import { intentOf, isComposition } from "./input.js";
 import { render } from "./render.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { rootBlocks } from "@zettel/projection";

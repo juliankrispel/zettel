@@ -6,8 +6,9 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt, createSchema, defaultDefinitions, defineBlock, doc, marker, text, pid, materialize, materializeRange, type BlockDef, type Doc, type Schema } from "@zettel/model";
 import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import { defaultViews } from "./default-views.js";
-import { project, type ChildNode } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import type { ChildNode } from "@zettel/projection";
+import { mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

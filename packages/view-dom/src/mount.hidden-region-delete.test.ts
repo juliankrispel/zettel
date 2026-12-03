@@ -15,7 +15,8 @@
 // which is [3, 12).
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, island, materialize, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

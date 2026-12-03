@@ -3,8 +3,8 @@
 // caret goes on that line: a block whose view names its text host with `ctx.text` keeps one; any
 // other block with children does not.
 import { expect, test } from "vitest";
-import { addMark, applyOp, createSchema, defaultDefinitions, defineBlock, doc, marker, pid, text, type Doc, type Schema } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { applyOp, createSchema, defaultDefinitions, defineBlock, doc, marker, pid, text, type Doc, type Schema } from "@zettel/model";
+import { addMark, project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import { defaultViews } from "./default-views.js";

@@ -2,7 +2,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { defaultBlocks, doc, marker, text, pid } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { setBlockType } from "./default-keys.js";
 

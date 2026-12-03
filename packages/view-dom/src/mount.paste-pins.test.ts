@@ -3,9 +3,9 @@
 // before anything moves. Each test says what it pins; the slice's report says which ones flip.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createSchema, defaultDefinitions, doc, marker, pid, text, materialize, type Doc, type Skip } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { mount, project } from "@zettel/test-islands/bound";
 import { cellKey, table, tableIsland } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 
 let root: HTMLElement;

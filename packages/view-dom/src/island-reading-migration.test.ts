@@ -10,7 +10,8 @@ import {
   doc, marker, pid, readingOf, text,
   type Chunk, type ChunkId, type Run, type RunStore,
 } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 interface Counts {
   runsCalls: number;

@@ -16,7 +16,8 @@ import {
   tableIsland,
   testSchema,
 } from "@zettel/test-islands";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { keymap } from "./commands.js";
 

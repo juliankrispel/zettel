@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, pid, text, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // The mount renders the nesting its schema allows. Under the default schema a blockquote holds a
 // paragraph; under `headingsOnly` it holds only headings, so the same paragraph reads at root.

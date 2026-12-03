@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, doc, marker, offsetOf, pid, text, type Doc, type PositionId } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import { applyOp, doc, marker, offsetOf, pid, text, type Doc, type PositionId } from "@zettel/model";
+import type { MountHandle } from "./mount.js";
+import { addMark, mount } from "@zettel/test-islands/bound";
 
 // The mounted view reads a block's attributes from its node. A change whose only effect is an
 // attribute value must reach the DOM: a reconcile that skipped such a node would leave the old

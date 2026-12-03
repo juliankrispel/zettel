@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 import { offsetToDomPoint } from "./selection.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";

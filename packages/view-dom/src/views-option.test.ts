@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach } from "vitest";
-import { doc, marker, island, inlineObject, text, pid, applyOp, addMark, createSchema, defaultDefinitions, defaultSchema, defineInlineObject, defineIsland, type Doc } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { doc, marker, island, inlineObject, text, pid, applyOp, createSchema, defaultDefinitions, defaultSchema, defineInlineObject, defineIsland, type Doc } from "@zettel/model";
+import { addMark, project } from "@zettel/test-islands/bound";
 import { figure } from "@zettel/island-figure";
 import { table, testSchema } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";

@@ -7,10 +7,11 @@
 // 2026-07-24-mount-transaction-seam-design.md.
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  doc, marker, text, pid, addMark, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf, defaultMarks,
+  doc, marker, text, pid, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf, defaultMarks,
   type Doc, type Transaction, type MarkChange,
 } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { addMark, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 import { reconcileWith } from "./reconcile.js";
 import { tableIsland, cellKey, probeIsland, setFlag, builtinIslandsForTest, testSchema } from "@zettel/test-islands";

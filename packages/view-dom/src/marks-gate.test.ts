@@ -2,7 +2,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, sumTree, attributesAt, attrsEqual, type Attrs } from "@zettel/model";
 import type { Run } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 // Task 5: acceptance gates over Tasks 1-4 (render bold/italic, selection
 // through marks, reconcile marked inline, format-toggle input). These are NOT

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import { marker, materialize, pid, sumTree, text, tx, type Run } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 let handle: MountHandle | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; document.body.innerHTML = ""; });

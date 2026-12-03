@@ -5,7 +5,7 @@ import {
   apply, tx, setIslandAttr, type Doc,
 } from "@zettel/model";
 import { testSchema } from "@zettel/test-islands";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";

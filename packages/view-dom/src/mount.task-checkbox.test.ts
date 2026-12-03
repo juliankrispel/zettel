@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, marker, offsetOf, pid, sumTree, text, type Doc } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { applyOp, attributesAt, marker, offsetOf, pid, sumTree, text, type Doc } from "@zettel/model";
+import { addMark, mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { render } from "./render.js";
 
 // The default task item's box belongs to its view: core never repairs it. What keeps it showing the

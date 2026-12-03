@@ -8,7 +8,7 @@ import { project, type ChildNode } from "@zettel/projection";
 import { cellKey, figure, file, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
-import { toHtml } from "./to-html.js";
+import { toHtml } from "@zettel/test-islands/bound";
 import { renderInert } from "./render.js";
 import { view, type View } from "./islands/island-view.js";
 

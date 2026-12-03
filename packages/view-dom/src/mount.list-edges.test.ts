@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, apply, tx, addMark } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import { doc, marker, text, pid, apply, tx } from "@zettel/model";
+import type { MountHandle } from "./mount.js";
+import { addMark, mount } from "@zettel/test-islands/bound";
 
 // LIST EDGE CASES. Each test is one defect the browser matrix found (Chromium and WebKit both);
 // the model-side half is pinned here, the real clipboard and keyboard half in a host's e2e suite.

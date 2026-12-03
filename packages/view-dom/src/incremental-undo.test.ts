@@ -9,13 +9,12 @@ import {
   createAllocator,
   emptyHistory,
   commit,
-  undo,
   tx,
   apply,
   type Doc,
   type Run,
 } from "@zettel/model";
-import { projector } from "@zettel/projection";
+import { projector, undo } from "@zettel/test-islands/bound";
 import { reconcile } from "./reconcile.js";
 import { rootBlocks } from "@zettel/projection";
 

@@ -6,13 +6,13 @@
 // plan against a document the commit never produces.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  addMark, apply, doc, highClock, marker, materialize, offsetOf, pid, text, tx,
+  apply, doc, highClock, marker, materialize, offsetOf, pid, text, tx,
   type MarkChange, type Op,
 } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { addMark, mount, project } from "@zettel/test-islands/bound";
 import { defaultPaste } from "./default-paste.js";
 import type { EditorState } from "./commands.js";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
 
 test("a paste over text that was deleted and undone anchors its marks on the document the commit produces", () => {
   handle = mount(root, doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello world")), { peer: "user" });

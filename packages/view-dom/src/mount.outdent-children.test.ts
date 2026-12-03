@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
-import { project as proj } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project as proj } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { toggleList } from "./default-keys.js";
 
 // CHARACTERIZATION (not a bug report): the outdent-split slice's final review

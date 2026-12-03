@@ -14,7 +14,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 

@@ -20,8 +20,8 @@
 // one-for-one with the roots it moves.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, readingOf, debugSetReadingFallbackSinkForTest, fallbackCollector } from "@zettel/model";
-import { project } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import { mount, project } from "@zettel/test-islands/bound";
+import type { MountHandle } from "./mount.js";
 import { toggleList } from "./default-keys.js";
 
 let root: HTMLElement;

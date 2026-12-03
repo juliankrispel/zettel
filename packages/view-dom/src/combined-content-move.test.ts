@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, island, marker, pid, text } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { figure } from "@zettel/island-figure";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";

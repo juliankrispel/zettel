@@ -67,7 +67,8 @@
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { defaultBlocks, defaultMarks, doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 import { setBlockType, toggleList } from "./default-keys.js";
 

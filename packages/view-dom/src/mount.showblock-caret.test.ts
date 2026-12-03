@@ -17,7 +17,8 @@ import {
   doc, marker, text, pid, spliceAt, tx, apply, positionCount, materialize,
   type Doc, type Transaction,
 } from "@zettel/model";
-import { mount, type MountHandle } from "./mount.js";
+import type { MountHandle } from "./mount.js";
+import { mount } from "@zettel/test-islands/bound";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
