@@ -172,6 +172,10 @@ export interface MountHandle {
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
    *  another change (an `onCommit` listener), it runs after that change and returns false. */
   run(command: Command): boolean;
+  /** Puts the selection where a command's returned `selection` would put it, in the binding `run` uses. */
+  select(selection: NonNullable<Edit["selection"]>): void;
+  /** What `run` hands a command at the live selection; null when there is none. */
+  state(): EditorState | null;
   insertText(text: string): void;
   // Commands IN (the mount transaction seam): commit an arbitrary,
   // caller-built op (or ops) through the SAME commit -> history -> render ->
@@ -349,6 +353,24 @@ interface BindingCtx {
 // to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
 // surface, so they belong with the loop, not the DOM mount.
 
+// How `schema` declares a definition: undefined when it does not, else whether it agrees with it:
+// the same mark value, and the same type for each attribute or prop both declare. An island's
+// view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them. A
+// block view writes too, but may still declare an attribute the schema does not.
+const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(table, name) ? table[name] : undefined;
+const declares = (schema: Schema, d: View["definition"]): boolean | undefined => {
+  const { blocks, marks, islands, inlineObjects } = schema.data;
+  if (d.kind === "mark") { const theirs = own(marks, d.name); return theirs && theirs.value === d.value; }
+  const [mine, theirs]: [AttrTypes, AttrTypes | undefined] = d.kind === "block" ? [d.attrs, own(blocks, d.name)?.attrs]
+    : d.kind === "island" ? [d.attrs, own(islands, d.name)?.attrs]
+    : [d.props, own(inlineObjects, d.name)?.props];
+  return theirs && Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : d.kind !== "island");
+};
+
+/** The views a surface on `schema` draws and reads with: `views`, else the default views `schema` declares as they are. */
+export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[] =>
+  views ?? defaultViews.filter((v) => declares(schema, v.definition) === true);
+
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
 // is then made to match the new doc via reconcile — the browser's own
@@ -448,26 +470,13 @@ export const mount = (
   const asksText = keys.some((k) => Object.keys(k.bindings).some((key) => key.startsWith("text:")));
   // A schema's own definition of a mark, when it declares the mark's value as `value`.
   const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
-  // How the schema declares a definition: undefined when it does not, else whether it agrees with it:
-  // the same mark value, and the same type for each attribute or prop both declare. An island's
-  // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them. A
-  // block view writes too, but may still declare an attribute the schema does not.
-  const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(table, name) ? table[name] : undefined;
-  const declares = (d: View["definition"]): boolean | undefined => {
-    const { blocks, marks, islands, inlineObjects } = schema.data;
-    if (d.kind === "mark") { const theirs = own(marks, d.name); return theirs && theirs.value === d.value; }
-    const [mine, theirs]: [AttrTypes, AttrTypes | undefined] = d.kind === "block" ? [d.attrs, own(blocks, d.name)?.attrs]
-      : d.kind === "island" ? [d.attrs, own(islands, d.name)?.attrs]
-      : [d.props, own(inlineObjects, d.name)?.props];
-    return theirs && Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : d.kind !== "island");
-  };
-  const views = opts?.views ?? defaultViews.filter((v) => declares(v.definition) === true);
+  const views = viewsOf(schema, opts?.views);
   // mount names no mark, inline-object or island type and imports nothing from any island
   // package; views arrive in `views`.
   const listed = new Set<string>();
   for (const { definition } of views) {
     const { kind, name } = definition;
-    const declared = declares(definition);
+    const declared = declares(schema, definition);
     if (declared === undefined) throw new Error(`mount: ${kind} "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views`);
     if (!declared) throw new Error(`mount: ${kind} "${name}" is declared differently in the schema`);
     if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
@@ -3155,6 +3164,8 @@ export const mount = (
       undo: doUndo,
       redo: doRedo,
       run,
+      select: (s: NonNullable<Edit["selection"]>): void => { const r = selOf(s); if (r !== null) writeSelection(clampSel(r)); },
+      state: (): EditorState | null => { const r = resolveRange(); return r === null ? null : stateAt(r); },
       insertText,
       dispatch,
       // Materialise an implicit empty slot: committed and rendered like any edit, but
@@ -3570,6 +3581,8 @@ export const mount = (
     undo: () => loop.runExclusive(() => rootBinding.undo()),
     redo: () => loop.runExclusive(() => rootBinding.redo()),
     run,
+    select: (s) => loop.runExclusive(() => activeBinding().binding.select(s)),
+    state: () => activeBinding().binding.state(),
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
     dispatchRoot: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),

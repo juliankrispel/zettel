@@ -1,6 +1,6 @@
 import { marker, text, type Allocator, type PositionId, type Run, type Schema } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
-import { claimed, landPaste, richHtml, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
+import { claimed, landPaste, richHtml, type Edit, type EditorState, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
 
 /** Pastes the clipboard's text as the blocks and marks it writes in Markdown, landing where
  *  `defaultPaste()` lands HTML. Null when the text is not recognised Markdown, and when the
@@ -11,9 +11,12 @@ import { claimed, landPaste, richHtml, type PasteHandler, type PasteMark, type V
 export const markdownPaste: PasteHandler = (clipboard, state) => {
   const paste = recognised(clipboard.text);
   if (paste === undefined || richHtml(clipboard, state)) return null;
-  return landPaste(state, paste.block, (alloc, at, parent) =>
-    markdownContent(paste, clipboard.text, alloc, at, parent, state.schema, state.views));
+  return landMarkdown(state, clipboard.text, paste.block);
 };
+
+/** `source` read as Markdown, as blocks or (`block` false) as inline text, landed where a paste lands. */
+export const landMarkdown = (state: EditorState, source: string, block = true): Edit | null =>
+  landPaste(state, block, (alloc, at, parent) => markdownContent({ block }, source, alloc, at, parent, state.schema, state.views));
 
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|\s*$/;
 

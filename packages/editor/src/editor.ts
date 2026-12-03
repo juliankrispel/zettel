@@ -1,11 +1,11 @@
-import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
+import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, apply, tx, highClock, pidEquals, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
+import { mount, viewsOf, planEdit, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { toMarkdown as markdownOf } from "@zettel/markdown";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { markdownTyping } from "./markdown-typing.js";
-import { markdownPaste } from "./markdown-paste.js";
+import { markdownPaste, landMarkdown } from "./markdown-paste.js";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -35,6 +35,15 @@ export interface Editor {
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
    *  another change (an `onCommit` listener), it runs after that change and returns false. */
   run(command: Command): boolean;
+  /** Puts the selection there (a caret when `focus` is omitted), as a command's returned
+   *  `selection` is put: each point held inside its block; nothing for a block the document does
+   *  not hold; throws for one it holds but does not draw. Needs neither focus nor a selection. */
+  select(selection: NonNullable<Edit["selection"]>): void;
+  /** What `run` hands a command now; undefined when the editor has no selection. Reading it
+   *  changes nothing. Read inside a change (an `onCommit` or `subscribe` listener), it is the new
+   *  document at a selection the change has not put back yet: where redrawing left it, which can
+   *  be the start of the block. Read it again once the change is done (a `selectionchange`). */
+  readonly state: EditorState | undefined;
   toggleList(): void;
   todoList(): void;
   /** Wrap the selected blocks in one native details disclosure. */
@@ -182,6 +191,36 @@ export const toMarkdown = (doc: Doc, opts: NonNullable<Parameters<typeof markdow
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
+
+/** The document a paste of `html` into an empty editor made with the same `schema` and `views`
+ *  makes: read by the views' `fromHtml` as a rich paste is, and HTML that is not rich as its text.
+ *  The editor's empty block is replaced (it stays in the store, deleted). Ids are the peer
+ *  "seed"'s, so the same input gives the same document. Needs a `document`; mounts nothing. */
+export const fromHtml = (html: string, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): Doc => {
+  const text = new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
+  return pasted(opts, (state) => defaultPaste()({ html, text }, state), text);
+};
+
+/** The document a paste of `markdown` into an empty editor made with the same `schema` and `views`
+ *  makes, read as `markdownPaste` reads recognised Markdown, whether a paste would recognise it or
+ *  not. As `fromHtml`, otherwise. */
+export const fromMarkdown = (markdown: string, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): Doc =>
+  pasted(opts, (state) => landMarkdown(state, markdown), "");
+
+// What `read` makes at the caret of an empty editor's one block, committed; `text` landed as a
+// paste no handler claims when `read` returns null.
+const pasted = (opts: Parameters<typeof vocabulary>[0], read: (state: EditorState) => Edit | null, text: string): Doc => {
+  const { schema, views } = vocabulary(opts);
+  const empty = emptyDocFor("seed", schema), alloc = createAllocator("seed", 1);
+  const block: BlockHandle = { id: { peer: "seed", counter: 0 }, type: schema.textBlock, attrs: {}, text: "", length: 0, isEmpty: true, parent: undefined, children: [] };
+  const ops = read({
+    doc: empty, schema, views: viewsOf(schema, views), selection: { kind: "cursor", block, offset: 0 },
+    block: (id) => pidEquals(id, block.id) ? block : undefined,
+    id: (count) => alloc.alloc(count ?? 1)[0]!,
+    after: () => { throw new Error("@zettel/editor: a paste read without an editor cannot look ahead"); },
+  })?.ops ?? planEdit(empty, alloc, { kind: "paste", lo: 1, hi: 1, text: text.trim(), sibling: { type: schema.textBlock } }, undefined, undefined, schema)?.txn.ops ?? [];
+  return ops.length === 0 ? empty : apply(empty, tx({ origin: "user", peer: "seed", clock: highClock(empty) + 1 }, ...ops));
+};
 
 // One block's identity (its marker's serialized PositionId -- stable across
 // edits, since an edit never changes a live marker's own id), effective
@@ -474,6 +513,8 @@ export const createEditor = (opts?: {
     code() { toggle("code"); },
     link(url) { const h = need(), mark = schema.mark("link"); if (valued(mark, "string")) h.run(setMark(mark, url || null)); },
     run(command) { return need().run(command); },
+    select(selection) { need().select(selection); },
+    get state() { return need().state() ?? undefined; },
     toggleList() { need().run(toggleList); },
     todoList() { need().run(toggleTodoList); },
     details() { need().run(wrapInDetails); },

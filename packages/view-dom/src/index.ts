@@ -1,6 +1,6 @@
 export const VIEW_DOM = "0.0.0";
 
-export { mount, type MountHandle, type CommitOrigin, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
+export { mount, viewsOf, type MountHandle, type CommitOrigin, type Sel, type ActiveMarks, type ActiveSelection } from "./mount.js";
 export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 export { keymap, toggleMark, setMark, markAt, setAttr, deleteText, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler } from "./commands.js";
 export { defaultPaste, landPaste, richHtml } from "./default-paste.js";
