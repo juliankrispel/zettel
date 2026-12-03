@@ -47,12 +47,15 @@ const listItem = defaultBlocks["list-item"];
 const details = defaultBlocks.details;
 const link = defaultMarks.link;
 
-// `block` becomes a top-level `type` where it stands; nothing is deleted, and the caret goes to
-// its start.
-const leave = (state: EditorState, block: BlockHandle, type = paragraph.name): Edit => ({
-  ops: [turnInto(state.doc, block.id, type, state.id()), indent(state.doc, block.id, ROOT, state.id())],
+// `block` becomes a `type` where it stands, inside `under` (the top level when undefined); nothing
+// is deleted, and the caret goes to its start.
+const leave = (state: EditorState, block: BlockHandle, type = paragraph.name, under?: BlockHandle) => ({
+  ops: [turnInto(state.doc, block.id, type, state.id()), indent(state.doc, block.id, under?.id ?? ROOT, state.id())],
   selection: { anchor: { block: block.id, offset: 0 } },
 });
+
+// Whether `block` (the top level when undefined) can hold the schema's text block.
+const holdsText = (state: EditorState, block: BlockHandle | undefined): boolean => state.schema.canContain(block?.type ?? ROOT, state.schema.textBlock);
 
 // The ops that end `item`'s place in its list: the items after it go to a new list after it, of
 // its list's kind, inside `under` (the top level when undefined), and a list left with no item
@@ -74,16 +77,21 @@ const splitListOps = (state: EditorState, item: BlockHandle, list: BlockHandle, 
 
 // The ops that take `item` out of every list: it becomes a top-level `type` where it stands.
 const unlistOps = (state: EditorState, item: BlockHandle, type = paragraph.name): readonly Op[] =>
-  [...leave(state, item, type).ops!, ...(item.parent === undefined ? [] : splitListOps(state, item, item.parent, undefined))];
+  [...leave(state, item, type).ops, ...(item.parent === undefined ? [] : splitListOps(state, item, item.parent, undefined))];
 
 // The ops that move `item` one level out: an item of a sub-list becomes an item of the list above,
-// and its later siblings its children; an item of a top-level list becomes a paragraph where it
-// stands, and its later siblings a list after it, numbered when its list was. A list left with no
-// item before it goes. An item drawn in no list becomes a paragraph where it stands.
+// and its later siblings its children; an item of a list inside a block that can hold the text
+// block becomes one there, and of a top-level list a paragraph, its later siblings a list after
+// it, numbered when its list was. A list left with no item before it goes. An item drawn in no
+// list becomes a paragraph where it stands.
 const outdentOps = (state: EditorState, item: BlockHandle): readonly Op[] => {
   const list = item.parent;
   if (list?.parent === undefined) return unlistOps(state, item);
-  return [indent(state.doc, item.id, list.parent.parent?.id ?? ROOT, state.id()), ...splitListOps(state, item, list, item.id)];
+  const up = list.parent;
+  if (!state.schema.canContain(up.parent?.type ?? ROOT, item.type) && holdsText(state, up)) {
+    return [...leave(state, item, state.schema.textBlock, up).ops, ...splitListOps(state, item, list, up.id)];
+  }
+  return [indent(state.doc, item.id, up.parent?.id ?? ROOT, state.id()), ...splitListOps(state, item, list, item.id)];
 };
 
 // The ops that make `block` an item of the list of `family` just before it, else of a new list
@@ -208,38 +216,28 @@ export const splitListItem: Command = (state) => {
   });
 };
 
-const QUOTED = [paragraph.name, "heading", "heading-2", "heading-3"];
-const quotedLine = (block: BlockHandle): boolean => QUOTED.includes(block.type) && block.parent?.type === "blockquote";
-
-// Enter at the start of an empty line in a quote, or in an empty quote with nothing inside it,
-// leaves the quote: the block becomes a top-level paragraph, and nothing is deleted.
-export const leaveQuote: Command = (state) => {
-  const block = startBlock(state.selection);
-  if (!block.isEmpty) return null;
-  return quotedLine(block) || (block.type === "blockquote" && block.children.length === 0) ? leave(state, block) : null;
+// Enter in an empty block with nothing inside removes structure, and deletes nothing. A block that
+// can hold the schema's text block becomes one where it stands, at the top level when its parent
+// cannot hold one. The empty last block of a block that can hold one becomes one after it, in the
+// nearest block above that can hold one, else at the top level.
+export const leaveContainer: Command = (state) => {
+  const block = startBlock(state.selection), parent = block.parent, t = state.schema.textBlock;
+  if (!block.isEmpty || block.children.length > 0) return null;
+  if (holdsText(state, block)) return leave(state, block, t, holdsText(state, parent) ? parent : undefined);
+  const last = parent?.children.at(-1);
+  if (last === undefined || !pidEquals(last.id, block.id) || !holdsText(state, parent)) return null;
+  let up = parent?.parent;
+  while (up !== undefined && !holdsText(state, up)) up = up.parent;
+  return leave(state, block, t, up);
 };
 
-// Enter on a line in a quote makes another line in that quote; in a quote that holds lines, a
-// line of its own.
-export const splitInQuote: Command = (state) => {
-  const block = startBlock(state.selection);
-  if (block.type === "blockquote") return block.children.length > 0 ? split(state, { block: paragraph, parent: block }) : null;
-  return quotedLine(block) && !block.isEmpty ? split(state, { block: paragraph, parent: block.parent }) : null;
-};
-
-// Enter in a quote that holds its own text turns it into a quote of two paragraphs: the text
-// before the caret, and the text after it, where the caret goes.
-export const splitQuote: Command = (state) => {
-  const block = startBlock(state.selection);
-  if (block.type !== "blockquote" || block.isEmpty || block.children.length > 0) return null;
-  const edit = split(state, { block: paragraph, parent: block });
-  return edit && { ...edit, ops: [spliceAt(state.doc, offsetAt(state.doc, { block, offset: 0 }), 0, [marker(state.id(), paragraph.name, {}, block.id)]), ...edit.ops!] };
-};
-
-// Enter in a block inside a details makes a paragraph in that details.
-export const splitInDetails: Command = (state) => {
-  const block = startBlock(state.selection);
-  return block.parent?.type === "details" && block.type !== "details" ? split(state, { block: paragraph, parent: block.parent }) : null;
+// Enter in a block that can hold the schema's text block makes one first inside it, of what
+// follows the caret; in a block inside one, one after it there. Elsewhere it is left to the plain
+// split.
+export const splitInContainer: Command = (state) => {
+  const block = startBlock(state.selection), t = state.schema.block(state.schema.textBlock);
+  const parent = holdsText(state, block) ? block : block.parent;
+  return t === undefined || parent === undefined || !holdsText(state, parent) ? null : split(state, { block: t, parent });
 };
 
 // Each selected block that holds text and is not a list item becomes an item of a list of
@@ -338,7 +336,7 @@ export const defaultBindings = {
   "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
-  Enter: [leaveEmptyListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails],
+  Enter: [leaveEmptyListItem, splitListItem, leaveContainer, splitInContainer],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];

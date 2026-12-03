@@ -6,7 +6,7 @@ import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
 import { keymap, split, type Command, type Edit, type EditorSelection, type EditorState } from "./commands.js";
-import { defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
+import { defaultKeys, leaveContainer, splitListItem } from "./default-keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -122,7 +122,8 @@ test("Enter in a list item drawn in a made-up list", () => {
   start(doc(marker(A, "list-item", {}, pid("z", 9)), text(pid("a", 1), "ab")));
   select(2);
   expect(enter().defaultPrevented).toBe(true);
-  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\nparagraph "b"', { type: "paragraph", parent: "root" }]);
+  // A list item can hold a paragraph, and no list holds this one.
+  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\n    paragraph "b"', { type: "paragraph", parent: "a:0" }]);
 });
 
 test("Mod-b at a caret, then Enter, then typing", async () => {
@@ -181,16 +182,16 @@ test("Enter on the empty last line of a code block inside a details leaves a par
   expect([shape(), h().selectionOffsets()]).toEqual(['details "Why"\n  code "a\n"', { from: 7, to: 7 }]);
 });
 
-test("a quote inside a details, with a keymap that leaves quotes flat", () => {
+test("a quote inside a details, with a keymap that builds no structure: the plain split", () => {
   start(doc(
     marker(D, "details"), text(pid("d", 1), "Why"),
     marker(pid("q", 0), "blockquote", {}, D), text(pid("q", 1), "quoted"),
-  ), { keys: [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveQuote, splitInDetails] })] });
+  ), { keys: [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveContainer] })] });
   select(11);
   enter();
   const made = newBlock();
   type("more");
-  expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\n  paragraph "more"', { type: "paragraph", parent: "d:0" }]);
+  expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\nparagraph "more"', { type: "paragraph", parent: "root" }]);
 });
 
 // Records each time it is asked, and claims nothing.
@@ -411,11 +412,11 @@ test("keys: [] and Enter in a quoted paragraph", () => {
 });
 
 for (const [where, lo, hi, after, caret] of [
-  ["at the start of", 1, 1, 'blockquote\n  paragraph\n  paragraph "quoted"', 3],
-  ["over a range in", 2, 4, 'blockquote\n  paragraph "q"\n  paragraph "oted"', 4],
-  ["over a selected island in", 3, 4, 'blockquote\n  paragraph "qu"\n  paragraph "oted"', 5],
+  ["at the start of", 1, 1, 'blockquote\n  paragraph "quoted"', 2],
+  ["over a range in", 2, 4, 'blockquote "q"\n  paragraph "oted"', 3],
+  ["over a selected island in", 3, 4, 'blockquote "qu"\n  paragraph "oted"', 4],
 ] as const) {
-  test(`Enter ${where} a quote's own text makes it a quote of two paragraphs`, () => {
+  test(`Enter ${where} a quote's own text keeps what is before the caret as its own and puts the rest in a paragraph inside`, () => {
     start(doc(marker(Q, "blockquote"), text(pid("q", 1), "qu"), figure(), text(pid("q", 10), "oted")));
     select(lo, hi);
     expect(enter().defaultPrevented).toBe(true);
@@ -426,8 +427,8 @@ for (const [where, lo, hi, after, caret] of [
   });
 }
 
-test("a keymap without splitInQuote and splitQuote leaves a quote flat on Enter, and leaveQuote still leaves it", () => {
-  const flat = [keymap({ Enter: [splitListItem, leaveQuote] })];
+test("a keymap without splitInContainer leaves a quote flat on Enter, and leaveContainer still leaves it", () => {
+  const flat = [keymap({ Enter: [splitListItem, leaveContainer] })];
   start(doc(marker(Q, "blockquote"), text(pid("q", 1), "quoted")), { keys: flat });
   select(7);
   enter();
@@ -462,26 +463,26 @@ for (const [where, d, lo, hi, after] of [
     marker(D, "details"), text(P("d", 1), "Why"),
     marker(P("p"), "paragraph", {}, D),
     marker(P("z"), "paragraph"), text(P("z", 1), "z"),
-  ), 5, 5, ['details "Why"\n  paragraph\n  paragraph\nparagraph "z"', 6, "d:0"]],
+  ), 5, 5, ['details "Why"\nparagraph\nparagraph "z"', 5, "root"]],
   ["on an empty middle paragraph of a quote", doc(
     marker(Q, "blockquote"),
     marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
     marker(P("e"), "paragraph", {}, Q),
     marker(P("b"), "paragraph", {}, Q), text(P("b", 1), "b"),
-  ), 4, 4, ['blockquote\n  paragraph "a"\n  paragraph "b"\nparagraph', 4, "root"]],
+  ), 4, 4, ['blockquote\n  paragraph "a"\n  paragraph\n  paragraph\n  paragraph "b"', 5, "q:0"]],
   ["in an empty quote with nothing inside, inside a details", doc(
     marker(D, "details"), text(P("d", 1), "W"),
     marker(Q, "blockquote", {}, D),
     marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
-  ), 3, 3, ['details "W"\n  paragraph "x"\nparagraph', 3, "root"]],
+  ), 3, 3, ['details "W"\n  paragraph\n  paragraph "x"', 3, "d:0"]],
   ["mid-text in a details summary", doc(
     marker(D, "details"), text(P("d", 1), "Why"),
     marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
-  ), 2, 2, ['details "W"\n  paragraph "x"\nparagraph "hy"', 3, "root"]],
+  ), 2, 2, ['details "W"\n  paragraph "hy"\n  paragraph "x"', 3, "d:0"]],
   ["at the end of a details summary", doc(
     marker(D, "details"), text(P("d", 1), "Why"),
     marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
-  ), 4, 4, ['details "Why"\n  paragraph "x"\nparagraph', 5, "root"]],
+  ), 4, 4, ['details "Why"\n  paragraph\n  paragraph "x"', 5, "d:0"]],
   ["on an empty last heading of a quote", doc(
     marker(Q, "blockquote"),
     marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
@@ -493,23 +494,24 @@ for (const [where, d, lo, hi, after] of [
     marker(A, "list-item", {}, L), text(P("a", 1), "a"),
     marker(P("p"), "paragraph", {}, A), text(P("p", 1), "bc"),
     marker(B, "list-item", {}, L), text(P("b", 1), "d"),
-  ), 5, 5, ['list\n  list-item "a"\n    paragraph "b"\n  list-item "d"\nparagraph "c"', 6, "root"]],
+  ), 5, 5, ['list\n  list-item "a"\n    paragraph "b"\n    paragraph "c"\n  list-item "d"', 6, "a:0"]],
+  // The paragraph leaves for the top level: stored between the items, drawn after the list.
   ["on an empty last paragraph inside a list item", doc(
     marker(L, "list"),
     marker(A, "list-item", {}, L), text(P("a", 1), "a"),
     marker(P("p"), "paragraph", {}, A),
     marker(B, "list-item", {}, L), text(P("b", 1), "d"),
-  ), 4, 4, ['list\n  list-item "a"\n    paragraph\n  list-item "d"\nparagraph', 5, "root"]],
+  ), 4, 4, ['list\n  list-item "a"\n  list-item "d"\nparagraph', 4, "root"]],
   ["mid-text in a list item with no parent", doc(
     marker(A, "list-item"), text(P("a", 1), "ab"),
-  ), 2, 2, ['list\n  list-item "a"\nparagraph "b"', 3, "root"]],
+  ), 2, 2, ['list\n  list-item "a"\n    paragraph "b"', 3, "a:0"]],
   ["on the empty last line of a quote inside a details", doc(
     marker(D, "details"), text(P("d", 1), "W"),
     marker(Q, "blockquote", {}, D),
     marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
     marker(P("e"), "paragraph", {}, Q),
     marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x"),
-  ), 6, 6, ['details "W"\n  blockquote\n    paragraph "a"\n  paragraph "x"\nparagraph', 6, "root"]],
+  ), 6, 6, ['details "W"\n  blockquote\n    paragraph "a"\n  paragraph\n  paragraph "x"', 6, "d:0"]],
   ["over a range in a quoted paragraph", doc(
     marker(Q, "blockquote"),
     marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "abcd"),
@@ -538,18 +540,47 @@ const listInQuote = (first: string): Doc => doc(
 );
 const key = (k: string, shiftKey = false): void => { root.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, cancelable: true, bubbles: true })); };
 for (const [gesture, first, act, after] of [
-  ["Shift-Tab", "a", () => key("Tab", true), ['blockquote\nlist\n  list-item "a"\n    list\n      list-item "b"', "list-item"]],
-  ["Backspace at the start", "a", () => key("Backspace"), ['blockquote\nlist\n  list-item "a"\n    list\n      list-item "b"', "list-item"]],
-  ["Enter in the empty item", "", () => enter(), ['blockquote\nlist\n  list-item\n    list\n      list-item "b"', "list-item"]],
+  ["Shift-Tab", "a", () => key("Tab", true), 'blockquote\n  paragraph "a"\n  list\n    list-item "b"'],
+  ["Backspace at the start", "a", () => key("Backspace"), 'blockquote\n  paragraph "a"\n  list\n    list-item "b"'],
+  ["Enter in the empty item", "", () => enter(), 'blockquote\n  paragraph\n  list\n    list-item "b"'],
 ] as const) {
   test(`pin: ${gesture} on the first item of a list inside a quote`, () => {
     start(listInQuote(first));
     select(3);
     act();
-    const [drawn, type] = after;
-    expect([shape(), h().selectionOffsets(), newBlock()]).toEqual([drawn, { from: 2, to: 2 }, { type, parent: "root" }]);
+    expect([shape(), h().selectionOffsets(), newBlock()]).toEqual([after, { from: 2, to: 2 }, { type: "paragraph", parent: "q:0" }]);
   });
 }
+
+test("pin: Enter in an empty middle list item, with a keymap without leaveEmptyListItem", () => {
+  start(doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(B, "list-item", {}, L),
+    marker(P("c"), "list-item", {}, L), text(P("c", 1), "c"),
+  ), { keys: [keymap({ Enter: [splitListItem, leaveContainer] })] });
+  select(4);
+  enter();
+  // leaveContainer takes the item (a list item can hold a paragraph) and does not split the list:
+  // the paragraph is stored between the items and drawn after the list.
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['list\n  list-item "a"\n  list-item "c"\nparagraph', { from: 4, to: 4 }, { type: "paragraph", parent: "root" }]);
+});
+
+test("pin: Shift-Tab on an item with a sub-list, in a list inside a quote", () => {
+  const L2 = pid("l", 10);
+  start(doc(
+    marker(Q, "blockquote"),
+    marker(L, "list", {}, Q),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(L2, "list", {}, A),
+    marker(P("c"), "list-item", {}, L2), text(P("c", 1), "c"),
+  ));
+  select(4);
+  key("Tab", true);
+  // DEFECT: the item becomes a paragraph in the quote, which cannot hold its sub-list, so the
+  // sub-list is drawn at the top level, out of the quote.
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  paragraph "a"\nlist\n  list-item "c"', { from: 3, to: 3 }, { type: "paragraph", parent: "q:0" }]);
+});
 
 test("Enter in a list inside a table cell splits in that cell", () => {
   const T = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);

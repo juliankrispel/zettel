@@ -3,16 +3,16 @@
 // THREE GESTURES CAN BUILD PARENTED STRUCTURE, AND EACH IS ITS OWN DOOR.
 //
 // Tab (nesting a list item under its sibling), paste (lines landing in the caret's block context)
-// and Enter (whose split fold turns a leaf blockquote into a container of paragraphs) can each
-// manufacture parented structure. Tab and Enter are the keymap: a surface leaves Tab and
-// Shift-Tab out, and `splitInQuote` and `splitQuote` out of its Enter commands. Paste is the
+// and Enter (whose split puts a paragraph inside a leaf blockquote) can each manufacture parented
+// structure. Tab and Enter are the keymap: a surface leaves Tab and Shift-Tab out, and
+// `splitInContainer` out of its Enter commands. Paste is the
 // `paste` list. Closing one door has never closed another's.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 import { keymap, type Keymap } from "./commands.js";
-import { defaultBindings, defaultKeys, leaveQuote, splitInDetails, splitListItem } from "./default-keys.js";
+import { defaultBindings, defaultKeys, leaveContainer, splitListItem } from "./default-keys.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text, nested
 // (the same shape mount.list-indent.test.ts / mount.backspace.test.ts use).
@@ -200,10 +200,10 @@ test("lines pasted mid-list are items in place, at the caret", () => {
 // ---------------------------------------------- door 3: Enter, a keymap that leaves quotes flat
 //
 // Enter's structure comes from the keymap. A surface that cannot keep a quote passes the default
-// keys with `splitInQuote` and `splitQuote` left out of Enter. `splitListItem` stays: Enter in a
-// FLAT list item makes another FLAT list item, which builds only what the surface already holds.
-// `leaveQuote` stays too: it removes structure rather than building any.
-const flatQuotes = [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveQuote, splitInDetails] })];
+// keys with `splitInContainer` left out of Enter. `splitListItem` stays: Enter in a FLAT list item
+// makes another FLAT list item, which builds only what the surface already holds.
+// `leaveContainer` stays too: it removes structure rather than building any.
+const flatQuotes = [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveContainer] })];
 const mountFlat = (d: ReturnType<typeof twoItemListDoc>): MountHandle => mount(root, d, { keys: flatQuotes });
 
 test("a keymap that leaves quotes flat: Enter in a LEAF blockquote does not build a container quote", () => {
@@ -212,9 +212,8 @@ test("a keymap that leaves quotes flat: Enter in a LEAF blockquote does not buil
   fireEnter();
   fireInsertText("more");
 
-  // The un-gated shape is `blockquote > paragraph "quoted", paragraph "more"` -- see the default
-  // test below, and mount.blockquote.test.ts's first test, which asserts it on the document
-  // surface. Here every block is top level.
+  // The un-gated shape is `blockquote "quoted" > paragraph "more"` -- see the default test below.
+  // Here every block is top level.
   expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "quoted"\n  paragraph "more"');
   expect(root.querySelectorAll("blockquote > p")).toHaveLength(0);
   expect(handle.escapes()).toBe(0);
@@ -247,20 +246,20 @@ test("the list-item split STAYS LIVE with a keymap that leaves quotes flat", () 
   expect(root.querySelectorAll("li")).toHaveLength(3);
 });
 
-test("the default keys fold a quote -- the document surface still folds", () => {
+test("the default keys build in a quote -- the document surface still nests", () => {
   handle = mountWith(leafQuoteDoc()); // no keys passed AT ALL
   caretIn("blockquote", 0, "quoted".length);
   fireEnter();
   fireInsertText("more");
 
   expect(forestShape(handle.getDoc())).toBe(
-    'root\n  blockquote\n    paragraph "quoted"\n    paragraph "more"',
+    'root\n  blockquote "quoted"\n    paragraph "more"',
   );
-  expect(root.querySelectorAll("blockquote > p")).toHaveLength(2);
+  expect(root.querySelectorAll("blockquote > p")).toHaveLength(1);
 });
 
-// `leaveQuote` stays in the flat keymap. It is `turnInto(marker, "paragraph")` + `indent(marker,
-// "root")`: it REMOVES structure, so it cannot be a door, and leaving it out is not free -- an
+// `leaveContainer` stays in the flat keymap. It is `turnInto(marker, textBlock)` + `indent(marker,
+// an enclosing block or "root")`: it REMOVES structure, so it cannot be a door, and leaving it out is not free -- an
 // empty blockquote left standing is exported by `from-doc.ts`'s blockquote case (which, unlike its
 // paragraph case, has no empty-inline drop) as a literal `"> "` line the author never typed.
 // Reachable with no vocabulary at all: quote an empty paragraph from the toolbar, change your

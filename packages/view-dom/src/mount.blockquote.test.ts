@@ -58,26 +58,19 @@ const placeCaretIn = (el: Element, domOffset: number): void => {
   sel.addRange(range);
 };
 
-test("Enter at the end of a legacy leaf blockquote normalizes it into two paragraphs in one blockquote", () => {
+test("Enter at the end of a leaf blockquote keeps its own text and makes a paragraph inside it", () => {
   handle = mount(root, quoteDoc("quoted"));
   const quote = root.querySelector("blockquote")!;
   selectIn(quote, "quoted".length);
 
   fireEnter();
-
-  const quotes = root.querySelectorAll("blockquote");
-  expect(quotes).toHaveLength(1);
-  const paragraphs = root.querySelectorAll("blockquote > p");
-  expect(paragraphs).toHaveLength(2);
-  expect(paragraphs[0]!.textContent).toBe("quoted");
-  expect(paragraphs[1]!.textContent).toBe("");
-
   fireInsertText("continued");
+
   expect(root.querySelectorAll("blockquote")).toHaveLength(1);
-  const afterType = root.querySelectorAll("blockquote > p");
-  expect(afterType).toHaveLength(2);
-  expect(afterType[0]!.textContent).toBe("quoted");
-  expect(afterType[1]!.textContent).toBe("continued");
+  const paragraphs = root.querySelectorAll("blockquote > p");
+  expect(paragraphs).toHaveLength(1);
+  expect(paragraphs[0]!.textContent).toBe("continued");
+  expect(root.querySelector("blockquote")!.textContent).toBe("quotedcontinued");
   expect([...root.children].filter((el) => el.tagName === "P")).toHaveLength(0);
 });
 

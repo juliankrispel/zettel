@@ -322,15 +322,13 @@ test("Tab over a range across a list the surface hides moves only the drawn item
   ]);
 });
 
-test("Shift-Tab on an item of a list in a blockquote: what it does today", () => {
+test("Shift-Tab on an item of a list in a blockquote makes it a paragraph in the quote", () => {
   const Q = pid("q", 0);
   start(doc(marker(Q, "blockquote"), marker(L, "list", {}, Q), ...item(A, "aa"), ...item(B, "bb")));
   // aa 3..5, bb 6..8.
   select(7);
   expect(errorsDuring(() => shiftTab())).toEqual([]);
-  // A known limit, carried over from the old code: the item leaves the quote for the root as a
-  // list item with no list, rather than becoming a paragraph in the quote.
-  expect([shape(), h().selectionOffsets()]).toEqual(['blockquote\n  list\n    list-item "aa"\nlist\n  list-item "bb"', { from: 7, to: 7 }]);
+  expect([shape(), h().selectionOffsets()]).toEqual(['blockquote\n  list\n    list-item "aa"\n  paragraph "bb"', { from: 7, to: 7 }]);
 });
 
 test("Tab and Shift-Tab beside a hidden block", () => {

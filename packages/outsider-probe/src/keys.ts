@@ -1,4 +1,4 @@
-import { join, keymap, markAt, pidEquals, setAttr, setBlockType, setMark, split, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { keymap, markAt, setAttr, setBlockType, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
 import { calloutDef, highlightDef } from "./definitions.js";
 
 const isCallout = (block: BlockHandle | undefined): boolean => block?.type === calloutDef.name;
@@ -14,42 +14,6 @@ const startBlock = (state: EditorState): BlockHandle =>
 // Mod-Shift-c: the block at the selection becomes a callout, or a callout becomes the text block.
 export const toggleCallout: Command = (state) =>
   isCallout(startBlock(state)) ? setBlockType(textBlock(state))(state) : setBlockType(calloutDef)(state);
-
-// Enter in a callout's own text: what follows the caret becomes a paragraph inside the callout.
-export const splitCallout: Command = (state) => {
-  const s = state.selection;
-  if (s.kind !== "cursor" || !isCallout(s.block)) return null;
-  return split(state, { block: textBlock(state), parent: s.block });
-};
-
-// Enter in the empty last block of a callout: it leaves the callout as a top-level text block.
-// FINDING: no exported op or command moves a block to the top level (view-dom's `leave` and
-// model's `indent`/`ROOT` are internal), so this splits a new top-level block off at the caret and
-// joins the empty one away.
-export const leaveCallout: Command = (state) => {
-  const s = state.selection;
-  const parent = s.kind === "cursor" ? s.block.parent : undefined;
-  if (s.kind !== "cursor" || !s.block.isEmpty || s.block.children.length > 0 || parent === undefined || !isCallout(parent)) return null;
-  const last = parent.children[parent.children.length - 1]?.id;
-  if (last === undefined || !pidEquals(last, s.block.id)) return null;
-  const made = split(state);
-  if (made?.ops === undefined) return null;
-  const next = state.after(made.ops);
-  const empty = next.block(s.block.id);
-  const joined = empty && join(next, empty);
-  if (joined?.ops === undefined) return null;
-  return { ops: [...made.ops, ...joined.ops], ...(made.selection ? { selection: made.selection } : {}) };
-};
-
-// Enter in a non-empty block inside a callout: another text block inside the callout.
-// FINDING: without this, core's own Enter in a paragraph inside a callout makes a TOP-LEVEL
-// paragraph -- every container has to write this (the default keys do it for quote and details).
-export const splitInCallout: Command = (state) => {
-  const s = state.selection;
-  const parent = s.kind === "cursor" ? s.block.parent : undefined;
-  if (s.kind !== "cursor" || s.block.isEmpty || parent === undefined || !isCallout(parent)) return null;
-  return split(state, { block: textBlock(state), parent });
-};
 
 // Backspace at the start of an empty callout with nothing inside: it becomes the text block.
 export const unwrapEmptyCallout: Command = (state) => {
@@ -73,6 +37,5 @@ export const calloutKeys: Keymap = keymap({
   "Mod-Shift-c": [toggleCallout],
   "Mod-Shift-h": [toggleHighlight()],
   "Mod-Shift-w": [flipTone],
-  Enter: [leaveCallout, splitCallout, splitInCallout],
   Backspace: [unwrapEmptyCallout],
 });

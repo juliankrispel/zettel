@@ -5,7 +5,7 @@ export { planEdit, intentOf, isComposition, TOGGLE_MARKS, type Intent, type Togg
 export { keymap, toggleMark, setMark, markAt, setAttr, deleteText, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler } from "./commands.js";
 export { defaultPaste, landPaste, richHtml } from "./default-paste.js";
 export { claimed, type PasteMark } from "./clipboard-html.js";
-export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList } from "./default-keys.js";
+export { defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList } from "./default-keys.js";
 export { render, renderInert } from "./render.js";
 export { defaultViews, safeHref } from "./default-views.js";
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "./islands/island-view.js";
