@@ -52,23 +52,37 @@ interface Cx {
 const isBlockWriter = (w: MarkdownWriter): w is BlockWriter => w.definition.kind === "block";
 
 // Adjacent runs carrying the same mark arrive as separate projection nodes; markdown
-// wants one span. Merge [a,b)+[b,c) of the same type and value into [a,c), or `**a****b**`
-// is what reaches the file. A built-in span merges only into the built-in span pushed just before
-// it, or the spans would cross; a host span merges into any earlier run of its mark it touches or
-// overlaps (they overlap after `outOfCode`).
+// wants one span. Merge each run into the earlier run of the same type and value it touches or
+// overlaps (host runs overlap after `outOfCode`), whatever order the marks were applied in, or
+// `**a****b**` is what reaches the file. The spans may then cross; `nest` cuts them.
 const coalesce = (spans: readonly Span[]): Span[] => {
   const out: Span[] = [];
-  let last = -1;
   for (const s of [...spans].sort((a, b) => a.from - b.from || a.to - b.to)) {
-    const i = s.type === "host" ? out.findIndex((p) => p.value === s.value && p.to >= s.from) : last;
-    const prev = out[i];
-    if (prev && prev.type === s.type && prev.value === s.value && (s.type === "host" || prev.to === s.from)) out[i] = { ...prev, to: Math.max(prev.to, s.to) };
-    else {
-      if (s.type !== "host") last = out.length;
-      out.push(s);
-    }
+    const i = out.findIndex((p) => p.type === s.type && p.value === s.value && p.to >= s.from);
+    if (i >= 0) out[i] = { ...out[i]!, to: Math.max(out[i]!.to, s.to) };
+    else out.push(s);
   }
   return out;
+};
+
+// The serializer writes a span's open at `from` and its close at `to`, so built-in spans must nest.
+// Links are placed first, so a link is never cut while cutting the mark it crosses works; then the
+// other marks, each cut at the edges of the placed spans it crosses (so of two, the later is cut);
+// then code, cut at every edge inside it, since no delimiter can go inside inline code and two code
+// spans with a delimiter between them read back as one. Host spans neither cut nor are cut: their
+// delimiters are written as is and may interleave, and serialize checks its draft without them.
+const nest = (spans: readonly Span[]): Span[] => {
+  const rank = (s: Span) => (s.type === "link" ? 0 : s.type === "code" ? 2 : 1);
+  const placed: Span[][] = [];
+  for (const i of [...spans.keys()].sort((a, b) => rank(spans[a]!) - rank(spans[b]!))) {
+    const s = spans[i]!;
+    const edges = s.type === "host" ? [] : placed.flat().flatMap((p) =>
+      p.type === "host" || (s.type !== "code" && s.from <= p.from && p.to <= s.to) ? [] : [p.from, p.to]);
+    const cuts = [...new Set(edges)].filter((e) => s.from < e && e < s.to).sort((a, b) => a - b);
+    placed[i] = [s.from, ...cuts].map((from, k) => ({ ...s, from, to: cuts[k] ?? s.to }));
+  }
+  // In the order the spans came, so spans over the same text are written in the order they were before.
+  return placed.flat();
 };
 
 // Inline code is written literally, so no delimiter can go inside it: a host mark's edge that falls
@@ -127,7 +141,7 @@ const inlineOf = (node: BlockNode, { onSkip, marks }: Cx): Inline => {
       if (value === true) spans.push({ type: attr as Exclude<Span["type"], "host">, from, to: text.length });
     }
   }
-  return { text, spans: coalesce(outOfCode(coalesce(spans))) };
+  return { text, spans: nest(coalesce(outOfCode(coalesce(spans)))) };
 };
 
 // A fence's language and a task item's state are block attributes: stored as marks over the

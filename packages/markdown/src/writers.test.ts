@@ -92,9 +92,9 @@ test("adjacent runs of one host mark with one value get one pair of delimiters",
   expect(write(para("abcd", [0, 4, "highlight", "y"], [1, 2, "bold", true]), [highlightMd]).md).toBe("==a**b**cd==\n");
 });
 
-test("built-in marks through fromDoc and serialize: a span merges only into the one just before it, so spans never cross", () => {
+test("built-in marks through fromDoc and serialize: runs of a mark merge, and spans that cross are cut so they nest", () => {
   expect(write(para("npm run", [4, 7, "link", "u"], [0, 7, "code", true]), []).md).toBe("`npm `[`run`](u)\n");
-  expect(write(para("babad", [1, 5, "link", "v"], [0, 2, "bold", true]), []).md).toBe("**b**[**a**](v)[bad](v)\n");
+  expect(write(para("babad", [1, 5, "link", "v"], [0, 2, "bold", true]), []).md).toBe("**b**[**a**bad](v)\n");
   expect(write(para("ab", [0, 2, "link", "u"], [1, 2, "bold", true]), []).md).toBe("[a**b**](u)\n");
   expect(write(para("abcd", [0, 1, "bold", true], [1, 3, "italic", true], [3, 4, "code", true]), []).md).toBe("**a**_bc_`d`\n");
 });
