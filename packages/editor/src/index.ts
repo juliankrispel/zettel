@@ -6,5 +6,10 @@ export {
   keymap, toggleMark, setMark, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveQuote, splitInQuote, splitQuote, splitInDetails, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList, defaultPaste, landPaste, richHtml, claimed,
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler, type PasteMark,
 } from "@zettel/view-dom";
+// What a host declares its own vocabulary with, and the default one to build on.
+export {
+  defineBlock, defineMark, defineInlineObject, defineIsland, createSchema, ROOT, defaultBlocks, defaultMarks, defaultInlineObjects, defaultDefinitions, pidEquals,
+  type Schema, type Definition, type BlockDef, type MarkDef, type InlineObjectDef, type IslandDef, type AttrTypes, type AttrValues, type PositionId, type Doc, type Op,
+} from "@zettel/model";
 export { markdownTyping } from "./markdown-typing.js";
 export { markdownPaste } from "./markdown-paste.js";
