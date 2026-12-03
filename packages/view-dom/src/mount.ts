@@ -1363,21 +1363,10 @@ export const mount = (
     // Home/End) means something other than this pending intent's own typing
     // moved the caret, and clears it.
     //
-    // The guard below is `pendingCaret === -1`, deliberately NOT `pendingMarks
-    // === null`: applyEdit's emptied-in-place case (toggling a mark OFF
-    // from inside a run that already has it -- see activeMarks()'s doc comment)
-    // ALSO sets pendingMarks to null while intentionally leaving pendingCaret
-    // (and pendingExpectedCaret) pointing at that caret -- that's what lets
-    // activeMarks() report `{}` there instead of the run's real Doc marks. If
-    // this guard used `pendingMarks === null`, a caret move away from that spot
-    // would short-circuit and never reach clearPending(), leaving pendingCaret
-    // stale -- exactly the bug the pendingCaret-reset invariant exists to
-    // prevent: a LATER, unrelated caret returning to that same offset would
-    // then wrongly hit `pendingCaret === r.lo` in activeMarks() and report `{}`
-    // over what may by then be a genuinely-marked run. `pendingCaret` (set only
-    // by applyEdit, reset only by clearPending) is the correct "is
-    // anything armed at all" signal in every case, independent of whether
-    // pendingMarks itself currently holds a set or null.
+    // The guard below is `pendingCaret === -1`: `pendingCaret` (set only by
+    // applyEdit, reset only by clearPending, always together with pendingMarks)
+    // is the "is anything armed at all" signal. An armed set may be empty
+    // (toggling a mark OFF from inside a run that has it), which is armed.
     let normalizingTaskBoundary = false;
     const onSelectionChange = (): void => {
       // selectionchange is document-level: every binding's listener fires for a
@@ -1636,9 +1625,7 @@ export const mount = (
     const doUndo = (): void => {
       // Undo ends any pending format intent -- it isn't "typing right after the
       // toggle" (the burst this pending mark belongs to is exactly what's about
-      // to be unwound). Guarded on pendingCaret (not pendingMarks) so an
-      // emptied-in-place toggle (pendingMarks null, pendingCaret still armed --
-      // see onSelectionChange's comment) is also fully cleared here.
+      // to be unwound).
       if (pendingCaret !== -1) clearPending();
       if (!ctx.applyHistory("undo")) return; // nothing to undo -- exact no-op
       syncDom();
@@ -1821,8 +1808,9 @@ export const mount = (
       } else if (edit.selection !== undefined) {
         writeSelection(clampSel(selOf(edit.selection) ?? before));
       } else if (edit.nextMarks !== undefined) {
-        const plain = [...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined));
-        pendingMarks = plain.length > 0 ? new Set(plain) : null;
+        // Empty is armed too: the state commands read says no plain mark is armed, rather than
+        // falling back to the marks around the caret.
+        pendingMarks = new Set([...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined)));
         pendingCaret = before.lo;
         // A selectionchange that fires here still sees the caret at this offset and keeps pending.
         pendingExpectedCaret = before.lo;
@@ -2099,11 +2087,8 @@ export const mount = (
         // collapsed: a pending toggle (if one is in effect AT this exact
         // caret) overrides the Doc's real marks-at-caret -- this is what makes
         // toggling bold OFF from inside a bold run report {} rather than
-        // echoing the caret's still-bold Doc attribute right back (pendingMarks
-        // itself collapses to null once emptied, so pendingCaret -- set
-        // unconditionally by applyEdit -- is what distinguishes "a
-        // pending toggle just emptied out here" from "no pending toggle has
-        // happened at all", which must still fall through to the Doc read).
+        // echoing the caret's still-bold Doc attribute right back; with no
+        // pending toggle at this caret it falls through to the Doc read.
         if (pendingCaret === r.lo) {
           for (const mark of TOGGLE_MARKS) if (pendingMarks?.has(mark) === true) out[mark] = true;
           return Object.freeze(out);
@@ -2617,12 +2602,8 @@ export const mount = (
         pendingCaret = advancedCaret;
         pendingExpectedCaret = advancedCaret;
       } else if (pendingCaret !== -1) {
-        // Guarded on pendingCaret (not pendingMarks) so an emptied-in-place
-        // toggle (pendingMarks already null, pendingCaret still armed -- see
-        // onSelectionChange's comment above) is ALSO cleared here rather than
-        // left stale: this edit -- insert or not -- is not "the burst this
-        // pending intent belongs to" continuing, so the intent is over either
-        // way.
+        // This edit -- insert or not -- is not "the burst this pending intent
+        // belongs to" continuing, so the intent is over either way.
         clearPending();
       }
 
