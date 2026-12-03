@@ -24,7 +24,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/model/src/ops.ts": 2,
   "packages/projection/src/adjacent-lists.ts": 2,
   "packages/view-dom/src/clipboard-html.ts": 2,
-  "packages/view-dom/src/default-keys.ts": 21,
+  "packages/view-dom/src/default-keys.ts": 20,
   "packages/view-dom/src/default-paste.ts": 1,
   "packages/view-dom/src/default-views.ts": 22,
   "packages/view-dom/src/index.ts": 4,

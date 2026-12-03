@@ -82,7 +82,7 @@ const blockTrigger: Command = (state) => {
   if (!convertible(state, block, family === "ordered" ? orderedList.name : list.name)) return null;
   return converted(block, [
     consume(state, block, before.length),
-    ...intoList(state, block, family, { parent: block.parent, attrs: start === undefined ? undefined : { start } }),
+    ...intoList(state, block, family, { parent: block.parent, attrs: start === undefined ? undefined : { start } })?.ops ?? [],
     ...(checked === undefined ? [] : [setIslandAttr(block.id, "checked", checked, state.id())]),
   ]);
 };
