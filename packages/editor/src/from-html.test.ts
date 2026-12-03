@@ -2,7 +2,7 @@
 // `fromHtml` and `fromMarkdown`: the document a paste of the same content into an empty editor
 // makes, read with no editor on the page.
 import { test, expect, afterEach } from "vitest";
-import { createEditor, fromHtml, fromMarkdown, toHtml, toMarkdown, serialize, type Doc, type View } from "./index.js";
+import { createEditor, createSchema, defaultDefinitions, defineMark, fromHtml, fromMarkdown, toHtml, toMarkdown, serialize, view, type Doc, type View } from "./index.js";
 import { outline, doc, marker, text, island, inlineObject, pid } from "./testing.js";
 
 const shape = (d: Doc, opts: { views?: readonly View[] } = {}): string => outline(createEditor({ ...opts, doc: d }));
@@ -68,7 +68,11 @@ test("fromHtml reads HTML as a paste into an empty editor does, with no editor o
   expect(toHtml(d)).toBe(toHtml(byHand));
 });
 
-test("the editor's starting empty block is replaced, not kept: no empty first or last block", () => {
+test("GAP: an element paste reads as nothing still makes a block, as a real paste does", () => {
+  expect(shape(fromHtml("<p>a</p><script>x()</script>"))).toBe('paragraph "a"\nparagraph');
+});
+
+test("no block is left over from the editor's own empty block", () => {
   // Blocks, inline-only content, and content ending in an island all leave no empty block behind.
   expect(shape(fromHtml("<p>one</p><p>two</p>"))).toBe('paragraph "one"\nparagraph "two"');
   expect(shape(fromHtml("<b>bold</b> words"))).toBe('paragraph "bold words"');
@@ -90,8 +94,26 @@ test("empty or whitespace input gives the document an editor with no doc starts 
   }
 });
 
-test("HTML that is not rich is its text, as a plain paste lands it", () => {
+test("HTML that is not rich is its text, as a plain paste lands it, and not Markdown", () => {
   expect(shape(fromHtml("just words"))).toBe('paragraph "just words"');
+  // Its spaces are kept, except the leading ones, which the HTML parser drops before the body.
+  expect(shape(fromHtml("  just text  "))).toBe('paragraph "just text  "');
+  expect(shape(fromHtml("# x"))).toBe('paragraph "# x"');
+  // A script's, style's, noscript's or template's source is not text; a <br> is a line break.
+  expect(shape(fromHtml("hello<script>alert(1)</script><style>p{}</style><noscript>n</noscript><template>t</template>"))).toBe('paragraph "hello"');
+  expect(shape(fromHtml("one<br>two"))).toBe('paragraph "one"\nparagraph "two"');
+});
+
+test("fromHtml and fromMarkdown refuse the views an editor refuses", () => {
+  const def = defineMark("glow", { expands: false });
+  const glow = view(def, () => document.createElement("span"));
+  const other = view(defineMark("glow", { expands: false, value: "string" }), () => document.createElement("span"));
+  const schema = createSchema({ name: "s", version: 1, textBlock: "paragraph", use: [defaultDefinitions, def] });
+  for (const read of [fromHtml, fromMarkdown]) {
+    expect(() => read("x", { views: [glow] , schema: createEditor().schema })).toThrow('mount: mark "glow" is listed but the schema does not declare it');
+    expect(() => read("x", { views: [other], schema })).toThrow('mount: mark "glow" is declared differently in the schema');
+    expect(() => read("x", { views: [glow, glow], schema })).toThrow('mount: mark "glow" is listed twice');
+  }
 });
 
 test("fromHtml(toHtml(d)) keeps the built-in blocks and marks", () => {

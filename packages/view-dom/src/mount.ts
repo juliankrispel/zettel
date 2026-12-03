@@ -172,7 +172,8 @@ export interface MountHandle {
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
    *  another change (an `onCommit` listener), it runs after that change and returns false. */
   run(command: Command): boolean;
-  /** Puts the selection where a command's returned `selection` would put it, in the binding `run` uses. */
+  /** Puts the selection where a command's returned `selection` would put it: in the root document
+   *  when it holds the block, else in the binding holding the selection (an island's slot). */
   select(selection: NonNullable<Edit["selection"]>): void;
   /** What `run` hands a command at the live selection; null when there is none. */
   state(): EditorState | null;
@@ -367,9 +368,20 @@ const declares = (schema: Schema, d: View["definition"]): boolean | undefined =>
   return theirs && Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : d.kind !== "island");
 };
 
-/** The views a surface on `schema` draws and reads with: `views`, else the default views `schema` declares as they are. */
-export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[] =>
-  views ?? defaultViews.filter((v) => declares(schema, v.definition) === true);
+/** The views a surface on `schema` draws and reads with: `views`, else the default views `schema`
+ *  declares as they are. Throws for a listed view `schema` does not declare as it does, or lists twice. */
+export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[] => {
+  const listed = new Set<string>();
+  for (const { definition } of views ?? []) {
+    const { kind, name } = definition;
+    const declared = declares(schema, definition);
+    if (declared === undefined) throw new Error(`mount: ${kind} "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views`);
+    if (!declared) throw new Error(`mount: ${kind} "${name}" is declared differently in the schema`);
+    if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
+    listed.add(`${kind} ${name}`);
+  }
+  return views ?? defaultViews.filter((v) => declares(schema, v.definition) === true);
+};
 
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
@@ -470,18 +482,9 @@ export const mount = (
   const asksText = keys.some((k) => Object.keys(k.bindings).some((key) => key.startsWith("text:")));
   // A schema's own definition of a mark, when it declares the mark's value as `value`.
   const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
-  const views = viewsOf(schema, opts?.views);
   // mount names no mark, inline-object or island type and imports nothing from any island
   // package; views arrive in `views`.
-  const listed = new Set<string>();
-  for (const { definition } of views) {
-    const { kind, name } = definition;
-    const declared = declares(schema, definition);
-    if (declared === undefined) throw new Error(`mount: ${kind} "${name}" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views`);
-    if (!declared) throw new Error(`mount: ${kind} "${name}" is declared differently in the schema`);
-    if (listed.has(`${kind} ${name}`)) throw new Error(`mount: ${kind} "${name}" is listed twice`);
-    listed.add(`${kind} ${name}`);
-  }
+  const views = viewsOf(schema, opts?.views);
   // A view's `ctx.setAttr`: a commit through the binding that owns the element, at the block's or
   // island's path in it (a cell's binding adds its own prefix). A block's attribute is a mark over
   // its marker, the same op `setIslandAttr` writes from an island's id. An element no longer under
@@ -1809,7 +1812,7 @@ export const mount = (
       const doc = ctx.getDoc();
       const offset = (p: EditPoint): number | null => {
         const text = blockModelTextOf(doc, p.block);
-        return text === null ? null : offsetOf(doc, p.block)! + 1 + Math.min(p.offset, text.length);
+        return text === null ? null : offsetOf(doc, p.block)! + 1 + Math.max(0, Math.min(p.offset, text.length) || 0);
       };
       const anchor = s === undefined ? null : offset(s.anchor);
       const focus = s?.focus === undefined ? anchor : offset(s.focus);
@@ -3164,7 +3167,7 @@ export const mount = (
       undo: doUndo,
       redo: doRedo,
       run,
-      select: (s: NonNullable<Edit["selection"]>): void => { const r = selOf(s); if (r !== null) writeSelection(clampSel(r)); },
+      select: (s: NonNullable<Edit["selection"]>): boolean => { const r = selOf(s); if (r !== null) writeSelection(clampSel(r)); return r !== null; },
       state: (): EditorState | null => { const r = resolveRange(); return r === null ? null : stateAt(r); },
       insertText,
       dispatch,
@@ -3581,7 +3584,7 @@ export const mount = (
     undo: () => loop.runExclusive(() => rootBinding.undo()),
     redo: () => loop.runExclusive(() => rootBinding.redo()),
     run,
-    select: (s) => loop.runExclusive(() => activeBinding().binding.select(s)),
+    select: (s) => loop.runExclusive(() => { if (!rootBinding.select(s)) activeBinding().binding.select(s); }),
     state: () => activeBinding().binding.state(),
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),

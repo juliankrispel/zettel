@@ -43,12 +43,12 @@ const [a, b] = sides as [typeof sides[0], typeof sides[0]];
 // such an `<img>` from HTML, so neither a `data:` image nor its own HTML makes one. It is pasted
 // after the table from runs (its media slot holding text), with the last paragraph, and handed to
 // both editors as a peer's change, so it is no one's undo step.
-const para = (s: string) => doc(marker(pid("fig", 1), "paragraph"), text(pid("fig", 2), s));
+const para = (peer: string, s: string) => doc(marker(pid(peer, 1), "paragraph"), text(pid(peer, 2), s));
 const table = [...start.store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [r.id] : []).at(-1)!;
 a.editor.select({ anchor: { block: table, offset: 1 } });
 const { ops } = landPaste(a.editor.state!, true, (alloc) => ({ marks: [], content: [
   marker(alloc.alloc(1)[0]!, "paragraph"),
-  island(alloc.alloc(1)[0]!, "figure", {}, { media: para("(media)"), caption: para("A figure and its caption") }),
+  island(alloc.alloc(1)[0]!, "figure", {}, { media: para("media", "(media)"), caption: para("caption", "A figure and its caption") }),
   marker(alloc.alloc(1)[0]!, "paragraph"), text(alloc.alloc(8)[0]!, "The end."),
 ] }))!;
 for (const side of sides) side.editor.applyExternal({ ops: ops!, meta: { origin: "seed", peer: "a" } });

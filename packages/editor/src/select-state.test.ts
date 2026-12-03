@@ -46,6 +46,27 @@ test("select holds each point inside its block, as a command's selection is held
   expect(caretOf(e.state)).toEqual(["world", 5]);
 });
 
+test("a negative or NaN offset is held at the start of its block", () => {
+  const e = open();
+  e.select({ anchor: { block: WORLD, offset: -3 } });
+  expect(caretOf(e.state)).toEqual(["world", 0]);
+  e.select({ anchor: { block: HELLO, offset: 2 } });
+  e.select({ anchor: { block: WORLD, offset: NaN } });
+  expect(caretOf(e.state)).toEqual(["world", 0]);
+});
+
+test("with the caret in a table cell, select puts the selection on a root block", () => {
+  const e = open({ doc: fromHtml("<p>hello</p><table><tr><td>cell</td></tr></table>") });
+  const cell = document.createTreeWalker(el.querySelector("td")!, NodeFilter.SHOW_TEXT).nextNode()!;
+  window.getSelection()!.setBaseAndExtent(cell, 1, cell, 1);
+  expect(caretOf(e.state)).toEqual(["cell", 1]);
+  e.select({ anchor: { block: HELLO, offset: 5 } });
+  expect(caretOf(e.state)).toEqual(["hello", 5]);
+  e.type("!");
+  expect(el.querySelector("p")!.textContent).toBe("hello!");
+  expect(el.querySelector("td")!.textContent).toBe("cell");
+});
+
 test("a selection backward keeps its direction", () => {
   const e = open();
   e.select({ anchor: { block: WORLD, offset: 2 }, focus: { block: HELLO, offset: 1 } });

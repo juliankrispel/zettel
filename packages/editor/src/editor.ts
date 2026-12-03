@@ -37,7 +37,8 @@ export interface Editor {
   run(command: Command): boolean;
   /** Puts the selection there (a caret when `focus` is omitted), as a command's returned
    *  `selection` is put: each point held inside its block; nothing for a block the document does
-   *  not hold; throws for one it holds but does not draw. Needs neither focus nor a selection. */
+   *  not hold; throws for one it holds but does not draw. Needs neither focus nor a selection. A
+   *  block inside an island's slot is reached only while the selection is already in that slot. */
   select(selection: NonNullable<Edit["selection"]>): void;
   /** What `run` hands a command now; undefined when the editor has no selection. Reading it
    *  changes nothing. Read inside a change (an `onCommit` or `subscribe` listener), it is the new
@@ -193,12 +194,17 @@ export const toMarkdown = (doc: Doc, opts: NonNullable<Parameters<typeof markdow
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
 
 /** The document a paste of `html` into an empty editor made with the same `schema` and `views`
- *  makes: read by the views' `fromHtml` as a rich paste is, and HTML that is not rich as its text.
+ *  makes: read by the views' `fromHtml` as a rich paste is, and HTML that is not rich as its text
+ *  (not as Markdown; a script's, style's, noscript's or template's source is no text, a `<br>` a
+ *  line break), all whitespace as nothing.
  *  The editor's empty block is replaced (it stays in the store, deleted). Ids are the peer
  *  "seed"'s, so the same input gives the same document. Needs a `document`; mounts nothing. */
 export const fromHtml = (html: string, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): Doc => {
-  const text = new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
-  return pasted(opts, (state) => defaultPaste()({ html, text }, state), text);
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  for (const el of body.querySelectorAll("script, style, noscript, template")) el.remove();
+  for (const br of body.querySelectorAll("br")) br.replaceWith("\n");
+  const text = body.textContent;
+  return pasted(opts, (state) => defaultPaste()({ html, text }, state), text.trim() && text);
 };
 
 /** The document a paste of `markdown` into an empty editor made with the same `schema` and `views`
@@ -218,7 +224,7 @@ const pasted = (opts: Parameters<typeof vocabulary>[0], read: (state: EditorStat
     block: (id) => pidEquals(id, block.id) ? block : undefined,
     id: (count) => alloc.alloc(count ?? 1)[0]!,
     after: () => { throw new Error("@zettel/editor: a paste read without an editor cannot look ahead"); },
-  })?.ops ?? planEdit(empty, alloc, { kind: "paste", lo: 1, hi: 1, text: text.trim(), sibling: { type: schema.textBlock } }, undefined, undefined, schema)?.txn.ops ?? [];
+  })?.ops ?? planEdit(empty, alloc, { kind: "paste", lo: 1, hi: 1, text, sibling: { type: schema.textBlock } }, undefined, undefined, schema)?.txn.ops ?? [];
   return ops.length === 0 ? empty : apply(empty, tx({ origin: "user", peer: "seed", clock: highClock(empty) + 1 }, ...ops));
 };
 
