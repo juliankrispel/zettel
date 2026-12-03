@@ -41,7 +41,7 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/view-dom/src/index.ts": 4,
   "packages/view-dom/src/input.ts": 6,
   "packages/view-dom/src/mount.ts": 15,
-  "packages/view-dom/src/render.ts": 4,
+  "packages/view-dom/src/render.ts": 3,
   "packages/view-dom/src/to-html.ts": 2,
 };
 

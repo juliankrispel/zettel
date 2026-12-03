@@ -161,16 +161,16 @@ test("on a list item '[ ] ' only sets checked, its children staying where they a
   expect(shape()).toBe('list\n  list-item "[ ]"\n    paragraph "child"');
 });
 
-test("LIMIT: the caret asked at the start of an emptied item with a child reads back at the child's start, so typing goes there", () => {
+test("the caret asked at the start of an emptied item with a child stays on the item's own line, so typing goes into the item", () => {
   start(doc(marker(L, "list"), ...block(I, "list-item", "[ ]", L), ...block(P, "paragraph", "child", I)));
   caret(3);
   type(" ");
   const asked = at();
   type("a");
-  expect([asked, shape()]).toEqual([{ from: 3, to: 3 }, 'list\n  list-item ☐\n    paragraph "achild"']);
+  expect([asked, shape()]).toEqual([{ from: 2, to: 2 }, 'list\n  list-item ☐ "a"\n    paragraph "child"']);
 
-  // The control, no rule: a command that only moves the caret to an empty item's start reads back
-  // there in a plain item, and at the child's start in a task item.
+  // A command that only moves the caret to an empty item's start reads back there, in a plain item
+  // and in a task item alike.
   const base = doc(marker(L, "list"), marker(I, "list-item", {}, L), ...block(P, "paragraph", "child", I));
   const moveToItem = (d: Doc) => {
     start(d);
@@ -178,7 +178,7 @@ test("LIMIT: the caret asked at the start of an emptied item with a child reads 
     ed().run(() => ({ selection: { anchor: { block: I, offset: 0 } } }));
     return at();
   };
-  expect([moveToItem(base), moveToItem(applyOp(base, setIslandAttr(I, "checked", false, pid("k", 0))))]).toEqual([{ from: 2, to: 2 }, { from: 3, to: 3 }]);
+  expect([moveToItem(base), moveToItem(applyOp(base, setIslandAttr(I, "checked", false, pid("k", 0))))]).toEqual([{ from: 2, to: 2 }, { from: 2, to: 2 }]);
 });
 
 test.each(["```x`", "``` `x`"])("a refused fence is not inline code either: %j and a space on a list item is typed", (s) => {

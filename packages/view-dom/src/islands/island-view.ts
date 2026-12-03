@@ -92,7 +92,9 @@ export interface BlockCtx<A extends AttrTypes = AttrTypes> {
    *  and nothing once this element has left the mount. Inside another change it runs after it. */
   readonly setAttr: <K extends keyof A & string>(name: K, value: AttrValue<A[K]>) => void;
   /** Names the element inside the view's output that holds the block's own text. Not called: the
-   *  text goes directly in the returned element. Child blocks always go in the returned element. */
+   *  text goes directly in the returned element. Child blocks always go in the returned element.
+   *  Called, the block keeps a line of its own for its text even when it is empty and child
+   *  blocks follow, so a caret at its start stays in the block rather than its first child. */
   readonly text: (el: HTMLElement) => void;
   /** As an island's `editable`: false when drawn as output, with no controls or listeners. */
   readonly editable: boolean;

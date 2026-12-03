@@ -67,9 +67,10 @@ const setAttrOf = (byType: ViewsByType, definition: BlockDef | IslandDef, id: Po
 // drawn from, its type and the fitting attributes, is kept against it: reconcile keeps the element
 // while that holds (`drawnFrom`). Every node the view put inside it is the view's (`viewOwned`),
 // except the text host `ctx.text` named and that host's ancestors; the host is kept against the
-// element (`hostOf`).
+// element (`hostOf`). A host a view named is kept in `namedHosts`.
 const drawnAs = new WeakMap<HTMLElement, string>();
 const textHosts = new WeakMap<HTMLElement, HTMLElement>();
+const namedHosts = new WeakSet<HTMLElement>();
 export const viewOwned = new WeakSet<Node>();
 export const hostOf = (el: HTMLElement): HTMLElement => textHosts.get(el) ?? el;
 const keyOf = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): string =>
@@ -98,6 +99,7 @@ export const blockElement = (blockType: string, attrs: Readonly<Record<string, u
     const host = drawn.host ?? el;
     if (!el.contains(host)) throw new Error(`block view "${blockType}": ctx.text takes an element inside the one it returns`);
     textHosts.set(el, host);
+    if (drawn.host !== undefined) namedHosts.add(host);
     const walker = document.createTreeWalker(el);
     for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) if (!n.contains(host)) viewOwned.add(n);
   }
@@ -483,12 +485,11 @@ export const captureInline = (
   //     the new line. Measured in real Chromium (M2.5 Task 10): typing "one", Enter, "two"
   //     inside a fence produced "onetwo\n". jsdom cannot see this — it has no layout —
   //     which is exactly why that gate runs in a browser.
-  // A container (has children) usually gets no filler: a real child block element exists
-  // for the caret to land on. A list-item is the exception because it can own both inline
-  // text and a sub-list; without a line of its own, a caret at its content start falls into
-  // the first child item and typing edits that child instead.
+  // A block with children gets no filler, unless its view named its text host with `ctx.text`:
+  // that block keeps a line of its own for its text, or a caret at its content start would fall
+  // into the first child and typing would edit that child instead.
   const endsWithNewline = lastText.endsWith("\n");
-  const needsBr = (!anyText || endsWithNewline) && (b.children.length === 0 || b.blockType === "list-item" || b.blockType === "details");
+  const needsBr = (!anyText || endsWithNewline) && (b.children.length === 0 || namedHosts.has(el));
   if (needsBr) place(existing?.br ?? document.createElement("br"));
   else if (existing?.br) existing.br.remove();
 

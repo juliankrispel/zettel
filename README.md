@@ -61,13 +61,15 @@ import { calloutDef, highlightDef } from "./definitions.js";
 export type Tone = "info" | "warn";
 
 // `<aside class="callout" data-tone=…>` with a button that flips the tone, drawn only in an editor. The block's own text
-// and its child blocks are put after the button by Zettel.
+// and its child blocks are put after the button by Zettel; naming the aside as the text's place keeps that text a line of
+// its own, even when it is empty and blocks follow, so the caret can go there.
 export const callout = view(calloutDef, (attrs, ctx) => {
   const tone: Tone = attrs.tone ?? "info";
   const aside = document.createElement("aside");
   aside.className = "callout";
   aside.dataset["tone"] = tone;
   if (!ctx.editable) return aside;
+  ctx.text(aside);
   const flip = document.createElement("button");
   flip.type = "button";
   flip.className = "callout-tone";

@@ -38,3 +38,23 @@ test("ArrowLeft at the start of the paragraph after a figure goes to the end of 
   await expect(a.locator("figcaption")).toHaveText("A figure and its caption!");
   await expect(a.locator("p", { hasText: "The end." })).toHaveText("The end.");
 });
+
+// The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
+// it puts the caret in the callout, not in the paragraph below.
+test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  const aside = a.locator("aside.callout"), inner = aside.locator("p");
+  // The callout's own text: its text without its tone button's or its paragraph's.
+  const ownText = () => aside.evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; for (const n of c.querySelectorAll("button, p")) n.remove(); return c.textContent; });
+  await aside.click({ position: { x: 12, y: 12 } });
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  for (let i = 0; i < "Careful".length; i++) await page.keyboard.press("Backspace");
+  await expect.poll(ownText).toBe("");
+  await a.locator("p", { hasText: "The end." }).click();
+  const [box, p] = [(await aside.boundingBox())!, (await inner.boundingBox())!];
+  await aside.click({ position: { x: 12, y: (p.y - box.y) / 2 } });
+  await page.keyboard.type("X");
+  await expect(inner).toHaveText("A callout with a paragraph inside it.");
+  await expect.poll(ownText).toBe("X");
+});

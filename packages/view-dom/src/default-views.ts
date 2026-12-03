@@ -34,6 +34,7 @@ const decorated = (el: HTMLElement, line: string): boolean => `${el.style.textDe
 // leaves the box out while the <li> stays in. A click is prevented, so the box changes only by redraw.
 const listItem = view(defaultBlocks["list-item"], ({ checked }, ctx) => {
   const li = document.createElement("li");
+  ctx.text(li);
   if (checked === undefined) return li;
   li.classList.add("z-task-list-item");
   li.setAttribute("data-z-checked", String(checked));
