@@ -6,11 +6,11 @@ import {
 } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
-import type { MountHandle } from "./mount.js";
+import { declaredViews, type MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
-import { deleteText, insertBlock, insertText, islandAt, join, keymap, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
+import { deleteText, insertBlock, insertText, islandAt, join, keymap, markAt, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
 import { defaultKeys, promptLink } from "./default-keys.js";
 import { offsetAt } from "./index.js";
 
@@ -101,6 +101,52 @@ test("a host mark toggled at a collapsed caret marks the next typed text, and on
   h().undo();
   expect(materialize(h().getDoc())).toBe(" hello");
   expect(root.querySelector("mark")).toBeNull();
+});
+
+// Only a paragraph: no mark at all.
+const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
+// Mounted under `s`, with the default views it declares and no keys.
+const startIn = (d: Doc, s: typeof bare): MountHandle => start(d, { schema: s, views: declaredViews(s, defaultViews), keys: [] });
+
+test("toggleMark and setMark refuse a mark the schema does not declare over a range", () => {
+  startIn(oneBlock("hello"), bare);
+  select(1, 4);
+  const range = h().state()!;
+  expect([toggleMark(defaultMarks.italic)(range), setMark(defaultMarks.link, "https://x")(range), setMark(defaultMarks.link, null)(range)]).toEqual([null, null, null]);
+});
+
+test("toggleMark refuses a mark the schema does not declare at a caret: nothing is armed", () => {
+  startIn(oneBlock("hello"), bare);
+  select(2);
+  expect(h().run(toggleMark(defaultMarks.italic))).toBe(false);
+  expect(h().state()!.nextMarks).toBeUndefined();
+});
+
+test("toggleMark and setMark refuse a value of another type than the schema declares; clearing a declared mark is allowed", () => {
+  // `bold` with a string value, `link` with a number.
+  const retyped = createSchema({ name: "retyped", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph"), defineMark("bold", { expands: true, value: "string" }), defineMark("link", { expands: false, value: "number" })] });
+  startIn(oneBlock("hello"), retyped);
+  select(1, 4);
+  const s = h().state()!;
+  expect([toggleMark(defaultMarks.bold)(s), toggleMark(defaultMarks.link, "https://x")(s), setMark(defaultMarks.link, "https://x")(s)]).toEqual([null, null, null]);
+  expect(setMark(defaultMarks.link, null)(s)?.ops).toHaveLength(1);
+});
+
+test("a host's own definition of a default mark name with the same value type is toggled by defaultMarks", () => {
+  const own = createSchema({ name: "own", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph"), defineMark("bold", { expands: false })] });
+  startIn(oneBlock("hello"), own);
+  select(1, 4);
+  expect(h().run(toggleMark(defaultMarks.bold))).toBe(true);
+  expect([marksAt(2)["bold"], marksAt(4)["bold"]]).toEqual([true, true]);
+});
+
+test("markAt reads nothing for a mark the schema does not declare, even where the document carries it", () => {
+  const d = oneBlock("hello");
+  startIn(applyOp(d, addMark(d, 1, 6, "italic", pid("m", 0), true, undefined, schema)), bare);
+  select(1, 4);
+  expect(markAt(h().state()!, defaultMarks.italic)).toBe(false);
+  select(2);
+  expect(markAt(h().state()!, defaultMarks.italic)).toBe(false);
 });
 
 test("un-toggling a mark at a caret inside marked text un-marks the typed character", async () => {

@@ -289,6 +289,12 @@ export const retype = (state: EditorState, block: BlockHandle, def: BlockDef): E
 export const setBlockAttr = <A extends AttrTypes, K extends keyof A & string>(state: EditorState, block: BlockHandle, def: BlockDef<A>, name: K, value: AttrValue<A[K]>): Edit | null =>
   takes(state.schema.block(def.name)?.attrs, name, value) && liveAt(state.doc, block.id) !== null ? { ops: [setIslandAttr(block.id, name, value, state.id())] } : null;
 
+// Whether the schema declares `mark`, and `value` is of the type it declares (`true` for a plain mark).
+const declares = (state: EditorState, mark: MarkDef, value: unknown): boolean => {
+  const declared = state.schema.mark(mark.name);
+  return declared !== undefined && (declared.value === undefined ? value === true : attrFits(value, declared.value));
+};
+
 // Marks positions `from` to `to` of `block`'s own text with `mark`, with `value` when the mark
 // declares one. Null unless `from` and `to` are whole positions of the block with `from` before
 // `to`, for a mark the schema does not declare or a value of another type than it declares, and
@@ -296,9 +302,9 @@ export const setBlockAttr = <A extends AttrTypes, K extends keyof A & string>(st
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<undefined>): Edit | null;
 export function markText<V extends "string" | "number" | "boolean">(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<V>, value: AttrValue<V>): Edit | null;
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef, value: unknown = true): Edit | null {
-  const declared = state.schema.mark(mark.name), off = liveAt(state.doc, block.id);
+  const off = liveAt(state.doc, block.id);
   if (off === null || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > block.length || from >= to) return null;
-  if (declared === undefined || (declared.value === undefined ? value !== true : !attrFits(value, declared.value))) return null;
+  if (!declares(state, mark, value)) return null;
   return { ops: [addMark(state.doc, off + 1 + from, off + 1 + to, mark.name, state.id(), value, undefined, state.schema)] };
 }
 
@@ -343,8 +349,8 @@ export function markAt(state: EditorState, mark: MarkDef): unknown {
   return mark.value === undefined ? value === true : typeof value === mark.value ? value : undefined;
 }
 const carried = (state: EditorState, mark: MarkDef): unknown => {
-  const { doc, selection: s } = state;
-  if (s.kind === "island") return undefined;
+  const { doc, selection: s } = state, declared = state.schema.mark(mark.name);
+  if (s.kind === "island" || declared === undefined || declared.value !== mark.value) return undefined;
   if (s.kind === "cursor") return mark.value === undefined && state.nextMarks ? state.nextMarks.has(mark.name) : typedAt(state, s)[mark.name];
   const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
   const first: unknown = attributesAt(doc, lo)[mark.name];
@@ -354,13 +360,14 @@ const carried = (state: EditorState, mark: MarkDef): unknown => {
 
 // A plain mark, over a range: removed when every position has it, else added over all of it; at a
 // cursor: toggled in the marks the next typed text gets. A mark with a value, over a range:
-// removed when all of it carries `value`, else set to it.
+// removed when all of it carries `value`, else set to it. Null for a mark the schema does not
+// declare, or declares with another value type.
 export function toggleMark(mark: MarkDef<undefined>): Command;
 export function toggleMark<V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V>): Command;
 export function toggleMark(mark: MarkDef, value?: unknown): Command {
   return (state) => {
     const { doc, schema, selection: s } = state;
-    if (s.kind === "island" || (s.kind === "cursor" && value !== undefined)) return null;
+    if (s.kind === "island" || (s.kind === "cursor" && value !== undefined) || !declares(state, mark, value ?? true)) return null;
     if (s.kind === "cursor") {
       const typed = typedAt(state, s);
       const next = new Set(state.nextMarks ?? Object.keys(schema.data.marks).filter((name) => schema.data.marks[name]?.value === undefined && typed[name] === true));
@@ -375,10 +382,11 @@ export function toggleMark(mark: MarkDef, value?: unknown): Command {
   };
 }
 
-// Over a range: sets the mark's value on all of it, or removes the mark for null.
+// Over a range: sets the mark's value on all of it, or removes the mark for null. Null for a mark
+// the schema does not declare, or a value of another type than it declares.
 export const setMark = <V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V> | null): Command => (state) => {
   const { doc, schema, selection: s } = state;
-  if (s.kind !== "range") return null;
+  if (s.kind !== "range" || (value === null ? state.schema.mark(mark.name) === undefined : !declares(state, mark, value))) return null;
   const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
   const op = value === null
     ? removeMark(doc, lo, hi, mark.name, state.id(), undefined, schema)
