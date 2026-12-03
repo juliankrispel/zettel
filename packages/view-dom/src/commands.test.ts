@@ -784,3 +784,16 @@ test("islandAt names the island at a position of a block's text, and a selected 
   expect([islandAt(state, para, 1), islandAt(state, para, 0), islandAt(state, para, 2), islandAt(state, para, -1)]).toEqual([{ id: FIG, type: "figure" }, undefined, undefined, undefined]);
   expect(state.selection.kind === "island" && state.selection.offset).toBe(1);
 });
+
+test("Tab on a selected island in a list item nests the item and keeps the island selected", () => {
+  const FIG = pid("f", 0);
+  handle = mount(root, doc(
+    marker(LIST, "list"), marker(ITEM_A, "list-item", {}, LIST), text(pid("a", 1), "aa"),
+    marker(ITEM_B, "list-item", {}, LIST), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph"))), text(pid("b", 1), "bb"),
+  ), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, keys: defaultKeys });
+  const at = offsetOf(h().getDoc(), FIG)!;
+  h().debugWriteSelection({ lo: at, hi: at + 1 });
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true }));
+  const moved = offsetOf(h().getDoc(), FIG)!;
+  expect([moved > at, h().selectionOffsets()]).toEqual([true, { from: moved, to: moved + 1 }]);
+});

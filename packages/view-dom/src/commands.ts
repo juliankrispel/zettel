@@ -172,7 +172,7 @@ export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
   const type = as?.block.name ?? schema.textBlock;
   const children = as?.takeChildren === true ? (s.kind === "range" ? s.start.block : s.block).children : [];
   if (!schema.canContain(as?.parent?.type ?? ROOT, type) || children.some((child) => !schema.canContain(type, child.type))) return null;
-  const lo = offsetAt(doc, s.kind === "range" ? s.start : s);
+  const lo = s.kind === "island" ? at(doc, s.island.id) : offsetAt(doc, s.kind === "range" ? s.start : s);
   const hi = s.kind === "island" ? lo + 1 : s.kind === "range" ? offsetAt(doc, s.end) : lo;
   const lid = hi > lo ? state.id() : undefined;
   const id = state.id();
