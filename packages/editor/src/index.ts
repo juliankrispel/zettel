@@ -7,13 +7,12 @@ export {
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler, type PasteMark,
   type Sel, type CommitOrigin, type ActiveMarks, type ActiveSelection,
 } from "@zettel/view-dom";
-export type { Decoration, ListFamily, IslandNode, ProjTree } from "@zettel/projection";
+export type { Decoration, ListFamily, IslandNode } from "@zettel/projection";
 // What a host declares its own vocabulary with, and the default one to build on.
 export {
   defineBlock, defineMark, defineInlineObject, defineIsland, createSchema, ROOT, defaultBlocks, defaultMarks, defaultInlineObjects, defaultDefinitions, pidEquals,
   type Schema, type Definition, type BlockDef, type MarkDef, type InlineObjectDef, type IslandDef, type AttrTypes, type AttrValues, type PositionId, type Doc, type Op, type Skip, type SkipSink,
-  type Transaction, type TxMeta, type Allocator, type Splice, type MarkChange, type InsertRef, type Path, type Run, type IslandRun, type Stamp, type RunStore, type MarkOp,
-  type SchemaData, type MarkTypeConfig, type Definitions, type AttrValue,
+  type Transaction, type Allocator, type Splice, type MarkChange, type Run, type IslandRun, type Definitions, type AttrValue,
 } from "@zettel/model";
 export { markdownWriter, type MarkdownWriter, type BlockWriter, type MarkWriter } from "@zettel/markdown";
 export { markdownTyping } from "./markdown-typing.js";
