@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 // a custom schema whose projector, or whose undo, or whose mark writer quietly used the default.
 // Nothing fails; the custom schema is just ignored in one place.
 //
-// Two rules, over every non-test `.ts` file under `packages/*/src` (comments stripped first, so
+// Three rules, over every non-test `.ts` file under `packages/*/src` but fuzz's and test-islands' (comments stripped first, so
 // a comment can neither trip a rule nor satisfy one):
 //
 //   1. `defaultSchema` appears only as a default (`= defaultSchema` followed by `,` `)` or `}`:
@@ -25,6 +25,8 @@ import { fileURLToPath } from "node:url";
 //      (`x(...): Type` as an interface or object member) are skipped. An import alias of a
 //      checked name (`x as y`) is checked under the original name. History's `undo` and `redo`
 //      are checked only under their import aliases (see ALIAS_ONLY).
+//   3. No file names `@zettel/test-islands` in a string: its `bound` entry fills the default
+//      vocabulary in for tests, and the rest of it is test fixtures.
 //
 // KNOWN BLIND SPOTS (a regex, not a parser):
 //   - Rule 2 only asks that the word `schema` occurs in the parentheses. A nested, unrelated
@@ -135,9 +137,15 @@ const scan = () => {
   const inspected = Object.fromEntries(CHECKED.map((n) => [n, 0])) as Record<Checked, number>;
   const rule1: Finding[] = [];
   const rule2: Finding[] = [];
+  const rule3: Finding[] = [];
   const allowUsed = new Set<number>();
   for (const file of files) {
     const src = stripComments(readFileSync(join(repoRoot, file), "utf8"));
+
+    // Rule 3.
+    for (const m of src.matchAll(/["'`]@zettel\/test-islands(?:\/[^"'`]*)?["'`]/g)) {
+      rule3.push({ where: `${file}:${lineOf(src, m.index)}`, text: m[0] });
+    }
 
     // Rule 1.
     const noLists = src.replace(IMPORT_EXPORT_LIST, blank);
@@ -174,7 +182,7 @@ const scan = () => {
     }
   }
   const staleAllow = ALLOWED.filter((_, i) => !allowUsed.has(i));
-  return { files, inspected, rule1, rule2, staleAllow };
+  return { files, inspected, rule1, rule2, rule3, staleAllow };
 };
 
 const show = (fs: readonly Finding[]): string => fs.map((f) => `  ${f.where}  ${f.text}`).join("\n");
@@ -197,6 +205,10 @@ describe("production code names its schema", () => {
 
   test("rule 2: every free call of a checked name passes a schema", () => {
     expect(result.rule2.length, `calls that pass no schema:\n${show(result.rule2)}`).toBe(0);
+  });
+
+  test("rule 3: no file imports @zettel/test-islands", () => {
+    expect(result.rule3.length, `imports of a tests-only package:\n${show(result.rule3)}`).toBe(0);
   });
 
   test("every allow-list entry still matches a call", () => {

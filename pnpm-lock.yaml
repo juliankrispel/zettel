@@ -148,12 +148,18 @@ importers:
 
   packages/test-islands:
     devDependencies:
+      '@zettel/editor-core':
+        specifier: workspace:*
+        version: link:../editor-core
       '@zettel/island-figure':
         specifier: workspace:*
         version: link:../island-figure
       '@zettel/island-table':
         specifier: workspace:*
         version: link:../island-table
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../markdown
       '@zettel/model':
         specifier: workspace:*
         version: link:../model

@@ -5,17 +5,22 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "exports": { ".": "./src/index.ts", "./bound": "./src/bound.ts" },
   "peerDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
+    "@zettel/editor-core": "workspace:*",
     "@zettel/view-dom": "workspace:*",
+    "@zettel/markdown": "workspace:*",
     "@zettel/island-table": "workspace:*",
     "@zettel/island-figure": "workspace:*"
   },
   "devDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
+    "@zettel/editor-core": "workspace:*",
     "@zettel/view-dom": "workspace:*",
+    "@zettel/markdown": "workspace:*",
     "@zettel/island-table": "workspace:*",
     "@zettel/island-figure": "workspace:*"
   }

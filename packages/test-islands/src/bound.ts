@@ -1,0 +1,51 @@
+// Tests and fuzz only. The core takes its vocabulary as a required `schema`; these are the same
+// functions under the same names, each calling the real one, with the schema optional and the
+// built-in vocabulary (`defaultSchema`) filled in when it is left out, so a test written against
+// the default vocabulary need not name it at every call. Non-test source of a shipped package must
+// not import this module: scripts/bound-is-tests-only.test.ts fails if one does.
+import * as M from "@zettel/model";
+import * as P from "@zettel/projection";
+import { segment as segmentWith } from "@zettel/projection/src/segment.js";
+import * as C from "@zettel/editor-core";
+import * as V from "@zettel/view-dom";
+import * as D from "@zettel/markdown";
+import type { Allocator, Doc, History, MarkOpId, Path, PositionId, Schema, SkipSink, Transaction } from "@zettel/model";
+
+const s = M.defaultSchema;
+type Arg<F extends (...a: never) => unknown, I extends number> = Parameters<F>[I];
+// An options bag with its `schema` optional; `bag` fills it.
+type Bag<O> = Omit<NonNullable<O>, "schema"> & { readonly schema?: Schema | undefined };
+const bag = <O extends { readonly schema?: Schema | undefined }>(o: O | undefined) => ({ ...o, schema: o?.schema ?? s });
+type Decorations = readonly P.Decoration[];
+
+export const undo = (h: History, doc: Doc, alloc: Allocator, clock: number, schema = s) => M.undo(h, doc, alloc, clock, schema);
+export const redo = (h: History, doc: Doc, alloc: Allocator, clock: number, schema = s) => M.redo(h, doc, alloc, clock, schema);
+export const addMark = (doc: Doc, from: number, to: number, type: string, id: MarkOpId, value?: Arg<typeof M.addMark, 5>, path?: Path, schema = s) =>
+  M.addMark(doc, from, to, type, id, value, path, schema);
+export const removeMark = (doc: Doc, from: number, to: number, type: string, id: MarkOpId, path?: Path, schema = s) =>
+  M.removeMark(doc, from, to, type, id, path, schema);
+export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undefined, mode: Arg<typeof M.invertWith, 3>, schema = s) =>
+  M.invertWith(t, before, alloc, mode, schema);
+export const invert = (t: Transaction, before: Doc, alloc?: Allocator, schema = s) => M.invert(t, before, alloc, schema);
+export const diffMarks = (before: Doc, after: Doc, ops: Arg<typeof M.diffMarks, 2>, alloc: Allocator, mode?: Arg<typeof M.diffMarks, 4>, schema = s) =>
+  M.diffMarks(before, after, ops, alloc, mode, schema);
+
+export const project = (doc: Doc, decorations?: Decorations, opts?: Bag<Arg<typeof P.project, 2>>) => P.project(doc, decorations, bag(opts));
+export const segment = (doc: Doc, decorations?: Decorations, opts?: Bag<Arg<typeof segmentWith, 2>>) => segmentWith(doc, decorations, bag(opts));
+export const readBlockProjection = (doc: Doc, id: PositionId, opts?: Bag<Arg<typeof P.readBlockProjection, 2>>) =>
+  P.readBlockProjection(doc, id, bag(opts));
+export const corrections = (doc: Doc, schema = s) => P.corrections(doc, schema);
+export const projector = (schema = s) => P.projector(schema);
+export const adjacentCompatibleLists = (doc: Doc, blockId: PositionId, family: P.ListFamily, schema = s) =>
+  P.adjacentCompatibleLists(doc, blockId, family, schema);
+export const mergeListIntoOps = (doc: Doc, source: PositionId, target: PositionId, alloc: Arg<typeof P.mergeListIntoOps, 3>, schema = s) =>
+  P.mergeListIntoOps(doc, source, target, alloc, schema);
+export const diffReading = (doc: Doc, changes: P.ChangeSet, decorations?: Decorations, schema = s) => P.diffReading(doc, changes, decorations, schema);
+
+export const createTxnLoop = (doc: Doc, opts?: Bag<Arg<typeof C.createTxnLoop, 1>>) => C.createTxnLoop(doc, bag(opts));
+export const planEdit = (doc: Doc, alloc: Allocator, intent: V.Intent, group: string | undefined, spans: Arg<typeof V.planEdit, 4>, schema = s) =>
+  V.planEdit(doc, alloc, intent, group, spans, schema);
+export const mount = (root: Arg<typeof V.mount, 0>, doc: Doc, opts?: Bag<Arg<typeof V.mount, 2>>) => V.mount(root, doc, bag(opts));
+export const toHtml = (doc: Doc, opts?: Bag<Arg<typeof V.toHtml, 1>>) => V.toHtml(doc, bag(opts));
+export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema = s, writers?: Arg<typeof D.fromDoc, 3>) => D.fromDoc(doc, onSkip, schema, writers);
+export const toMarkdown = (doc: Doc, opts?: Bag<Arg<typeof D.toMarkdown, 1>>) => D.toMarkdown(doc, bag(opts));

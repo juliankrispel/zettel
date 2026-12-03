@@ -4,13 +4,11 @@
 // prod deps stay acyclic; resolution is source-based via main:src) — pnpm + vitest tolerate it.
 //
 // It imports the island packages via their PACKAGE ENTRY (@zettel/island-table /
-// @zettel/island-figure), NOT the @zettel/view-dom barrel: the barrel
-// re-exports mount/render (DOM-typed source), which — pulled into a DOM-less upstream tsc
-// program (model/projection/fuzz) via source resolution — would error on HTMLElement/window.
-// Each island package's entry imports only the @zettel/model seam (the figure also @zettel/projection) + the
-// @zettel/view-dom/island-view subpath (which surfaces the view seam WITHOUT mount/render),
-// and carries its own `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green
-// across the DOM-less upstream programs.
+// @zettel/island-figure), NOT the @zettel/view-dom barrel. Each island package's entry imports
+// only the @zettel/model seam (the figure also @zettel/projection) + the
+// @zettel/view-dom/island-view subpath, and carries its own `/// <reference lib="dom" />`.
+// The `bound` entry (bound.ts) does import the barrel, for mount, planEdit and toHtml: the
+// barrel's own `lib="dom"` references bring the DOM into the upstream programs that import it.
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { createSchema, defaultDefinitions } from "@zettel/model";
