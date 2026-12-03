@@ -27,3 +27,14 @@ test("kitchen sink: the starting document shows, edits cross over, and an offlin
 
   expect(errors).toEqual([]);
 });
+
+test("ArrowLeft at the start of the paragraph after a figure goes to the end of the figure's caption", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("p", { hasText: "The end." }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("!");
+  await expect(a.locator("figcaption")).toHaveText("A figure and its caption!");
+  await expect(a.locator("p", { hasText: "The end." })).toHaveText("The end.");
+});
