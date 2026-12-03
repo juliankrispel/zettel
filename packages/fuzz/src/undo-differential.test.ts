@@ -1,8 +1,8 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import { arbBaseDoc, arbEditFor } from "./arbitraries.js"; // arbEditFor exported in Step 2
-import { emptyHistory, commit, undo, redo, apply, materialize, runLength, tx, spliceAt, text, pid, createAllocator, type Doc, type Run } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { emptyHistory, commit, apply, materialize, runLength, tx, spliceAt, text, pid, createAllocator, type Doc, type Run } from "@zettel/model";
+import { project, undo, redo } from "@zettel/test-islands/bound";
 
 // Live offset of the first "pristine" position — a live atom whose run carries no
 // livenessId yet (never touched by any delete/revive). A fresh delete's LWW write is

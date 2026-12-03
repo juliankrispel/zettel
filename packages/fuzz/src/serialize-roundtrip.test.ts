@@ -2,7 +2,7 @@ import { test } from "vitest";
 import fc from "fast-check";
 
 import { apply, serialize, deserialize, type Doc, type Run, type Transaction } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import {
   arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMultiPeerBase, arbCrossPair,
   arbMarkerBase, arbMarkerPair,

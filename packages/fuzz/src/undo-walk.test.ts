@@ -2,12 +2,12 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 
 import {
-  emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
-  createAllocator, addMark, removeMark, attributesAt, doc, offsetOf, docAtPath,
+  emptyHistory, commit, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
+  createAllocator, attributesAt, doc, offsetOf, docAtPath,
   type Allocator, type Doc, type Op, type Path,
 } from "@zettel/model";
 import { probeIsland, setFlag, testSchema } from "@zettel/test-islands";
-import { project } from "@zettel/projection";
+import { addMark, project, removeMark, undo } from "@zettel/test-islands/bound";
 import { arbBaseDoc } from "./arbitraries.js";
 import { stableStringify } from "./properties.js";
 

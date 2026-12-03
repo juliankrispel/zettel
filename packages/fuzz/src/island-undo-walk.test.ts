@@ -7,9 +7,10 @@ import { test } from "vitest";
 import fc from "fast-check";
 
 import {
-  doc, pid, tx, apply, emptyHistory, commit, undo, createAllocator, findIsland, liveBlockIds, serialize, pidEquals,
+  doc, pid, tx, apply, emptyHistory, commit, createAllocator, findIsland, liveBlockIds, serialize, pidEquals,
   type Doc, type PositionId, type Transaction,
 } from "@zettel/model";
+import { undo } from "@zettel/test-islands/bound";
 import { tableIsland, addRow, removeRow } from "@zettel/test-islands";
 import { causalOrders, deliveryOrderFree, rawDeliver } from "./delivery-order.js";
 import { axisRevive } from "./arbitraries.js";

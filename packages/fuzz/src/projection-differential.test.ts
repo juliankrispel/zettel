@@ -8,11 +8,11 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
-  arrayStore, sumTree, pid, text, marker, spliceAt, addMark, removeMark, turnInto, indent,
+  arrayStore, sumTree, pid, text, marker, spliceAt, turnInto, indent,
   positionCount, applyOp, offsetOf,
   type Doc, type MarkerRun, type Op, type PositionId, type Run,
 } from "@zettel/model";
-import { project, projector, corrections } from "@zettel/projection";
+import { addMark, corrections, project, projector, removeMark } from "@zettel/test-islands/bound";
 import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
 // One step in the corpus: either a plain splice (reuses conformance.ts's SpliceSpec

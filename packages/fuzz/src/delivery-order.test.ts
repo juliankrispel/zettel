@@ -1,6 +1,7 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
-import { doc, text, pid, tx, spliceAt, materialize, apply, emptyHistory, commit, undo, createAllocator, type Transaction } from "@zettel/model";
+import { doc, text, pid, tx, spliceAt, materialize, apply, emptyHistory, commit, createAllocator, type Transaction } from "@zettel/model";
+import { undo } from "@zettel/test-islands/bound";
 import {
   arbBaseDoc, arbConcurrentPair, arbMarkerBase, arbMarkerPair, arbMultiPeerBase, arbCrossPair,
   arbCoincidentInsertTriple, arbUndoTriple, arbSamePeerDeleteReviveDelete, arbCrossPeerReviveThenDelete,

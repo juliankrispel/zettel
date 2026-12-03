@@ -2,10 +2,11 @@ import { test } from "vitest";
 import fc from "fast-check";
 
 import {
-  pid, text, doc, docAtPath, spliceAt, addMark, removeMark, tx, apply, invert,
+  pid, text, doc, docAtPath, spliceAt, tx, apply,
   positionCount, attributesAt, createAllocator,
   type Doc, type Path, type Op, type IslandRun,
 } from "@zettel/model";
+import { addMark, invert, removeMark } from "@zettel/test-islands/bound";
 import { tableIsland, cellKey } from "@zettel/test-islands";
 import { stableStringify } from "./properties.js";
 

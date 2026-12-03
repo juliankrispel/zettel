@@ -7,7 +7,7 @@ import {
   arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
   type Doc, type IslandRun, type Op, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 
 // A backend constructor: same shape as `arrayStore` (and the future `sumTree`).
 export type StoreFactory = (runs: readonly Run[]) => RunStore;

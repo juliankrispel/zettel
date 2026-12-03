@@ -23,7 +23,8 @@ import {
   apply, fallbackCollector, indent, marker, pid, spliceAt, sumTree, text, tx,
   type Chunk, type Doc, type Fallback, type Run, type RunStore,
 } from "@zettel/model";
-import { projector, debugSetFallbackSinkForTest } from "@zettel/projection";
+import { debugSetFallbackSinkForTest } from "@zettel/projection";
+import { projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 

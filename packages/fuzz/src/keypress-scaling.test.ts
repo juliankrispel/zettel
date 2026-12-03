@@ -7,7 +7,7 @@
 // behind a fast machine.
 import { expect, test } from "vitest";
 import { pid, text, apply, tx, spliceAt, type Doc } from "@zettel/model";
-import { projector } from "@zettel/projection";
+import { projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord, agedRecordBlockOffset } from "./aged-record.js";
 
 const meta = { origin: "t", peer: "a" } as const;

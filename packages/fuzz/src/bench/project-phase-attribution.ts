@@ -4,10 +4,11 @@
 // `projPhaseTimings`, see projector.ts) switched on, attributing the project()
 // wall-time to a specific pass with a NUMBER. Run: pnpm bench:attrib
 import {
-  sumTree, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp,
+  sumTree, pid, text, marker, turnInto, spliceAt, applyOp,
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
-import { projector, setProjPhases, resetProjPhases, projPhaseTimings, type ProjPhaseTimings } from "@zettel/projection";
+import { setProjPhases, resetProjPhases, projPhaseTimings, type ProjPhaseTimings } from "@zettel/projection";
+import { addMark, projector, removeMark } from "@zettel/test-islands/bound";
 
 const mulberry32 = (seed: number): (() => number) => {
   let a = seed >>> 0;

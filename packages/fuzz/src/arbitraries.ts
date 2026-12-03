@@ -1,11 +1,12 @@
 import fc from "fast-check";
 import {
-  pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
+  pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf,
   island,
-  turnInto, indent, apply, emptyHistory, commit, undo, createAllocator, revive, isDeleted, attributesAt,
+  turnInto, indent, apply, emptyHistory, commit, createAllocator, revive, isDeleted, attributesAt,
   pidEquals, markOpAt,
   type Doc, type Run, type Transaction, type Path, type PositionId, type IslandRun,
 } from "@zettel/model";
+import { addMark, removeMark, undo } from "@zettel/test-islands/bound";
 import {
   tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey, probeIsland, setFlag,
 } from "@zettel/test-islands";

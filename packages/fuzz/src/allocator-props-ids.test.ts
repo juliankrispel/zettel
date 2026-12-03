@@ -6,7 +6,7 @@ import {
   createAllocator, doc, findIsland, island, marker, materialize, pid, propsIds, spliceAt, text, tx,
   type Doc, type IslandRun, type Op, type PositionId, type Run, type Transaction,
 } from "@zettel/model";
-import { createTxnLoop } from "@zettel/editor-core";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 import { PROBE_TYPE, probeIsland, type ProbeProps } from "@zettel/test-islands";
 
 const P = pid("s", 1);

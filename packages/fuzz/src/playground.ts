@@ -1,5 +1,5 @@
 import { pid, text, marker, doc, spliceAt, tx, apply, materialize } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 
 const base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hello"));
 const alice = tx({ origin: "alice", peer: "alice" }, spliceAt(base, 6, 0, [text(pid("alice", 0), " world")]));

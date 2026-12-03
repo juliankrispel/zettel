@@ -1,5 +1,6 @@
 import { apply, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, highClock, serialize, deserialize, liveBlockIds, type Doc, type Transaction, type PositionId } from "@zettel/model";
-import { project, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
+import type { BlockNode, ChildNode, ProjTree } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 
 const applyInOrder = (base: Doc, order: readonly Transaction[]): Doc => order.reduce((d, t) => apply(d, t), base);
 

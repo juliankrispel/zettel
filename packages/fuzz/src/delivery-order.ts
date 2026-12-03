@@ -1,5 +1,5 @@
 import { applyOp, docAtPath, materialize, offsetOf, type Doc, type Op, type PositionId, type Transaction } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 
 const stableStringify = (v: unknown): string => {
   if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;

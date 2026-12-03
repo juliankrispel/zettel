@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import {
-  pid, text, marker, doc, sumTree, apply, tx, spliceAt, indent, turnInto, addMark,
-  resolveAnchor, attributesAt, emptyHistory, commit, undo, createAllocator,
+  pid, text, marker, doc, sumTree, apply, tx, spliceAt, indent, turnInto,
+  resolveAnchor, attributesAt, emptyHistory, commit, createAllocator,
   type Doc, type PositionId,
 } from "@zettel/model";
-import { project, projector, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
+import type { BlockNode, ChildNode, ProjTree } from "@zettel/projection";
+import { addMark, project, projector, undo } from "@zettel/test-islands/bound";
 import { rootBlocks } from "@zettel/projection";
 
 // Task 9 (§F) — named regressions pinning the undo-slice behaviors that were the

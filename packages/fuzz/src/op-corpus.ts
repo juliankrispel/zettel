@@ -177,10 +177,11 @@
 // as `RawMember[]` closes that gap structurally.)
 
 import {
-  addMark, apply, indent, marker as markerRun, offsetOf, positionIdAt, retireMark, revive, spliceAt,
+  apply, indent, marker as markerRun, offsetOf, positionIdAt, retireMark, revive, spliceAt,
   text as textRun, turnInto, tx,
   type Doc, type PositionId, type Transaction,
 } from "@zettel/model";
+import { addMark } from "@zettel/test-islands/bound";
 // The two-seat concurrency fixture, imported by name rather than reimplemented -- see `two-seat-duel` below.
 import { shuffleArrivals, twoSeatInterleaving } from "./concurrency-fixture.js";
 

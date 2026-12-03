@@ -1,9 +1,10 @@
 import fc from "fast-check";
 import { expect, test } from "vitest";
 import {
-  pid, text, doc, addMark, removeMark, retireMark, attributesAt, retiredSet,
+  pid, text, doc, retireMark, attributesAt, retiredSet,
   serialize, deserialize, positionCount, type Doc, type MarkOp,
 } from "@zettel/model";
+import { addMark, removeMark } from "@zettel/test-islands/bound";
 
 // The retirement convergence gate: "random interleavings of add /
 // id-remove / re-add across peers converge to identical docs regardless of delivery order; a

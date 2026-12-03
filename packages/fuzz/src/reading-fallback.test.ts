@@ -21,7 +21,7 @@ import {
   recomputeIndex, pid, text, marker, spliceAt, apply, tx, turnInto,
   type Doc, type HintLink,
 } from "@zettel/model";
-import { createTxnLoop } from "@zettel/editor-core";
+import { createTxnLoop } from "@zettel/test-islands/bound";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 

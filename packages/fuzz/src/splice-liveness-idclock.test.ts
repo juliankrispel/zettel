@@ -1,9 +1,10 @@
 import { test, expect } from "vitest";
 import {
   doc, marker, text, pid, apply, materialize, isDeleted, offsetOf, spliceAt, tx,
-  createAllocator, emptyHistory, commit, undo, redo,
+  createAllocator, emptyHistory, commit,
   type Doc, type History, type Splice,
 } from "@zettel/model";
+import { undo, redo } from "@zettel/test-islands/bound";
 
 // The splice analog of packages/model/src/history.idclock.test.ts: ONE shared allocator for
 // edits AND undo/redo (the unified id clock, Task 1's fix), this time exercised against

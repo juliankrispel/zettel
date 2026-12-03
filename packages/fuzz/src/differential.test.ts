@@ -8,7 +8,7 @@ import {
   debugLiveIslandLeafVisits, debugResetLiveIslandLeafVisits, deserialize, serialize,
   type Doc, type IslandRun, type PositionId, type Run, type RunStore, type IdMap,
 } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { differential, makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 import { buildAgedRecord } from "./aged-record.js";
 import { arbBaseRuns, arbSpecs, arbBigBaseRuns, arbBigSpecs } from "./differential-corpus.js";

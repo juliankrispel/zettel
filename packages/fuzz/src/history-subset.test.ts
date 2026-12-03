@@ -4,10 +4,11 @@
 import { expect, test } from "vitest";
 import fc from "fast-check";
 import {
-  addMark, doc, marker, pid, positionCount, removeMark, serialize, spliceAt, sumTree, text, tx,
+  doc, marker, pid, positionCount, serialize, spliceAt, sumTree, text, tx,
   type Doc, type PositionId, type Splice, type Transaction,
 } from "@zettel/model";
-import { createTxnLoop, type TxnLoop } from "@zettel/editor-core";
+import type { TxnLoop } from "@zettel/editor-core";
+import { addMark, createTxnLoop, removeMark } from "@zettel/test-islands/bound";
 import { opDeps, rawDeliver } from "./delivery-order.js";
 
 // The position ids a transaction needs present before it can be delivered raw: every op's

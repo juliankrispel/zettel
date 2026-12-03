@@ -33,12 +33,12 @@
 // Run: `pnpm bench:projection` (node --expose-gc --max-old-space-size, see package.json).
 
 import {
-  sumTree, arrayStore, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp,
+  sumTree, arrayStore, pid, text, marker, turnInto, spliceAt, applyOp,
   materialize,
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
-import { projector, project } from "@zettel/projection";
+import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
 import { stableStringify } from "../conformance.js";
 import { PerformanceObserver } from "node:perf_hooks";
 

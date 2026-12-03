@@ -10,12 +10,12 @@
 // Run: pnpm exec tsx packages/fuzz/src/sample-corrections.ts
 
 import {
-  pid, text, marker, doc, tx, apply, spliceAt, turnInto, indent, addMark,
+  pid, text, marker, doc, tx, apply, spliceAt, turnInto, indent,
   materialize,
 } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
 import type { Doc, PositionId } from "@zettel/model";
-import { project, corrections } from "@zettel/projection";
+import { addMark, corrections, project } from "@zettel/test-islands/bound";
 import type { BlockNode, ChildNode, ProjTree } from "@zettel/projection";
 
 const idStr = (p: PositionId): string => `${p.peer}:${p.counter}`;

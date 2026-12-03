@@ -10,9 +10,10 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
-  doc, marker, apply, tx, spliceAt, text, pid, pidEquals, createAllocator, emptyHistory, commit, undo, redo,
+  doc, marker, apply, tx, spliceAt, text, pid, pidEquals, createAllocator, emptyHistory, commit,
   materialize, positionCount, type Doc, type Transaction, type Op, type Allocator, type PositionId,
 } from "@zettel/model";
+import { undo, redo } from "@zettel/test-islands/bound";
 import { arbBaseDoc, arbEditFor, counterAbove } from "./arbitraries.js";
 import { causalOrders, rawDeliver, deliveryOrderFree, type DeliveryDivergence } from "./delivery-order.js";
 
