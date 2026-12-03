@@ -1,11 +1,11 @@
-import { defaultSchema, indent, tx, pid, type Doc, type Op, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
+import { indent, tx, pid, type Doc, type Op, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { segment } from "./segment.js";
 
 export interface Repair { readonly reason: string; readonly markerId: PositionId; readonly tx: Transaction }
 const key = (p: PositionId) => `${p.peer}:${p.counter}`;
 
-export const corrections = (doc: Doc, schema: Schema = defaultSchema): Repair[] => {
+export const corrections = (doc: Doc, schema: Schema): Repair[] => {
   // marker items from the shared segmentation pass, in document order, with effective type/parent already resolved
   const raws: RawBlock[] = segment(doc, [], { schema }).items.filter((i) => i.kind === "marker").map((i) => i.block);
   const byId = new Map(raws.map((b) => [key(b.id), b]));

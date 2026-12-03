@@ -7,7 +7,7 @@
 // diffing them would read that disagreement as a real edit.
 // packages/view-dom/src/block-text.ts:98-121 writes the boundary down in full: `mount()` has no
 // option that can produce such a DOM, and nothing here gives it one. This backs a `render()`.
-import { defaultSchema, type Doc, type Schema } from "@zettel/model";
+import type { Doc, Schema } from "@zettel/model";
 import type { ProjTree } from "./tree.js";
 import type { Decoration } from "./segment.js";
 import type { ChangeSet } from "./change-set.js";
@@ -21,7 +21,7 @@ import { project } from "./project.js";
 const memo = new WeakMap<Schema, WeakMap<object, Map<string, ProjTree>>>();
 
 export const diffReading = (
-  doc: Doc, changes: ChangeSet, decorations?: readonly Decoration[], schema: Schema = defaultSchema,
+  doc: Doc, changes: ChangeSet, decorations: readonly Decoration[] | undefined, schema: Schema,
 ): ProjTree => {
   // Decorations are caller state and change per keystroke on a live surface; a reading cached
   // across them would be served stale. Only the undecorated reading is cached -- which is the one

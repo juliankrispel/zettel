@@ -1,4 +1,4 @@
-import { attrsEqual, defaultSchema, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
+import { attrsEqual, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -79,10 +79,10 @@ export interface ProjectOpts {
    */
   readonly changes?: ChangeSet;
   /**
-   * The nesting rules the reading corrects against. Absent ⇒ `defaultSchema`. Slot docs
-   * inside islands are read with the same schema as the doc that holds them.
+   * The nesting rules the reading corrects against. Slot docs inside islands are read with the
+   * same schema as the doc that holds them.
    */
-  readonly schema?: Schema;
+  readonly schema: Schema;
 }
 
 // Sweep decorations into a per-offset canonical class lookup: for an offset, the class is
@@ -148,7 +148,7 @@ export const islandAttrs = (
 
 // 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
-export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
+export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts: ProjectOpts): Segmentation => {
   const items: SegItem[] = [];
   const classAt = buildClassAt(resolveDecorations(doc, decorations));
   // Mark attributes come from the index, NOT from `attributesAt(doc, offset)` per offset.
@@ -162,7 +162,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
   const marks = buildMarkIndex(doc);
   // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
   const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
-  const { schema = defaultSchema } = opts ?? {};
+  const { schema } = opts;
   const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, { schema });
   let offset = 0;
   for (const r of doc.store.runs()) {

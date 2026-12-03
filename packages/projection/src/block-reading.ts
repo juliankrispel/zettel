@@ -1,6 +1,6 @@
 import {
   anchorAt, arrayStore, resolveAnchor, serializePositionId, scopedReading, retiredSet, isLiveClaim,
-  blockContent, defaultSchema, type Doc, type PositionId,
+  blockContent, type Doc, type PositionId,
 } from "@zettel/model";
 import { segment, mergeInline, isUnknownBlock, type ProjectOpts } from "./segment.js";
 import type { BlockNode } from "./tree.js";
@@ -12,7 +12,7 @@ import type { BlockNode } from "./tree.js";
 // whole-document path gives: `blockContent` already carries this block's tombstones in its runs
 // (model/src/block-reading.ts pushes a deleted run before skipping it), and a tombstone advances
 // no live offset, so `width` and every offset below are unchanged by showing one.
-export const readBlockProjection = (doc: Doc, id: PositionId, opts?: ProjectOpts): { block: BlockNode; width: number } | null => {
+export const readBlockProjection = (doc: Doc, id: PositionId, opts: ProjectOpts): { block: BlockNode; width: number } | null => {
   const offset = doc.store.offsetOf(id);
   if (offset === null || doc.store.isDeleted(id)) return null;
   const content = blockContent(doc, id);
@@ -44,7 +44,7 @@ export const readBlockProjection = (doc: Doc, id: PositionId, opts?: ProjectOpts
   const marker = items[0];
   if (marker?.kind !== "marker") return null;
   const { parent: _parent, ...props } = marker.block;
-  const { schema = defaultSchema } = opts ?? {};
+  const { schema } = opts;
   const unknown = isUnknownBlock(props, schema) ? { unknown: true as const } : {};
   return { block: { kind: "block", ...props, ...unknown,
     inline: mergeInline(items.flatMap(item => item.kind === "inline" ? [item.node] : [])), children: [],

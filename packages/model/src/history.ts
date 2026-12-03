@@ -2,7 +2,6 @@ import type { PeerId, Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { apply, invert, compose, type Transaction } from "./transaction.js";
 import type { Schema } from "./schema.js";
-import { defaultSchema } from "./default-schema.js";
 
 export type EntryKind = "edit" | "undo" | "redo";
 export interface HistoryEntry {
@@ -55,7 +54,7 @@ const stamped = (t: Transaction, clock: number): Transaction => {
 };
 
 export const undo = (
-  h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema = defaultSchema,
+  h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema,
 ): { doc: Doc; history: History } => {
   if (alloc.peer !== h.peer) throw new Error("undo: allocator peer must match history peer");
   // Walk the log-derived frontier: the most-recent LIVE edit unit (NOT the tail), so a second
@@ -80,7 +79,7 @@ export const undo = (
 };
 
 export const redo = (
-  h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema = defaultSchema,
+  h: History, doc: Doc, alloc: Allocator, clock: number, schema: Schema,
 ): { doc: Doc; history: History } => {
   if (alloc.peer !== h.peer) throw new Error("redo: allocator peer must match history peer");
   // Log-derived redo frontier: the most-recently-undone-not-redone unit + its undo entry.

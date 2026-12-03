@@ -1,5 +1,5 @@
 import {
-  resolveAnchor, pidEquals, defaultSchema,
+  resolveAnchor, pidEquals,
   type ChunkId, type Doc, type FallbackSink, type PositionId, type Run, type Schema,
 } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, ProjTree } from "./tree.js";
@@ -306,7 +306,7 @@ const fullRecompute = (
 // which ones a mark touches. No classes — a factory closing over mutable cache
 // state, returning a frozen object. A projector is bound to the schema it was created with:
 // every reading it returns, island slots included, corrects nesting against that schema.
-export const projector = (schema: Schema = defaultSchema): Projector => {
+export const projector = (schema: Schema): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
   // ISLAND SLOT MEMO. Keyed on the slot Doc's OBJECT IDENTITY, which is a sound key precisely

@@ -1,4 +1,4 @@
-import { doc, marker, text, pid, materialize, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, materialize, defaultSchema, type Doc } from "@zettel/model";
 import { mount } from "../src/index.js";
 
 // M1 Task 7 (G-A5) fixture: the smallest possible real-browser host for
@@ -26,7 +26,7 @@ const host = document.getElementById("editor")!;
 // position in agreement, including at a block's trailing edge.
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
-const handle = mount(host as HTMLElement, start, { peer: "a" });
+const handle = mount(host as HTMLElement, start, { peer: "a", schema: defaultSchema });
 
 // The e2e's hooks: materialize() for the model-side read-back, escapes() --
 // mount.ts's "DOM mutations that slipped past our preventDefault control"

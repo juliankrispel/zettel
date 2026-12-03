@@ -1,4 +1,4 @@
-import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
+import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, defaultSchema, type Doc } from "@zettel/model";
 import { defaultKeys, keymap, mount, promptLink } from "../src/index.js";
 
 // Demo/tracer harness: mounts the model-authoritative contenteditable loop on
@@ -66,6 +66,7 @@ const host = document.getElementById("editor")!;
 // (nothing staged) reads back as `null`, matching promptLink's own
 // "null = cancel" contract (see default-keys.ts).
 const handle = mount(host as HTMLElement, start, {
+  schema: defaultSchema,
   keys: [keymap({ "Mod-k": [promptLink(() => {
     const v = (window as any).__nextPromptResult;
     return v === undefined ? null : v;

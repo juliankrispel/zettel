@@ -6,7 +6,6 @@ import { carryHighClock } from "./high-clock.js";
 import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 import type { Schema } from "./schema.js";
-import { defaultSchema } from "./default-schema.js";
 import type { SkipSink } from "./skip.js";
 
 // `clock` is the transaction's Lamport clock. It decides a last-writer-wins race before the
@@ -81,7 +80,7 @@ const invertSplice = (s: Splice, alloc: Allocator): Splice => {
 // invert-domain-equivalence.test.ts can build both inverses from identical inputs.
 export const invertWith = (
   t: Transaction, before: Doc, alloc: Allocator | undefined, mode: "full" | "restricted",
-  schema: Schema = defaultSchema,
+  schema: Schema,
 ): Transaction => {
   // Every trial apply below runs at `t`'s OWN clock. The inverse is a diff of what `t` actually
   // won against `before`, and under clock-first last-writer-wins a trial at clock 0 would lose
@@ -129,7 +128,7 @@ export const invertWith = (
   return { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };
 };
 
-export const invert = (t: Transaction, before: Doc, alloc?: Allocator, schema: Schema = defaultSchema): Transaction =>
+export const invert = (t: Transaction, before: Doc, alloc: Allocator | undefined, schema: Schema): Transaction =>
   invertWith(t, before, alloc, "restricted", schema);
 
 export const compose = (a: Transaction, b: Transaction): Transaction => ({

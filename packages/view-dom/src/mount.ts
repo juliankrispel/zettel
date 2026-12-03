@@ -1,4 +1,4 @@
-import { apply, canonicalJson, defaultSchema, ROOT, materializeRange, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
+import { apply, canonicalJson, ROOT, materializeRange, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
@@ -394,7 +394,7 @@ export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[
 export const mount = (
   rootEl: HTMLElement,
   initialDoc: Doc,
-  opts?: {
+  opts: {
     peer?: string;
     // Paint-decoration provider (editor's per-block tokenize memo, Task 4):
     // called with the CURRENT `doc` on every `p.project(doc, ...)` call below
@@ -432,8 +432,7 @@ export const mount = (
     // names whatever the schema says: the Enter and Backspace rules and block insertion, until
     // those commands move to the schema. Rich paste writes a block type the schema does not know
     // as its text block, and drops a mark or attribute it does not declare.
-    // Omitted -> `defaultSchema`, byte-identical to prior behaviour.
-    schema?: Schema;
+    schema: Schema;
     // The views this surface draws and asks on paste, each declared by `schema`: a listed entry
     // the schema does not declare, one listed twice, or one that declares a mark's value or an
     // attribute or prop with a different type than the schema does, throws before anything is
@@ -471,7 +470,7 @@ export const mount = (
     paste?: readonly PasteHandler[];
   },
 ): MountHandle => {
-  const { schema = defaultSchema, keys = defaultKeys, paste = [defaultPaste()] } = opts ?? {};
+  const { schema, keys = defaultKeys, paste = [defaultPaste()] } = opts;
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {

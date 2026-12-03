@@ -1,4 +1,4 @@
-import { spliceAt, text, marker, tx, positionCount, attributesAt, defaultSchema, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
+import { spliceAt, text, marker, tx, positionCount, attributesAt, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
 import type { Span } from "./hidden-span.js";
 
 // Range-based intent: every intent now carries the model-offset span
@@ -41,7 +41,7 @@ export const planEdit = (
   intent: Intent,
   group: string | undefined,
   spans: readonly Span[] | undefined,
-  schema: Schema = defaultSchema,
+  schema: Schema,
 ): { txn: Transaction; caretAfter: number } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
   const count = positionCount(doc);

@@ -5,7 +5,7 @@
 // export that dropped them silently would be lossy in the way that is hardest to notice:
 // the file looks complete. So every one of them goes out through the skip sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
-import { defaultSchema, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Schema, type SkipSink } from "@zettel/model";
+import type { AttrTypes, AttrValue, AttrValues, BlockDef, Doc, MarkDef, Schema, SkipSink } from "@zettel/model";
 import { attrFits, project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
 import { serialize } from "./serialize.js";
 
@@ -254,7 +254,7 @@ const blocksOf = (nodes: readonly ProjChild[], cx: Cx): Block[] => {
  * `schema` is the nesting the reading corrects against before export; `writers` spell the
  * host's own blocks and marks.
  */
-export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema: Schema = defaultSchema, writers: readonly MarkdownWriter[] = []): Block[] =>
+export const fromDoc = (doc: Doc, onSkip: SkipSink | undefined, schema: Schema, writers: readonly MarkdownWriter[] = []): Block[] =>
   blocksOf(project(doc, undefined, { schema }).children, {
     onSkip,
     blocks: new Map(writers.filter(isBlockWriter).map((w) => [w.definition.name, w])),
@@ -262,6 +262,6 @@ export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema: Schema = defaultSch
   });
 
 /** The record as Markdown: `fromDoc` written by `serialize`. */
-export const toMarkdown = (doc: Doc, { schema = defaultSchema, writers = [], onSkip }: {
-  readonly schema?: Schema | undefined; readonly writers?: readonly MarkdownWriter[] | undefined; readonly onSkip?: SkipSink | undefined;
-} = {}): string => serialize(fromDoc(doc, onSkip, schema, writers));
+export const toMarkdown = (doc: Doc, { schema, writers = [], onSkip }: {
+  readonly schema: Schema; readonly writers?: readonly MarkdownWriter[] | undefined; readonly onSkip?: SkipSink | undefined;
+}): string => serialize(fromDoc(doc, onSkip, schema, writers));

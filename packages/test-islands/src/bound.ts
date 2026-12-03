@@ -2,7 +2,7 @@
 // functions under the same names, each calling the real one, with the schema optional and the
 // built-in vocabulary (`defaultSchema`) filled in when it is left out, so a test written against
 // the default vocabulary need not name it at every call. Non-test source of a shipped package must
-// not import this module: scripts/bound-is-tests-only.test.ts fails if one does.
+// not import this module: rule 2 of scripts/schema-is-explicit.test.ts fails if one does.
 import * as M from "@zettel/model";
 import * as P from "@zettel/projection";
 import { segment as segmentWith } from "@zettel/projection/src/segment.js";

@@ -8,7 +8,6 @@ import type { Doc } from "./doc.js";
 import type { MarkChange } from "./ops.js";
 import type { Path } from "./islands.js";
 import type { Schema } from "./schema.js";
-import { defaultSchema } from "./default-schema.js";
 
 // A stamp: the writing transaction's clock rides on the id (absent at 0), so the winner picks
 // compare clock first, name second. Identity (`pidEquals`, `serializePositionId`) ignores it.
@@ -107,10 +106,13 @@ export const attributesAt = (doc: Doc, offset: number): Attrs => {
 export interface MarkTypeConfig { readonly startBias: Bias; readonly endBias: Bias }
 
 export const addMark = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value?: unknown, path?: Path,
-  schema: Schema = defaultSchema,
+  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value: unknown, path: Path | undefined,
+  schema: Schema,
+): MarkChange => addWith(doc, from, to, type, id, value, path, schema.markBias(type));
+
+const addWith = (
+  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value: unknown, path: Path | undefined, c: MarkTypeConfig,
 ): MarkChange => {
-  const c = schema.markBias(type);
   const start = anchorAt(doc, from, c.startBias);
   const end = anchorAt(doc, to, c.endBias);
   const markOp: MarkOp = value === undefined
@@ -121,8 +123,8 @@ export const addMark = (
 };
 
 export const removeMark = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId, path?: Path,
-  schema: Schema = defaultSchema,
+  doc: Doc, from: number, to: number, type: string, id: MarkOpId, path: Path | undefined,
+  schema: Schema,
 ): MarkChange => {
   const c = schema.markBias(type);
   const markOp: MarkOp = { id, type, action: "remove", start: anchorAt(doc, from, c.startBias), end: anchorAt(doc, to, c.endBias) };
@@ -171,15 +173,17 @@ export const parentAt = (doc: Doc, markerOffset: number): PositionId | "root" | 
 };
 
 // `blockType` and `parent` are structural: every schema gives them the non-expanding rule, so
-// these two writers take no schema and the edge rule they get is the same whichever one is in use.
+// these two writers take no schema and write that rule themselves.
+const FIXED: MarkTypeConfig = { startBias: "before", endBias: "after" };
+
 export const turnInto = (doc: Doc, markerId: PositionId, blockType: string, id: MarkOpId, path?: Path): MarkChange => {
   const off = offsetOf(doc, markerId);
   if (off === null) throw new RangeError("turnInto: marker not found");
-  return addMark(doc, off, off + 1, "blockType", id, blockType, path);
+  return addWith(doc, off, off + 1, "blockType", id, blockType, path, FIXED);
 };
 
 export const indent = (doc: Doc, markerId: PositionId, parent: PositionId | "root", id: MarkOpId, path?: Path): MarkChange => {
   const off = offsetOf(doc, markerId);
   if (off === null) throw new RangeError("indent: marker not found");
-  return addMark(doc, off, off + 1, "parent", id, parent, path);
+  return addWith(doc, off, off + 1, "parent", id, parent, path, FIXED);
 };

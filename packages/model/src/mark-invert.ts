@@ -9,7 +9,6 @@ import type { Op, MarkChange } from "./ops.js";
 import { docAtPath, type Path } from "./islands.js";
 import { findIslandAt } from "./resolve-island.js";
 import type { Schema } from "./schema.js";
-import { defaultSchema } from "./default-schema.js";
 
 const sameMarkValue = (a: unknown, b: unknown): boolean => a === b || (a === undefined && b === undefined);
 const pathKey = (p: Path | undefined): string => (p ? JSON.stringify(p) : "");
@@ -78,7 +77,7 @@ const emitSegment = (
 // Whole-transaction base-diff: for each touched (path,type), restore `before`'s marks over `D`.
 export const diffMarks = (
   before: Doc, D: Doc, ops: readonly Op[], alloc: Allocator, mode: "full" | "restricted" = "full",
-  schema: Schema = defaultSchema,
+  schema: Schema,
 ): Op[] => {
   const groups = new Map<string, { path: Path | undefined; marks: MarkChange[]; deleteIds: string[][] }>();
   for (const op of ops) {

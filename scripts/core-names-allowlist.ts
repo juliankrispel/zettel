@@ -15,34 +15,22 @@
 // They count LINES, not hits: a line naming three types counts once.
 
 export const ALLOWED: Readonly<Record<string, number>> = {
-  "packages/editor-core/src/txn-loop.ts": 2,
   "packages/editor/src/editor.ts": 23,
   "packages/editor/src/index.ts": 6,
   "packages/editor/src/keybindings.ts": 6,
   "packages/editor/src/markdown-paste.ts": 16,
   "packages/editor/src/markdown-typing.ts": 6,
   "packages/model/src/default-schema.ts": 33,
-  "packages/model/src/history.ts": 3,
-  "packages/model/src/mark-invert.ts": 2,
-  "packages/model/src/marks.ts": 3,
   "packages/model/src/ops.ts": 2,
-  "packages/model/src/transaction.ts": 3,
-  "packages/projection/src/adjacent-lists.ts": 5,
-  "packages/projection/src/block-reading.ts": 2,
-  "packages/projection/src/diff-reading.ts": 2,
-  "packages/projection/src/project.ts": 2,
-  "packages/projection/src/projector.ts": 2,
-  "packages/projection/src/repairs.ts": 2,
-  "packages/projection/src/segment.ts": 2,
+  "packages/projection/src/adjacent-lists.ts": 2,
   "packages/view-dom/src/clipboard-html.ts": 2,
   "packages/view-dom/src/default-keys.ts": 21,
   "packages/view-dom/src/default-paste.ts": 1,
   "packages/view-dom/src/default-views.ts": 22,
   "packages/view-dom/src/index.ts": 4,
-  "packages/view-dom/src/input.ts": 6,
-  "packages/view-dom/src/mount.ts": 15,
+  "packages/view-dom/src/input.ts": 4,
+  "packages/view-dom/src/mount.ts": 14,
   "packages/view-dom/src/render.ts": 3,
-  "packages/view-dom/src/to-html.ts": 2,
 };
 
 // Hits read and judged NOT to name a built-in type: the same characters used as something else

@@ -188,7 +188,7 @@ export const toHtml = (doc: Doc, opts?: { schema?: Schema | undefined; views?: r
 
 /** The document as Markdown, read against `schema` (`editorSchema` when omitted). `writers` spell the
  *  host's own blocks and marks; what has no spelling is told to `onSkip`. */
-export const toMarkdown = (doc: Doc, opts: NonNullable<Parameters<typeof markdownOf>[1]> = {}): string => markdownOf(doc, { ...opts, schema: opts.schema ?? editorSchema });
+export const toMarkdown = (doc: Doc, opts: Omit<Parameters<typeof markdownOf>[1], "schema"> & { readonly schema?: Schema | undefined } = {}): string => markdownOf(doc, { ...opts, schema: opts.schema ?? editorSchema });
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });

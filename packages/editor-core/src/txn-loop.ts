@@ -34,7 +34,6 @@ import {
   pid,
   propsIds,
   recordHint,
-  defaultSchema,
   type Allocator,
   type Anchor,
   type Doc,
@@ -231,10 +230,10 @@ const observeDoc = (alloc: Allocator, d: Doc): void => {
 
 export const createTxnLoop = (
   initialDoc: Doc,
-  opts?: { peer?: string; alloc?: Allocator; onSkip?: SkipSink; schema?: Schema },
+  opts: { peer?: string; alloc?: Allocator; onSkip?: SkipSink; schema: Schema },
 ): TxnLoop => {
   let doc = initialDoc;
-  const { schema = defaultSchema } = opts ?? {};
+  const { schema } = opts;
   // The session Allocator. DEFAULT (no `opts.alloc`): a fresh `createAllocator(peer, 1)` -- a
   // distinct peer from the base doc's authors, so its ids never collide with the seed (the
   // long-standing contract; unchanged for every existing consumer). INJECTED (`opts.alloc`): the
