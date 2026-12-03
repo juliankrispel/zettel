@@ -187,6 +187,20 @@ test("Backspace at the start of a first list item with a sub-list inside a callo
   expect(shape(ed())).toBe('callout "hello"\n  paragraph "one"\n  list\n    list-item "two"');
 });
 
+test("Shift-Tab on a list item with a heading inside, in a callout, changes nothing: a callout cannot hold a heading", async () => {
+  const C = pid("c", 0), L = pid("l", 0), I = pid("i", 0), H = pid("h", 0);
+  editor = createCalloutEditor({ peer: "me", doc: doc(
+    marker(C, "callout"), text(pid("c", 1), "hi"),
+    marker(L, "list", {}, C),
+    marker(I, "list-item", {}, L), text(pid("i", 1), "one"),
+    marker(H, "heading", {}, I), text(pid("h", 1), "h"),
+  ) }).mount(el);
+  const before = shape(ed());
+  caret(el.querySelector("aside li")!, 1);
+  await press(el, "Tab", { shift: true });
+  expect(shape(ed())).toBe(before);
+});
+
 test("Enter in an empty paragraph that is not the callout's last makes another paragraph after it, inside the callout", async () => {
   await calloutOf("hello");
   caret(el.querySelector("aside")!, TONE + 5);

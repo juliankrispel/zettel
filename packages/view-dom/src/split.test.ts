@@ -412,7 +412,8 @@ test("keys: [] and Enter in a quoted paragraph", () => {
 });
 
 for (const [where, lo, hi, after, caret] of [
-  ["at the start of", 1, 1, 'blockquote\n  paragraph "quoted"', 2],
+  // At the start, an empty paragraph goes first too, so the Enter makes a line.
+  ["at the start of", 1, 1, 'blockquote\n  paragraph\n  paragraph "quoted"', 3],
   ["over a range in", 2, 4, 'blockquote "q"\n  paragraph "oted"', 3],
   ["over a selected island in", 3, 4, 'blockquote "qu"\n  paragraph "oted"', 4],
 ] as const) {
@@ -495,13 +496,13 @@ for (const [where, d, lo, hi, after] of [
     marker(P("p"), "paragraph", {}, A), text(P("p", 1), "bc"),
     marker(B, "list-item", {}, L), text(P("b", 1), "d"),
   ), 5, 5, ['list\n  list-item "a"\n    paragraph "b"\n    paragraph "c"\n  list-item "d"', 6, "a:0"]],
-  // The paragraph leaves for the top level: stored between the items, drawn after the list.
+  // Its item is not the list's last, so it does not leave: another paragraph follows it.
   ["on an empty last paragraph inside a list item", doc(
     marker(L, "list"),
     marker(A, "list-item", {}, L), text(P("a", 1), "a"),
     marker(P("p"), "paragraph", {}, A),
     marker(B, "list-item", {}, L), text(P("b", 1), "d"),
-  ), 4, 4, ['list\n  list-item "a"\n  list-item "d"\nparagraph', 4, "root"]],
+  ), 4, 4, ['list\n  list-item "a"\n    paragraph\n    paragraph\n  list-item "d"', 5, "a:0"]],
   ["mid-text in a list item with no parent", doc(
     marker(A, "list-item"), text(P("a", 1), "ab"),
   ), 2, 2, ['list\n  list-item "a"\n    paragraph "b"', 3, "a:0"]],
@@ -579,6 +580,71 @@ test("pin: Shift-Tab on an item with a sub-list, in a list inside a quote", () =
   select(4);
   key("Tab", true);
   expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  paragraph "a"\n  list\n    list-item "c"\n  list\n    list-item "b"', { from: 3, to: 3 }, { type: "paragraph", parent: "q:0" }]);
+});
+
+test("Shift-Tab on an item with a child the quote cannot hold changes nothing", () => {
+  const d = doc(
+    marker(Q, "blockquote"),
+    marker(L, "list", {}, Q),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(P("k"), "code", {}, A), text(P("k", 1), "code"),
+    marker(B, "list-item", {}, L), text(P("b", 1), "b"),
+  );
+  start(d);
+  const before = shape();
+  select(4);
+  key("Tab", true);
+  expect([shape(), h().selectionOffsets()]).toEqual([before, { from: 4, to: 4 }]);
+});
+
+for (const [where, d, lo, hi, after] of [
+  ["from the empty last line of a quote", doc(
+    marker(Q, "blockquote"),
+    marker(P("a"), "paragraph", {}, Q), text(P("a", 1), "a"),
+    marker(P("e"), "paragraph", {}, Q),
+    marker(P("x"), "paragraph"), text(P("x", 1), "xyz"),
+  ), 4, 7, 'blockquote\n  paragraph "a"\n  paragraph\n  paragraph "z"'],
+  ["from the empty last paragraph of a details", doc(
+    marker(D, "details"), text(P("d", 1), "W"),
+    marker(P("e"), "paragraph", {}, D),
+    marker(P("x"), "paragraph"), text(P("x", 1), "xyz"),
+  ), 3, 6, 'details "W"\n  paragraph\n  paragraph "z"'],
+] as const) {
+  test(`Enter over a range ${where} into the next block deletes the range`, () => {
+    start(d);
+    select(lo, hi);
+    enter();
+    expect([shape(), h().selectionOffsets()]).toEqual([after, { from: lo + 1, to: lo + 1 }]);
+  });
+}
+
+test("Enter on an empty last paragraph of a list item that is not the last item stays where the caret is", () => {
+  start(doc(
+    marker(Q, "blockquote"),
+    marker(L, "list", {}, Q),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(P("p"), "paragraph", {}, A),
+    marker(B, "list-item", {}, L), text(P("b", 1), "b"),
+  ));
+  select(5);
+  enter();
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  list\n    list-item "a"\n      paragraph\n      paragraph\n    list-item "b"', { from: 6, to: 6 }, { type: "paragraph", parent: "a:0" }]);
+});
+
+test("Enter in an empty top-level list item makes the schema's text block", () => {
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", root: ["line", "list"], use: [defaultDefinitions, defineBlock("line")] });
+  start(doc(marker(L, "list"), marker(A, "list-item", {}, L)), { schema: lines, views: defaultViews });
+  select(2);
+  enter();
+  expect(newBlock()).toEqual({ type: "line", parent: "root" });
+});
+
+test("Enter in a details summary opens the details", async () => {
+  start(doc(marker(D, "details"), text(P("d", 1), "Why"), marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x")));
+  select(4);
+  enter();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(root.querySelector("details")!.open).toBe(true);
 });
 
 test("Enter in a list inside a table cell splits in that cell", () => {

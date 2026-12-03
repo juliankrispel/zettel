@@ -42,14 +42,13 @@ export const pullIntoListItem: Command = (state) => {
 // The block at the selection's start.
 const startBlock = (s: EditorSelection): BlockHandle => (s.kind === "range" ? s.start.block : s.block);
 
-const paragraph = defaultBlocks.paragraph;
 const listItem = defaultBlocks["list-item"];
 const details = defaultBlocks.details;
 const link = defaultMarks.link;
 
 // `block` becomes a `type` where it stands, inside `under` (the top level when undefined); nothing
 // is deleted, and the caret goes to its start.
-const leave = (state: EditorState, block: BlockHandle, type = paragraph.name, under?: BlockHandle) => ({
+const leave = (state: EditorState, block: BlockHandle, type = state.schema.textBlock, under?: BlockHandle) => ({
   ops: [turnInto(state.doc, block.id, type, state.id()), indent(state.doc, block.id, under?.id ?? ROOT, state.id())],
   selection: { anchor: { block: block.id, offset: 0 } },
 });
@@ -76,20 +75,22 @@ const splitListOps = (state: EditorState, item: BlockHandle, list: BlockHandle, 
 };
 
 // The ops that take `item` out of every list: it becomes a top-level `type` where it stands.
-const unlistOps = (state: EditorState, item: BlockHandle, type = paragraph.name): readonly Op[] =>
+const unlistOps = (state: EditorState, item: BlockHandle, type = state.schema.textBlock): readonly Op[] =>
   [...leave(state, item, type).ops, ...(item.parent === undefined ? [] : splitListOps(state, item, item.parent, undefined))];
 
 // The ops that move `item` one level out: an item of a sub-list becomes an item of the list above,
 // and its later siblings its children; an item of a list inside a block that can hold the text
-// block becomes one there with its children after it, and of a top-level list a paragraph; its
-// later siblings a list after it, numbered when its list was. A list left with no item before it
-// goes. An item drawn in no list becomes a paragraph where it stands.
+// block becomes one there with its children after it (nothing moves when that block cannot hold
+// them all), and of a top-level list the text block; its later siblings a list after it, numbered
+// when its list was. A list left with no item before it goes. An item drawn in no list becomes
+// the text block where it stands.
 const outdentOps = (state: EditorState, item: BlockHandle): readonly Op[] => {
   const list = item.parent;
   if (list?.parent === undefined) return unlistOps(state, item);
   const up = list.parent;
   if (!state.schema.canContain(up.parent?.type ?? ROOT, item.type) && holdsText(state, up)) {
-    return [...leave(state, item, state.schema.textBlock, up).ops, ...item.children.map((child) => indent(state.doc, child.id, up.id, state.id())), ...splitListOps(state, item, list, up.id)];
+    if (item.children.some((child) => !state.schema.canContain(up.type, child.type))) return [];
+    return [...leave(state, item, undefined, up).ops, ...item.children.map((child) => indent(state.doc, child.id, up.id, state.id())), ...splitListOps(state, item, list, up.id)];
   }
   return [indent(state.doc, item.id, up.parent?.id ?? ROOT, state.id()), ...splitListOps(state, item, list, item.id)];
 };
@@ -216,28 +217,37 @@ export const splitListItem: Command = (state) => {
   });
 };
 
-// Enter in an empty block with nothing inside removes structure, and deletes nothing. A block that
-// can hold the schema's text block becomes one where it stands, at the top level when its parent
-// cannot hold one. The empty last block of a block that can hold one becomes one after it, in the
-// nearest block above that can hold one, else at the top level.
+// Enter at a caret in an empty block with nothing inside removes structure, and deletes nothing. A
+// block that can hold the schema's text block becomes one where it stands, at the top level when
+// its parent cannot hold one. The empty last block of a block that can hold one becomes one after
+// it, in the nearest block above that can hold one, else at the top level, when every block it
+// climbs out of on the way is the last in its parent; otherwise null.
 export const leaveContainer: Command = (state) => {
-  const block = startBlock(state.selection), parent = block.parent, t = state.schema.textBlock;
-  if (!block.isEmpty || block.children.length > 0) return null;
-  if (holdsText(state, block)) return leave(state, block, t, holdsText(state, parent) ? parent : undefined);
-  const last = parent?.children.at(-1);
-  if (last === undefined || !pidEquals(last.id, block.id) || !holdsText(state, parent)) return null;
-  let up = parent?.parent;
-  while (up !== undefined && !holdsText(state, up)) up = up.parent;
-  return leave(state, block, t, up);
+  const s = state.selection;
+  if (s.kind !== "cursor" || !s.block.isEmpty || s.block.children.length > 0) return null;
+  const block = s.block, parent = block.parent;
+  if (holdsText(state, block)) return leave(state, block, undefined, holdsText(state, parent) ? parent : undefined);
+  if (parent === undefined || !holdsText(state, parent)) return null;
+  let b: BlockHandle = block, up: BlockHandle | undefined = parent;
+  do {
+    const last = up.children.at(-1);
+    if (last === undefined || !pidEquals(last.id, b.id)) return null;
+    b = up;
+    up = up.parent;
+  } while (up !== undefined && !holdsText(state, up));
+  return leave(state, block, undefined, up);
 };
 
 // Enter in a block that can hold the schema's text block makes one first inside it, of what
-// follows the caret; in a block inside one, one after it there. Elsewhere it is left to the plain
-// split.
+// follows the caret, after an empty one when the caret is at the start of its own text; in a block
+// inside one, one after it there. Elsewhere it is left to the plain split.
 export const splitInContainer: Command = (state) => {
-  const block = startBlock(state.selection), t = state.schema.block(state.schema.textBlock);
+  const s = state.selection, block = startBlock(s), t = state.schema.block(state.schema.textBlock);
   const parent = holdsText(state, block) ? block : block.parent;
-  return t === undefined || parent === undefined || !holdsText(state, parent) ? null : split(state, { block: t, parent });
+  if (t === undefined || parent === undefined || !holdsText(state, parent)) return null;
+  const edit = split(state, { block: t, parent });
+  const atStart = parent === block && !block.isEmpty && (s.kind === "range" ? s.start.offset : s.kind === "cursor" ? s.offset : 1) === 0;
+  return atStart && edit?.ops ? { ...edit, ops: [spliceAt(state.doc, offsetAt(state.doc, { block, offset: 0 }), 0, [marker(state.id(), t.name, {}, block.id)]), ...edit.ops] } : edit;
 };
 
 // Each selected block that holds text and is not a list item becomes an item of a list of
@@ -255,7 +265,7 @@ const listEach = (state: EditorState, family: "bullet" | "task"): Edit | null =>
   return ops.length === 0 ? null : { ops, ...kept(state) };
 };
 
-// A list item at the selection's start leaves every list for the top level, as a paragraph; any
+// A list item at the selection's start leaves every list for the top level, as the text block; any
 // other block becomes a bullet item.
 export const toggleList: Command = (state) => {
   const block = startBlock(state.selection);

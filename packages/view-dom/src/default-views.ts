@@ -84,6 +84,13 @@ const details = view(defaultBlocks.details, (_attrs, ctx) => {
     sync();
   });
   sync();
+  // A selection that lands in the closed body, as after Enter in the summary, opens it.
+  const reveal = (): void => {
+    if (!el.isConnected) return document.removeEventListener("selectionchange", reveal);
+    const at = document.getSelection()?.anchorNode;
+    if (!el.open && at && el.contains(at) && !summary.contains(at)) { el.open = true; sync(); }
+  };
+  document.addEventListener("selectionchange", reveal);
   summary.addEventListener("click", (event) => event.preventDefault());
   summary.append(toggle);
   el.append(summary);

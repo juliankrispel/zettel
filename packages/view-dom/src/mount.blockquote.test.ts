@@ -64,6 +64,8 @@ test("Enter at the end of a leaf blockquote keeps its own text and makes a parag
   selectIn(quote, "quoted".length);
 
   fireEnter();
+  const made = root.querySelectorAll("blockquote > p");
+  expect([made.length, made[0]?.textContent, root.querySelector("blockquote")!.textContent]).toEqual([1, "", "quoted"]);
   fireInsertText("continued");
 
   expect(root.querySelectorAll("blockquote")).toHaveLength(1);
