@@ -1,0 +1,146 @@
+// A host's own blocks and marks, written by the writers it passes to `toMarkdown`.
+import { test, expect } from "vitest";
+import {
+  addMark, applyOp, createSchema, defaultDefinitions, defaultSchema, defineBlock, defineMark, doc, island, marker, pid, text,
+  type Doc, type Skip,
+} from "@zettel/model";
+import { markdownWriter, toMarkdown, type MarkdownWriter } from "./from-doc.js";
+
+const calloutDef = defineBlock("callout", { contains: ["paragraph", "list", "ordered-list"], attrs: { tone: ["info", "warn"] } });
+const highlightDef = defineMark("highlight", { expands: true, value: "string" });
+const kbdDef = defineMark("kbd", { expands: false });
+const schema = createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [defaultDefinitions, calloutDef, highlightDef, kbdDef] });
+
+const calloutMd = markdownWriter(calloutDef, (attrs, body) =>
+  `> [!${attrs.tone ?? "info"}]\n` + body.split("\n").map((l) => (l === "" ? ">" : `> ${l}`)).join("\n"));
+const highlightMd = markdownWriter(highlightDef, () => ["==", "=="]);
+const colorMd = markdownWriter(highlightDef, (color) => [`{${color}}`, "{/}"]);
+const kbdMd = markdownWriter(kbdDef, () => ["<kbd>", "</kbd>"]);
+
+const write = (d: Doc, writers: readonly MarkdownWriter[], s = schema) => {
+  const skips: Skip[] = [];
+  return { md: toMarkdown(d, { schema: s, writers, onSkip: (k) => skips.push(k) }), skips };
+};
+
+// One paragraph holding `body`, with each [from, to, mark, value] put on it (offsets into `body`).
+const para = (body: string, ...marks: readonly (readonly [number, number, string, string | true])[]): Doc => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), body));
+  marks.forEach(([from, to, name, value], i) => { d = applyOp(d, addMark(d, from + 1, to + 1, name, pid("m", i), value, undefined, schema)); });
+  return d;
+};
+
+test("a host block holding its own text, nested paragraphs and a list is written by its writer, given its attributes", () => {
+  const c = pid("c", 0), l = pid("c", 20);
+  const callout = doc(
+    marker(c, "callout"), text(pid("c", 1), "Title"),
+    marker(pid("c", 10), "paragraph", {}, c), text(pid("c", 11), "one"),
+    marker(l, "list", {}, c),
+    marker(pid("c", 21), "list-item", {}, l), text(pid("c", 22), "a"),
+    marker(pid("c", 30), "list-item", {}, l), text(pid("c", 31), "b"),
+    marker(pid("c", 40), "paragraph", {}, c), text(pid("c", 41), "two"),
+  );
+  const warn = applyOp(callout, addMark(callout, 0, 1, "tone", pid("m", 1), "warn", undefined, schema));
+  expect(write(warn, [calloutMd])).toEqual({ md: "> [!warn]\n> Title\n>\n> one\n>\n> - a\n> - b\n>\n> two\n", skips: [] });
+  // A stored value the definition does not declare is not handed to the writer.
+  const danger = applyOp(callout, addMark(callout, 0, 1, "tone", pid("m", 1), "danger", undefined, schema));
+  expect(write(danger, [calloutMd]).md).toMatch(/^> \[!info\]\n/);
+});
+
+test("a host block inside a blockquote and inside an unknown container", () => {
+  const q = pid("q", 0), p = pid("q", 10);
+  const d = doc(
+    marker(q, "blockquote"), text(pid("q", 1), "said"),
+    marker(pid("q", 5), "callout", {}, q), text(pid("q", 6), "quoted"),
+    marker(p, "panel"), text(pid("q", 11), "Panel"),
+    marker(pid("q", 15), "callout", {}, p), text(pid("q", 16), "paneled"),
+  );
+  expect(write(d, [calloutMd], defaultSchema)).toEqual({
+    md: "> said\n\n> [!info]\n> quoted\n\nPanel\n\n> [!info]\n> paneled\n",
+    skips: [{ code: "no-markdown-spelling", detail: "block type 'panel'" }],
+  });
+});
+
+test("a valued host mark is handed its value, a plain one `true`, and neither is reported", () => {
+  const d = para("press Enter now", [0, 5, "highlight", "yellow"], [6, 11, "kbd", true]);
+  expect(write(d, [colorMd, kbdMd])).toEqual({ md: "{yellow}press{/} <kbd>Enter</kbd> now\n", skips: [] });
+});
+
+test("a host mark overlapping bold, and overlapping a link, interleaves its delimiters with theirs", () => {
+  expect(write(para("abcdef", [0, 3, "highlight", "y"], [2, 5, "bold", true]), [highlightMd]).md).toBe("==ab**c==de**f\n");
+  expect(write(para("abcdef", [0, 3, "highlight", "y"], [2, 5, "link", "u"]), [highlightMd]).md).toBe("==ab[c==de](u)f\n");
+});
+
+test("a host mark never puts a delimiter inside inline code: an edge inside it moves out to the code's edge", () => {
+  expect(write(para("a code b", [2, 6, "code", true], [0, 8, "highlight", "y"]), [highlightMd]).md).toBe("==a `code` b==\n");
+  expect(write(para("a code b", [2, 6, "code", true], [3, 5, "highlight", "y"]), [highlightMd]).md).toBe("a ==`code`== b\n");
+  expect(write(para("a code b", [2, 6, "code", true], [0, 4, "highlight", "y"]), [highlightMd]).md).toBe("==a `code`== b\n");
+});
+
+test("inside a host mark, the delimiters' own characters are escaped, and other specials only where they would read as Markdown", () => {
+  expect(write(para("x *_[== y", [2, 7, "highlight", "y"]), [highlightMd]).md).toBe("x ==*_[\\=\\=== y\n");
+  expect(write(para("a *b* c", [2, 5, "highlight", "y"]), [highlightMd]).md).toBe("a ==\\*b\\*== c\n");
+  // Characters a delimiter does not use are left alone; those it uses are escaped across the whole
+  // block, outside the mark too.
+  expect(write(para("a == b", [0, 1, "kbd", true]), [kbdMd]).md).toBe("<kbd>a</kbd> == b\n");
+  expect(write(para("a/b c", [4, 5, "kbd", true]), [kbdMd]).md).toBe("a\\/b <kbd>c</kbd>\n");
+});
+
+test("adjacent runs of one host mark with one value get one pair of delimiters", () => {
+  // An island splits the runs; so does bold over part of them.
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab"), island(pid("a", 8), "thread"), text(pid("a", 9), "cd"));
+  d = applyOp(d, addMark(d, 1, 3, "highlight", pid("m", 1), "y", undefined, schema));
+  d = applyOp(d, addMark(d, 4, 6, "highlight", pid("m", 2), "y", undefined, schema));
+  expect(write(d, [highlightMd]).md).toBe("==abcd==\n");
+  expect(write(para("abcd", [0, 4, "highlight", "y"], [1, 2, "bold", true]), [highlightMd]).md).toBe("==a**b**cd==\n");
+});
+
+test("adjacent runs of one host mark with different values each get their own delimiters", () => {
+  expect(write(para("abcd", [0, 2, "highlight", "yellow"], [2, 4, "highlight", "green"]), [colorMd]).md).toBe("{yellow}ab{/}{green}cd{/}\n");
+});
+
+test("an unknown block with no writer keeps its text and what is inside it, reported once", () => {
+  const p = pid("p", 0);
+  const d = doc(
+    marker(p, "panel"), text(pid("p", 1), "Panel"),
+    marker(pid("p", 10), "paragraph", {}, p), text(pid("p", 11), "inside"),
+  );
+  expect(write(d, [])).toEqual({ md: "Panel\n\ninside\n", skips: [{ code: "no-markdown-spelling", detail: "block type 'panel'" }] });
+});
+
+test("an empty unknown block writes nothing and is still reported", () => {
+  expect(write(doc(marker(pid("p", 0), "panel")), [])).toEqual({ md: "", skips: [{ code: "no-markdown-spelling", detail: "block type 'panel'" }] });
+});
+
+test("a host block writer is handed an empty body for an empty block", () => {
+  expect(write(doc(marker(pid("c", 0), "callout")), [calloutMd]).md).toBe("> [!info]\n>\n");
+});
+
+test("a writer for a type Markdown already spells is not asked: the built-in spelling wins", () => {
+  const paragraphMd = markdownWriter(defineBlock("paragraph"), () => "never");
+  const boldMd = markdownWriter(defineMark("bold", { expands: true }), () => ["never", "never"]);
+  expect(write(para("ab", [0, 1, "bold", true]), [paragraphMd, boldMd])).toEqual({ md: "**a**b\n", skips: [] });
+});
+
+// KNOWN GAP, not a choice: `serialize` writes only lists inside a list item and throws for any
+// other child, as it already did for a paragraph there. An unknown or host block inside a list item
+// now reaches it (it used to be dropped), so it throws too.
+test("a block inside a list item that is not a list still throws, a host block and an unknown one included", () => {
+  const l = pid("l", 0), i = pid("l", 1);
+  const inItem = (type: string) => doc(marker(l, "list"), marker(i, "list-item", {}, l), text(pid("l", 2), "item"), marker(pid("l", 10), type, {}, i), text(pid("l", 11), "x"));
+  expect(() => write(inItem("paragraph"), [], defaultSchema)).toThrow("unsupported block inside a list item: paragraph");
+  expect(() => write(inItem("panel"), [], defaultSchema)).toThrow("unsupported block inside a list item: paragraph");
+  expect(() => write(inItem("callout"), [calloutMd], defaultSchema)).toThrow("unsupported block inside a list item: raw");
+});
+
+test("writers are typed from their definitions", () => {
+  // @ts-expect-error -- `tone` is "info" | "warn"
+  markdownWriter(calloutDef, (attrs) => String(attrs.tone === "danger"));
+  // @ts-expect-error -- the callout declares no `size`
+  markdownWriter(calloutDef, (attrs) => String(attrs.size));
+  // @ts-expect-error -- the highlight's value is a string
+  markdownWriter(highlightDef, (value: boolean) => [String(value), ""]);
+  // @ts-expect-error -- a plain mark is handed `true`
+  markdownWriter(kbdDef, (value: string) => [value, ""]);
+  // @ts-expect-error -- a block writer returns a string
+  markdownWriter(calloutDef, () => ["a", "b"]);
+});

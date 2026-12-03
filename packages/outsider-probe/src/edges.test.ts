@@ -2,8 +2,8 @@
 // What the public surface does at the edges of the probe: serialising, error messages, and the
 // defaults that surprised.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { builtinViews, createEditor, deserialize, serialize, toHtml, view, type Editor } from "@zettel/editor";
-import { callout, calloutDef, createCalloutEditor, highlight } from "./index.js";
+import { builtinViews, createEditor, defineMark, deserialize, markdownWriter, serialize, toHtml, toMarkdown, view, type Editor, type Skip } from "@zettel/editor";
+import { callout, calloutDef, calloutMd, createCalloutEditor, highlight, highlightDef, highlightMd } from "./index.js";
 import { caret, drawn, firePaste, press, select, shape, type } from "./harness.js";
 
 let el: HTMLElement;
@@ -52,11 +52,30 @@ test("the document as HTML: the callout and the highlight drawn by their views, 
   expect(el.querySelector<HTMLElement>("aside p mark")?.dataset["color"]).toBe("yellow");
 });
 
-// MISSING EXPORT: nothing in @zettel/editor turns a Doc into Markdown. @zettel/markdown's
-// `fromDoc(doc, onSkip, schema)`/`serialize(blocks)` are not re-exported, and `fromDoc` builds a
-// CLOSED `Block` union (heading, paragraph, blockquote, code, image, list) with no writer hook, so
-// a callout and a highlight would have no Markdown spelling even if they were.
-test.skip("the document as Markdown -- needs @zettel/markdown's `fromDoc` + `serialize`, with a hook for custom blocks and marks", () => {});
+test("the document as Markdown: the callout and the highlight written by their writers, and without them nothing is lost but said", async () => {
+  await sample();
+  const skips: Skip[] = [];
+  const onSkip = (s: Skip): void => { skips.push(s); };
+  expect(toMarkdown(ed().doc, { schema: ed().schema, writers: [calloutMd, highlightMd], onSkip })).toBe("> [!warn]\n> note\n>\n> ==inner==\n");
+  expect(skips).toEqual([]);
+  expect(toMarkdown(ed().doc, { schema: ed().schema, onSkip })).toBe("note\n\ninner\n");
+  expect(skips).toEqual([
+    { code: "no-markdown-spelling", detail: "block type 'callout'" },
+    { code: "no-markdown-spelling", detail: "mark 'highlight'" },
+  ]);
+});
+
+test("a writer's attributes and a mark writer's value are typed from the definition", () => {
+  // @ts-expect-error -- `tone` is "info" | "warn", not a number
+  markdownWriter(calloutDef, (attrs) => String(attrs.tone === 1));
+  // @ts-expect-error -- the callout declares no `color`
+  markdownWriter(calloutDef, (attrs) => String(attrs.color));
+  // @ts-expect-error -- the highlight's value is a string
+  markdownWriter(highlightDef, (value: number) => [String(value), ""]);
+  // @ts-expect-error -- a mark writer returns two delimiters
+  markdownWriter(highlightDef, () => "==");
+  markdownWriter(defineMark("plain", { expands: true }), (value: true) => [String(value), ""]);
+});
 
 // MISSING EXPORT (found by reading the barrel and commands.ts, not by a failed attempt): a block
 // attribute can only be changed from inside its own view (`ctx.setAttr`). No exported command or op

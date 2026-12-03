@@ -253,7 +253,7 @@ test("GENERATOR FIXTURE CHECK: 200 samples cover every block kind in the vocabul
 const SPECIAL_CHARS = new Set(["*", "_", "~", "`", "[", "]", "(", ")", "<", ">", "#", "-", "+", "."]);
 const allInlinesIn = (blocks: readonly Block[]): Inline[] =>
   blocks.flatMap((b) =>
-    b.kind === "list" ? b.items.map((it) => it.inline) : b.kind === "code" || b.kind === "image" ? [] : [b.inline],
+    b.kind === "list" ? b.items.map((it) => it.inline) : b.kind === "code" || b.kind === "image" || b.kind === "raw" ? [] : [b.inline],
   );
 
 // The coverage self-assertions below are SEEDED, and that is not a detail. `fc.sample(arb, 500)`

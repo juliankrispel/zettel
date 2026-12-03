@@ -5,8 +5,9 @@
 // export that dropped them silently would be lossy in the way that is hardest to notice:
 // the file looks complete. So every one of them goes out through the skip sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
-import { defaultSchema, type Doc, type Schema, type SkipSink } from "@zettel/model";
-import { project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
+import { defaultSchema, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Schema, type SkipSink } from "@zettel/model";
+import { attrFits, project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
+import { serialize } from "./serialize.js";
 
 // The projection's index re-exports TextNode/BlockNode/IslandNode but not the InlineNode
 // union itself; deriving it from BlockNode keeps this honest to whatever `inline` holds
@@ -18,21 +19,60 @@ import type { Block, Inline, ListItem, Span } from "./blocks.js";
 // decoration class — is reported, never dropped in silence.
 const SPELLABLE = new Set(["bold", "italic", "underline", "strikethrough", "link", "code"]);
 
+// A host's Markdown for its own block or mark, typed by the definition as `view()` types a view.
+// A block writer gets the attributes the definition declares that the block carries with a value
+// that fits, and `body`: the block's own text as a paragraph (when not empty) and then the blocks
+// inside it, written and separated by a blank line, with no trailing newline. It returns the whole
+// block's Markdown. A mark writer gets `true` (a mark that declares no value) or the value, and
+// returns the delimiters around the marked text. Both are written as is. A type Markdown already
+// spells keeps that spelling; its writer is not asked.
+export interface BlockWriter<A extends AttrTypes = AttrTypes> {
+  readonly definition: BlockDef<A>;
+  write(attrs: AttrValues<A>, body: string): string;
+}
+export interface MarkWriter<V extends MarkDef["value"] = MarkDef["value"]> {
+  readonly definition: MarkDef<V>;
+  write(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): readonly [open: string, close: string];
+}
+export type MarkdownWriter = BlockWriter | MarkWriter;
+
+// The mark overload goes first: a writer with no inferred parameters is typed by the first
+// overload it is tried against, and a block's `string` return would make `["==", "=="]` a `string[]`.
+export function markdownWriter<V extends MarkDef["value"]>(definition: MarkDef<V>, write: MarkWriter<V>["write"]): MarkWriter<V>;
+export function markdownWriter<A extends AttrTypes>(definition: BlockDef<A>, write: BlockWriter<A>["write"]): BlockWriter<A>;
+export function markdownWriter(definition: MarkdownWriter["definition"], write: MarkdownWriter["write"]): MarkdownWriter {
+  return { definition, write } as MarkdownWriter;
+}
+
+interface Cx {
+  readonly onSkip: SkipSink | undefined;
+  readonly blocks: ReadonlyMap<string, BlockWriter>;
+  readonly marks: ReadonlyMap<string, MarkWriter>;
+}
+const isBlockWriter = (w: MarkdownWriter): w is BlockWriter => w.definition.kind === "block";
+
 // Adjacent runs carrying the same mark arrive as separate projection nodes; markdown
 // wants one span. Merge [a,b)+[b,c) of the same type and value into [a,c), or `**a****b**`
-// is what reaches the file.
+// is what reaches the file. (Spans of one mark overlap only after `outOfCode`; they merge too.)
 const coalesce = (spans: readonly Span[]): Span[] => {
   const out: Span[] = [];
   for (const s of [...spans].sort((a, b) => a.from - b.from || a.to - b.to)) {
-    const prev = out[out.length - 1];
-    if (prev && prev.type === s.type && prev.value === s.value && prev.to === s.from) {
-      out[out.length - 1] = { ...prev, to: s.to };
-    } else out.push(s);
+    const i = out.findIndex((p) => p.type === s.type && p.value === s.value && p.to >= s.from);
+    const prev = out[i];
+    if (prev) out[i] = { ...prev, to: Math.max(prev.to, s.to) };
+    else out.push(s);
   }
   return out;
 };
 
-const inlineOf = (node: BlockNode, onSkip?: SkipSink): Inline => {
+// Inline code is written literally, so no delimiter can go inside it: a host mark's edge that falls
+// inside a code span moves out to that span's edge.
+const outOfCode = (spans: readonly Span[]): Span[] => {
+  const inCode = (at: number) => spans.find((c) => c.type === "code" && c.from < at && at < c.to);
+  return spans.map((s) => (s.type === "host" ? { ...s, from: inCode(s.from)?.from ?? s.from, to: inCode(s.to)?.to ?? s.to } : s));
+};
+
+const inlineOf = (node: BlockNode, { onSkip, marks }: Cx): Inline => {
   let text = "";
   const spans: Span[] = [];
   // One report per mark TYPE per block: a comment split across four runs is one thing the
@@ -55,6 +95,18 @@ const inlineOf = (node: BlockNode, onSkip?: SkipSink): Inline => {
     const from = text.length;
     text += n.text;
     for (const [attr, value] of Object.entries(n.attrs)) {
+      const w = SPELLABLE.has(attr) ? undefined : marks.get(attr);
+      if (w) {
+        // As a mark's view is drawn: a plain mark where its value is `true`, a valued one where the
+        // value fits and is not "".
+        const declared = w.definition.value;
+        const fit = declared === undefined ? (value === true ? true : undefined) : attrFits(value, declared) && value !== "" ? value : undefined;
+        if (fit !== undefined) {
+          const [open, close] = w.write(fit);
+          spans.push({ type: "host", from, to: text.length, value: JSON.stringify([attr, value]), open, close });
+        }
+        continue;
+      }
       if (!SPELLABLE.has(attr)) {
         if (!reported.has(attr)) {
           reported.add(attr);
@@ -66,10 +118,10 @@ const inlineOf = (node: BlockNode, onSkip?: SkipSink): Inline => {
         if (typeof value === "string") spans.push({ type: "link", from, to: text.length, value });
         continue;
       }
-      if (value === true) spans.push({ type: attr as Span["type"], from, to: text.length });
+      if (value === true) spans.push({ type: attr as Exclude<Span["type"], "host">, from, to: text.length });
     }
   }
-  return { text, spans: coalesce(spans) };
+  return { text, spans: coalesce(outOfCode(coalesce(spans))) };
 };
 
 // A fence's language and a task item's state are block attributes: stored as marks over the
@@ -89,34 +141,51 @@ const checkedOf = (b: BlockNode): boolean | undefined => {
 // synthesized list wrapper, which has a blockType and children but deliberately no id —
 // exports through this exact path. A repaired list must serialize as the list it visually
 // is, or the reading and the export are two different documents.
-const listOf = (b: { readonly blockType: string; readonly children: readonly BlockNode[] }, onSkip?: SkipSink): Block => ({
+const listOf = (b: { readonly blockType: string; readonly children: readonly BlockNode[] }, cx: Cx): Block => ({
   kind: "list",
   ordered: b.blockType === "ordered-list",
   items: b.children.flatMap((item): ListItem[] => {
     // Only a list-item has a spelling inside a list. Any other child (a type the schema does
-    // not know keeps its place under the list) is skipped and reported like any block type
-    // with no spelling, and its children are not walked.
+    // not know keeps its place under the list) is skipped and reported, and its children are
+    // not walked.
     if (item.blockType !== "list-item") {
-      onSkip?.({ code: "no-markdown-spelling", detail: `block type '${item.blockType}'` });
+      cx.onSkip?.({ code: "no-markdown-spelling", detail: `block type '${item.blockType}'` });
       return [];
     }
     const checked = checkedOf(item);
     return [{
       ...(checked === undefined ? {} : { checked }),
-      inline: inlineOf(item, onSkip),
+      inline: inlineOf(item, cx),
       // One level of nesting is the slice's scope; a deeper list simply walks again, and a
       // non-list child of an item (a fence inside a step) exports in place.
-      children: blocksOf(item.children, onSkip),
+      children: blocksOf(item.children, cx),
     }];
   }),
 });
 
-const blocksOf = (nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
+// A block's own text as a paragraph. An EMPTY paragraph has no markdown spelling: blank lines are
+// separators, so `a\n\n\n\nb` parses back as two paragraphs and the emptiness cannot survive the
+// trip anyway. Emitting one put two blank lines at the top of every newly created doc. Not
+// reported through the sink — nothing is lost, and an advisory that fires for every record
+// teaches readers to ignore advisories.
+const paragraphOf = (b: BlockNode, cx: Cx): Block[] => {
+  const inline = inlineOf(b, cx);
+  return inline.text.length === 0 && inline.spans.length === 0 ? [] : [{ kind: "paragraph", inline }];
+};
+
+// Of a block's stored attributes, those its writer's definition declares, where the value fits.
+const fitting = (values: Readonly<Record<string, unknown>> = {}, declared: AttrTypes): AttrValues<AttrTypes> =>
+  Object.fromEntries(Object.entries(declared).flatMap(([name, type]) => {
+    const value = values[name];
+    return attrFits(value, type) ? [[name, value] as const] : [];
+  }));
+
+const blocksOf = (nodes: readonly ProjChild[], cx: Cx): Block[] => {
   const out: Block[] = [];
   for (const b of nodes) {
     // A shadow container carries no record position (no marker, no offsets), so none of the
     // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
-    if (b.kind === "shadow") { out.push(listOf(b, onSkip)); continue; }
+    if (b.kind === "shadow") { out.push(listOf(b, cx)); continue; }
     // A figure exports as an image only when its source has the one shape markdown import
     // (parse.ts IMAGE_RE) accepts. Any other source is skipped and reported, not written as
     // something import cannot read. (The alt text is written unescaped, so an alt holding `]`
@@ -131,34 +200,29 @@ const blocksOf = (nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
       continue;
     }
     switch (b.blockType) {
-      case "heading": out.push({ kind: "heading", level: 1, inline: inlineOf(b, onSkip) }); break;
-      case "heading-2": out.push({ kind: "heading", level: 2, inline: inlineOf(b, onSkip) }); break;
-      case "heading-3": out.push({ kind: "heading", level: 3, inline: inlineOf(b, onSkip) }); break;
-      case "paragraph": {
-        // An EMPTY paragraph has no markdown spelling: blank lines are separators, so
-        // `a\n\n\n\nb` parses back as two paragraphs and the emptiness cannot survive the
-        // trip anyway. Emitting one put two blank lines at the top of every newly
-        // created doc. Not reported through the sink — nothing is lost, and an
-        // advisory that fires for every record teaches readers to ignore advisories.
-        const inline = inlineOf(b, onSkip);
-        if (inline.text.length === 0 && inline.spans.length === 0) break;
-        out.push({ kind: "paragraph", inline });
-        break;
-      }
-      case "blockquote": out.push({ kind: "blockquote", inline: inlineOf(b, onSkip) }); break;
-      case "code": out.push({ kind: "code", lang: langOf(b), text: inlineOf(b, onSkip).text }); break;
+      case "heading": out.push({ kind: "heading", level: 1, inline: inlineOf(b, cx) }); break;
+      case "heading-2": out.push({ kind: "heading", level: 2, inline: inlineOf(b, cx) }); break;
+      case "heading-3": out.push({ kind: "heading", level: 3, inline: inlineOf(b, cx) }); break;
+      case "paragraph": out.push(...paragraphOf(b, cx)); break;
+      case "blockquote": out.push({ kind: "blockquote", inline: inlineOf(b, cx) }); break;
+      case "code": out.push({ kind: "code", lang: langOf(b), text: inlineOf(b, cx).text }); break;
       case "list":
       case "ordered-list":
-        out.push(listOf(b, onSkip));
+        out.push(listOf(b, cx));
         continue; // listOf already walked the items; walking `children` again would double them
-      default:
-        // A block type with no markdown spelling — a side region, an island host.
-        // Its CHILDREN are deliberately NOT walked: exporting a thread's body as prose
-        // would put the conversation about the document into the document.
-        onSkip?.({ code: "no-markdown-spelling", detail: `block type '${b.blockType}'` });
+      default: {
+        // A block type with no markdown spelling is written by its writer, given its own text
+        // and everything inside it. With no writer, it is reported and its text and what is
+        // inside it are written as usual: nothing a person wrote disappears.
+        const w = cx.blocks.get(b.blockType);
+        if (!w) cx.onSkip?.({ code: "no-markdown-spelling", detail: `block type '${b.blockType}'` });
+        const inner = [...paragraphOf(b, cx), ...blocksOf(b.children, cx)];
+        if (w) out.push({ kind: "raw", text: w.write(fitting(b.attrs, w.definition.attrs), serialize(inner).slice(0, -1)) });
+        else out.push(...inner);
         continue;
+      }
     }
-    out.push(...blocksOf(b.children, onSkip));
+    out.push(...blocksOf(b.children, cx));
   }
   return out;
 };
@@ -167,7 +231,17 @@ const blocksOf = (nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
  * The record as markdown blocks, in reading order. `onSkip` receives one report for every
  * thing the markdown vocabulary could not carry; omitting the sink does not make the
  * export lossless, only silent — which is the whole reason the parameter exists.
- * `schema` is the nesting the reading corrects against before export.
+ * `schema` is the nesting the reading corrects against before export; `writers` spell the
+ * host's own blocks and marks.
  */
-export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema: Schema = defaultSchema): Block[] =>
-  blocksOf(project(doc, undefined, { schema }).children, onSkip);
+export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema: Schema = defaultSchema, writers: readonly MarkdownWriter[] = []): Block[] =>
+  blocksOf(project(doc, undefined, { schema }).children, {
+    onSkip,
+    blocks: new Map(writers.filter(isBlockWriter).map((w) => [w.definition.name, w])),
+    marks: new Map(writers.flatMap((w) => (isBlockWriter(w) ? [] : [[w.definition.name, w] as const]))),
+  });
+
+/** The record as Markdown: `fromDoc` written by `serialize`. */
+export const toMarkdown = (doc: Doc, { schema = defaultSchema, writers = [], onSkip }: {
+  readonly schema?: Schema | undefined; readonly writers?: readonly MarkdownWriter[] | undefined; readonly onSkip?: SkipSink | undefined;
+} = {}): string => serialize(fromDoc(doc, onSkip, schema, writers));

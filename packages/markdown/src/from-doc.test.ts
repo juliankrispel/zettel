@@ -182,7 +182,7 @@ test("G-11: an inline object is skipped as no-markdown-spelling", () => {
   expect(collect(d).skips.map((s) => s.code)).toContain("no-markdown-spelling");
 });
 
-test("G-11: a block type with no markdown spelling is skipped", () => {
+test("G-11: a block type with no markdown spelling is reported, and what is inside it is still written", () => {
   const region = pid("a", 0);
   const d = doc(
     marker(region, "aside"),
@@ -193,10 +193,10 @@ test("G-11: a block type with no markdown spelling is skipped", () => {
   expect(skips.map((s) => s.code)).toContain("no-markdown-spelling");
   expect(skips.find((s) => s.code === "no-markdown-spelling")!.detail).toContain("aside");
 
-  // AND ITS CHILD IS SKIPPED WITH IT. `aside` is a type the schema does not know, so the
-  // projection keeps the paragraph inside it rather than moving it to root, and the
-  // "its CHILDREN are not walked" clause declines it along with its parent.
-  expect(md).toBe("real prose\n");
+  // ITS CHILD IS STILL WRITTEN. `aside` is a type the schema does not know, so the projection
+  // keeps the paragraph inside it rather than moving it to root; nothing a person wrote disappears.
+  expect(md).toBe("a private remark\n\nreal prose\n");
+  expect(skips).toHaveLength(1);
 });
 
 test("a doc with nothing unexportable emits NO skips — the sink is not chatty", () => {

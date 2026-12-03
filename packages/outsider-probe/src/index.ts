@@ -5,6 +5,7 @@ import { calloutTypingKeys } from "./typing.js";
 
 export { calloutDef, highlightDef } from "./definitions.js";
 export { callout, highlight } from "./views.js";
+export { calloutMd, highlightMd } from "./markdown.js";
 export { calloutKeys, toggleCallout, unwrapEmptyCallout, toggleHighlight, flipTone } from "./keys.js";
 export { calloutTyping, calloutTypingKeys } from "./typing.js";
 

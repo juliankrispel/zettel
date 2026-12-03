@@ -1,6 +1,7 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
 import { mount, defaultViews, defaultKeys, defaultPaste, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
+import { toMarkdown as markdownOf } from "@zettel/markdown";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { markdownTyping } from "./markdown-typing.js";
@@ -174,6 +175,10 @@ const vocabulary = (opts?: { schema?: Schema | undefined; views?: readonly View[
  *  draws. NOT sanitised: the HTML is what the views draw, and a view that writes attributes or
  *  elements from document data is responsible for them. */
 export const toHtml = (doc: Doc, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): string => viewToHtml(doc, vocabulary(opts));
+
+/** The document as Markdown, read against `schema` (`editorSchema` when omitted). `writers` spell the
+ *  host's own blocks and marks; what has no spelling is told to `onSkip`. */
+export const toMarkdown = (doc: Doc, opts: NonNullable<Parameters<typeof markdownOf>[1]> = {}): string => markdownOf(doc, { ...opts, schema: opts.schema ?? editorSchema });
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });

@@ -1,5 +1,5 @@
 export { serialize, deserialize } from "./serialize.js";
-export { createEditor, editorSchema, builtinViews, toHtml, walkBlocks, blockKeyAt, boundaryAfterBlock, type Editor } from "./editor.js";
+export { createEditor, editorSchema, builtinViews, toHtml, toMarkdown, walkBlocks, blockKeyAt, boundaryAfterBlock, type Editor } from "./editor.js";
 
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "@zettel/view-dom";
 export {
@@ -9,7 +9,8 @@ export {
 // What a host declares its own vocabulary with, and the default one to build on.
 export {
   defineBlock, defineMark, defineInlineObject, defineIsland, createSchema, ROOT, defaultBlocks, defaultMarks, defaultInlineObjects, defaultDefinitions, pidEquals,
-  type Schema, type Definition, type BlockDef, type MarkDef, type InlineObjectDef, type IslandDef, type AttrTypes, type AttrValues, type PositionId, type Doc, type Op,
+  type Schema, type Definition, type BlockDef, type MarkDef, type InlineObjectDef, type IslandDef, type AttrTypes, type AttrValues, type PositionId, type Doc, type Op, type Skip, type SkipSink,
 } from "@zettel/model";
+export { markdownWriter, type MarkdownWriter, type BlockWriter, type MarkWriter } from "@zettel/markdown";
 export { markdownTyping } from "./markdown-typing.js";
 export { markdownPaste } from "./markdown-paste.js";
