@@ -18,6 +18,7 @@ import {
 } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultViews } from "./default-views.js";
+import { keymap } from "./commands.js";
 
 interface VoidCase {
   readonly name: string;
@@ -151,6 +152,49 @@ test.each(cases)(
     expect(positionCount(handle.getDoc())).toBe(10);
   },
 );
+
+// ── Which comes first in an empty block just after a figure: selecting it, or a bound command ──
+
+const figure = (): Run => cases[0]!.run();
+const live = (d: Doc): string[] => [...d.store.runs()].filter((r) => !r.deleted).map((r) => r.kind === "marker" ? r.markerType : r.kind);
+const withIslands = { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema };
+
+test("an empty paragraph after a details whose last paragraph ends in a figure: Backspace selects the figure, the default join after a details is not asked", () => {
+  // details 0, "S" 1, paragraph 2, figure 3, empty paragraph 4.
+  const D = pid("d", 0);
+  handle = mount(root, doc(marker(D, "details"), text(pid("s", 0), "S"), marker(pid("p", 0), "paragraph", {}, D), figure(), marker(pid("e", 0), "paragraph")), withIslands);
+  placeCaretAtStart(root.querySelector<HTMLElement>(":scope > p")!);
+  expect(handle.selectionOffsets()).toEqual({ from: 5, to: 5 });
+  expect(fireBackspaceKey().defaultPrevented).toBe(true);
+  expect([live(handle.getDoc()), handle.selectionOffsets()]).toEqual([["details", "text", "paragraph", "island"], { from: 3, to: 4 }]);
+});
+
+test("an empty paragraph after a figure, with a host command bound on Backspace: Backspace selects the figure, the command is not asked", () => {
+  let asked = 0;
+  handle = mount(root, voidThenBlock(figure()), { ...withIslands, keys: [keymap({ Backspace: [() => { asked++; return {}; }] })] });
+  placeCaretAtStart(root.querySelectorAll<HTMLElement>(":scope > p")[1]!);
+  expect(fireBackspaceKey().defaultPrevented).toBe(true);
+  expect([live(handle.getDoc()), handle.selectionOffsets(), asked]).toEqual([["paragraph", "island"], { from: 1, to: 2 }, 0]);
+});
+
+// list 0, item 1, figure 2, empty item 3: the caret on the empty item is 4.
+const listAfterFigure = (): Doc => doc(marker(pid("l", 0), "list"), marker(pid("i", 0), "list-item", {}, pid("l", 0)), figure(), marker(pid("j", 0), "list-item", {}, pid("l", 0)));
+
+test("an empty list item after an item ending in a figure: Backspace joins it onto that item, the figure is not selected", () => {
+  handle = mount(root, listAfterFigure(), withIslands);
+  placeCaretAtStart(root.querySelectorAll<HTMLElement>("li")[1]!);
+  expect(handle.selectionOffsets()).toEqual({ from: 4, to: 4 });
+  expect(fireBackspaceKey().defaultPrevented).toBe(true);
+  expect([live(handle.getDoc()), handle.selectionOffsets()]).toEqual([["list", "list-item", "island"], { from: 3, to: 3 }]);
+});
+
+test("an empty list item after an item ending in a figure, on a surface with no keys: Backspace is left to the browser", () => {
+  const d = listAfterFigure();
+  handle = mount(root, d, { ...withIslands, keys: [] });
+  placeCaretAtStart(root.querySelectorAll<HTMLElement>("li")[1]!);
+  expect(fireBackspaceKey().defaultPrevented).toBe(false);
+  expect(handle.getDoc()).toBe(d);
+});
 
 test("Backspace preserves the first empty paragraph instead of letting WebKit remove its caret host", () => {
   const initial = doc(marker(pid("empty", 0), "paragraph"));
