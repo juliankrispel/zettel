@@ -103,7 +103,7 @@ test("a host mark toggled at a collapsed caret marks the next typed text, and on
   expect(root.querySelector("mark")).toBeNull();
 });
 
-test("un-toggling a mark at a caret inside marked text does not un-mark the typed character (today's limit)", async () => {
+test("un-toggling a mark at a caret inside marked text un-marks the typed character", async () => {
   start(oneBlock("hello"));
   select(0, 5);
   press("b");
@@ -115,7 +115,7 @@ test("un-toggling a mark at a caret inside marked text does not un-mark the type
   await tick();
   input("insertText", "x");
   expect(materialize(h().getDoc())).toBe(" hexllo");
-  expect(marksAt(3)["bold"]).toBe(true);
+  expect(marksAt(3)["bold"]).toBeUndefined();
 });
 
 test("a keydown and its formatBold beforeinput apply the mark once", () => {

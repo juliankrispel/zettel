@@ -1,4 +1,4 @@
-import { apply, canonicalJson, ROOT, materializeRange, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
+import { apply, canonicalJson, ROOT, materializeRange, positionCount, positionIdAt, attributesAt, addMark, removeMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
@@ -1808,8 +1808,7 @@ export const mount = (
       } else if (edit.selection !== undefined) {
         writeSelection(clampSel(selOf(edit.selection) ?? before));
       } else if (edit.nextMarks !== undefined) {
-        // Empty is armed too: the state commands read says no plain mark is armed, rather than
-        // falling back to the marks around the caret.
+        // Empty is armed too: the next typed text gets no plain mark, whatever it would inherit.
         pendingMarks = new Set([...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined)));
         pendingCaret = before.lo;
         // A selectionchange that fires here still sees the caret at this offset and keeps pending.
@@ -2576,9 +2575,13 @@ export const mount = (
         const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
         const postInsert = ctx.getDoc();
         const ops = [];
-        // Only what the typed run lacks: a mark it already inherited is not written again.
+        // Only what the typed run lacks: a mark it already inherited is not written again. A plain
+        // mark it inherited that is not armed comes off it.
         for (const mark of pendingMarks) {
           if (!rangeFullyMarked(postInsert, lo, plan.caretAfter, mark)) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
+        }
+        for (const [mark, def] of Object.entries(schema.data.marks)) {
+          if (def.value === undefined && !pendingMarks.has(mark) && attributesAt(postInsert, lo)[mark] === true) ops.push(removeMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, undefined, schema));
         }
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op

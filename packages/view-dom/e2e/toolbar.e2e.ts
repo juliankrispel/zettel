@@ -212,6 +212,24 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
+test("bold off inside bold text (Control+b): the typed character is not bold, real Chromium, 0 escapes", async ({ page }) => {
+  await page.goto("/playground.html");
+  const block = page.locator("#editor").locator("[data-z]").first();
+  await block.click();
+  await selectWord(page, 0, 6); // "Select"
+  await page.locator("#tb-bold").click();
+  await expect.poll(() => block.locator("strong").innerText()).toBe("Select");
+
+  // --- a collapsed caret inside "Select", after "Sel" ---
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.type("x");
+  await expect.poll(() => block.innerText()).toBe("Selxect" + START_TEXT.slice(6));
+  await expect.poll(() => block.locator("strong").allInnerTexts()).toEqual(["Sel", "ect"]);
+  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
 test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collapsed caret arms the pending mark EXACTLY ONCE -> doc unchanged -> typed run renders <strong>, real Chromium, 0 escapes", async ({
   page,
 }) => {

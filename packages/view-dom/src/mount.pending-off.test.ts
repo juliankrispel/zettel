@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { applyOp, attributesAt, defaultMarks, doc, marker, pid, text, type Doc } from "@zettel/model";
+import { applyOp, attributesAt, defaultMarks, docAtPath, doc, marker, materialize, pid, text, type Doc } from "@zettel/model";
+import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { markAt, toggleMark } from "./commands.js";
+import { markAt, setMark, toggleMark } from "./commands.js";
+import { defaultViews } from "./default-views.js";
 
 // Toggling a mark off at a caret inside a run that carries it: the state a command reads says it
-// is off; toggling again turns it back on, and the next typed text has it. (Whether text typed
-// while it is off is plain is not asserted: commands.test.ts pins that it still inherits the mark.)
+// is off, and the text typed next is without it, keeping the run's other marks; toggling again
+// turns it back on.
 
 const P = pid("p", 0);
-// "aaBBBBcc", with BBBB (offsets 3..7) carrying `marks`.
-const marked = (...marks: string[]): Doc =>
-  marks.reduce((d, mark, i) => applyOp(d, addMark(d, 3, 7, mark, pid("m", i), true)), doc(marker(P, "paragraph"), text(pid("p", 1), "aaBBBBcc")));
+// "aaBBBBcc" in a block of `type`, with BBBB (offsets 3..7) carrying `marks` (a mark with a value as [name, value]).
+const marked = (marks: readonly (string | readonly [string, string])[], type = "paragraph"): Doc =>
+  marks.reduce((d, mark, i) => applyOp(d, typeof mark === "string" ? addMark(d, 3, 7, mark, pid("m", i), true) : addMark(d, 3, 7, mark[0], pid("m", i), mark[1])),
+    doc(marker(P, type), text(pid("p", 1), "aaBBBBcc")));
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -22,10 +25,9 @@ beforeEach(() => {
 });
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
-// The caret at document offset `at` (the paragraph's text starts at 1).
-const caret = (at: number): void => {
-  const p = root.querySelector('[data-z="p:0"]')!;
-  const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+// The caret at offset `at` of `host`'s text, counted from 1 as document offsets are.
+const caret = (at: number, host: Element = root.querySelector('[data-z="p:0"]')!): void => {
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
   let left = at - 1;
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const t = n as Text;
@@ -41,41 +43,115 @@ const caret = (at: number): void => {
   }
   throw new Error("no such offset");
 };
-const type = (ch: string): void => {
-  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: ch, cancelable: true, bubbles: true }));
+const type = (ch: string, at: Element = root): void => {
+  at.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: ch, cancelable: true, bubbles: true }));
 };
-const marksAt = (offset: number): Record<string, unknown> => {
-  const a = attributesAt(handle!.getDoc(), offset);
-  return Object.fromEntries(["bold", "italic"].flatMap((m) => a[m] === true ? [[m, true]] : []));
+const selectionChange = (): void => { document.dispatchEvent(new Event("selectionchange")); };
+// The plain marks at `offset` of `d` (the root document by default), and the link.
+const marksAt = (offset: number, d: Doc = handle!.getDoc()): Record<string, unknown> => {
+  const a = attributesAt(d, offset);
+  return Object.fromEntries(["bold", "italic", "link"].flatMap((m) => a[m] === undefined ? [] : [[m, a[m]]]));
 };
 const bold = (): boolean => markAt(handle!.state()!, defaultMarks.bold);
 const italic = (): boolean => markAt(handle!.state()!, defaultMarks.italic);
+const offBold = (): boolean => handle!.run(toggleMark(defaultMarks.bold));
 
 test("inside a bold run: bold off reads off and types plain; on again reads on and types bold", () => {
-  handle = mount(root, marked("bold"));
+  handle = mount(root, marked(["bold"]));
   caret(5);
   expect(bold()).toBe(true);
-  handle.run(toggleMark(defaultMarks.bold));
+  offBold();
   expect(bold()).toBe(false);
-  handle.run(toggleMark(defaultMarks.bold));
+  offBold();
   expect(bold()).toBe(true);
   type("y");
   expect(marksAt(5)).toEqual({ bold: true });
+  offBold();
+  type("x");
+  expect([marksAt(6), bold()]).toEqual([{}, false]);
 });
 
-test("inside a bold and italic run: bold off leaves italic armed", () => {
-  handle = mount(root, marked("bold", "italic"));
+test("inside a bold and italic run: bold off leaves italic armed, and the typed text is italic only", () => {
+  handle = mount(root, marked(["bold", "italic"]));
   caret(5);
-  handle.run(toggleMark(defaultMarks.bold));
+  offBold();
   expect([bold(), italic()]).toEqual([false, true]);
+  type("x");
+  expect(marksAt(5)).toEqual({ italic: true });
 });
 
-test("at the end of a bold run, where typed text would be bold: bold off reads off, on again reads on", () => {
-  handle = mount(root, marked("bold"));
+test("at the end of a bold run, where typed text would be bold: bold off reads off and types plain", () => {
+  handle = mount(root, marked(["bold"]));
   caret(7);
   expect(bold()).toBe(true);
-  handle.run(toggleMark(defaultMarks.bold));
+  offBold();
   expect(bold()).toBe(false);
-  handle.run(toggleMark(defaultMarks.bold));
+  type("x");
+  expect(marksAt(7)).toEqual({});
+  offBold();
   expect(bold()).toBe(true);
+});
+
+test("every character of the burst typed after bold off is plain", () => {
+  handle = mount(root, marked(["bold"]));
+  caret(5);
+  offBold();
+  type("x");
+  type("y");
+  type("z");
+  expect([materialize(handle.getDoc()), marksAt(5), marksAt(6), marksAt(7), marksAt(8)]).toEqual([" aaBBxyzBBcc", {}, {}, {}, { bold: true }]);
+});
+
+test("moving the caret away and back drops the armed state: the typed text is bold again", () => {
+  handle = mount(root, marked(["bold"]));
+  caret(5);
+  offBold();
+  caret(2);
+  selectionChange();
+  caret(5);
+  selectionChange();
+  expect(bold()).toBe(true);
+  type("x");
+  expect(marksAt(5)).toEqual({ bold: true });
+});
+
+test("one undo takes back the typed character with the mark it was typed without", () => {
+  handle = mount(root, marked(["bold"]));
+  const before = handle.getDoc();
+  caret(5);
+  offBold();
+  type("x");
+  handle.undo();
+  expect([materialize(handle.getDoc()), [3, 4, 5, 6].map((o) => marksAt(o))]).toEqual([materialize(before), Array(4).fill({ bold: true })]);
+});
+
+test("inside a bold link: bold off keeps the link on the typed text; the link itself is not toggled at a caret", () => {
+  handle = mount(root, marked(["bold", ["link", "https://example.com"]]));
+  caret(5);
+  expect([handle.run(toggleMark(defaultMarks.link, "https://example.com")), handle.run(setMark(defaultMarks.link, null))]).toEqual([false, false]);
+  offBold();
+  type("x");
+  expect(marksAt(5)).toEqual({ link: "https://example.com" });
+});
+
+test("inside a code block's bold run: bold off types plain", () => {
+  handle = mount(root, marked(["bold"], "code"));
+  caret(5);
+  offBold();
+  type("x");
+  expect(marksAt(5)).toEqual({});
+});
+
+test("inside a figure caption's bold run: bold off types plain", () => {
+  const FIG = pid("f", 0);
+  const caption = applyOp(doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP")), addMark(doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP")), 1, 4, "bold", pid("cb", 0), true));
+  handle = mount(root, doc(marker(P, "paragraph"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), caption)), {
+    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+  });
+  const cap = root.querySelector<HTMLElement>('figcaption[data-z-slot="f:0|caption"]')!;
+  caret(2, cap);
+  offBold();
+  type("x", cap);
+  const slot = docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]);
+  expect([materialize(slot), marksAt(1, slot), marksAt(2, slot), marksAt(3, slot)]).toEqual([" CxAP", { bold: true }, {}, { bold: true }]);
 });
