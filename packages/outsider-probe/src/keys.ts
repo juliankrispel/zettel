@@ -3,9 +3,8 @@ import { calloutDef, highlightDef } from "./definitions.js";
 
 const isCallout = (block: BlockHandle | undefined): boolean => block?.type === calloutDef.name;
 
-// The schema's text block definition, without naming "paragraph".
-// FINDING: `schema.block()` answers `BlockDef | undefined`; the text block always exists, but the
-// type cannot say so, hence the `!`.
+// The schema's text block definition, without naming "paragraph". `schema.block()` answers
+// `BlockDef | undefined`; the text block always exists, but the type cannot say so, hence the `!`.
 const textBlock = (state: EditorState) => state.schema.block(state.schema.textBlock)!;
 
 const startBlock = (state: EditorState): BlockHandle =>

@@ -1,0 +1,334 @@
+# Zettel
+
+Zettel is a TypeScript framework for building rich-text editors for the browser. It is not an editor: it gives you a document, a contenteditable surface that edits it, and the commands, and you decide what the document may hold and how it is drawn.
+
+Every position in the document has an id, and changes are transactions over those ids. Two editors that send each other their transactions end at the same document, with no server deciding the order: randomised tests in `packages/fuzz` apply pairs of concurrent transactions in both orders and check that both orders give the same document, byte for byte once serialised, for text, marks, block changes and tables.
+
+The blocks, marks and islands a document can hold are declared as data, in a schema the editor is given. The default vocabulary is built with the same `defineBlock` and `defineMark` you use, and you can extend it or pass your own. Your blocks and marks live in your own package: `packages/outsider-probe` adds a callout block and a highlight mark, and its definitions, views, keys and writers import only `@zettel/editor`.
+
+Out of the box, `createEditor` draws paragraphs, three levels of heading, bullet, numbered and task lists, quotes, code blocks, details, bold, italic, underline, strikethrough, inline code, links, mentions, and table, figure and file islands. It turns Markdown typed at the start of a block into blocks, pastes HTML, Markdown and plain text, and writes the document as HTML and Markdown.
+
+## Start
+
+The smallest editor reads a starting document from Markdown with `fromMarkdown`, makes an editor on it with `createEditor`, and draws it into an element with `mount`, which makes the element editable. The document as it is now is `editor.doc`, and `toHtml` and `toMarkdown` write it out. In the example package, `src/readme/start.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/start.ts -->
+```ts
+import { createEditor, fromMarkdown, toHtml, toMarkdown, type Editor } from "@zettel/editor";
+
+// An editor in `el`, starting from a document read from Markdown.
+export const start = (el: HTMLElement): Editor =>
+  createEditor({ doc: fromMarkdown("# Notes\n\nSome **bold** text.") }).mount(el);
+
+// The document out, as HTML and as Markdown.
+export const save = (editor: Editor): { html: string; markdown: string } => ({
+  html: toHtml(editor.doc),
+  markdown: toMarkdown(editor.doc),
+});
+```
+
+The editor needs a DOM. Give the element `white-space: pre-wrap`: without it, the browser collapses a space at the end of a block, and the next character typed lands before the space. The HTML `toHtml` writes is not sanitised: it is what the views draw, and a view that writes document data into attributes or elements is responsible for it.
+
+## Add your own block and mark
+
+This section follows `packages/outsider-probe`, an example host package, file by file from its `src/`. It adds a callout, an `<aside>` with a tone of `info` or `warn` that holds paragraphs and lists, and a highlight, a mark with a colour.
+
+### Declare them
+
+A block is declared with its name, the blocks it may contain, and its attributes with their types, by `defineBlock`. A mark is declared with whether text typed at its edge gets it (`expands`) and the type of its value, if it has one, by `defineMark`. Both return plain frozen data. In `definitions.ts`:
+
+<!-- source: packages/outsider-probe/src/definitions.ts -->
+```ts
+import { defaultBlocks, defineBlock, defineMark } from "@zettel/editor";
+
+export const calloutDef = defineBlock("callout", {
+  contains: [defaultBlocks.paragraph.name, defaultBlocks.list.name, defaultBlocks["ordered-list"].name],
+  attrs: { tone: ["info", "warn"] },
+});
+
+export const highlightDef = defineMark("highlight", { expands: true, value: "string" });
+```
+
+### Draw them
+
+How a definition is drawn, and read back from HTML, is its view: `view(definition, draw, { fromHtml })`. A block's `draw` gets the block's attributes and a `ctx`, and returns an element; Zettel puts the block's text and child blocks after anything the view put inside it. `ctx.editable` is false when the block is drawn as output, by `toHtml`, so controls go only into the editor. `ctx.setAttr` changes one attribute as one undoable change. A mark's `draw` gets the mark's value and returns an empty element, which Zettel fills with the marked text. `fromHtml` reads pasted HTML: it returns the attributes, or the mark's value, for an element that is this block or mark, and null for any other. In `views.ts`:
+
+<!-- source: packages/outsider-probe/src/views.ts -->
+```ts
+import { view } from "@zettel/editor";
+import { calloutDef, highlightDef } from "./definitions.js";
+
+export type Tone = "info" | "warn";
+
+// `<aside class="callout" data-tone=…>` with a button that flips the tone, drawn only in an editor. The block's own text
+// and its child blocks are put after the button by Zettel.
+export const callout = view(calloutDef, (attrs, ctx) => {
+  const tone: Tone = attrs.tone ?? "info";
+  const aside = document.createElement("aside");
+  aside.className = "callout";
+  aside.dataset["tone"] = tone;
+  if (!ctx.editable) return aside;
+  const flip = document.createElement("button");
+  flip.type = "button";
+  flip.className = "callout-tone";
+  flip.textContent = tone;
+  flip.addEventListener("click", () => ctx.setAttr("tone", tone === "info" ? "warn" : "info"));
+  aside.append(flip);
+  return aside;
+}, {
+  fromHtml: (el) => el.tagName === "ASIDE" && el.classList.contains("callout") ? { tone: el.dataset["tone"] } : null,
+});
+
+// `<mark data-color=…>`; a pasted `<mark>` without a colour reads as yellow.
+export const highlight = view(highlightDef, (color) => {
+  const mark = document.createElement("mark");
+  mark.dataset["color"] = color;
+  return mark;
+}, {
+  fromHtml: (el) => el.tagName === "MARK" ? el.dataset["color"] || "yellow" : null,
+});
+```
+
+### Bind keys
+
+A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setBlockType`, `setAttr`, `toggleMark` and `setMark` make commands, and `markAt` reads a mark at the selection. In `keys.ts`:
+
+<!-- source: packages/outsider-probe/src/keys.ts -->
+```ts
+import { keymap, markAt, setAttr, setBlockType, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { calloutDef, highlightDef } from "./definitions.js";
+
+const isCallout = (block: BlockHandle | undefined): boolean => block?.type === calloutDef.name;
+
+// The schema's text block definition, without naming "paragraph". `schema.block()` answers
+// `BlockDef | undefined`; the text block always exists, but the type cannot say so, hence the `!`.
+const textBlock = (state: EditorState) => state.schema.block(state.schema.textBlock)!;
+
+const startBlock = (state: EditorState): BlockHandle =>
+  state.selection.kind === "range" ? state.selection.start.block : state.selection.block;
+
+// Mod-Shift-c: the block at the selection becomes a callout, or a callout becomes the text block.
+export const toggleCallout: Command = (state) =>
+  isCallout(startBlock(state)) ? setBlockType(textBlock(state))(state) : setBlockType(calloutDef)(state);
+
+// Backspace at the start of an empty callout with nothing inside: it becomes the text block.
+export const unwrapEmptyCallout: Command = (state) => {
+  const s = state.selection;
+  if (s.kind !== "cursor" || !atBlockStart(s) || !isCallout(s.block) || !s.block.isEmpty || s.block.children.length > 0) return null;
+  return setBlockType(textBlock(state))(state);
+};
+
+// Mod-Shift-h: highlights the selected range, or removes the highlight when all of it has one.
+export const toggleHighlight = (color = "yellow"): Command => (state) =>
+  markAt(state, highlightDef) === undefined ? toggleMark(highlightDef, color)(state) : setMark(highlightDef, null)(state);
+
+// Mod-Shift-w: flips the tone of the callout the selection is in.
+export const flipTone: Command = (state) => {
+  const start = startBlock(state);
+  const callout = isCallout(start) ? start : start.parent;
+  return setAttr(calloutDef, "tone", callout?.attrs["tone"] === "warn" ? "info" : "warn")(state);
+};
+
+export const calloutKeys: Keymap = keymap({
+  "Mod-Shift-c": [toggleCallout],
+  "Mod-Shift-h": [toggleHighlight()],
+  "Mod-Shift-w": [flipTone],
+  Backspace: [unwrapEmptyCallout],
+});
+```
+
+### Add a typing rule
+
+A key name can also be `text:` and the text about to be typed. This rule claims a space typed after `!!!` at the start of a top-level paragraph: it turns the block into a callout and deletes the `!!!` in one edit, and the space is not typed. `deleteText` makes the edit that deletes part of a block's text. In `typing.ts`:
+
+<!-- source: packages/outsider-probe/src/typing.ts -->
+```ts
+import { deleteText, keymap, setBlockType, type Command, type Keymap } from "@zettel/editor";
+import { calloutDef } from "./definitions.js";
+
+const TRIGGER = "!!!";
+
+// "!!!" then a space at the start of a top-level text block: the block becomes a callout and the
+// "!!!" goes.
+export const calloutTyping: Command = (state) => {
+  const s = state.selection;
+  if (s.kind !== "cursor" || s.block.parent !== undefined || s.block.type !== state.schema.textBlock) return null;
+  if (s.block.text.slice(0, s.offset) !== TRIGGER) return null;
+  const turned = setBlockType(calloutDef)(state);
+  const cut = deleteText(state, s.block, 0, TRIGGER.length);
+  if (turned?.ops === undefined || cut?.ops === undefined) return null;
+  return { ops: [...turned.ops, ...cut.ops], selection: { anchor: { block: s.block.id, offset: 0 } } };
+};
+
+export const calloutTypingKeys: Keymap = keymap({ "text: ": [calloutTyping] });
+```
+
+### Write them as Markdown
+
+How a block or a mark is spelled in Markdown is its writer, made by `markdownWriter`. A block writer gets the block's attributes and its body, already written; a mark writer returns the delimiters to put around the marked text. In `markdown.ts`:
+
+<!-- source: packages/outsider-probe/src/markdown.ts -->
+```ts
+import { markdownWriter } from "@zettel/editor";
+import { calloutDef, highlightDef } from "./definitions.js";
+
+// A callout as a GitHub-style alert; a highlight between `==`.
+export const calloutMd = markdownWriter(calloutDef, (attrs, body) =>
+  `> [!${attrs.tone ?? "info"}]\n` + body.split("\n").map((l) => (l === "" ? ">" : `> ${l}`)).join("\n"));
+export const highlightMd = markdownWriter(highlightDef, () => ["==", "=="]);
+```
+
+### Put it together
+
+The package's `index.ts` exports all of it and an editor that uses it. The views you pass replace the built-in ones, so spread `builtinViews` to keep them. With no `schema` passed, the editor's schema is the default vocabulary plus the definitions of the views. The keys you pass replace the default keys in the same way, so list `markdownTyping` and `defaultKeys` after your own.
+
+<!-- source: packages/outsider-probe/src/index.ts -->
+```ts
+import { builtinViews, createEditor, defaultKeys, markdownTyping, type Editor } from "@zettel/editor";
+import { callout, highlight } from "./views.js";
+import { calloutKeys } from "./keys.js";
+import { calloutTypingKeys } from "./typing.js";
+
+export { calloutDef, highlightDef } from "./definitions.js";
+export { callout, highlight } from "./views.js";
+export { calloutMd, highlightMd } from "./markdown.js";
+export { calloutKeys, toggleCallout, unwrapEmptyCallout, toggleHighlight, flipTone } from "./keys.js";
+export { calloutTyping, calloutTypingKeys } from "./typing.js";
+
+// The editor with the callout and highlight added: the views extend the built-ins (the schema is
+// derived from them), and the keys go before the defaults, which `keys` otherwise replaces.
+export const createCalloutEditor = (opts: Parameters<typeof createEditor>[0] = {}): Editor => createEditor({
+  views: [...builtinViews, callout, highlight],
+  keys: [calloutKeys, calloutTypingKeys, markdownTyping, ...defaultKeys],
+  ...opts,
+});
+```
+
+To write such an editor's document out, pass `toHtml` the same views and `toMarkdown` the writers, each with the editor's schema. In `src/readme/out.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/out.ts -->
+```ts
+import { builtinViews, toHtml, toMarkdown, type Editor } from "@zettel/editor";
+import { callout, calloutMd, highlight, highlightMd } from "../index.js";
+
+// The document of an editor made by `createCalloutEditor`, out. HTML is drawn by the same views
+// the editor draws with; Markdown spells the callout and the highlight with their writers.
+export const save = (editor: Editor): { html: string; markdown: string } => ({
+  html: toHtml(editor.doc, { schema: editor.schema, views: [...builtinViews, callout, highlight] }),
+  markdown: toMarkdown(editor.doc, { schema: editor.schema, writers: [calloutMd, highlightMd] }),
+});
+```
+
+## A toolbar
+
+A button applies a command at the live selection with `editor.run(command)`, which returns whether the command claimed it. The state a command would be handed now is `editor.state`, undefined when the editor has no selection; read it on `selectionchange` to show which buttons are on. `markAt(state, mark)` reads a mark at the selection: for a mark without a value, whether all of a range has it (at a caret, whether the next typed text gets it); for a mark with a value, the value all of the range has. Cancel `mousedown` on the buttons so that pressing one does not move the selection out of the editor. In `src/readme/toolbar.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/toolbar.ts -->
+```ts
+import { defaultMarks, markAt, toggleMark, type Command, type Editor, type EditorState } from "@zettel/editor";
+import { highlightDef } from "../definitions.js";
+
+// Each tool: its label, the command it runs, and whether it shows as on at a selection.
+const tools: [label: string, command: Command, on: (state: EditorState) => boolean][] = [
+  ["Bold", toggleMark(defaultMarks.bold), (s) => markAt(s, defaultMarks.bold)],
+  ["Highlight", toggleMark(highlightDef, "yellow"), (s) => markAt(s, highlightDef) !== undefined],
+];
+
+// Adds a button per tool to `into`. Returns what stops it following the selection.
+export const toolbar = (editor: Editor, into: HTMLElement): (() => void) => {
+  const buttons = tools.map(([label, command, on]) => {
+    const button = into.appendChild(document.createElement("button"));
+    button.type = "button";
+    button.textContent = label;
+    // Without this, pressing the button takes the selection out of the editor.
+    button.addEventListener("mousedown", (e) => e.preventDefault());
+    button.addEventListener("click", () => { editor.run(command); refresh(); });
+    return { button, on };
+  });
+  const refresh = (): void => {
+    const state = editor.state;
+    for (const { button, on } of buttons) button.setAttribute("aria-pressed", String(state !== undefined && on(state)));
+  };
+  document.addEventListener("selectionchange", refresh);
+  return () => document.removeEventListener("selectionchange", refresh);
+};
+```
+
+The editor also has `bold()`, `italic()`, `underline()`, `strikethrough()`, `code()`, `link(url)`, `toggleList()`, `todoList()`, `details()`, `setBlockType(name)`, `undo()` and `redo()` for the built-in vocabulary.
+
+## Two editors on one document
+
+Every local change is committed as a transaction, and `onCommit` hands you each one. Another editor's transaction is applied with `applyExternal`, which does not hand it to this editor's `onCommit` listeners and does not add it to this editor's undo history. It applies transactions in the order given, so deliver each one after every transaction it was made on top of. Each editor has its own `peer` name, a random one when you pass none. In `src/readme/two-editors.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/two-editors.ts -->
+```ts
+import { createEditor, fromMarkdown, type Editor } from "@zettel/editor";
+
+// Two editors on one document: each applies what the other commits.
+export const pair = (left: HTMLElement, right: HTMLElement): [Editor, Editor] => {
+  const doc = fromMarkdown("One document.");
+  const a = createEditor({ peer: "a", doc }).mount(left);
+  const b = createEditor({ peer: "b", doc }).mount(right);
+  a.onCommit((txn) => b.applyExternal(txn));
+  b.onCommit((txn) => a.applyExternal(txn));
+  return [a, b];
+};
+```
+
+Zettel has no network transport, no server and no storage. `serialize(doc)` writes a document as one canonical JSON string and `deserialize` reads it back. Carrying transactions between machines, keeping them, and catching up an editor that was offline are yours to build. The kitchen sink runs two editors that keep their transactions while one is offline and deliver them when it is back.
+
+## How it works
+
+The document is a flat sequence of positions: characters, one marker per block, and islands, such as a table, whose slots are documents of their own. Every position has an id made of the name of the peer that created it and a counter, and a deleted position stays in the sequence, marked deleted. A block's marker carries the type and the parent, by id, that it was made with, so nesting is a reference, not a tree. Marks, block attributes, and later changes to a block's type or parent are operations whose ends are anchored to position ids; none of them is written into the text. What you see is a reading of that sequence against the schema: the reading builds the tree of blocks, and where the stored nesting breaks the schema's rules it moves a block to where it may go rather than dropping it. That is why one document reads differently under two schemas, and why a block of a type the schema does not know is kept. Commands do not change the document: they return an edit, and the editor applies it, records it for undo and hands the transaction to `onCommit`.
+
+## Run it
+
+Install with `pnpm install`. The kitchen sink is a page with two editors on one document, each with a toolbar and an online switch, and the first editor's document as HTML, HTML source, Markdown and an outline. It uses the callout and highlight from the example package. Serve it with:
+
+```sh
+npx esbuild packages/kitchen-sink/src/main.ts --bundle --format=esm --outdir=packages/kitchen-sink/public --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600
+```
+
+then open http://127.0.0.1:5600/.
+
+Run the tests, then the typecheck, then the browser tests (Playwright):
+
+```sh
+node scripts/with-fresh-tmpdir.mjs npx vitest run
+node scripts/typecheck-all.mjs
+pnpm test:e2e
+```
+
+The packages:
+
+- `editor`: `createEditor` and the public surface; start here.
+- `model`: the document, ids, operations, transactions, history, the schema and serialisation. No DOM.
+- `projection`: reads a document against a schema into a tree of blocks.
+- `editor-core`: the DOM-free loop that commits transactions, keeps history and hands out commits.
+- `view-dom`: the contenteditable surface, views, commands, keys, paste and HTML output.
+- `markdown`: the Markdown reader and writer.
+- `island-table`: the table island.
+- `island-figure`: the figure island (media and caption) and the file island.
+- `text-diff`: the text diff `view-dom` uses to turn text the browser changed during composition back into edits.
+- `outsider-probe`: an example host package that adds a callout block and a highlight mark.
+- `kitchen-sink`: the demo page.
+- `fuzz`: randomised convergence tests, regressions and benchmarks.
+- `test-islands`: the built-in islands, re-exported for tests.
+
+## Status
+
+Private and pre-release. The API changes without notice. Nothing is published to npm: every package is marked `private`.
+
+Known not to work:
+
+- Markdown is written but not read for your own blocks and marks: `fromMarkdown` reads the callout's Markdown as a quote and the highlight as text with `==` in it.
+- `fromMarkdown` reads no table and no hard line break: a table is one paragraph of its text, and a hard break is a space.
+- Bold over `abc` with italic on `a` is written as `***a*bc**`, which does not read back as written.
+- A host mark that crosses bold or a link is written with the delimiters interleaved, as `==ab**c==de**f`.
+- `toMarkdown` throws for a paragraph that starts with inline code holding two backticks in a row.
+- `toHtml` draws a table or a figure inside its paragraph's `<p>`, so reading that HTML back adds an empty paragraph before and after it. A figure with no image comes back as its caption, and a mention as its text.
+- The figure draws an image only from a path `assets/<sha256>.png` (or `.jpg`, `.gif`, `.webp`).
+- `activeMarks()` reports only the built-in marks and the block type. Use `editor.state` and `markAt` for your own.
+- The default list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
+- Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
+- No collaboration transport, server or storage.
