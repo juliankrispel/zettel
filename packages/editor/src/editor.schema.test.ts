@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, pid, text, type Doc, type Skip } from "@zettel/model";
-import { createEditor, type Editor } from "./editor.js";
+import { createEditor, defaultBlocks, defaultMarks, setBlockType, setMark, toggleMark, type Editor } from "./index.js";
 
 // createEditor hands its schema to the surface it mounts: the rendered nesting follows it.
 // Under the default schema a blockquote holds a paragraph; under `headingsOnly` it does not.
@@ -32,15 +32,15 @@ test("without a schema the paragraph renders inside the blockquote", () => {
   expect(el.querySelector("blockquote p")?.textContent).toBe("para");
 });
 
-test("a mark or block the schema does not declare: italic, link and setBlockType change nothing and report nothing", () => {
+test("a mark or block the schema does not declare: toggleMark, setMark and setBlockType change nothing and report nothing", () => {
   const skips: Skip[] = [];
   const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
   editor = createEditor({ doc: doc(marker(P, "paragraph"), text(pid("p", 1), "hello")), schema: bare, onSkip: (s) => skips.push(s) }).mount(el);
   editor.selectAll();
   const before = editor.doc;
-  editor.italic();
-  editor.link("https://x");
-  editor.setBlockType("heading");
+  editor.run(toggleMark(defaultMarks.italic));
+  editor.run(setMark(defaultMarks.link, "https://x"));
+  editor.run(setBlockType(defaultBlocks.heading));
   expect([editor.doc === before, skips]).toEqual([true, []]);
 });
 

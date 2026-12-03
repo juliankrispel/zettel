@@ -26,7 +26,7 @@
 // Every assertion below reads the MODEL (`editor.doc`) or the block structure the model owns.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { materialize, sumTree, type Doc } from "@zettel/model";
-import { createEditor, walkBlocks, type Editor } from "./index.js";
+import { createEditor, defaultBlocks, setBlockType, walkBlocks, type Editor } from "./index.js";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -87,7 +87,7 @@ test("text typed into a repaired document is in the model, not only on screen", 
 test("a block feature applies in a repaired document", () => {
   editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   editor.type("a heading");
-  editor.setBlockType("heading");
+  editor.run(setBlockType(defaultBlocks.heading));
   const blocks = modelBlocks(editor);
   expect(blocks).toHaveLength(1);
   expect(blocks[0]!.type, "no block at the caret to turn into a heading").toBe("heading");

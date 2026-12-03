@@ -261,7 +261,7 @@ test("markAt reads a plain mark over a range and at a cursor it was armed at", (
   const read = (): boolean => { let v = false; ed().run((s) => { v = markAt(s, defaultMarks.bold); return null; }); return v; };
   select(el.querySelector("p")!, 0, 5);
   expect(read()).toBe(false);
-  ed().bold();
+  ed().run(toggleMark(defaultMarks.bold));
   select(el.querySelector("p")!, 0, 5);
   expect(read()).toBe(true);
   caret(el.querySelector("p")!, 3);

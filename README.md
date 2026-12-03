@@ -256,7 +256,7 @@ export const toolbar = (editor: Editor, into: HTMLElement): (() => void) => {
 };
 ```
 
-The editor also has `bold()`, `italic()`, `underline()`, `strikethrough()`, `code()`, `link(url)`, `toggleList()`, `todoList()`, `details()`, `setBlockType(name)`, `undo()` and `redo()` for the built-in vocabulary.
+The built-in vocabulary is edited the same way: `editor.run(toggleMark(defaultMarks.bold))`, `editor.run(setMark(defaultMarks.link, url))` (null removes the link), `editor.run(toggleList)`, `editor.run(toggleTodoList)`, `editor.run(wrapInDetails)` and `editor.run(setBlockType(defaultBlocks.heading))`. A command does nothing for a mark or block the editor's schema does not declare. The editor also has `undo()` and `redo()`.
 
 ## Two editors on one document
 

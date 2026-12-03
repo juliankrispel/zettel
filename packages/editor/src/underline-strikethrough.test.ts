@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { attributesAt } from "@zettel/model";
-import { createEditor } from "./editor.js";
+import { createEditor, defaultMarks, toggleMark } from "./index.js";
 
 let root: HTMLElement;
 
@@ -12,21 +12,21 @@ beforeEach(() => {
 
 afterEach(() => root.remove());
 
-test("editor.underline() marks the selection and renders <u>", () => {
+test("toggleMark(underline) marks the selection and renders <u>", () => {
   const editor = createEditor().mount(root);
   editor.type("under");
   editor.selectAll();
-  editor.underline();
+  editor.run(toggleMark(defaultMarks.underline));
 
   expect(root.querySelector("u")?.textContent).toBe("under");
   expect(attributesAt(editor.doc, 1)["underline"]).toBe(true);
 });
 
-test("editor.strikethrough() marks the selection and renders semantic <s>, not deletion <del>", () => {
+test("toggleMark(strikethrough) marks the selection and renders semantic <s>, not deletion <del>", () => {
   const editor = createEditor().mount(root);
   editor.type("gone");
   editor.selectAll();
-  editor.strikethrough();
+  editor.run(toggleMark(defaultMarks.strikethrough));
 
   expect(root.querySelector("s")?.textContent).toBe("gone");
   expect(root.querySelector("del")).toBeNull();

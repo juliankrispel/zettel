@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt, spliceAt, positionCount, pid, text, tx, type Transaction } from "@zettel/model";
-import { createEditor, serialize, deserialize } from "./index.js";
+import { createEditor, defaultMarks, serialize, deserialize, toggleMark } from "./index.js";
 
 let el: HTMLElement;
 let el2: HTMLElement;
@@ -12,9 +12,9 @@ test("Probe 1 — the thirty lines: type, bold, undo, bold, serialize, reload, c
   const e = createEditor();
   e.mount(el);
   e.type("hello");
-  e.selectAll(); e.bold();
+  e.selectAll(); e.run(toggleMark(defaultMarks.bold));
   e.undo();                 // undo the bold -> plain
-  e.selectAll(); e.bold();  // bold again
+  e.selectAll(); e.run(toggleMark(defaultMarks.bold));  // bold again
   const saved = serialize(e.doc);
 
   const e2 = createEditor({ doc: deserialize(saved) });

@@ -1,5 +1,5 @@
-import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, apply, tx, highClock, pidEquals, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, viewsOf, declaredViews, planEdit, defaultViews, defaultKeys, defaultPaste, todoSiblings, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
+import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, apply, tx, highClock, pidEquals, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { mount, viewsOf, declaredViews, planEdit, defaultViews, defaultKeys, defaultPaste, todoSiblings, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { toMarkdown as markdownOf } from "@zettel/markdown";
 import { table } from "@zettel/island-table";
@@ -21,17 +21,6 @@ export interface Editor {
   readonly doc: Doc;
   mount(el: HTMLElement): Editor;
   type(text: string): void;
-  bold(): void;
-  italic(): void;
-  underline(): void;
-  strikethrough(): void;
-  // Toggles the inline `code` mark over the selection, or arms it at a collapsed
-  // caret so the next typed characters carry it — the same contract as bold()
-  // and italic(), which is why it is named for the mark rather than for the
-  // gesture (`code`, not `toggleCode`: this is a sibling of bold/italic, not of
-  // toggleList). A host can bind Cmd/Ctrl+E to it.
-  code(): void;
-  link(url: string | null): void;
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
    *  another change (an `onCommit` listener), it runs after that change and returns false. */
   run(command: Command): boolean;
@@ -45,13 +34,6 @@ export interface Editor {
    *  document at a selection the change has not put back yet: where redrawing left it, which can
    *  be the start of the block. Read it again once the change is done (a `selectionchange`). */
   readonly state: EditorState | undefined;
-  toggleList(): void;
-  todoList(): void;
-  /** Wrap the selected blocks in one native details disclosure. */
-  details(): void;
-  // Turns the selected blocks into the schema's block `type` (e.g. "paragraph", "heading",
-  // "heading-2") through the `setBlockType` command; nothing for a name the schema does not hold.
-  setBlockType(type: string): void;
   selectAll(): void;
   undo(): void;
   redo(): void;
@@ -429,13 +411,6 @@ export const createEditor = (opts?: {
     if (handle === null) throw new Error("@zettel/editor: call editor.mount(el) before editing");
     return handle;
   };
-  // The schema's own definition of a mark, when it declares the mark's value as `value`.
-  const valued = <V extends MarkDef["value"]>(mark: MarkDef | undefined, value: V): mark is MarkDef<V> => mark !== undefined && mark.value === value;
-  // Toggles the schema's plain mark `name`; nothing when the schema declares none.
-  const toggle = (name: string): void => {
-    const h = need(), mark = schema.mark(name);
-    if (valued(mark, undefined)) h.run(toggleMark(mark));
-  };
 
   // `decorate()`'s registry -- effective blockType -> tokenize. Callable
   // before OR after mount (see the Editor.decorate doc comment); the
@@ -510,19 +485,9 @@ export const createEditor = (opts?: {
       return editor;
     },
     type(text) { need().insertText(text); },
-    bold() { toggle("bold"); },
-    italic() { toggle("italic"); },
-    underline() { toggle("underline"); },
-    strikethrough() { toggle("strikethrough"); },
-    code() { toggle("code"); },
-    link(url) { const h = need(), mark = schema.mark("link"); if (valued(mark, "string")) h.run(setMark(mark, url || null)); },
     run(command) { return need().run(command); },
     select(selection) { need().select(selection); },
     get state() { return need().state() ?? undefined; },
-    toggleList() { need().run(toggleList); },
-    todoList() { need().run(toggleTodoList); },
-    details() { need().run(wrapInDetails); },
-    setBlockType(type) { const h = need(), block = schema.block(type); if (block !== undefined) h.run(setBlockType(block)); },
     selectAll() {
       need();
       const el = rootEl!;

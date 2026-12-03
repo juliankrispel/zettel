@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
 import { addMark, removeMark } from "@zettel/test-islands/bound";
-import { createEditor } from "./index.js";
+import { createEditor, defaultMarks, toggleMark } from "./index.js";
 import { walkBlocks, type TokenRange } from "./editor.js";
 
 let el: HTMLElement;
@@ -79,7 +79,7 @@ test("e) a re-project that doesn't change a decorated block's text reuses the me
   // a fresh syncDom -> project() call, but the block's own text is untouched,
   // so the memo must hit and retokenized must NOT rise.
   e.selectAll();
-  e.bold();
+  e.run(toggleMark(defaultMarks.bold));
   expect(e.retokenized()).toBe(afterType);
   expect(el.querySelector("strong")).not.toBeNull(); // sanity: the mark actually applied
 });

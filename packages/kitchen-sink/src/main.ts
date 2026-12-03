@@ -1,7 +1,7 @@
 // Zettel kitchen sink: one document in two editors that send each other their changes, a toolbar
 // for each, and the first editor's document as HTML, Markdown and an outline. Public surface only.
 import {
-  builtinViews, defaultMarks, fromHtml, landPaste, markAt, promptLink, todoSiblings, toHtml, toMarkdown,
+  builtinViews, defaultBlocks, defaultMarks, fromHtml, landPaste, markAt, promptLink, setBlockType, todoSiblings, toggleList, toggleMark, toggleTodoList, toHtml, toMarkdown, wrapInDetails,
   type BlockHandle, type Editor, type EditorState, type Transaction,
 } from "@zettel/editor";
 import { doc, island, marker, outline, pid, text } from "@zettel/editor/testing";
@@ -72,19 +72,19 @@ const within = (type: string) => (s: EditorState): boolean => {
 };
 const is = (type: string) => (s: EditorState) => startBlock(s).type === type;
 const tools: [label: string, act: (editor: Editor) => unknown, on?: (s: EditorState) => boolean][] = [
-  ["B", (e) => e.bold(), (s) => markAt(s, defaultMarks.bold)],
-  ["I", (e) => e.italic(), (s) => markAt(s, defaultMarks.italic)],
-  ["U", (e) => e.underline(), (s) => markAt(s, defaultMarks.underline)],
-  ["S", (e) => e.strikethrough(), (s) => markAt(s, defaultMarks.strikethrough)],
-  ["code", (e) => e.code(), (s) => markAt(s, defaultMarks.code)],
+  ["B", (e) => e.run(toggleMark(defaultMarks.bold)), (s) => markAt(s, defaultMarks.bold)],
+  ["I", (e) => e.run(toggleMark(defaultMarks.italic)), (s) => markAt(s, defaultMarks.italic)],
+  ["U", (e) => e.run(toggleMark(defaultMarks.underline)), (s) => markAt(s, defaultMarks.underline)],
+  ["S", (e) => e.run(toggleMark(defaultMarks.strikethrough)), (s) => markAt(s, defaultMarks.strikethrough)],
+  ["code", (e) => e.run(toggleMark(defaultMarks.code)), (s) => markAt(s, defaultMarks.code)],
   ["link", (e) => e.run(promptLink()), (s) => markAt(s, defaultMarks.link) !== undefined],
   ["highlight", (e) => e.run(toggleHighlight()), (s) => markAt(s, highlightDef) !== undefined],
-  ["text", (e) => e.setBlockType("paragraph"), is("paragraph")],
-  ["H1", (e) => e.setBlockType("heading"), is("heading")],
-  ["H2", (e) => e.setBlockType("heading-2"), is("heading-2")],
-  ["list", (e) => e.toggleList(), (s) => is("list-item")(s) && startBlock(s).attrs["checked"] === undefined],
-  ["todo", (e) => e.todoList(), (s) => startBlock(s).attrs["checked"] !== undefined],
-  ["details", (e) => e.details(), within("details")],
+  ["text", (e) => e.run(setBlockType(defaultBlocks.paragraph)), is("paragraph")],
+  ["H1", (e) => e.run(setBlockType(defaultBlocks.heading)), is("heading")],
+  ["H2", (e) => e.run(setBlockType(defaultBlocks["heading-2"])), is("heading-2")],
+  ["list", (e) => e.run(toggleList), (s) => is("list-item")(s) && startBlock(s).attrs["checked"] === undefined],
+  ["todo", (e) => e.run(toggleTodoList), (s) => startBlock(s).attrs["checked"] !== undefined],
+  ["details", (e) => e.run(wrapInDetails), within("details")],
   ["callout", (e) => e.run(toggleCallout), within("callout")],
   ["undo", (e) => e.undo()],
   ["redo", (e) => e.redo()],
