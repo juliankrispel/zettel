@@ -7,9 +7,15 @@ import { toggleList } from "./default-keys.js";
 
 // Task 1 of the m3.1c-list-input slice: toggleList() -- a paragraph <->
 // bullet-list toggle composed entirely from existing ops (turnInto + indent,
-// plus spliceAt for a brand-new list) -- and activeMarks() gaining
-// `blockType`. Mirrors mount.api.test.ts's mount + real-Selection caret
+// plus spliceAt for a brand-new list) -- and the type of the block the
+// selection starts in. Mirrors mount.api.test.ts's mount + real-Selection caret
 // harness throughout.
+
+// The type of the block the selection starts in, read off the editor state.
+const blockType = (): string => {
+  const s = handle!.state()!.selection;
+  return (s.kind === "range" ? s.start.block : s.block).type;
+};
 
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 
@@ -157,7 +163,7 @@ test("toggleList() on a single paragraph turns it into a new bullet list", () =>
   expect(sel.anchorNode!.parentElement).toBe(li);
   expect(sel.anchorOffset).toBe(1);
 
-  expect(handle.activeMarks().blockType).toBe("list-item");
+  expect(blockType()).toBe("list-item");
 });
 
 // --- toggle ON: JOIN a preceding list ---
@@ -249,7 +255,7 @@ test("toggleList() on a list-item toggles it back to a top-level paragraph", () 
   // "removed" is checked via isDeleted, not a null offset.
   expect(isDeleted(d, pid("a", 0))).toBe(true);
 
-  expect(handle.activeMarks().blockType ?? "paragraph").toBe("paragraph");
+  expect(blockType()).toBe("paragraph");
 
   // Caret lands back in the paragraph's text, at the same visual position.
   const sel = window.getSelection()!;
@@ -291,10 +297,10 @@ test("toggleList() on ONE item of a two-item list keeps the list (other item sta
   // "list-item" comes from the fixture's run-level markerType, not a mark),
   // so its EFFECTIVE type/parent -- mark ?? run field, exactly infoForMarker's
   // rule -- is checked the same way the mount itself reports it: via
-  // activeMarks() at a caret placed inside it.
+  // the editor state at a caret placed inside it.
   const remainingLi = root.querySelector("li")!;
   selectIn(remainingLi, 1);
-  expect(handle.activeMarks().blockType).toBe("list-item");
+  expect(blockType()).toBe("list-item");
 });
 
 // --- toggle OFF: MARK-parented siblings (the real toggleList()/Enter gesture,
@@ -391,19 +397,19 @@ test("toggleList() OFF on the second (Enter-created) item of a list keeps the fi
   expect(parentAt(d, offA)).not.toBe("root");
 });
 
-// --- activeMarks().blockType ---
+// --- the block type at the caret ---
 
-test("activeMarks().blockType reports paragraph vs list-item at the caret", () => {
+test("the state reads paragraph vs list-item at the caret", () => {
   handle = mount(root, oneBlockDoc("abc"));
   const p = root.querySelector("p")!;
   selectIn(p, 1);
-  expect(handle.activeMarks().blockType ?? "paragraph").toBe("paragraph");
+  expect(blockType()).toBe("paragraph");
   handle.destroy();
 
   handle = mount(root, oneItemListDoc("xyz"));
   const li = root.querySelector("li")!;
   selectIn(li, 1);
-  expect(handle.activeMarks().blockType).toBe("list-item");
+  expect(blockType()).toBe("list-item");
 });
 
 // --- Task 2: context-aware split (Enter in a list) ---
@@ -425,7 +431,7 @@ test("Enter at the end of a list-item creates a new same-type sibling, and the n
   // Caret lands INSIDE the new (second) item.
   const selAfterSplit = window.getSelection()!;
   expect(items[1]!.contains(selAfterSplit.anchorNode)).toBe(true);
-  expect(handle.activeMarks().blockType).toBe("list-item");
+  expect(blockType()).toBe("list-item");
 
   // Typing "d" lands in that new item -- DOM ends up <ul><li>abc</li><li>d</li></ul>.
   fireInsertText("d");
@@ -451,9 +457,9 @@ test("Enter mid-item splits the text at the caret into two same-type siblings un
 
   // Both halves are still list-items (same list, not a stray paragraph).
   selectIn(items[0]!, 0);
-  expect(handle.activeMarks().blockType).toBe("list-item");
+  expect(blockType()).toBe("list-item");
   selectIn(items[1]!, 0);
-  expect(handle.activeMarks().blockType).toBe("list-item");
+  expect(blockType()).toBe("list-item");
 });
 
 test("Enter in an EMPTY list-item EXITS the list to a root paragraph; a preceding item is unaffected", () => {
@@ -480,7 +486,7 @@ test("Enter in an EMPTY list-item EXITS the list to a root paragraph; a precedin
   expect(p!.textContent).toBe("");
   const sel = window.getSelection()!;
   expect(p!.contains(sel.anchorNode)).toBe(true);
-  expect(handle.activeMarks().blockType ?? "paragraph").toBe("paragraph");
+  expect(blockType()).toBe("paragraph");
 });
 
 test("Enter in a non-list paragraph splits into two paragraphs, unchanged (regression -- no list behavior)", () => {

@@ -299,7 +299,7 @@ test("the scan is not vacuous: it read the core and found the anchor hits", asyn
   const { files, hits } = await scanRepo();
   expect(files.length, "files scanned").toBeGreaterThan(60);
   expect(files).toContain("packages/model/src/default-schema.ts");
-  expect(hits.get("packages/view-dom/src/input.ts")?.some((h) => h.text.includes("TOGGLE_MARKS"))).toBe(true);
+  expect(hits.get("packages/editor/src/editor.ts")?.some((h) => h.text.includes("defaultViews"))).toBe(true);
   expect(hits.get("packages/model/src/default-schema.ts")?.some((h) => h.text.includes('"paragraph"'))).toBe(true);
 });
 

@@ -16,9 +16,6 @@ import type { Span } from "./hidden-span.js";
 // block at the top level.
 export interface SplitSibling { readonly type: string; readonly parent?: PositionId }
 
-export const TOGGLE_MARKS = ["bold", "italic", "underline", "strikethrough", "code"] as const;
-export type ToggleMark = (typeof TOGGLE_MARKS)[number];
-
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling }
@@ -229,16 +226,6 @@ export const rangeFullyMarked = (doc: Doc, lo: number, hi: number, markType: str
     if (attributesAt(doc, o)[markType] !== true) return false;
   }
   return true;
-};
-
-// The single link value covering [lo,hi), or undefined if the range is unlinked or
-// spans differing link values (so the prompt only prefills when it's unambiguous).
-export const uniformLinkValue = (doc: Doc, lo: number, hi: number): string | undefined => {
-  if (hi <= lo) return undefined;
-  const first = attributesAt(doc, lo)["link"];
-  if (typeof first !== "string") return undefined;
-  for (let o = lo + 1; o < hi; o++) if (attributesAt(doc, o)["link"] !== first) return undefined;
-  return first;
 };
 
 // Composition (IME) events must not be intercepted mid-composition -- their

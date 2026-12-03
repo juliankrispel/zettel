@@ -7,7 +7,7 @@ import {
 import { project, type ChildNode } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
 import { deleteText, insertBlock, insertText, islandAt, join, keymap, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
@@ -110,7 +110,7 @@ test("un-toggling a mark at a caret inside marked text un-marks the typed charac
   await tick();
   select(2);
   press("b");
-  expect(h().activeMarks()).toEqual({});
+  expect(carriedMarks(h().state())).toEqual({});
 
   await tick();
   input("insertText", "x");
@@ -350,7 +350,7 @@ test("a toggle inside bold text keeps bold armed", async () => {
   start(withMark(oneBlock("hello"), 1, 6, "bold", 0));
   select(2);
   press("i");
-  expect(h().activeMarks()).toEqual({ bold: true, italic: true });
+  expect(carriedMarks(h().state())).toEqual({ bold: true, italic: true });
   await tick();
   input("insertText", "x");
   expect(materialize(h().getDoc())).toBe(" hexllo");

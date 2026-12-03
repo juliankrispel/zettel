@@ -65,8 +65,6 @@ const deliver = (): void => {
 for (const [from, to] of [[a, b], [b, a]] as const) from.editor.onCommit((txn) => { to.inbox.push(txn); deliver(); });
 
 // --- One toolbar description; `on` reads the button's state off the editor's state.
-// FINDING: `activeMarks()` reports neither the host's marks nor the blocks around the caret, so
-// every button reads `editor.state`.
 const startBlock = (s: EditorState) => s.selection.kind === "range" ? s.selection.start.block : s.selection.block;
 const within = (type: string) => (s: EditorState): boolean => {
   for (let at: BlockHandle | undefined = startBlock(s); at !== undefined; at = at.parent) if (at.type === type) return true;

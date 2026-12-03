@@ -2,10 +2,10 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt, defaultMarks } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { setMark, toggleMark } from "./commands.js";
 
-// Task 1: the programmatic mark API (toggleMark/link/activeMarks/subscribe)
+// Task 1: the programmatic mark API (toggleMark/link/markAt/subscribe)
 // -- the headless command/query/subscribe surface a toolbar needs. Mirrors
 // mount.marks.test.ts's mount + real-Selection harness throughout; these
 // tests drive the SAME selection-resolution path the keyboard gestures use,
@@ -201,58 +201,58 @@ test("link(url) with a collapsed selection is a no-op", () => {
   expect(root.querySelector("a")).toBeNull();
 });
 
-// --- activeMarks ---
+// --- markAt, at the mounted selection ---
 
-test("activeMarks: an all-bold range reports {bold:true}", () => {
+test("markAt:an all-bold range reports {bold:true}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   handle.run(toggleMark(defaultMarks.bold));
   selectRange(0, 5);
 
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 });
 
-test("activeMarks: a partially-bold range omits bold", () => {
+test("markAt:a partially-bold range omits bold", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 3); // bold only "hel"
   handle.run(toggleMark(defaultMarks.bold));
   selectRange(0, 5); // full range, only partially bold
 
-  expect(handle.activeMarks().bold).toBeUndefined();
+  expect(carriedMarks(handle.state()).bold).toBeUndefined();
 });
 
-test("activeMarks: a uniformly-linked range reports {link:url}", () => {
+test("markAt:a uniformly-linked range reports {link:url}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   link("https://x");
   selectRange(0, 5);
 
-  expect(handle.activeMarks()).toEqual({ link: "https://x" });
+  expect(carriedMarks(handle.state())).toEqual({ link: "https://x" });
 });
 
-test("activeMarks: a mixed-link range omits link", () => {
+test("markAt:a mixed-link range omits link", () => {
   handle = mount(root, oneBlockDoc("hello world"));
   selectRange(0, 5); // "hello"
   link("https://x");
   selectRange(0, 11); // "hello world" -- only part linked
 
-  expect(handle.activeMarks().link).toBeUndefined();
+  expect(carriedMarks(handle.state()).link).toBeUndefined();
 });
 
-test("activeMarks: a collapsed caret inside a bold run reports {bold:true}", () => {
+test("markAt:a collapsed caret inside a bold run reports {bold:true}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   handle.run(toggleMark(defaultMarks.bold));
   selectRange(2, 2); // collapsed, inside the bold run
 
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 });
 
-test("activeMarks: no selection reports {}", () => {
+test("markAt:no selection reports {}", () => {
   handle = mount(root, oneBlockDoc("hello"));
   clearSelection();
 
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 });
 
 // --- subscribe ---
@@ -321,8 +321,8 @@ test("subscribe: listener sees the post-edit DOC (getDoc() is authoritative insi
   expect(seenAttrBold).toBe(true);
   // NB (ordering): notify() fires at the end of syncDom, BEFORE the mutating path's
   // trailing writeSelection restores the range. So `subscribe` is a DOC-change signal;
-  // activeMarks() (which is SELECTION-derived) is not reliably fresh inside a listener in
+  // markAt(state()) (which is SELECTION-derived) is not reliably fresh inside a listener in
   // a real browser (reconcile may have collapsed the selection by then) -- selection-derived
   // UI pairs subscribe with the DOM `selectionchange` event, as the playground toolbar does.
-  // This test therefore asserts only the doc-derived read, not activeMarks(), inside the listener.
+  // This test therefore asserts only the doc-derived read, not markAt, inside the listener.
 });

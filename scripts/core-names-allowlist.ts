@@ -25,9 +25,8 @@ export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/view-dom/src/default-keys.ts": 20,
   "packages/view-dom/src/default-paste.ts": 1,
   "packages/view-dom/src/default-views.ts": 22,
-  "packages/view-dom/src/index.ts": 4,
-  "packages/view-dom/src/input.ts": 4,
-  "packages/view-dom/src/mount.ts": 11,
+  "packages/view-dom/src/index.ts": 3,
+  "packages/view-dom/src/mount.ts": 2,
   "packages/view-dom/src/render.ts": 1,
 };
 

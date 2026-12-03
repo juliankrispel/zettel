@@ -2,12 +2,12 @@ import { test, expect, type Page } from "@playwright/test";
 
 // M3.2b Task 2: the readable playground's toolbar (bold/italic/link) driven
 // end to end in a REAL Chromium, against the handle's `run` with the
-// toggleMark/promptLink commands, and activeMarks/subscribe, instead of
+// toggleMark/promptLink commands, and markAt/subscribe, instead of
 // the raw Ctrl+B/Ctrl+I/Ctrl+K keyboard gestures tracer.e2e.ts already
 // covers. The headline this file exists to prove: clicking a toolbar button
 // must NOT blur the contenteditable or collapse the Selection (the
 // mousedown-preventDefault wiring in ../demo/playground.ts) -- everything
-// else (DOM render, activeMarks(), aria-pressed) is checked as a byproduct
+// else (DOM render, markAt, aria-pressed) is checked as a byproduct
 // of that same click.
 //
 // The starter doc (see ../demo/playground.ts): a single paragraph,
@@ -18,7 +18,7 @@ declare global {
     __editor: {
       escapes(): number;
       bailed(): number;
-      activeMarks(): { bold?: boolean; italic?: boolean; link?: string };
+      toolbar(): { bold: boolean; italic: boolean; link: string | undefined };
       subscribe(listener: () => void): () => void;
     };
   }
@@ -35,7 +35,7 @@ const selectWord = async (page: Page, skip: number, len: number): Promise<void> 
   for (let i = 0; i < len; i++) await page.keyboard.press("Shift+ArrowRight");
 };
 
-test("bold: click #tb-bold on a selected word -> <strong> renders, activeMarks/aria-pressed agree, selection SURVIVES the click, 0 escapes", async ({
+test("bold: click #tb-bold on a selected word -> <strong> renders, markAt/aria-pressed agree, selection SURVIVES the click, 0 escapes", async ({
   page,
 }) => {
   await page.goto("/playground.html");
@@ -58,7 +58,7 @@ test("bold: click #tb-bold on a selected word -> <strong> renders, activeMarks/a
   await expect.poll(() => block.locator("strong").innerText()).toBe("Select");
 
   // --- programmatic API agrees ---
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(true);
 
   // --- toolbar reflects the active state ---
   await expect(tbBold).toHaveAttribute("aria-pressed", "true");
@@ -98,7 +98,7 @@ test("bold: moving the caret out of the bold run flips #tb-bold back to inactive
   // --- the toolbar's selectionchange listener (../demo/playground.ts)
   // fires refresh() and #tb-bold goes back to inactive ---
   await expect.poll(() => tbBold.getAttribute("aria-pressed")).toBe("false");
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(false);
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
@@ -133,7 +133,7 @@ test("link: click #tb-link with a prompted URL -> sanitized <a href> renders, #t
   await expect.poll(() => addedLink.innerText()).toBe("me");
 
   // --- programmatic API + toolbar agree ---
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().link)).toBe("https://example.com");
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().link)).toBe("https://example.com");
   await expect(tbLink).toHaveAttribute("aria-pressed", "true");
   await expect(tbLink).toHaveClass(/active/);
 
@@ -173,12 +173,12 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
 
   // --- click #tb-bold: arms a PENDING bold mark. This is view state only
-  // -- the toolbar lights up and activeMarks() agrees, but the doc itself
+  // -- the toolbar lights up and markAt agrees, but the doc itself
   // must stay untouched until something is actually typed ---
   await tbBold.click();
   await expect(tbBold).toHaveAttribute("aria-pressed", "true");
   await expect(tbBold).toHaveClass(/active/);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(true);
 
   // --- doc UNCHANGED: no <strong> yet, block text identical to the start ---
   await expect.poll(() => block.locator("strong").count()).toBe(0);
@@ -190,7 +190,7 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   await expect.poll(() => block.locator("strong").count()).toBe(1);
   await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
   await expect.poll(() => block.innerText()).toBe(START_TEXT + "bold");
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(true);
 
   // --- move the caret WITHOUT typing, to a position unambiguously outside
   // the bold run: Home lands right after the block's own marker, before
@@ -198,7 +198,7 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   // `refresh`, mount.ts's onSelectionChange) clears the pending mark ---
   await page.keyboard.press("Home");
   await expect.poll(() => tbBold.getAttribute("aria-pressed")).toBe("false");
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(false);
 
   // --- typing now does NOT inherit bold: the new char lands outside any
   // <strong>, and the original "bold" run is untouched ---
@@ -253,7 +253,7 @@ test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collaps
   await page.keyboard.press("Control+b");
   await expect(tbBold).toHaveAttribute("aria-pressed", "true");
   await expect(tbBold).toHaveClass(/active/);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(true);
 
   // --- doc UNCHANGED: pending is view state, not a doc edit yet ---
   await expect.poll(() => block.locator("strong").count()).toBe(0);
@@ -264,7 +264,7 @@ test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collaps
   await page.keyboard.type("bold");
   await expect.poll(() => block.locator("strong").count()).toBe(1);
   await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(true);
 
   const escapes = await page.evaluate(() => window.__editor.escapes());
   const bailed = await page.evaluate(() => window.__editor.bailed());

@@ -2,13 +2,13 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, defaultMarks } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 
-// Task 1 (m3.2b-pending-format): pending STATE + activeMarks() reflection only
+// Task 1 (m3.2b-pending-format): pending STATE + markAt reflection only
 // -- NO typing-consumption yet (that's Task 2). A collapsed Ctrl+B/I (keyboard
 // OR the programmatic toggleMark) must store a transient, view-side pending
-// mark instead of bailing, and activeMarks() must reflect it for the collapsed
+// mark instead of bailing, and markAt must reflect it for the collapsed
 // case -- while the Doc itself stays completely untouched (Doc-purity: pending
 // marks are NEVER committed until a character is actually typed, a later
 // task). Mirrors mount.api.test.ts's mount + selectRange/caret harness.
@@ -87,7 +87,7 @@ const fireFormatBeforeInput = (
 
 // --- collapsed Ctrl+B/I stores a pending mark ---
 
-test("collapsed Ctrl+B stores a pending bold mark: activeMarks() reflects it, doc is unchanged", () => {
+test("collapsed Ctrl+B stores a pending bold mark: markAt reflects it, doc is unchanged", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2); // collapsed caret, plain text
   const before = handle.getDoc();
@@ -95,7 +95,7 @@ test("collapsed Ctrl+B stores a pending bold mark: activeMarks() reflects it, do
 
   fireFormatKeydown("b");
 
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
   // Doc-purity: pending is view-only -- getDoc() must be the SAME reference
   // (no apply() ran at all), and materializing it must be unchanged.
   expect(handle.getDoc()).toBe(before);
@@ -106,13 +106,13 @@ test("pressing collapsed Ctrl+B again clears the pending mark", async () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2);
   fireFormatKeydown("b");
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 
   await Promise.resolve(); // separate gesture -- let the exactly-once guard clear
   selectRange(2, 2);
   fireFormatKeydown("b");
 
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 });
 
 test("init-from-caret: caret inside an existing bold run, collapsed Ctrl+B toggles it OFF", () => {
@@ -124,20 +124,20 @@ test("init-from-caret: caret inside an existing bold run, collapsed Ctrl+B toggl
   selectRange(2, 2); // collapsed, inside the bold run
   fireFormatKeydown("b");
 
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 });
 
-test("both marks: collapsed Ctrl+B then collapsed Ctrl+I -> activeMarks() reports both", async () => {
+test("both marks: collapsed Ctrl+B then collapsed Ctrl+I -> markAt reports both", async () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2);
   fireFormatKeydown("b");
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 
   await Promise.resolve();
   selectRange(2, 2);
   fireFormatKeydown("i");
 
-  expect(handle.activeMarks()).toEqual({ bold: true, italic: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true, italic: true });
 });
 
 test("underline and strikethrough can both be pending and are applied to the next typed run", async () => {
@@ -148,12 +148,12 @@ test("underline and strikethrough can both be pending and are applied to the nex
   selectRange(0, 0);
   fireFormatKeydown("x", true);
 
-  expect(handle.activeMarks()).toEqual({ underline: true, strikethrough: true });
+  expect(carriedMarks(handle.state())).toEqual({ underline: true, strikethrough: true });
 
   await Promise.resolve();
   fireInsertText(0, "x");
   expect(root.querySelector("u > s")?.textContent).toBe("x");
-  expect(handle.activeMarks()).toEqual({ underline: true, strikethrough: true });
+  expect(carriedMarks(handle.state())).toEqual({ underline: true, strikethrough: true });
 });
 
 // Post-review regression (exactly-once guard for the COLLAPSED path): on a
@@ -174,7 +174,7 @@ test("exactly-once: a collapsed Ctrl+B keydown AND its formatBold beforeinput (o
   fireFormatBeforeInput("formatBold");
 
   // A single toggle took effect -- NOT the double-toggle no-op ({}).
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 });
 
 test("programmatic parity: toggleMark('bold') with a collapsed selection sets pending identically to the keydown", () => {
@@ -184,7 +184,7 @@ test("programmatic parity: toggleMark('bold') with a collapsed selection sets pe
 
   handle.run(toggleMark(defaultMarks.bold));
 
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
   expect(handle.getDoc()).toBe(before); // no doc mutation from a collapsed toggleMark either
 });
 
@@ -225,7 +225,7 @@ test("consume across a burst: collapsed Ctrl+B, then two insertText chars -> bot
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 0); // collapsed caret at the very start
   fireFormatKeydown("b");
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 
   // Let the exactly-once `handled` guard clear (a microtask, set by the
   // keydown gesture above) before dispatching the insertText beforeinput --
@@ -259,7 +259,7 @@ test("persist through the burst's own caret advance: Ctrl+B, type 'h' (caret adv
 
   fireInsertText(0, "h"); // caret advances 0 -> 1; the resulting selectionchange must NOT clear pending
   fireSelectionChange(); // jsdom doesn't dispatch this on its own -- simulate what writeCaret's Selection change would trigger
-  expect(handle.activeMarks()).toEqual({ bold: true }); // still armed -- caret's own typing-advance, not a move
+  expect(carriedMarks(handle.state())).toEqual({ bold: true }); // still armed -- caret's own typing-advance, not a move
 
   fireInsertText(1, "i");
   const strongs = root.querySelectorAll("strong");
@@ -274,7 +274,7 @@ test("both marks consumed: collapsed Ctrl+B + Ctrl+I, type 'x' -> bold AND itali
   await Promise.resolve(); // separate gesture -- let the exactly-once guard clear
   selectRange(0, 0);
   fireFormatKeydown("i");
-  expect(handle.activeMarks()).toEqual({ bold: true, italic: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true, italic: true });
   await Promise.resolve(); // let the exactly-once `handled` guard clear before typing
 
   fireInsertText(0, "x");
@@ -290,13 +290,13 @@ test("clear on caret move: collapsed Ctrl+B, then a selectionchange to a DIFFERE
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2);
   fireFormatKeydown("b");
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 
   selectRange(4, 4); // moved the caret WITHOUT typing
   fireSelectionChange();
 
   // Pending cleared -- back to the (empty) marks-at-caret for plain "hello" text.
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 
   // A subsequently typed char is NOT bold. Let the exactly-once `handled`
   // guard clear (armed by the keydown gesture above) before dispatching.
@@ -310,7 +310,7 @@ test("a non-insert edit clears pending: collapsed Ctrl+B, then Backspace", async
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2);
   fireFormatKeydown("b");
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
   await Promise.resolve(); // let the exactly-once `handled` guard clear before the Backspace beforeinput
 
   // A collapsed backward delete: the valve's fallback-arm degradation
@@ -326,18 +326,16 @@ test("a non-insert edit clears pending: collapsed Ctrl+B, then Backspace", async
   const event = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
   root.dispatchEvent(event);
 
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 
   fireInsertText(1, "Z");
   expect(root.querySelector("strong")).toBeNull();
 });
 
-// Post-review regression: clearPending() must reset pendingCaret (not just
-// pendingMarks), or activeMarks()'s `pendingCaret === r.lo` gate stays wired
-// to the OLD toggle offset -- if a later, unrelated caret happens to land
-// back at that exact offset, activeMarks would wrongly report `{}` instead of
-// falling through to the Doc's real (bold) marks-at-caret.
-test("clearPending resets pendingCaret: toggling bold OFF inside a bold run, then a caret move, still reports {bold:true} at that run", () => {
+// Post-review regression: a caret move clears the armed state entirely -- if a
+// later, unrelated caret lands back at the armed offset, the state must not
+// report the stale `{}` instead of the Doc's real (bold) marks-at-caret.
+test("toggling bold OFF inside a bold run, then a caret move, still reports {bold:true} at that run", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 5);
   handle.run(toggleMark(defaultMarks.bold)); // real (non-collapsed) toggle -- bolds the whole word in the Doc
@@ -345,17 +343,16 @@ test("clearPending resets pendingCaret: toggling bold OFF inside a bold run, the
 
   selectRange(2, 2); // collapsed, inside the bold run
   fireFormatKeydown("b"); // toggles pending OFF (init-from-caret: bold -> {})
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 
-  // A caret move (not typing) clears pending -- via clearPending(), which
-  // must reset pendingCaret too.
+  // A caret move (not typing) clears pending.
   selectRange(3, 3);
   fireSelectionChange();
 
   // Back at offset 2 (still inside the bold run): must report {bold:true}
   // again, not a stale {} left over from the emptied pending toggle.
   selectRange(2, 2);
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
 });
 
 // ---------------------------------------------------------------------------
@@ -378,8 +375,8 @@ test("clearPending resets pendingCaret: toggling bold OFF inside a bold run, the
 test("Fix 1: a non-collapsed toggleMark explicitly clears an unrelated armed pending toggle (no selectionchange)", async () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 0); // collapsed caret at the start, away from the range below
-  fireFormatKeydown("b"); // arms pendingCaret=0, pendingMarks={bold:true}
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  fireFormatKeydown("b"); // arms pendingExpectedCaret=0, pendingMarks={bold:true}
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
   await Promise.resolve(); // let the exactly-once `handled` guard clear
 
   // WITHOUT firing selectionchange: select a real range elsewhere (leaving
@@ -390,11 +387,11 @@ test("Fix 1: a non-collapsed toggleMark explicitly clears an unrelated armed pen
   handle.run(toggleMark(defaultMarks.italic));
   expect(root.querySelector("em")?.textContent).toBe("lo"); // the range toggle itself took effect
 
-  // The stale pending toggle at offset 0 must be gone: activeMarks() back at
+  // The stale pending toggle at offset 0 must be gone: the state back at
   // the original armed caret must NOT echo the stale {bold:true} -- it must
   // fall through to the Doc's real (empty) marks-at-caret there.
   selectRange(0, 0);
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 
   // A subsequently-typed char at that caret is NOT bold either.
   fireInsertText(0, "Z");
@@ -411,8 +408,8 @@ test("Fix 1: a non-collapsed toggleMark explicitly clears an unrelated armed pen
 test("Fix 2: an insert at an offset OTHER than the armed caret does not consume pending (no selectionchange)", async () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(0, 0); // collapsed caret at offset 0
-  fireFormatKeydown("b"); // arms pendingCaret=0, pendingExpectedCaret=0
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  fireFormatKeydown("b"); // arms pendingExpectedCaret=0
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
   await Promise.resolve(); // let the exactly-once `handled` guard clear
 
   // WITHOUT firing selectionchange, insert at a DIFFERENT offset (4) --
@@ -427,5 +424,5 @@ test("Fix 2: an insert at an offset OTHER than the armed caret does not consume 
 
   // Pending must also be fully cleared as a result (the else-branch ends the
   // pending intent rather than leaving it stale).
-  expect(handle.activeMarks()).toEqual({});
+  expect(carriedMarks(handle.state())).toEqual({});
 });

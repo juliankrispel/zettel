@@ -1,9 +1,9 @@
 import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, defaultMarks, defaultSchema, type Doc } from "@zettel/model";
-import { declaredViews, defaultKeys, defaultPaste, defaultViews, mount, promptLink, render, todoSiblings, toggleList, toggleMark, toggleTodoList } from "../src/index.js";
+import { declaredViews, defaultKeys, defaultPaste, defaultViews, markAt, mount, promptLink, render, todoSiblings, toggleList, toggleMark, toggleTodoList } from "../src/index.js";
 import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
-// mark API (toggleMark/link/activeMarks/subscribe) to drive a toolbar UI.
+// mark API (toggleMark/link/markAt/subscribe) to drive a toolbar UI.
 // The toolbar itself -- buttons, styling, active-state reflection -- lives
 // entirely here, not in @zettel/view-dom: the framework stays headless, this
 // demo is just one consumer of it. See ../e2e/toolbar.e2e.ts for the
@@ -180,8 +180,16 @@ const handle = mount(host as HTMLElement, start, {
 // Editor API, which this raw-mount playground doesn't use -- so the hand
 // -written provider's own counter is exposed here instead, same shape:
 // `window.__editor.retokenized()`).
-// `todoList` is here for the e2e too: a page script cannot be handed a command.
-const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount, todoList: (): void => { handle.run(toggleTodoList); } });
+// What the toolbar lights, read off the editor state: the marks as `markAt` reads them, and the
+// type of the block the selection starts in.
+const toolbar = (): { bold: boolean; italic: boolean; link: string | undefined; blockType: string | undefined } => {
+  const s = handle.state();
+  if (s === null) return { bold: false, italic: false, link: undefined, blockType: undefined };
+  const sel = s.selection;
+  return { bold: markAt(s, defaultMarks.bold), italic: markAt(s, defaultMarks.italic), link: markAt(s, defaultMarks.link), blockType: (sel.kind === "range" ? sel.start.block : sel.block).type };
+};
+// `todoList` and `toolbar` are here for the e2e too: a page script cannot be handed a command or `markAt`.
+const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount, todoList: (): void => { handle.run(toggleTodoList); }, toolbar });
 (window as unknown as { __editor: typeof editorHandle }).__editor = editorHandle; // for the e2e
 
 // Model-side legs of the nested-selection e2e's DOM/model agreement check
@@ -246,11 +254,11 @@ bLink.addEventListener("click", () => handle.run(promptLink()));
 bList.addEventListener("click", () => handle.run(toggleList));
 
 const refresh = (): void => {
-  const m = handle.activeMarks();
-  bBold.classList.toggle("active", m.bold === true);
-  bBold.setAttribute("aria-pressed", String(m.bold === true));
-  bItalic.classList.toggle("active", m.italic === true);
-  bItalic.setAttribute("aria-pressed", String(m.italic === true));
+  const m = toolbar();
+  bBold.classList.toggle("active", m.bold);
+  bBold.setAttribute("aria-pressed", String(m.bold));
+  bItalic.classList.toggle("active", m.italic);
+  bItalic.setAttribute("aria-pressed", String(m.italic));
   bLink.classList.toggle("active", typeof m.link === "string");
   bLink.setAttribute("aria-pressed", String(typeof m.link === "string"));
   bList.classList.toggle("active", m.blockType === "list-item");

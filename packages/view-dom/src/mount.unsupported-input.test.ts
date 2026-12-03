@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, type Skip } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import { carriedMarks, mount } from "@zettel/test-islands/bound";
 
 // An inputType this editor does not model must be REFUSED, not declined.
 //
@@ -103,7 +103,7 @@ for (const [inputType, mark] of [
     const event = fire(inputType);
 
     expect(event.defaultPrevented).toBe(true);
-    expect(handle.activeMarks()).toEqual({ [mark]: true });
+    expect(carriedMarks(handle.state())).toEqual({ [mark]: true });
     expect(materialize(handle.getDoc())).toBe(" hello");
     expect(handle.bailed()).toBe(0);
     expect(skips).toEqual([]);

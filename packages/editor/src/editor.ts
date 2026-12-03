@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, apply, tx, highClock, pidEquals, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema, type MarkDef } from "@zettel/model";
-import { mount, viewsOf, declaredViews, planEdit, defaultViews, defaultKeys, defaultPaste, todoSiblings, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type ActiveMarks, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
+import { mount, viewsOf, declaredViews, planEdit, defaultViews, defaultKeys, defaultPaste, todoSiblings, toggleMark, setMark, toggleList, toggleTodoList, wrapInDetails, setBlockType, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { toMarkdown as markdownOf } from "@zettel/markdown";
 import { table } from "@zettel/island-table";
@@ -113,8 +113,6 @@ export interface Editor {
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   /** The selection in its owning host's local offsets; carries a non-empty path in island slots. */
   activeSelection(): ActiveSelection | null;
-  /** Effective inline marks and block type at the active root or nested-host selection. */
-  activeMarks(): ActiveMarks;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
   // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
@@ -569,7 +567,6 @@ export const createEditor = (opts?: {
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },
     activeSelection() { return need().activeSelection(); },
-    activeMarks() { return need().activeMarks(); },
     blockHandleAt(offset) {
       const d = need().getDoc();
       const m = d.store.blockAt(offset);

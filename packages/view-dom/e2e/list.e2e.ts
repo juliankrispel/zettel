@@ -24,7 +24,7 @@ declare global {
       escapes(): number;
       bailed(): number;
       undo(): void;
-      activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
+      toolbar(): { bold: boolean; italic: boolean; link: string | undefined; blockType: string | undefined };
     };
     __materialize(): string;
   }
@@ -42,7 +42,7 @@ const clickBlock0End = async (page: Page, host: Locator): Promise<void> => {
   await page.keyboard.press("End");
 };
 
-test("List: click #tb-list on a paragraph turns it into a bullet list -- <ul><li> renders, #tb-list is active, activeMarks().blockType agrees, caret stays in the item, 0 escapes", async ({
+test("List: click #tb-list on a paragraph turns it into a bullet list -- <ul><li> renders, #tb-list is active, the state's block type agrees, caret stays in the item, 0 escapes", async ({
   page,
 }) => {
   await page.goto("/playground.html");
@@ -63,7 +63,7 @@ test("List: click #tb-list on a paragraph turns it into a bullet list -- <ul><li
   // --- toolbar + programmatic API agree ---
   await expect(tbList).toHaveAttribute("aria-pressed", "true");
   await expect(tbList).toHaveClass(/active/);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBe("list-item");
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("list-item");
 
   // --- the caret is still INSIDE the item (not lost/collapsed to the host) ---
   const caretInItem = await page.evaluate(() => {
@@ -163,7 +163,7 @@ test("List: Enter in an EMPTY list item EXITS the list to a root paragraph -- on
   // --- #tb-list reflects the exit: inactive, blockType no longer list-item ---
   await expect(tbList).toHaveAttribute("aria-pressed", "false");
   await expect(tbList).not.toHaveClass(/active/);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   // --- caret lands inside the new, empty paragraph ---
   const caretInP = await page.evaluate(() => {
@@ -211,7 +211,7 @@ test("List: toggling the first item of a coalesced list off returns it to a plai
   // --- toolbar reflects it ---
   await expect(tbList).toHaveAttribute("aria-pressed", "false");
   await expect(tbList).not.toHaveClass(/active/);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   const escapes = await page.evaluate(() => window.__editor.escapes());
   const bailed = await page.evaluate(() => window.__editor.bailed());
@@ -243,7 +243,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
   await block0.click();
   await page.keyboard.press("End");
   await expect(tbList).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   // --- a REAL click into the fixture list's first item: native hit-testing
   // places a genuine collapsed caret inside that <li>'s text node (the same
@@ -264,7 +264,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
   // selectionchange listener runs refresh() off the native event, so poll) ---
   await expect.poll(() => tbList.getAttribute("aria-pressed")).toBe("true");
   await expect.poll(() => tbList.evaluate((el) => el.classList.contains("active"))).toBe(true);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBe("list-item");
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("list-item");
 
   // --- move the caret back OUT to the paragraph -- another pure caret move,
   // still no typing/toggleList() in between -- #tb-list goes inactive again ---
@@ -272,7 +272,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
   await page.keyboard.press("End");
   await expect.poll(() => tbList.getAttribute("aria-pressed")).toBe("false");
   await expect.poll(() => tbList.evaluate((el) => el.classList.contains("active"))).toBe(false);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   // --- selection-only: no edit ever happened ---
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
@@ -368,7 +368,7 @@ test("List depth: Tab in a NON-first fixture item nests it under its previous si
   // --- model agrees: materialize() still contains the (unchanged) item text
   // -- indent is a pure MARK change, no text is touched ---
   await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("second item");
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBe("list-item");
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("list-item");
 
   // --- caret stays INSIDE the (now nested) item ---
   const caretInNested = await page.evaluate(() => {
@@ -496,7 +496,7 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
   await expect(host.locator("p")).toHaveCount(1); // block 0 itself -- unchanged, still the only <p>
   await expect(block0).toHaveText(START_TEXT);
   await expect.poll(() => page.evaluate(() => window.__editor.bailed())).toBe(bailedBefore + 1);
-  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   // --- focus NOT lost to the next focusable element ---
   const activeElementAfter = await page.evaluate(() => document.activeElement?.id);

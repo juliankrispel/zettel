@@ -129,13 +129,3 @@ test("Mod-Shift-h at a collapsed caret does nothing: a valued mark cannot be arm
   type(el, "c");
   expect(drawn(el)).toBe("<p>abc</p>");
 });
-
-test("editor.activeMarks() never reports the highlight, even over highlighted text", async () => {
-  start();
-  type(el, "hello");
-  select(el.querySelector("p")!, 0, 5);
-  await press(el, "h", { mod: true, shift: true });
-  select(el.querySelector("p")!, 0, 5);
-  expect(el.querySelector("mark")).not.toBeNull();
-  expect(ed().activeMarks()).toEqual({});
-});

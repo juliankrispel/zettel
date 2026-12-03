@@ -5,7 +5,7 @@ export { view, type Block, type BlockCtx, type Island, type IslandView, type Isl
 export {
   keymap, toggleMark, setMark, markAt, setAttr, deleteText, insertText, insertBlock, moveBlock, removeBlock, retype, setBlockAttr, markText, islandAt, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, defaultKeys, defaultBindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, joinListItem, joinAfterDetails, pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink, intoList, todoSiblings, defaultPaste, landPaste, richHtml, claimed,
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler, type PasteMark,
-  type Sel, type CommitOrigin, type ActiveMarks, type ActiveSelection,
+  type Sel, type CommitOrigin, type ActiveSelection,
 } from "@zettel/view-dom";
 export type { Decoration, ListFamily, IslandNode } from "@zettel/projection";
 // The document as a tree of blocks, as the surface reads it: what a host's serializer walks.

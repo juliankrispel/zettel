@@ -2,7 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import { carriedMarks, mount } from "@zettel/test-islands/bound";
 
 // Task 4: format-toggle input (Ctrl/Cmd+B/I via formatBold/formatItalic
 // beforeinput + keydown, exactly-once) -- mark add/remove keyed off whether
@@ -187,7 +187,7 @@ test("collapsed selection + formatBold stores a pending mark -- not a bail, doc 
   // pending mark (see mount.pending.test.ts) -- the gesture is "handled"
   // (preventDefault, no bailed() increment), but the Doc itself is untouched.
   expect(handle.bailed()).toBe(0);
-  expect(handle.activeMarks()).toEqual({ bold: true });
+  expect(carriedMarks(handle.state())).toEqual({ bold: true });
   expect(materialize(handle.getDoc())).toBe(before);
 });
 

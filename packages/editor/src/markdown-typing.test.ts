@@ -7,6 +7,7 @@ import { project } from "@zettel/projection";
 import { cellKey, tableIsland } from "@zettel/island-table";
 import { figureIsland } from "@zettel/island-figure";
 import { mount } from "@zettel/view-dom";
+import { carriedMarks } from "@zettel/test-islands/bound";
 import { builtinViews, createEditor, defaultKeys, editorSchema, keymap, markdownTyping, type Editor } from "./index.js";
 
 let el: HTMLElement;
@@ -484,7 +485,7 @@ test("a mark armed at the caret is dropped by a conversion: the text typed after
   start(para("#"));
   caret(1);
   el.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true }));
-  expect(ed().activeMarks()).toMatchObject({ bold: true });
+  expect(carriedMarks(ed().state)).toMatchObject({ bold: true });
   await Promise.resolve();
   type(" x");
   expect([shape(), attributesAt(ed().doc, 1)["bold"]]).toEqual(['heading "x"', undefined]);

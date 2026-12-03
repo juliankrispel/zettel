@@ -2,7 +2,7 @@ import { apply, canonicalJson, ROOT, materializeRange, positionCount, positionId
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
+import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -59,12 +59,6 @@ interface UndoUnit {
 
 // `CommitOrigin` -- who "caused" a committed transaction -- now lives in txn-loop.ts
 // (re-exported above) alongside the loop it's threaded through.
-
-// The inline marks a toggle gesture turns on and off, at a caret or over a range. `link`
-// is deliberately not one of them: it carries a value, so it has its own entry point.
-export { TOGGLE_MARKS } from "./input.js";
-export type { ToggleMark } from "./input.js";
-export type ActiveMarks = Partial<Record<ToggleMark, true>> & { link?: string; blockType?: string };
 
 // A selection resolved in the offset space of the editing host that owns it. Root prose uses
 // an empty path; an island slot (for example a table cell) carries the path needed to resolve
@@ -238,7 +232,6 @@ export interface MountHandle {
   // reconcile the DOM right now (a host's boundary render, via
   // Editor.isComposing) reads THIS, never a tracker of its own.
   isComposing(): boolean;
-  activeMarks(): ActiveMarks;
   // Presentation refresh outside the transaction path: recomputes projection/decorations and
   // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
   refresh(): void;
@@ -966,38 +959,21 @@ export const mount = (
     // view-side ONLY: `pendingMarks` is NEVER written to the Doc (Doc-purity,
     // same guarantee as Sel/UndoUnit above) -- the next typed run consumes it
     // via a real addMark. `null` = no pending toggle in effect; a set = the
-    // marks the next typed char would receive. `pendingCaret` mirrors the
-    // offset the last toggle was armed at -- consulted by activeMarks()
-    // below to tell "no pending toggle has ever happened here" (fall through to
-    // the Doc's real marks-at-caret) apart from "a pending toggle just emptied
-    // out AT this exact caret" (report the empty set, not the caret's real
-    // marks -- otherwise toggling bold OFF from inside a bold run would
-    // misreport {bold:true} right back).
+    // marks the next typed char would receive, read back as `nextMarks`.
     let pendingMarks: ReadonlySet<string> | null = null;
-    let pendingCaret = -1;
     // The caret offset a pending toggle EXPECTS the next selectionchange to
     // land at -- either where applyEdit armed it, or (once a typed
     // insert has consumed it) the caret position that insert just advanced to.
     // onSelectionChange (below) compares the live caret against this to tell
     // "the burst's own typing moved the caret forward" (keep pending) apart
     // from "something else moved the caret" (arrow key, click, etc. -- clear
-    // pending). See clearPending()'s doc comment for why pendingCaret and
-    // pendingExpectedCaret are ALWAYS reset together.
+    // pending).
     let pendingExpectedCaret = -1;
 
-    // The ONLY way pending is ever cleared: nulls pendingMarks AND resets both
-    // caret trackers together, then notifies. This pairing is load-bearing --
-    // activeMarks()'s collapsed-caret branch gates its pending read on
-    // `pendingCaret === r.lo`, so a clear that nulled pendingMarks but left a
-    // stale pendingCaret pointing at the CURRENT caret would make activeMarks()
-    // wrongly return `{}` there (falling through to the Doc read is skipped)
-    // instead of the caret's real Doc marks. Every call site that ends the
-    // pending intent (a non-typing selectionchange, a non-insert edit, an
-    // undo/redo) must go through this helper rather than assigning
-    // `pendingMarks = null` directly.
+    // The ONLY way pending is ever cleared, so a toolbar is notified: a non-typing selectionchange,
+    // a non-insert edit, an undo/redo.
     const clearPending = (): void => {
       pendingMarks = null;
-      pendingCaret = -1;
       pendingExpectedCaret = -1;
       notify();
     };
@@ -1126,7 +1102,7 @@ export const mount = (
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
-    // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
+    // selections resolve to lo === hi (NOT null).
     // Resolves against THIS binding's doc-view (ctx.getDoc()) + its OffsetMap.
     const resolveRange = (): Sel | null => selOfRange(chooseRange([], readSelectionRange()).range);
     // A DOM range as model offsets, with the live selection's direction; null when it maps to none.
@@ -1363,10 +1339,8 @@ export const mount = (
     // Home/End) means something other than this pending intent's own typing
     // moved the caret, and clears it.
     //
-    // The guard below is `pendingCaret === -1`: `pendingCaret` (set only by
-    // applyEdit, reset only by clearPending, always together with pendingMarks)
-    // is the "is anything armed at all" signal. An armed set may be empty
-    // (toggling a mark OFF from inside a run that has it), which is armed.
+    // An armed set may be empty (toggling a mark OFF from inside a run that has
+    // it), which is armed: the guard below is null, not empty.
     let normalizingTaskBoundary = false;
     const onSelectionChange = (): void => {
       // selectionchange is document-level: every binding's listener fires for a
@@ -1398,7 +1372,7 @@ export const mount = (
         normalizingTaskBoundary = false;
         return;
       }
-      if (pendingCaret === -1) return;
+      if (pendingMarks === null) return;
       if (currentCaret() !== pendingExpectedCaret) clearPending();
     };
 
@@ -1596,8 +1570,8 @@ export const mount = (
       // `subscribe` listener observes the post-edit DOC (getDoc() is authoritative)
       // but the DOM Selection is NOT YET restored to the caret/range the edit
       // implies (reconcile may have just collapsed it). `subscribe` is therefore a
-      // DOC-CHANGE signal only; UI that depends on the SELECTION (e.g. activeMarks()
-      // over the caret) must ALSO listen to the DOM `selectionchange` event, which
+      // DOC-CHANGE signal only; UI that depends on the SELECTION (e.g. `markAt(state())`
+      // at the caret) must ALSO listen to the DOM `selectionchange` event, which
       // fires after the selection is restored -- exactly what the playground toolbar
       // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
       // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
@@ -1626,7 +1600,7 @@ export const mount = (
       // Undo ends any pending format intent -- it isn't "typing right after the
       // toggle" (the burst this pending mark belongs to is exactly what's about
       // to be unwound).
-      if (pendingCaret !== -1) clearPending();
+      if (pendingMarks !== null) clearPending();
       if (!ctx.applyHistory("undo")) return; // nothing to undo -- exact no-op
       syncDom();
       const entry = undoStack.pop();
@@ -1639,7 +1613,7 @@ export const mount = (
 
     const doRedo = (): void => {
       // Same reasoning as doUndo above: redo ends the pending intent too.
-      if (pendingCaret !== -1) clearPending();
+      if (pendingMarks !== null) clearPending();
       if (!ctx.applyHistory("redo")) return; // nothing to redo
       syncDom();
       const entry = redoStack.pop();
@@ -1796,7 +1770,7 @@ export const mount = (
     // An edit that asks for nothing counts as a bail.
     const applyEdit = (before: Sel, edit: Edit): void => {
       if (edit.ops !== undefined && edit.ops.length > 0) {
-        if (pendingCaret !== -1) clearPending();
+        if (pendingMarks !== null) clearPending();
         const group = `group-${groupSeq++}`;
         ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
         syncDom();
@@ -1810,10 +1784,9 @@ export const mount = (
       } else if (edit.nextMarks !== undefined) {
         // Empty is armed too: the next typed text gets no plain mark, whatever it would inherit.
         pendingMarks = new Set([...edit.nextMarks].filter((name) => valued(schema.mark(name), undefined)));
-        pendingCaret = before.lo;
         // A selectionchange that fires here still sees the caret at this offset and keeps pending.
         pendingExpectedCaret = before.lo;
-        notify(); // refresh activeMarks-driven UI (the toolbar)
+        notify(); // a toolbar reading `state()` lights up
       } else {
         bailed++;
       }
@@ -2055,53 +2028,6 @@ export const mount = (
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
       resetBurst();
-    };
-
-    const activeMarks = (): ActiveMarks => {
-      const doc = ctx.getDoc();
-      const out: ActiveMarks = {};
-      const r = resolveRange();
-      if (r === null) return Object.freeze(out);
-      // blockType is orthogonal to bold/italic/link and to the pending-toggle
-      // machinery below (a bold/italic pending toggle never touches blockType),
-      // so it's read straight from the caret's block via blockInfo, at the
-      // selection start (r.lo), and folded into EVERY return below including
-      // the pending-override branch.
-      //
-      // FINDING (deviates from the brief's literal `if (bi) out.blockType =
-      // bi.type` -- see the task report): bi is non-null for virtually every
-      // caret in a real doc (blockAt finds the leading marker), so an
-      // unconditional assign would add `blockType: "paragraph"` to the OUTPUT
-      // of every plain-paragraph activeMarks() call -- breaking every
-      // pre-existing exact-`toEqual` test in mount.api.test.ts/mount.marks.test.ts/
-      // mount.pending.test.ts (e.g. `toEqual({ bold: true })`), none of which
-      // this task may touch. The brief's own spec for this field is explicitly
-      // "paragraph" (or undefined -> paragraph)" for the paragraph case, so
-      // omitting it there is conformant: only a NON-default blockType (e.g.
-      // "list-item") is reported; a caller reads a missing key as "paragraph",
-      // exactly as the brief's own OFF-toggle test phrases it.
-      const bi = blockInfo(r.lo);
-      if (bi && bi.type !== "paragraph") out.blockType = bi.type;
-      if (r.hi <= r.lo) {
-        // collapsed: a pending toggle (if one is in effect AT this exact
-        // caret) overrides the Doc's real marks-at-caret -- this is what makes
-        // toggling bold OFF from inside a bold run report {} rather than
-        // echoing the caret's still-bold Doc attribute right back; with no
-        // pending toggle at this caret it falls through to the Doc read.
-        if (pendingCaret === r.lo) {
-          for (const mark of TOGGLE_MARKS) if (pendingMarks?.has(mark) === true) out[mark] = true;
-          return Object.freeze(out);
-        }
-        // no pending toggle at this caret: marks AT the caret, straight from the Doc
-        const a = attributesAt(doc, r.lo);
-        for (const mark of TOGGLE_MARKS) if (a[mark] === true) out[mark] = true;
-        if (typeof a["link"] === "string") out.link = a["link"];
-        return Object.freeze(out);
-      }
-      for (const mark of TOGGLE_MARKS) if (rangeFullyMarked(doc, r.lo, r.hi, mark)) out[mark] = true;
-      const lv = uniformLinkValue(doc, r.lo, r.hi);
-      if (lv !== undefined) out.link = lv;
-      return Object.freeze(out);
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -2587,24 +2513,10 @@ export const mount = (
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
           ctx.commit(mtx, "edit");
         }
-        // Pending persists across the rest of this burst: advance BOTH caret
-        // trackers to where THIS insert left it, BEFORE writeCaret runs below
-        // -- see the ORDERING note on onSelectionChange for why this must
-        // happen first. pendingCaret must move in lockstep with
-        // pendingExpectedCaret here, not just the latter: activeMarks()'s
-        // collapsed-caret branch gates its pending read on `pendingCaret ===
-        // r.lo`, and attributesAt's half-open [s,e) mark ranges mean the Doc
-        // read at the NEW caret (sitting right after the just-typed, just-
-        // marked run) would report the FOLLOWING, not-yet-typed character's
-        // marks instead -- wrongly empty for plain text right after a bold
-        // run. Leaving pendingCaret at the ARMING offset while only advancing
-        // pendingExpectedCaret would fail that gate on every insert past the
-        // first and misreport activeMarks() mid-burst even though pending is
-        // still very much in effect.
-        const advancedCaret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
-        pendingCaret = advancedCaret;
-        pendingExpectedCaret = advancedCaret;
-      } else if (pendingCaret !== -1) {
+        // Pending persists across the rest of this burst: the caret it expects moves to where THIS
+        // insert left it, BEFORE writeCaret runs below -- see the ORDERING note on onSelectionChange.
+        pendingExpectedCaret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
+      } else if (pendingMarks !== null) {
         // This edit -- insert or not -- is not "the burst this pending intent
         // belongs to" continuing, so the intent is over either way.
         clearPending();
@@ -3062,7 +2974,7 @@ export const mount = (
     // selectionchange is a document-level event (Selection is global, not
     // scoped to hostEl) -- fires for every caret/selection move anywhere,
     // including outside hostEl entirely; onSelectionChange's own
-    // pendingCaret===-1 short-circuit makes that harmless (a no-op check)
+    // pendingMarks===null short-circuit makes that harmless (a no-op check)
     // rather than something that needs filtering here.
     document.addEventListener("selectionchange", onSelectionChange);
 
@@ -3135,7 +3047,6 @@ export const mount = (
         hostEl.focus({ preventScroll: true });
         writeSelection(sel);
       },
-      activeMarks,
       selectionOffsets,
       divergence,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
@@ -3541,7 +3452,6 @@ export const mount = (
     dispatchRoot: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
-    activeMarks: () => activeBinding().binding.activeMarks(),
     // The caret snapshot/restore here uses the SAME primitives `applyExternal` does
     // (`debugSnapshotCaretAsAnchor` / `debugRestoreCaretFromAnchor`), for the same
     // reason: `rootBinding.update()` reconciles, and reconcileBlockInto removes and

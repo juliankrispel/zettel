@@ -330,7 +330,6 @@ Known not to work:
 - `toMarkdown` throws for a paragraph that starts with inline code holding two backticks in a row.
 - `toHtml` draws a table or a figure inside its paragraph's `<p>`, so reading that HTML back adds an empty paragraph before and after it. A figure with no image comes back as its caption, and a mention as its text.
 - The figure draws an image only from a path `assets/<sha256>.png` (or `.jpg`, `.gif`, `.webp`).
-- `activeMarks()` reports only the built-in marks and the block type. Use `editor.state` and `markAt` for your own.
 - The default list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
 - Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
 - No collaboration transport, server or storage.

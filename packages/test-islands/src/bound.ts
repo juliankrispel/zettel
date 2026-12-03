@@ -59,5 +59,14 @@ export const render = (tree: Arg<typeof V.render, 0>, opts?: Arg<typeof V.render
 export const renderInert = (tree: Arg<typeof V.renderInert, 0>, opts?: Arg<typeof V.renderInert, 1>) => V.renderInert(tree, allViews(opts));
 export const reconcile = (root: Arg<typeof reconcileWith, 0>, tree: Arg<typeof reconcileWith, 1>, prev?: Arg<typeof reconcileWith, 2>, opts?: Arg<typeof reconcileWith, 3>) =>
   reconcileWith(root, tree, prev, allViews(opts));
-export const fromDoc = (doc: Doc, onSkip?: SkipSink, schema = s, writers?: Arg<typeof D.fromDoc, 3>) => D.fromDoc(doc, onSkip, schema, writers);
+// What `markAt` reads for each mark of the schema, keeping those the selection carries: a plain
+// mark as true, a mark with a value as its value. Empty without a state.
+export const carriedMarks = (state: V.EditorState | null | undefined): Record<string, unknown> => {
+  const read: (state: V.EditorState, mark: M.MarkDef) => unknown = V.markAt;
+  return Object.fromEntries(Object.keys(state?.schema.data.marks ?? {}).flatMap((name) => {
+    const value = read(state!, state!.schema.mark(name)!);
+    return value === false || value === undefined ? [] : [[name, value]];
+  }));
+};
+export const fromDoc =(doc: Doc, onSkip?: SkipSink, schema = s, writers?: Arg<typeof D.fromDoc, 3>) => D.fromDoc(doc, onSkip, schema, writers);
 export const toMarkdown = (doc: Doc, opts?: Bag<Arg<typeof D.toMarkdown, 1>>) => D.toMarkdown(doc, bag(opts));

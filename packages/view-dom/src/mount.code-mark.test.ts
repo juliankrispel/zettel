@@ -13,7 +13,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt, defaultMarks } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
@@ -116,9 +116,9 @@ test("a COLLAPSED toggleMark('code') arms the pending mark, so the next TYPED ch
   expect(attributesAt(handle.getDoc(), 1)["code"]).toBeUndefined(); // only the typed run
 });
 
-test("activeMarks() reports a pending code toggle, so a toolbar can light up", () => {
+test("markAt reports a pending code toggle, so a toolbar can light up", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2);
   handle.run(toggleMark(defaultMarks.code));
-  expect(handle.activeMarks().code).toBe(true);
+  expect(carriedMarks(handle.state()).code).toBe(true);
 });
