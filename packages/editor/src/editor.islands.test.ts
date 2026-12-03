@@ -3,12 +3,13 @@
 // file), so an app using `@zettel/editor` gets working islands with no setup; a host's `views`
 // list replaces them. An UNKNOWN island type never crashes mount/render.
 import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, applyOp, addMark, defaultSchema, defineBlock, defineIsland, defineMark, type Doc } from "@zettel/model";
+import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, applyOp, defaultSchema, defineBlock, defineIsland, defineMark, type Doc } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, table } from "@zettel/island-table";
 import { file } from "@zettel/island-figure";
 import { createEditor, editorSchema, builtinViews, view, type Island, type IslandView, type Mark } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
+import { addMark } from "@zettel/test-islands/bound";
 
 const widthAttr = (d: Doc): unknown =>
   (project(d, undefined, { schema: editorSchema }).children[0] as BlockNode).inline.find((i): i is IslandNode => i.kind === "island")!.attrs["width"];

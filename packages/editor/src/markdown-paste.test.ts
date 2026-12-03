@@ -4,7 +4,8 @@
 // view-dom. The tests that pasted Markdown through bare `mount` moved here.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { apply, createSchema, defaultBlocks, defineMark, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
-import { project, rootBlocks, type BlockNode } from "@zettel/projection";
+import { rootBlocks, type BlockNode } from "@zettel/projection";
+import { project } from "@zettel/test-islands/bound";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { cellKey, tableIsland } from "@zettel/island-table";
 import { defaultViews, view } from "@zettel/view-dom";

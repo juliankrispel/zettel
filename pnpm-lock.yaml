@@ -56,6 +56,10 @@ importers:
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../view-dom
+    devDependencies:
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
 
   packages/editor-core:
     dependencies:

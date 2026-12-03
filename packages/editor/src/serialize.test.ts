@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, tx, apply, spliceAt, createAllocator, emptyHistory, commit, undo, materialize, island, type Doc } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { doc, marker, text, pid, tx, apply, spliceAt, createAllocator, emptyHistory, commit, materialize, island, type Doc } from "@zettel/model";
+import { project, undo } from "@zettel/test-islands/bound";
 import { serialize, deserialize } from "./serialize.js";
 
 // A doc with an edit + an undo, so tombstones (deleted runs + livenessId) are present.

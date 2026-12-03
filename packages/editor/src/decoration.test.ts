@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, doc, marker, pid, removeMark, text } from "@zettel/model";
+import { doc, marker, pid, text } from "@zettel/model";
+import { addMark, removeMark } from "@zettel/test-islands/bound";
 import { createEditor } from "./index.js";
 import { walkBlocks, type TokenRange } from "./editor.js";
 
