@@ -10,7 +10,7 @@ export const defaultBlocks = {
   heading: defineBlock("heading"),
   "heading-2": defineBlock("heading-2"),
   "heading-3": defineBlock("heading-3"),
-  code: defineBlock("code", { attrs: { lang: "string" } }),
+  code: defineBlock("code", { multiline: true, attrs: { lang: "string" } }),
   list: defineBlock("list", { text: false, contains: ["list-item"] }),
   "ordered-list": defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" } }),
   "list-item": defineBlock("list-item", {

@@ -2408,11 +2408,11 @@ export const mount = (
         ? (e.dataTransfer?.getData("text/html") || takePasteHtml()) ?? undefined
         : undefined;
 
-      // The caret's EFFECTIVE block type — what Enter means depends on it (a fence
-      // takes a line where a paragraph takes a split). `blockInfo` reads the marker
-      // the caret sits under; with no resolvable block there is nothing fence-like to
-      // be inside, so "paragraph" is the honest answer rather than a guess.
-      const caretBlockType = blockInfo(lo)?.type ?? "paragraph";
+      // Whether the caret's block holds line breaks — what Enter means depends on it (a fence
+      // takes a line where a paragraph takes a split). `blockInfo` reads the marker the caret
+      // sits under; with no resolvable block there is nothing to hold a line break.
+      const caretBlock = blockInfo(lo);
+      const multiline = caretBlock !== null && schema.block(caretBlock.type)?.multiline === true;
       // A PLAIN Enter is a paragraph break whatever inputType the engine chose for it. Chromium
       // reports Enter in an empty todo item -- caret beside the item's non-editable checkbox -- as
       // `insertLineBreak` (measured 2026-09-18), which this surface refuses as Shift+Enter; the
@@ -2420,7 +2420,7 @@ export const mount = (
       // key it really was.
       const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
       plainEnterPending = false;
-      let intent = intentOf(inputType, payload, lo, hi, caretBlockType);
+      let intent = intentOf(inputType, payload, lo, hi, multiline);
       const pasting = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation";
 
       // The span this edit affects, pre-edit, with the selection's direction: what undo
@@ -2474,9 +2474,8 @@ export const mount = (
       // "leave", and a split over exactly that newline IS the exit: the split
       // deletes [lo,hi) and puts a marker in its place, so the empty line
       // becomes the new block's boundary. No new Intent vocabulary is needed for it.
-      if (intent.kind === "replace" && intent.text === "\n" && lo === hi && onEmptyLastLine(lo)) {
-        const bi = blockInfo(lo);
-        if (bi && bi.type === "code") intent = { kind: "split", lo: lo - 1, hi: lo };
+      if (multiline && intent.kind === "replace" && intent.text === "\n" && lo === hi && onEmptyLastLine(lo)) {
+        intent = { kind: "split", lo: lo - 1, hi: lo };
       }
 
       // Enter and typed text ask their keymaps outside a composition (the DOM is then ahead of the

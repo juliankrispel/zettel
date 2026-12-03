@@ -138,19 +138,19 @@ test("planEdit returns null for an out-of-range or inverted span rather than thr
 });
 
 test("intentOf maps beforeinput inputTypes to range-based Intents, and unhandled types to null", () => {
-  expect(intentOf("insertText", "x", 2, 5, "paragraph")).toEqual({ kind: "replace", lo: 2, hi: 5, text: "x" });
-  expect(intentOf("insertText", null, 2, 5, "paragraph")).toBeNull();
-  expect(intentOf("insertReplacementText", "y", 2, 5, "paragraph")).toEqual({ kind: "replace", lo: 2, hi: 5, text: "y" });
-  expect(intentOf("deleteContentBackward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteContentForward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteWordBackward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteWordForward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteHardLineBackward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteHardLineForward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteSoftLineBackward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("deleteSoftLineForward", null, 2, 5, "paragraph")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("insertParagraph", null, 2, 5, "paragraph")).toEqual({ kind: "split", lo: 2, hi: 5 });
-  expect(intentOf("historyUndo", null, 2, 5, "paragraph")).toBeNull();
+  expect(intentOf("insertText", "x", 2, 5, false)).toEqual({ kind: "replace", lo: 2, hi: 5, text: "x" });
+  expect(intentOf("insertText", null, 2, 5, false)).toBeNull();
+  expect(intentOf("insertReplacementText", "y", 2, 5, false)).toEqual({ kind: "replace", lo: 2, hi: 5, text: "y" });
+  expect(intentOf("deleteContentBackward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteContentForward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteWordBackward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteWordForward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteHardLineBackward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteHardLineForward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteSoftLineBackward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("deleteSoftLineForward", null, 2, 5, false)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("insertParagraph", null, 2, 5, false)).toEqual({ kind: "split", lo: 2, hi: 5 });
+  expect(intentOf("historyUndo", null, 2, 5, false)).toBeNull();
 });
 
 test("isComposition recognizes composition-related inputTypes only", () => {
@@ -181,7 +181,7 @@ test("WITNESS 1: deleteWordBackward over a whole word mid-text deletes the word"
   // possible.
   const lo = 5;
   const hi = 8;
-  const intent = intentOf("deleteWordBackward", null, lo, hi, "paragraph");
+  const intent = intentOf("deleteWordBackward", null, lo, hi, false);
   expect(intent).toEqual({ kind: "delete", lo: 5, hi: 8 });
   const plan = planEdit(d, alloc, intent!, undefined, undefined);
   expect(plan).not.toBeNull();
@@ -202,7 +202,7 @@ test("WITNESS 2: deleteWordBackward at a block start, with a range crossing the 
   // marker into the previous block; the range says so explicitly.
   const lo = 1;
   const hi = 4;
-  const intent = intentOf("deleteWordBackward", null, lo, hi, "paragraph");
+  const intent = intentOf("deleteWordBackward", null, lo, hi, false);
   expect(intent).toEqual({ kind: "delete", lo: 1, hi: 4 });
   const plan = planEdit(d, alloc, intent!, undefined, undefined);
   expect(plan).not.toBeNull();
@@ -221,7 +221,7 @@ test("insertText over a non-collapsed range replaces the selection", () => {
   const alloc = createAllocator("user", 1000);
   const lo = 1;
   const hi = 3; // "ab" selected
-  const intent = intentOf("insertText", "X", lo, hi, "paragraph");
+  const intent = intentOf("insertText", "X", lo, hi, false);
   expect(intent).toEqual({ kind: "replace", lo: 1, hi: 3, text: "X" });
   const plan = planEdit(d, alloc, intent!, undefined, undefined);
   const after = apply(d, plan!.txn);
@@ -233,7 +233,7 @@ test("insertParagraph over a non-collapsed range deletes the selection and inser
   const alloc = createAllocator("user", 1000);
   const lo = 1;
   const hi = 3; // "ab" selected, Enter pressed
-  const intent = intentOf("insertParagraph", null, lo, hi, "paragraph");
+  const intent = intentOf("insertParagraph", null, lo, hi, false);
   expect(intent).toEqual({ kind: "split", lo: 1, hi: 3 });
   const plan = planEdit(d, alloc, intent!, undefined, undefined);
   const after = apply(d, plan!.txn);
@@ -247,36 +247,35 @@ test("insertParagraph over a non-collapsed range deletes the selection and inser
 });
 
 test("unknown inputType (formatBold) -> intentOf returns null regardless of range", () => {
-  expect(intentOf("formatBold", null, 1, 3, "paragraph")).toBeNull();
-  expect(intentOf("formatBold", null, 2, 2, "paragraph")).toBeNull();
+  expect(intentOf("formatBold", null, 1, 3, false)).toBeNull();
+  expect(intentOf("formatBold", null, 2, 2, false)).toBeNull();
 });
 
 // --- M2.5 Task 9: Enter means different things in different blocks ---
 
-test("insertParagraph inside a code block inserts a newline instead of splitting", () => {
+test("insertParagraph inside a multiline block inserts a newline instead of splitting", () => {
   // Shape A (Task 0): a fence is ONE block holding its own newlines, so Enter
   // inside it must add a line to that block, not manufacture a second block.
-  expect(intentOf("insertParagraph", null, 5, 5, "code")).toEqual({ kind: "replace", lo: 5, hi: 5, text: "\n" });
+  expect(intentOf("insertParagraph", null, 5, 5, true)).toEqual({ kind: "replace", lo: 5, hi: 5, text: "\n" });
 });
 
 test("insertParagraph in a paragraph still splits", () => {
-  expect(intentOf("insertParagraph", null, 5, 5, "paragraph")).toEqual({ kind: "split", lo: 5, hi: 5 });
+  expect(intentOf("insertParagraph", null, 5, 5, false)).toEqual({ kind: "split", lo: 5, hi: 5 });
 });
 
 test("insertParagraph over a SELECTION inside a fence replaces it with a newline", () => {
-  expect(intentOf("insertParagraph", null, 5, 9, "code")).toEqual({ kind: "replace", lo: 5, hi: 9, text: "\n" });
+  expect(intentOf("insertParagraph", null, 5, 9, true)).toEqual({ kind: "replace", lo: 5, hi: 9, text: "\n" });
 });
 
-test("insertLineBreak is supported inside a code block and still bails elsewhere", () => {
+test("insertLineBreak is supported inside a multiline block and still bails elsewhere", () => {
   // Shift+Enter. Unsupported everywhere before this — inside a fence it is the
   // same edit as Enter, and refusing it there would be a refusal with no reason.
-  expect(intentOf("insertLineBreak", null, 5, 5, "code")).toEqual({ kind: "replace", lo: 5, hi: 5, text: "\n" });
-  expect(intentOf("insertLineBreak", null, 5, 5, "paragraph")).toBeNull();
-  expect(intentOf("insertLineBreak", null, 5, 5, "list-item")).toBeNull();
+  expect(intentOf("insertLineBreak", null, 5, 5, true)).toEqual({ kind: "replace", lo: 5, hi: 5, text: "\n" });
+  expect(intentOf("insertLineBreak", null, 5, 5, false)).toBeNull();
 });
 
-test("the block type does not leak into unrelated inputTypes", () => {
-  expect(intentOf("insertText", "x", 2, 5, "code")).toEqual({ kind: "replace", lo: 2, hi: 5, text: "x" });
-  expect(intentOf("deleteContentBackward", null, 2, 5, "code")).toEqual({ kind: "delete", lo: 2, hi: 5 });
-  expect(intentOf("historyUndo", null, 2, 5, "code")).toBeNull();
+test("a multiline block does not change unrelated inputTypes", () => {
+  expect(intentOf("insertText", "x", 2, 5, true)).toEqual({ kind: "replace", lo: 2, hi: 5, text: "x" });
+  expect(intentOf("deleteContentBackward", null, 2, 5, true)).toEqual({ kind: "delete", lo: 2, hi: 5 });
+  expect(intentOf("historyUndo", null, 2, 5, true)).toBeNull();
 });

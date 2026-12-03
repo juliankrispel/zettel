@@ -26,6 +26,12 @@ test("prototype keys are unknown blocks, not lookups", () => {
   }
 });
 
+test("multiline is carried to the schema and its data only when set", () => {
+  const s = createSchema({ ...base, use: [defineBlock("paragraph", { multiline: false }), defineBlock("verse", { multiline: true })] });
+  expect([s.block("paragraph")?.multiline, s.block("verse")?.multiline, "multiline" in s.data.blocks["paragraph"]!, s.data.blocks["verse"]?.multiline])
+    .toEqual([undefined, true, false, true]);
+});
+
 test("groups resolve in contains and in root", () => {
   const s = createSchema({ name: "t", version: 1, textBlock: "paragraph", root: ["text-block"], use: [
     defineBlock("paragraph", { group: "text-block" }),

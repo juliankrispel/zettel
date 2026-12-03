@@ -17,6 +17,8 @@ export interface BlockDef<A extends AttrTypes = AttrTypes> {
   readonly kind: "block"; readonly name: string;
   readonly group?: string;
   readonly text: boolean;
+  /** Set when its text holds line breaks: Enter adds one there rather than splitting the block. */
+  readonly multiline?: true;
   readonly contains: readonly string[];
   readonly attrs: A;
   readonly defaultContainer?: string;
@@ -46,13 +48,14 @@ const copyTypes = <A extends AttrTypes>(r: A | undefined): A =>
 // so neither a later change to what the caller passed nor a write to the result can change a
 // definition.
 export const defineBlock = <const A extends AttrTypes = {}>(name: string, spec: {
-  readonly group?: string; readonly text?: boolean; readonly contains?: readonly string[];
+  readonly group?: string; readonly text?: boolean; readonly multiline?: boolean; readonly contains?: readonly string[];
   readonly attrs?: A; readonly defaultContainer?: string;
 } = {}): BlockDef<A> => deepFreeze({
   kind: "block",
   name,
   ...(spec.group !== undefined ? { group: spec.group } : {}),
   text: spec.text ?? true,
+  ...(spec.multiline === true ? { multiline: true as const } : {}),
   contains: [...(spec.contains ?? [])],
   attrs: copyTypes(spec.attrs),
   ...(spec.defaultContainer !== undefined ? { defaultContainer: spec.defaultContainer } : {}),
@@ -221,7 +224,7 @@ export const createSchema = (spec: {
   for (const b of resolved.values()) {
     dataBlocks[b.name] = {
       ...(b.group !== undefined ? { group: b.group } : {}),
-      text: b.text, contains: b.contains, attrs: b.attrs,
+      text: b.text, ...(b.multiline === true ? { multiline: true as const } : {}), contains: b.contains, attrs: b.attrs,
       ...(b.defaultContainer !== undefined ? { defaultContainer: b.defaultContainer } : {}),
     };
   }

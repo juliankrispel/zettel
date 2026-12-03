@@ -3,7 +3,7 @@
 // means "let me out". Shape A (Task 0): a fence is one block holding its own
 // newlines, so a split here would cut one code block into two.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { attributesAt, doc, marker, text, pid, materialize, type Doc } from "@zettel/model";
+import { attributesAt, createSchema, defaultDefinitions, defineBlock, doc, marker, text, pid, materialize, type BlockDef, type Doc, type Schema } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -240,6 +240,46 @@ test("Enter and Shift+Enter over a range from a fence across a block the surface
   };
   expect(over("insertParagraph")).toEqual([" a\n h d", ["code", "heading-3", "paragraph"], true]);
   expect(over("insertLineBreak")).toEqual([" a\n h d", ["code", "heading-3", "paragraph"], true]);
+});
+
+// ── What Enter means comes from the block's definition (`multiline`), not from its name ──
+
+const withBlock = (block: BlockDef): Schema => createSchema({
+  name: "host", version: 1, textBlock: "paragraph",
+  use: [...defaultDefinitions.filter((d) => !(d.kind === "block" && d.name === block.name)), block],
+});
+// Each gesture on a fresh surface over `schema`: the document, the blocks as drawn, the caret,
+// whether it was prevented, and the document after one undo.
+const on = (schema: Schema, type: string, body: string, lo: number, inputType: string): unknown[] => {
+  handle?.destroy();
+  handle = mount(root, doc(marker(pid("a", 0), type), text(pid("a", 1), body), marker(pid("a", 500), "paragraph"), text(pid("a", 501), "after")), { peer: "v", schema });
+  handle.debugWriteSelection({ lo, hi: lo });
+  const e = fire(inputType);
+  const d = handle.getDoc();
+  const out = [materialize(d), project(d, undefined, { schema }).children.map((b) => b.blockType), handle.selectionOffsets(), e.defaultPrevented];
+  handle.undo();
+  return [...out, materialize(handle.getDoc())];
+};
+
+test("a host block declared multiline takes Enter and Shift+Enter as a line, and leaves on its empty last line", () => {
+  const verse = withBlock(defineBlock("verse", { multiline: true }));
+  expect([
+    on(verse, "verse", "ab", 2, "insertParagraph"),
+    on(verse, "verse", "ab", 2, "insertLineBreak"),
+    on(verse, "verse", "a\n", 3, "insertParagraph"),
+  ]).toEqual([
+    [" a\nb after", ["verse", "paragraph"], { from: 3, to: 3 }, true, " ab after"],
+    [" a\nb after", ["verse", "paragraph"], { from: 3, to: 3 }, true, " ab after"],
+    [" a  after", ["verse", "paragraph", "paragraph"], { from: 3, to: 3 }, true, " a\n after"],
+  ]);
+});
+
+test("a block named code that is not declared multiline splits on Enter, as a heading does, and refuses Shift+Enter", () => {
+  const plain = withBlock(defineBlock("code", { attrs: { lang: "string" } }));
+  expect([on(plain, "code", "ab", 2, "insertParagraph"), on(plain, "code", "ab", 2, "insertLineBreak")]).toEqual([
+    [" a b after", ["code", "paragraph", "paragraph"], { from: 3, to: 3 }, true, " ab after"],
+    [" ab after", ["code", "paragraph"], { from: 2, to: 2 }, true, " ab after"],
+  ]);
 });
 
 test("Shift+Enter in a paragraph is still refused, as it always was", () => {
