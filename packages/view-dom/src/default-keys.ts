@@ -1,4 +1,4 @@
-import { addMark, attributesAt, defaultBlocks, defaultMarks, indent, marker, offsetOf, pidEquals, ROOT, setIslandAttr, spliceAt, text, turnInto, type AttrTypes, type AttrValues, type BlockDef, type Op, type PositionId } from "@zettel/model";
+import { addMark, attributesAt, defaultBlocks, defaultMarks, findIsland, indent, marker, offsetOf, pidEquals, positionIdAt, ROOT, setIslandAttr, spliceAt, text, turnInto, type AttrTypes, type AttrValues, type BlockDef, type Op, type PositionId } from "@zettel/model";
 import { adjacentCompatibleLists, mergeListIntoOps, type ListFamily } from "@zettel/projection";
 import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, markAt, offsetAt, selectedBlocks, setMark, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
 
@@ -20,11 +20,15 @@ export const joinListItem: Command = (state) => {
 };
 
 // Backspace at the start of a top-level block with no children, just after the last block inside
-// a details, joins it onto that block.
+// a details, joins it onto that block. An empty block after one that ends in an island is left to
+// the editor, which selects the island.
 export const joinAfterDetails: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined || s.block.children.length > 0) return null;
-  return blockBefore(state, s.block)?.parent?.type === "details" ? join(state, s.block) : null;
+  const before = blockBefore(state, s.block);
+  if (before === undefined || before.parent?.type !== "details") return null;
+  const last = before.length > 0 ? positionIdAt(state.doc, offsetAt(state.doc, { block: before, offset: before.length - 1 })) : undefined;
+  return s.block.isEmpty && last !== undefined && findIsland(state.doc, last) !== undefined ? null : join(state, s.block);
 };
 
 // Delete at the end of a list item pulls the block that follows it into it when that block holds

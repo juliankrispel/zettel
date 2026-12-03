@@ -2169,26 +2169,25 @@ export const mount = (
         return;
       }
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Backspace in an empty block, not a list item, just after an island: core selects the
-        // island, ahead of the keymaps. Then the keymaps, for any selection. Unclaimed, core keeps
-        // an empty first block. Every other
+        // The keymaps first, for any selection. Unclaimed, Backspace in an empty block just after
+        // an island selects the island, and core keeps an empty first block. Every other
         // Backspace or Delete falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
         const composing = e.isComposing || gate.composing();
+        const name = keyOf(e);
+        const commands = composing ? [] : boundTo(name);
+        if (commands.length > 0 && claim(e, r, commands, name)) return;
         const bi = key === "backspace" && r !== null && r.lo === r.hi ? blockInfo(r.lo) : null;
         const atStart = r !== null && bi !== null && r.lo === bi.off + 1 ? bi : null;
-        const leaf = atStart !== null && isBlockEmpty(atStart) && !hasChildBlocks(atStart.markerId);
-        const precedingIslandId = r !== null && atStart !== null && leaf && atStart.type !== "list-item" ? islandImmediatelyBefore(atStart) : null;
-        if (r !== null && atStart !== null && precedingIslandId !== null) {
+        if (r === null || atStart === null) return;
+        const leaf = isBlockEmpty(atStart) && !hasChildBlocks(atStart.markerId);
+        const precedingIslandId = leaf ? islandImmediatelyBefore(atStart) : null;
+        if (precedingIslandId !== null) {
           e.preventDefault();
           markHandled();
           loop.runExclusive(() => commitEmptyBlockBeforeIsland(atStart, r, precedingIslandId));
           return;
         }
-        const name = keyOf(e);
-        const commands = composing ? [] : boundTo(name);
-        if (commands.length > 0 && claim(e, r, commands, name)) return;
-        if (r === null || atStart === null) return;
 
         // WEBKIT REMOVES THE LEADING EMPTY BLOCK ON BACKSPACE WITHOUT FIRING `beforeinput`, and
         // it does so for EVERY block type but one. The model then keeps its block while the DOM
