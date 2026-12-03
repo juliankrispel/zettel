@@ -574,12 +574,11 @@ test("pin: Shift-Tab on an item with a sub-list, in a list inside a quote", () =
     marker(A, "list-item", {}, L), text(P("a", 1), "a"),
     marker(L2, "list", {}, A),
     marker(P("c"), "list-item", {}, L2), text(P("c", 1), "c"),
+    marker(B, "list-item", {}, L), text(P("b", 1), "b"),
   ));
   select(4);
   key("Tab", true);
-  // DEFECT: the item becomes a paragraph in the quote, which cannot hold its sub-list, so the
-  // sub-list is drawn at the top level, out of the quote.
-  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  paragraph "a"\nlist\n  list-item "c"', { from: 3, to: 3 }, { type: "paragraph", parent: "q:0" }]);
+  expect([shape(), h().selectionOffsets(), newBlock()]).toEqual(['blockquote\n  paragraph "a"\n  list\n    list-item "c"\n  list\n    list-item "b"', { from: 3, to: 3 }, { type: "paragraph", parent: "q:0" }]);
 });
 
 test("Enter in a list inside a table cell splits in that cell", () => {

@@ -81,15 +81,15 @@ const unlistOps = (state: EditorState, item: BlockHandle, type = paragraph.name)
 
 // The ops that move `item` one level out: an item of a sub-list becomes an item of the list above,
 // and its later siblings its children; an item of a list inside a block that can hold the text
-// block becomes one there, and of a top-level list a paragraph, its later siblings a list after
-// it, numbered when its list was. A list left with no item before it goes. An item drawn in no
-// list becomes a paragraph where it stands.
+// block becomes one there with its children after it, and of a top-level list a paragraph; its
+// later siblings a list after it, numbered when its list was. A list left with no item before it
+// goes. An item drawn in no list becomes a paragraph where it stands.
 const outdentOps = (state: EditorState, item: BlockHandle): readonly Op[] => {
   const list = item.parent;
   if (list?.parent === undefined) return unlistOps(state, item);
   const up = list.parent;
   if (!state.schema.canContain(up.parent?.type ?? ROOT, item.type) && holdsText(state, up)) {
-    return [...leave(state, item, state.schema.textBlock, up).ops, ...splitListOps(state, item, list, up.id)];
+    return [...leave(state, item, state.schema.textBlock, up).ops, ...item.children.map((child) => indent(state.doc, child.id, up.id, state.id())), ...splitListOps(state, item, list, up.id)];
   }
   return [indent(state.doc, item.id, up.parent?.id ?? ROOT, state.id()), ...splitListOps(state, item, list, item.id)];
 };

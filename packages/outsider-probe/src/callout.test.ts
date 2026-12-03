@@ -178,6 +178,15 @@ test("Backspace at the start of the first list item inside a callout makes it a 
   expect(shape(ed())).toBe('callout "hello"\n  paragraph "one"\n  list\n    list-item "two"');
 });
 
+test("Backspace at the start of a first list item with a sub-list inside a callout keeps the sub-list in the callout", async () => {
+  await calloutWithList();
+  await press(el, "Tab");
+  expect(shape(ed())).toBe('callout "hello"\n  list\n    list-item "one"\n      list\n        list-item "two"');
+  caret(el.querySelector("aside li")!, 0);
+  await press(el, "Backspace");
+  expect(shape(ed())).toBe('callout "hello"\n  paragraph "one"\n  list\n    list-item "two"');
+});
+
 test("Enter in an empty paragraph that is not the callout's last makes another paragraph after it, inside the callout", async () => {
   await calloutOf("hello");
   caret(el.querySelector("aside")!, TONE + 5);
