@@ -211,6 +211,37 @@ test("a change that does not decode stops the link at it: what is before it appl
   same([a, b]);
 });
 
+for (const [kind, ops] of [["splice", [{ op: "splice" }]], ["mark", [{ op: "mark" }]]] as const) {
+  test(`a malformed ${kind} in the middle of a held batch: what is before it applies, the link stops at it, and nothing after it is lost`, () => {
+    const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
+    const txn = JSON.parse((JSON.parse(m2) as { txn: string }).txn) as object;
+    const bad = JSON.stringify({ ...(JSON.parse(m2) as object), txn: JSON.stringify({ ...txn, ops }) });
+    link.receive(m3);
+    link.receive(bad);
+    expect(() => link.receive(m1)).toThrow(/malformed transaction/);
+    expect(outline(b)).toContain('"one First paragraph."');
+    expect(outline(b)).not.toContain("two");
+    expect(() => link.receive(m3)).toThrow(/malformed transaction/); // still at 2
+    link.receive(m2);
+    same([a, b]);
+  });
+}
+
+test("if applyExternal throws, the link marks none of that batch applied, and the next receive tries it again", () => {
+  const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
+  const real = b.applyExternal.bind(b);
+  let fail = true;
+  (b as { applyExternal: Editor["applyExternal"] }).applyExternal = (txns) => {
+    if (fail) { fail = false; throw new Error("apply failed"); }
+    real(txns);
+  };
+  link.receive(m2);
+  expect(() => link.receive(m1)).toThrow(/apply failed/);
+  expect(outline(b)).not.toContain("one");
+  link.receive(m3); // 1, 2 and 3 apply now
+  same([a, b]);
+});
+
 test("a message the link cannot read throws and loses nothing it holds", () => {
   const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
   link.receive(m3);

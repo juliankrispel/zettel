@@ -68,25 +68,34 @@ export const connect = (editor: Editor, options: { readonly send: (message: stri
       const m = read(message);
       if (m.seq <= applied) return;
       early.set(m.seq, m);
-      // A change that does not decode stops the link at it: what is due before it applies, then
-      // the error is thrown, and the change stays held as the next one, so the link stalls there
-      // until a good copy of it arrives (a reconnect replays it) rather than skipping it.
+      // The changes due, in order, up to the first that does not decode. That one stops the link:
+      // what is due before it applies, then the error is thrown, and it stays held as the next
+      // change, so the link stalls there until a good copy arrives (a reconnect replays it).
       const due: Transaction[] = [];
+      const ids: string[] = [];
+      const batch = new Set<string>();
       let failure: { readonly error: unknown } | undefined;
-      for (let next = early.get(applied + 1); next !== undefined; next = early.get(applied + 1)) {
-        if (!known.has(next.id)) {
+      for (let next = early.get(applied + 1 + ids.length); next !== undefined; next = early.get(applied + 1 + ids.length)) {
+        if (!known.has(next.id) && !batch.has(next.id)) {
           try {
             due.push(decodeTransaction(next.txn));
           } catch (error) {
             failure = { error };
             break;
           }
-          known.add(next.id);
         }
-        early.delete(++applied);
-        unechoed.delete(next.id);
+        ids.push(next.id);
+        batch.add(next.id);
       }
+      // Only once they have applied are they marked applied: if `applyExternal` throws, none of
+      // them is, and the next `receive` offers them again. Any that did land before the throw is
+      // then refused by the model as already applied, so offering it again is safe.
       if (due.length > 0) editor.applyExternal(due);
+      for (const id of ids) {
+        early.delete(++applied);
+        known.add(id);
+        unechoed.delete(id);
+      }
       if (failure !== undefined) throw failure.error;
     },
     reconnect(next) {

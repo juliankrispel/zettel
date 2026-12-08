@@ -1,7 +1,7 @@
 import type { Doc } from "./doc.js";
 import type { Run, IslandRun, TextRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
-import { pidCompare } from "./ids.js";
+import { pidCompare, serializePositionId, type PositionId } from "./ids.js";
 import { sumTree } from "./sumtree.js";
 import { canonicalJson } from "./canonical-json.js";
 import type { InsertRef, Op, Splice } from "./ops.js";
@@ -132,24 +132,121 @@ const opToSer = (op: Op): unknown =>
 export const encodeTransaction = (txn: Transaction): string =>
   canonicalJson(withoutUndefined({ v: TXN_FORMAT_VERSION, ops: txn.ops.map(opToSer), meta: txn.meta }));
 
+// A transaction comes from another machine, and `apply` (inside `applyExternal`, which does not
+// contain a throw), `invert`, the reading index and the allocator read its fields without checking
+// them. So for the two kinds this version knows, every field those read is checked here, at the
+// shape level, and a bad one is refused before anything applies. Fields nothing reads, and ops of
+// a kind this version does not know, pass through as they are.
+const malformed = (where: string, v: unknown): never => {
+  throw new Error(`@zettel/model: malformed transaction — ${where}: ${String(JSON.stringify(v)).slice(0, 200)}`);
+};
+const fields = (v: unknown, where: string): Record<string, unknown> => (isPlainObject(v) ? v : malformed(where, v));
+const string = (v: unknown, where: string): void => { if (typeof v !== "string") malformed(where, v); };
+const optional = (v: unknown, where: string, check: (v: unknown, where: string) => void): void => { if (v !== undefined) check(v, where); };
+const array = (v: unknown, where: string, each: (v: unknown, where: string) => void): void => {
+  if (!Array.isArray(v)) malformed(where, v);
+  (v as unknown[]).forEach((x, i) => each(x, `${where}[${i}]`));
+};
+// An id is what `serializePositionId` accepts: a non-empty well-formed peer and a non-negative
+// safe-integer counter. A stamp may also carry a numeric clock.
+const positionId = (v: unknown, where: string): void => {
+  const o = fields(v, where);
+  string(o["peer"], `${where}.peer`);
+  try { serializePositionId(o as unknown as PositionId); } catch { malformed(where, v); }
+  optional(o["clock"], `${where}.clock`, (c, w) => { if (typeof c !== "number") malformed(w, c); });
+};
+const anchor = (v: unknown, where: string): void => {
+  const o = fields(v, where);
+  if (o["ref"] !== "doc-start" && o["ref"] !== "doc-end") positionId(o["ref"], `${where}.ref`);
+  if (o["bias"] !== "before" && o["bias"] !== "after") malformed(`${where}.bias`, o["bias"]);
+};
+const markOp = (v: unknown, where: string): void => {
+  const o = fields(v, where);
+  positionId(o["id"], `${where}.id`);
+  string(o["type"], `${where}.type`);
+  if (o["action"] !== "add" && o["action"] !== "remove") malformed(`${where}.action`, o["action"]);
+  anchor(o["start"], `${where}.start`);
+  anchor(o["end"], `${where}.end`);
+  optional(o["target"], `${where}.target`, positionId);
+};
+const object = (v: unknown, where: string): void => { fields(v, where); };
+const flag = (v: unknown, where: string): void => { if (typeof v !== "boolean") malformed(where, v); };
+const run = (v: unknown, where: string): void => {
+  const o = fields(v, where);
+  optional(o["deleted"], `${where}.deleted`, flag);
+  optional(o["livenessId"], `${where}.livenessId`, positionId);
+  switch (o["kind"]) {
+    case "text":
+      positionId(o["startId"], `${where}.startId`); string(o["text"], `${where}.text`); object(o["attrs"], `${where}.attrs`);
+      return;
+    case "marker":
+      positionId(o["id"], `${where}.id`); string(o["markerType"], `${where}.markerType`); object(o["attrs"], `${where}.attrs`);
+      optional(o["parent"], `${where}.parent`, positionId);
+      return;
+    case "inline-object":
+      positionId(o["id"], `${where}.id`); string(o["objectType"], `${where}.objectType`); object(o["props"], `${where}.props`);
+      return;
+    case "island":
+      positionId(o["id"], `${where}.id`); string(o["islandType"], `${where}.islandType`); object(o["props"], `${where}.props`);
+      for (const [slot, body] of Object.entries(fields(o["slots"], `${where}.slots`))) {
+        const b = fields(body, `${where}.slots.${slot}`);
+        array(b["runs"], `${where}.slots.${slot}.runs`, run);
+        array(b["markOps"], `${where}.slots.${slot}.markOps`, markOp);
+      }
+      return;
+    default:
+      malformed(`${where}.kind`, o["kind"]);
+  }
+};
+const path = (v: unknown, where: string): void => array(v, where, (step, w) => {
+  const o = fields(step, w);
+  positionId(o["islandId"], `${w}.islandId`);
+  string(o["slotId"], `${w}.slotId`);
+});
+const knownOp = (o: Record<string, unknown>, where: string): void => {
+  optional(o["path"], `${where}.path`, path);
+  if (o["op"] === "mark") { markOp(o["markOp"], `${where}.markOp`); return; }
+  array(o["deleteIds"], `${where}.deleteIds`, positionId);
+  optional(o["reviveIds"], `${where}.reviveIds`, (r, w) => array(r, w, positionId));
+  optional(o["livenessId"], `${where}.livenessId`, positionId);
+  if (o["livenessId"] === undefined && ((o["deleteIds"] as unknown[]).length > 0 || ((o["reviveIds"] as unknown[] | undefined)?.length ?? 0) > 0))
+    malformed(`${where}.livenessId`, undefined); // a delete or revive needs one
+  optional(o["insert"], `${where}.insert`, (ins, w) => {
+    const i = fields(ins, w);
+    if (i["after"] !== "doc-start") positionId(i["after"], `${w}.after`);
+    array(i["content"], `${w}.content`, run);
+  });
+};
+const meta = (v: unknown): void => {
+  const o = fields(v, "meta");
+  string(o["origin"], "meta.origin");
+  string(o["peer"], "meta.peer");
+  if (o["peer"] === "") malformed("meta.peer", "");
+  optional(o["undoGroup"], "meta.undoGroup", string);
+  optional(o["clock"], "meta.clock", (c, w) => { if (typeof c !== "number") malformed(w, c); });
+};
+
 /** The transaction `encodeTransaction` wrote. Throws for another format version, for an op that is
- *  not a plain object with a string `op`, and for an inserted run that is not a plain object or
- *  names no kind it knows. An op of a kind it does not know is kept, for `apply` to skip. */
+ *  not a plain object with a string `op`, and for a splice, mark change or meta with a field that
+ *  `apply`, `invert` or the reading index reads missing or of the wrong shape. An op of a kind it
+ *  does not know is kept, for `apply` to skip. */
 export const decodeTransaction = (str: string): Transaction => {
   const o = JSON.parse(str) as { v?: unknown; ops?: unknown; meta?: unknown };
   if (o.v !== TXN_FORMAT_VERSION)
     throw new Error(`@zettel/model: unsupported transaction format version ${String(o.v)} (expected ${TXN_FORMAT_VERSION})`);
   if (!Array.isArray(o.ops) || !isPlainObject(o.meta))
     throw new Error(`@zettel/model: malformed transaction — "ops" must be an array and "meta" an object`);
-  const ops = o.ops.map((op): Op => {
+  meta(o.meta);
+  const ops = o.ops.map((op, i): Op => {
     // An op of a kind this version does not know passes through as it is: `apply` skips it as
     // `unknown-op` and applies the rest, and the codec is no stricter than `apply`.
     if (!isPlainObject(op) || typeof op["op"] !== "string")
       throw new Error(`@zettel/model: an op must be an object with a string "op": ${JSON.stringify(op)}`);
+    if (op["op"] !== "splice" && op["op"] !== "mark") return op as unknown as Op;
+    knownOp(op, `ops[${i}]`);
     const insert = op["insert"];
     if (op["op"] !== "splice" || !isPlainObject(insert)) return op as unknown as Op;
-    if (!Array.isArray(insert["content"])) throw new Error(`@zettel/model: malformed splice — "insert.content" must be an array`);
-    return { ...(op as unknown as Splice), insert: { after: insert["after"] as InsertRef, content: insert["content"].map(serToRun) } };
+    return { ...(op as unknown as Splice), insert: { after: insert["after"] as InsertRef, content: (insert["content"] as unknown[]).map(serToRun) } };
   });
   return { ops, meta: o.meta as unknown as TxMeta };
 };

@@ -87,6 +87,38 @@ test("an op of a kind this version does not know passes through, so apply skips 
   expect(() => decodeTransaction(JSON.stringify({ ...(JSON.parse(encodeTransaction(original)) as object), ops: [{ op: 3 }] }))).toThrow(/op/);
 });
 
+test("a splice or mark change missing a field apply reads, or holding one of the wrong shape, is refused at decode", () => {
+  const good = JSON.parse(encodeTransaction(t("b", spliceAt(base, 1, 0, [text(pid("b", 1), "x")])))) as Record<string, unknown>;
+  const withOps = (...ops: unknown[]) => JSON.stringify({ ...good, ops });
+  const id = { peer: "b", counter: 5 };
+  const mark = { id, type: "bold", action: "add", start: { ref: id, bias: "after" }, end: { ref: "doc-end", bias: "before" } };
+  const bad: [string, string][] = [
+    ["a splice with no deleteIds", withOps({ op: "splice" })],
+    ["deleteIds not an array", withOps({ op: "splice", deleteIds: "x" })],
+    ["a delete id with no counter", withOps({ op: "splice", deleteIds: [{ peer: "b" }], livenessId: id })],
+    ["a negative counter", withOps({ op: "splice", deleteIds: [{ peer: "b", counter: -1 }], livenessId: id })],
+    ["an empty peer", withOps({ op: "splice", deleteIds: [{ peer: "", counter: 1 }], livenessId: id })],
+    ["a delete with no livenessId", withOps({ op: "splice", deleteIds: [id] })],
+    ["a revive that is not an array", withOps({ op: "splice", deleteIds: [], reviveIds: id, livenessId: id })],
+    ["insert.after neither doc-start nor an id", withOps({ op: "splice", deleteIds: [], insert: { after: "doc-end", content: [] } })],
+    ["a text run whose text is not a string", withOps({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [{ kind: "text", startId: id, text: 3, attrs: {} }] } })],
+    ["a marker with no markerType", withOps({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [{ kind: "marker", id, attrs: {} }] } })],
+    ["a marker whose parent is not an id", withOps({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [{ kind: "marker", id, markerType: "p", attrs: {}, parent: "root" }] } })],
+    ["an island slot run that is malformed", withOps({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [{ kind: "island", id, islandType: "t", props: {}, slots: { s: { runs: [{ kind: "text", startId: id, attrs: {} }], markOps: [] } } }] } })],
+    ["a path step with no slotId", withOps({ op: "splice", deleteIds: [], path: [{ islandId: id }] })],
+    ["a mark change with no markOp", withOps({ op: "mark" })],
+    ["a mark op with no id", withOps({ op: "mark", markOp: { ...mark, id: undefined } })],
+    ["a mark op whose action is neither add nor remove", withOps({ op: "mark", markOp: { ...mark, action: "toggle" } })],
+    ["a mark op whose start anchor has no bias", withOps({ op: "mark", markOp: { ...mark, start: { ref: id } } })],
+    ["a mark op whose target is not an id", withOps({ op: "mark", markOp: { ...mark, action: "remove", target: "x" } })],
+    ["a meta with no peer", JSON.stringify({ ...good, meta: { origin: "x" } })],
+  ];
+  for (const [what, s] of bad) expect(() => decodeTransaction(s), what).toThrow(/@zettel\/model: malformed transaction/);
+  // Well-formed, with every optional field present: accepted.
+  const full = { op: "splice", deleteIds: [id], reviveIds: [], livenessId: { ...id, clock: 3 }, insert: { after: id, content: [{ kind: "marker", id: { peer: "b", counter: 9 }, markerType: "p", attrs: {}, parent: id }] }, path: [{ islandId: id, slotId: "s" }] };
+  expect(() => decodeTransaction(withOps(full, { op: "mark", markOp: { ...mark, action: "remove", target: id, value: 1 } }))).not.toThrow();
+});
+
 test("a wrong version throws", () => {
   const s = encodeTransaction(t("b", spliceAt(base, 1, 0, [text(pid("b", 1), "x")])));
   const wrong = JSON.stringify({ ...JSON.parse(s) as object, v: 999 });
