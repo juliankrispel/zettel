@@ -10,7 +10,8 @@ import { revive, spliceAt, type Op } from "./ops.js";
 import { indent, setIslandAttr, turnInto } from "./marks.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { serialize } from "./serialize.js";
-import type { Doc } from "./doc.js";
+import { sumTree } from "./sumtree.js";
+import { materialize, type Doc } from "./doc.js";
 import type { Skip } from "./skip.js";
 
 const base: Doc = doc(
@@ -138,4 +139,20 @@ test("a large paste, re-sent or partly held, is still refused whole", () => {
   expect(partial.map((s) => s.code)).toEqual(["already-applied"]);
   expect(partial[0]!.detail).toContain("z@1500");
   expect(serialize(after)).toBe(serialize(holding));
+});
+
+test("on the sumtree store too, a large paste re-sent is refused, and so is one re-sent after it was deleted", () => {
+  const d: Doc = { store: sumTree([marker(pid("m", 0), "paragraph"), text(pid("p", 1), "ab")]), markOps: [] };
+  const paste = t(spliceAt(d, 2, 0, [text(pid("z", 1), "x".repeat(200))]));
+  const once = apply(d, paste);
+  const again: Skip[] = [];
+  expect(serialize(apply(once, paste, (s) => again.push(s)))).toBe(serialize(once));
+  expect(again.map((s) => s.code)).toEqual(["already-applied"]);
+  expect(materialize(once)).toBe(` ab${"x".repeat(200)}`);
+  const gone = apply(once, t(spliceAt(once, 3, 200, undefined, undefined, undefined, pid("b", 90))));
+  expect(materialize(gone), "fixture: the paste is deleted, its ids a tombstone").not.toContain("x");
+  expect(serialize(gone)).toContain('"startId":{"counter":1,"peer":"z"}');
+  const afterDelete: Skip[] = [];
+  expect(serialize(apply(gone, paste, (s) => afterDelete.push(s)))).toBe(serialize(gone));
+  expect(afterDelete.map((s) => s.code)).toEqual(["already-applied"]);
 });

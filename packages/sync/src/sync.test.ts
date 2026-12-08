@@ -321,6 +321,22 @@ test("if applyExternal throws, the link marks none of that batch applied, and th
   same([a, b]);
 });
 
+test("if applyExternal throws after the batch landed, offering it again changes nothing twice", () => {
+  const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
+  const real = b.applyExternal.bind(b);
+  let fail = true;
+  (b as { applyExternal: Editor["applyExternal"] }).applyExternal = (txns) => {
+    real(txns);
+    if (fail) { fail = false; throw new Error("apply failed after applying"); }
+  };
+  link.receive(m2);
+  expect(() => link.receive(m1)).toThrow(/apply failed after applying/);
+  expect(outline(b)).toContain("one ");
+  link.receive(m3); // 1 and 2 again, refused as already applied, then 3
+  same([a, b]);
+  expect(serialize(b.doc).split('"text":"one "')).toHaveLength(2);
+});
+
 test("a message the link cannot read throws and loses nothing it holds", () => {
   const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
   link.receive(m3);
