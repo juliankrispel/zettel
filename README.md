@@ -95,7 +95,7 @@ export const highlight = view(highlightDef, (color) => {
 
 ### Bind keys
 
-A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. `retype` does not check nesting: on a list item it leaves the item's list behind, empty, while `setBlockType` takes the item out of its list. In `keys.ts`:
+A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. `retype` does not check nesting: a list item it turns into a block a list cannot hold, such as a heading, is drawn after its list, below the items that followed it, and a list it was alone in is left empty; `setBlockType` takes the item out of its list. In `keys.ts`:
 
 <!-- source: packages/outsider-probe/src/keys.ts -->
 ```ts
@@ -227,7 +227,7 @@ export const save = (editor: Editor): { html: string; markdown: string } => ({
 
 The kit's Enter and Backspace already act in a block of yours. Enter at the end of a block that may hold paragraphs, like the callout, puts an empty paragraph inside it, and Enter in its middle moves the rest of its text into a paragraph inside it; in a block that holds no blocks, that paragraph goes after it. Backspace at the start of a block joins its text onto the block before. To do otherwise, bind your own commands before `kit.keys`. `packages/kit/src/host-block-keys.test.ts` shows each case.
 
-What the kit's blocks may contain, as `schemaOf(kit)` reads it; `packages/kit/src/readme-contains.test.ts` keeps this table true. No kit block lists a block of yours, so with the kit's blocks yours sit at the top level, or inside one of your own:
+What the kit's blocks may contain, as `schemaOf(kit)` reads it; `packages/kit/src/readme-contains.test.ts` keeps this table true. No kit block lists a block of yours by name, so with the kit's blocks yours sit at the top level, or inside one of your own; a block of yours whose `group` is a kit block's name also goes wherever that block may:
 
 <!-- kit-contains -->
 | Block | May contain |

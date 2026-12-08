@@ -6,7 +6,7 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ROOT, schemaOf } from "@zettel/editor";
+import { defineBlock, ROOT, schemaOf } from "@zettel/editor";
 import { kit } from "./index.js";
 
 const README = fileURLToPath(new URL("../../../README.md", import.meta.url));
@@ -31,4 +31,11 @@ const written = (): string => {
 
 test("the README's table of what the kit's blocks may contain is what schemaOf(kit) says", () => {
   expect(written()).toBe(made());
+});
+
+test("a host block goes where the kit lists a block only when its group is that block's name", () => {
+  const own = defineBlock("aside", { text: true }), grouped = defineBlock("note", { text: true, group: "paragraph" });
+  const schema = schemaOf({ ...kit, definitions: [...kit.definitions, own, grouped] });
+  expect(schema.canContain("blockquote", "aside")).toBe(false);
+  expect(schema.canContain("blockquote", "note")).toBe(true);
 });

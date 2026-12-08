@@ -36,6 +36,12 @@ test("combine is null when any edit is null, and takes the selection of the last
   expect(combine({ ops: [] }, {})).toEqual({ ops: [] });
 });
 
+test("combine takes the marks armed by the last edit that arms them", () => {
+  const bold = new Set(["bold"]), none = new Set<string>();
+  expect(combine({ nextMarks: bold }, { ops: [] })).toEqual({ ops: [], nextMarks: bold });
+  expect(combine({ nextMarks: bold }, { nextMarks: none })?.nextMarks).toBe(none);
+});
+
 test("combine keeps each edit's ops in order", () => {
   const e = start();
   const twice: Command = (state) => state.selection.kind === "cursor"

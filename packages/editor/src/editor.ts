@@ -7,6 +7,7 @@ import type { Decoration } from "@zettel/projection";
  *  (doc-offset [from,to) + className) once per block, via each block's content-start
  *  offset (the marker's own offset + 1). */
 export type TokenRange = { readonly from: number; readonly to: number; readonly className: string };
+/** A tokenizer: given a block's plain text, the ranges of it to decorate. */
 export type Tokenize = (text: string) => readonly TokenRange[];
 
 /** An editor made by `createEditor`. Every member but `peer`, `schema`, `doc`, `mount`, `destroy`,

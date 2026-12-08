@@ -56,11 +56,17 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
     ? a === b
     : pidEquals(a, b) && clockOf(a) === clockOf(b);
 
-/** `observe`: bump this allocator's high-water mark past `id`'s counter WITHOUT minting anything,
- *  whatever peer `id` belongs to. Every id `alloc(n)` mints after this call has counter >
- *  `id.counter`, so it outranks `id` by `rankCompare` (the insert order) and, for a same-peer id,
- *  by `pidCompare` when clocks tie. */
-export interface Allocator { readonly peer: PeerId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
+/** Mints the position ids of one peer, `peer`. */
+export interface Allocator {
+  readonly peer: PeerId;
+  /** `n` new ids of `peer`. */
+  alloc(n: number): PositionId[];
+  /** `observe`: bump this allocator's high-water mark past `id`'s counter WITHOUT minting anything,
+   *  whatever peer `id` belongs to. Every id `alloc(n)` mints after this call has counter >
+   *  `id.counter`, so it outranks `id` by `rankCompare` (the insert order) and, for a same-peer id,
+   *  by `pidCompare` when clocks tie. */
+  observe(id: PositionId): void;
+}
 
 // THE COUNTER CEILING. A counter is a safe integer, so the largest one an allocator can hand out
 // is `MAX_COUNTER`; stepping past it is not representable (`next++` sticks at 2^53 and mints the

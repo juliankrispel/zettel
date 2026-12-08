@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createEditor, type Command, type Editor } from "@zettel/editor";
 import { doc, marker, pid, text } from "@zettel/editor/testing";
-import { blocks, kit, outdentListItem, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./index.js";
+import { blocks, intoList, kit, outdentListItem, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./index.js";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -27,4 +27,13 @@ test("the caret stays in its block after the kit's structural commands", () => {
   expect(caretAfter(setBlockType(blocks.heading))).toEqual(["p:0", "heading", 1]);
   expect(caretAfter(wrapInDetails)).toEqual(["p:0", "paragraph", 1]);
   expect(caretAfter(toggleList, outdentListItem)).toEqual(["p:0", "paragraph", 1]);
+});
+
+test("intoList names no selection", () => {
+  editor = createEditor({ ...kit, doc: doc(marker(id, "paragraph"), text(pid("p", 1), "abc")) }).mount(el);
+  editor.select({ anchor: { block: id, offset: 1 } });
+  const state = editor.state!, block = state.block(id)!;
+  const edit = intoList(state, block, "bullet");
+  expect(edit?.ops?.length).toBeGreaterThan(0);
+  expect(edit?.selection).toBeUndefined();
 });

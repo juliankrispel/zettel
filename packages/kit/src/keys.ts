@@ -53,6 +53,12 @@ const link = marks.link;
 const listOf = (ordered: boolean): BlockDef => (ordered ? kitBlocks["ordered-list"] : kitBlocks.list);
 const kindOf = (list: BlockHandle): BlockDef => listOf(list.type === kitBlocks["ordered-list"].name);
 
+// The ops of `edits`, joined with `combine`, naming no selection.
+const opsOf = (...edits: readonly (Edit | null)[]): Edit | null => {
+  const edit = combine(...edits);
+  return edit && { ops: edit.ops ?? [] };
+};
+
 // `block` becomes a `type` (the schema's text block when undefined) where it stands, inside
 // `under` (the top level when undefined); nothing is deleted, and the caret goes to its start.
 const leave = (state: EditorState, block: BlockHandle, type = state.schema.block(state.schema.textBlock), under?: BlockHandle): Edit | null => {
@@ -70,12 +76,12 @@ const splitList = (state: EditorState, item: BlockHandle, list: BlockHandle, und
   const i = items.findIndex((child) => pidEquals(child.id, item.id));
   const after = items.slice(i + 1);
   const made = after.length === 0 ? undefined : insertBlock(state, after[0]!, kindOf(list), { parent: under });
-  return combine(made === undefined ? {} : made && combine(made, ...after.map((next) => moveBlock(state, next, made.id))), i === 0 ? removeBlock(state, list) : {});
+  return opsOf(made === undefined ? {} : made && opsOf(made, ...after.map((next) => moveBlock(state, next, made.id))), i === 0 ? removeBlock(state, list) : {});
 };
 
 // Takes `item` out of every list: it becomes a top-level `type` where it stands.
 const unlist = (state: EditorState, item: BlockHandle, type?: BlockDef): Edit | null =>
-  combine(leave(state, item, type), item.parent === undefined ? {} : splitList(state, item, item.parent, undefined));
+  opsOf(leave(state, item, type), item.parent === undefined ? {} : splitList(state, item, item.parent, undefined));
 
 // Moves `item` one level out: an item of a sub-list becomes an item of the list above, and its
 // later siblings its children; an item of a list inside a block that can hold the text block
@@ -89,21 +95,22 @@ const outdent = (state: EditorState, item: BlockHandle): Edit | null => {
   const up = list.parent;
   if (!state.schema.canContain(up.parent?.type ?? ROOT, item.type) && holdsText(state, up)) {
     if (item.children.some((child) => !state.schema.canContain(up.type, child.type))) return { ops: [] };
-    return combine(leave(state, item, undefined, up), ...item.children.map((child) => moveBlock(state, child, up)), splitList(state, item, list, up));
+    return opsOf(leave(state, item, undefined, up), ...item.children.map((child) => moveBlock(state, child, up)), splitList(state, item, list, up));
   }
-  return combine(moveBlock(state, item, up.parent), splitList(state, item, list, item));
+  return opsOf(moveBlock(state, item, up.parent), splitList(state, item, list, item));
 };
 
 /** Makes `block` an item of the list of `family` just before it, else of a new list where it
  *  stands, inside `as.parent` (the top level when undefined) and with `as.attrs`; and folds the
- *  lists of that family just after it into the same list. Null where a helper is. */
+ *  lists of that family just after it into the same list. The edit names no selection.
+ *  Null where a helper is. */
 export const intoList = (state: EditorState, block: BlockHandle, family: ListFamily, as?: {
   readonly parent?: BlockHandle | undefined;
   readonly attrs?: AttrValues<AttrTypes> | undefined;
 }): Edit | null => {
   const { previous, following } = adjacentCompatibleLists(state.doc, block.id, family, state.schema);
   const made = previous === null ? insertBlock(state, block, listOf(family === "ordered"), as) : { id: previous, ops: [] };
-  return made && combine(made, retype(state, block, listItem), moveBlock(state, block, made.id), ...following.flatMap((id) => {
+  return made && opsOf(made, retype(state, block, listItem), moveBlock(state, block, made.id), ...following.flatMap((id) => {
     const list = state.block(id);
     return list === undefined ? [null] : [...list.children.map((child) => moveBlock(state, child, made.id)), removeBlock(state, list)];
   }));
@@ -137,7 +144,7 @@ const indent = (state: EditorState, item: BlockHandle): Edit | null => {
   const sub = prev.children.find((child) => child.type === kindOf(list).name);
   if (sub !== undefined) return moveBlock(state, item, sub);
   const made = insertBlock(state, item, kindOf(list), { parent: prev });
-  return made && combine(made, moveBlock(state, item, made.id));
+  return made && opsOf(made, moveBlock(state, item, made.id));
 };
 
 // The selected blocks `keep` takes, in document order, less those inside another one it takes.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// `retype` does not check nesting: a list item retyped leaves its list behind. The kit's
-// `setBlockType` takes the item out of its list.
+// `retype` does not check nesting: a list item retyped to a heading is drawn after its list, below
+// the items that followed it. The kit's `setBlockType` takes the item out of its list.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createEditor, retype, type Command, type Editor } from "@zettel/editor";
 import { doc, marker, outline, pid, text } from "@zettel/editor/testing";
@@ -21,6 +21,19 @@ const run = (command: Command): string => {
 
 test("retype turns a list item into a heading and leaves the list, now empty, behind", () => {
   expect(run((state) => state.selection.kind === "cursor" ? retype(state, state.selection.block, blocks.heading) : null)).toBe('list\nheading "item"');
+});
+
+test("retype on the middle of three items draws it after the list, which keeps the other two", () => {
+  const list = pid("l", 0), a = pid("a", 0), b = pid("b", 0), c = pid("c", 0);
+  editor = createEditor({ ...kit, doc: doc(
+    marker(list, "list"),
+    marker(a, "list-item", {}, list), text(pid("a", 1), "a"),
+    marker(b, "list-item", {}, list), text(pid("b", 1), "b"),
+    marker(c, "list-item", {}, list), text(pid("c", 1), "c"),
+  ) }).mount(el);
+  editor.select({ anchor: { block: b, offset: 0 } });
+  expect(editor.run((state) => state.selection.kind === "cursor" ? retype(state, state.selection.block, blocks.heading) : null)).toBe(true);
+  expect(outline(editor)).toBe('list\n  list-item "a"\n  list-item "c"\nheading "b"');
 });
 
 test("setBlockType takes the list item out of its list", () => {

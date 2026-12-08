@@ -127,12 +127,14 @@ const liveAt = (doc: Doc, id: PositionId): number | null => {
 /** A point's offset in its document. */
 export const offsetAt = (doc: Doc, p: Point): number => at(doc, p.block.id) + 1 + p.offset;
 
-/** The block just before `block` in the document, and the block just after its own text, containers
- *  included; undefined when there is none or the surface does not draw it. */
+/** The block just before `block` in the document, containers included; undefined when there is
+ *  none or the surface does not draw it. */
 export const blockBefore = (state: EditorState, block: BlockHandle): BlockHandle | undefined => {
   const id = state.doc.store.blockAt(at(state.doc, block.id));
   return id === null ? undefined : state.block(id);
 };
+/** The block just after `block`'s own text in the document, containers included; undefined when
+ *  there is none or the surface does not draw it. */
 export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle | undefined => {
   const next = at(state.doc, block.id) + 1 + block.length;
   return next < positionCount(state.doc) ? state.block(positionIdAt(state.doc, next)) : undefined;
@@ -157,16 +159,20 @@ export const stay: Command = () => ({});
 
 /** Edits made from the same `state`, applied together as one undo step: each edit's ops, in the
  *  order given. Null when any edit is null. The selection is that of the last edit that names
- *  one; none when none does. */
+ *  one, and the armed marks those of the last edit that arms them; none when none does. */
 export const combine = (...edits: readonly (Edit | null)[]): Edit | null => {
   if (edits.includes(null)) return null;
-  let selection: Edit["selection"];
-  for (const e of edits) if (e?.selection !== undefined) selection = e.selection;
-  return { ops: edits.flatMap((e) => e?.ops ?? []), ...(selection === undefined ? {} : { selection }) };
+  let selection: Edit["selection"], nextMarks: Edit["nextMarks"];
+  for (const e of edits) {
+    if (e?.selection !== undefined) selection = e.selection;
+    if (e?.nextMarks !== undefined) nextMarks = e.nextMarks;
+  }
+  return { ops: edits.flatMap((e) => e?.ops ?? []), ...(selection === undefined ? {} : { selection }), ...(nextMarks === undefined ? {} : { nextMarks }) };
 };
 
-/** A cursor at its block's first or last position. */
+/** A cursor at its block's first position. */
 export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;
+/** A cursor at its block's last position. */
 export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === s.block.length;
 
 /** Joins `block` onto the block before it: its text follows that block's text, its children become
