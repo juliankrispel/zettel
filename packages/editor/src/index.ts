@@ -1,4 +1,4 @@
-export { serialize, deserialize } from "./serialize.js";
+export { serialize, deserialize, encodeTransaction, decodeTransaction } from "./serialize.js";
 export { createEditor, textBlock, schemaOf, toHtml, fromHtml, docFrom, type Editor, type EditorOptions, type Vocabulary } from "./editor.js";
 
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "@zettel/view-dom";

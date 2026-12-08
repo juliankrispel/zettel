@@ -1,0 +1,82 @@
+// A transaction written as a string and read back is the same transaction: applying the decoded copy
+// gives the document applying the original gives, byte for byte.
+import { expect, test } from "vitest";
+import { addMark, invert, removeMark } from "@zettel/test-islands/bound";
+import { tableIsland, cellKey } from "@zettel/test-islands";
+import { pid, createAllocator } from "./ids.js";
+import { doc, island, marker, text } from "./fixtures.js";
+import { spliceAt, type Op } from "./ops.js";
+import { turnInto } from "./marks.js";
+import { apply, tx, type Transaction } from "./transaction.js";
+import { decodeTransaction, encodeTransaction, serialize } from "./serialize.js";
+import type { Doc } from "./doc.js";
+
+const base: Doc = doc(
+  marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello world"),
+  marker(pid("a", 20), "list-item"), text(pid("a", 21), "item"),
+);
+const t = (peer: string, ...ops: Op[]): Transaction => tx({ origin: "test", peer, clock: 7 }, ...ops);
+
+// Applying the decoded copy writes the same bytes as applying the original, and the encoding is
+// stable: the decoded copy encodes to the same string.
+const sameAfterRoundTrip = (before: Doc, original: Transaction): Doc => {
+  const s = encodeTransaction(original);
+  const decoded = decodeTransaction(s);
+  expect(encodeTransaction(decoded)).toBe(s);
+  const skips: unknown[] = [];
+  const after = apply(before, original, (skip) => skips.push(skip));
+  expect(skips, "fixture: the original applies whole").toEqual([]);
+  expect(serialize(after), "fixture: the original changes the document").not.toBe(serialize(before));
+  expect(serialize(apply(before, decoded))).toBe(serialize(after));
+  return after;
+};
+
+const cell = (peer: string, s: string): Doc => doc(marker(pid(peer, 0), "paragraph"), text(pid(peer, 1), s));
+
+test("a transaction inserting a table with filled cells round-trips", () => {
+  const [r0, r1, c0] = [pid("r", 1), pid("r", 2), pid("c", 1)];
+  const table = tableIsland(pid("b", 2), [r0, r1], [c0], { [cellKey(r0, c0)]: cell("x", "top"), [cellKey(r1, c0)]: cell("y", "bottom") });
+  const after = sameAfterRoundTrip(base, t("b", spliceAt(base, 12, 0, [marker(pid("b", 1), "paragraph"), table])));
+  expect(serialize(after)).toContain('"bottom"');
+  // An edit inside a cell carries a path to the cell: typing, a mark and a delete there round-trip.
+  const path = [{ islandId: pid("b", 2), slotId: cellKey(r0, c0) }];
+  const inCell = (s: Doc, ops: (cellDoc: Doc) => Op) => {
+    const run = [...s.store.runs()].find((r) => r.kind === "island")!;
+    return t("b", ops(run.kind === "island" ? run.slots[cellKey(r0, c0)]! : s));
+  };
+  let d = sameAfterRoundTrip(after, inCell(after, (c) => spliceAt(c, 2, 0, [text(pid("b", 30), "!")], undefined, path)));
+  d = sameAfterRoundTrip(d, inCell(d, (c) => addMark(c, 1, 3, "bold", pid("b", 31), true, path)));
+  d = sameAfterRoundTrip(d, inCell(d, (c) => spliceAt(c, 1, 1, undefined, undefined, path, pid("b", 32))));
+  expect(serialize(d)).toContain('"startId":{"counter":30,"peer":"b"},"text":"!"');
+});
+
+test("an island nested in a slot of an inserted island round-trips", () => {
+  const inner = island(pid("i", 0), "figure", { alt: "x" }, { caption: cell("z", "deep") });
+  const outer = island(pid("o", 0), "figure", {}, { caption: doc(marker(pid("q", 0), "paragraph"), inner) });
+  const after = sameAfterRoundTrip(base, t("b", spliceAt(base, 12, 0, [outer])));
+  expect(serialize(after)).toContain('"deep"');
+});
+
+test("text, marks, a block attribute, a block type, a delete, a revive and an undo inverse round-trip", () => {
+  let d = base;
+  d = sameAfterRoundTrip(d, t("b", spliceAt(d, 6, 0, [text(pid("b", 1), "big ")])));
+  d = sameAfterRoundTrip(d, t("b", addMark(d, 1, 6, "bold", pid("b", 10), true), addMark(d, 7, 10, "link", pid("b", 11), "https://x.y")));
+  d = sameAfterRoundTrip(d, t("b", removeMark(d, 1, 3, "bold", pid("b", 12))));
+  d = sameAfterRoundTrip(d, t("b", addMark(d, 16, 17, "checked", pid("b", 13), true)));
+  d = sameAfterRoundTrip(d, t("b", turnInto(d, pid("a", 0), "heading", pid("b", 14))));
+  const del = t("c", spliceAt(d, 2, 3, undefined, undefined, undefined, pid("c", 1)));
+  const deleted = sameAfterRoundTrip(d, del);
+  sameAfterRoundTrip(deleted, t("d", { op: "splice", deleteIds: [], reviveIds: [pid("a", 1), pid("a", 2)], livenessId: pid("d", 1) }));
+  sameAfterRoundTrip(deleted, invert(del, d, createAllocator("c", 100)));
+});
+
+test("a transaction's meta round-trips, undo group included", () => {
+  const original = tx({ origin: "user", peer: "b", undoGroup: "g1", clock: 3 }, spliceAt(base, 1, 0, [text(pid("b", 1), "x")]));
+  expect(decodeTransaction(encodeTransaction(original)).meta).toEqual(original.meta);
+});
+
+test("a wrong version throws", () => {
+  const s = encodeTransaction(t("b", spliceAt(base, 1, 0, [text(pid("b", 1), "x")])));
+  const wrong = JSON.stringify({ ...JSON.parse(s) as object, v: 999 });
+  expect(() => decodeTransaction(wrong)).toThrow(/version/);
+});

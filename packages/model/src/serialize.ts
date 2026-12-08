@@ -4,6 +4,8 @@ import type { MarkOp } from "./marks.js";
 import { pidCompare } from "./ids.js";
 import { sumTree } from "./sumtree.js";
 import { canonicalJson } from "./canonical-json.js";
+import type { InsertRef, Op, Splice } from "./ops.js";
+import type { Transaction, TxMeta } from "./transaction.js";
 
 // Recursive canonical Doc persistence format: a Doc (incl. every island slot,
 // recursively) serializes to ONE canonical JSON string via canonicalJson (sorted keys,
@@ -106,6 +108,48 @@ const bodyToDoc = (b: Partial<DocBody>): Doc => {
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+// ---- transactions --------------------------------------------------------------------------
+//
+// A transaction as one canonical JSON string, for sending to another editor. The only place an op
+// holds a `Doc` is an island run's slots, and the only place an op holds runs is a splice's
+// inserted content (a mark change holds a plain mark op); those runs are written as `serialize`
+// writes a document's runs, slots recursively. An optional field left `undefined` is written as
+// absent, which is what it means.
+
+const TXN_FORMAT_VERSION = 1;
+
+const withoutUndefined = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(withoutUndefined);
+  if (!isPlainObject(v)) return v;
+  return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (x === undefined ? [] : [[k, withoutUndefined(x)]])));
+};
+
+const opToSer = (op: Op): unknown =>
+  op.op === "splice" && op.insert !== undefined ? { ...op, insert: { ...op.insert, content: op.insert.content.map(runToSer) } } : op;
+
+/** `txn` as one canonical JSON string, with a format version; `decodeTransaction` reads it back. */
+export const encodeTransaction = (txn: Transaction): string =>
+  canonicalJson(withoutUndefined({ v: TXN_FORMAT_VERSION, ops: txn.ops.map(opToSer), meta: txn.meta }));
+
+/** The transaction `encodeTransaction` wrote. Throws for another format version, and for an op or
+ *  run that is not a plain object or names no kind it knows. */
+export const decodeTransaction = (str: string): Transaction => {
+  const o = JSON.parse(str) as { v?: unknown; ops?: unknown; meta?: unknown };
+  if (o.v !== TXN_FORMAT_VERSION)
+    throw new Error(`@zettel/model: unsupported transaction format version ${String(o.v)} (expected ${TXN_FORMAT_VERSION})`);
+  if (!Array.isArray(o.ops) || !isPlainObject(o.meta))
+    throw new Error(`@zettel/model: malformed transaction — "ops" must be an array and "meta" an object`);
+  const ops = o.ops.map((op): Op => {
+    if (!isPlainObject(op) || (op["op"] !== "splice" && op["op"] !== "mark"))
+      throw new Error(`@zettel/model: unknown op ${JSON.stringify(op)}`);
+    const insert = op["insert"];
+    if (op["op"] !== "splice" || !isPlainObject(insert)) return op as unknown as Op;
+    if (!Array.isArray(insert["content"])) throw new Error(`@zettel/model: malformed splice — "insert.content" must be an array`);
+    return { ...(op as unknown as Splice), insert: { after: insert["after"] as InsertRef, content: insert["content"].map(serToRun) } };
+  });
+  return { ops, meta: o.meta as unknown as TxMeta };
+};
 
 // Reject a run missing its kind's required IDENTITY field(s) (`text`: `startId` + `text`;
 // `marker`/`island`/`inline-object`: `id`) — a structurally malformed run. Deliberately does
