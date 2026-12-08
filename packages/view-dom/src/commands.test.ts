@@ -17,7 +17,10 @@ import { offsetAt } from "./index.js";
 // The kit's keys without its Markdown typing.
 const defaultKeys: readonly Keymap[] = [keymap(bindings)];
 const highlight = view(defineMark("highlight", { expands: true }), () => document.createElement("mark"));
-const schema = createSchema({ name: "keys", version: 1, textBlock: "paragraph", use: [kitDefinitions, highlight.definition] });
+// Two non-expanding marks for the proposal and reply tests below, declared as the kit declared them
+// before they moved to @zettel/review.
+const proposalMarks = [defineMark("suggest-insert", { expands: false }), defineMark("in-reply-to", { expands: false })];
+const schema = createSchema({ name: "keys", version: 1, textBlock: "paragraph", use: [kitDefinitions, highlight.definition, proposalMarks] });
 const views = [...kit.views, highlight];
 const hostKeys: readonly Keymap[] = [keymap({ "Mod-Shift-h": [toggleMark(highlight.definition)] }), ...defaultKeys];
 

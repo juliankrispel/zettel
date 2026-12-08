@@ -2,17 +2,14 @@
 // The kit is one value every host shares: it cannot be changed. And what it draws without the
 // island views: a Markdown image is its alt text unless the host lists the figure.
 import { expect, test } from "vitest";
-import { defineMark, type IslandRun } from "@zettel/model";
+import type { IslandRun } from "@zettel/model";
 import { walkBlocks, type Doc } from "@zettel/editor";
 import { figure } from "@zettel/test-islands";
 import { fromMarkdown, kit } from "./index.js";
 
 test("the kit and its lists cannot be changed", () => {
-  const glow = defineMark("glow", { expands: false });
   // @ts-expect-error -- the kit is readonly
   expect(() => { kit.views = []; }).toThrow(TypeError);
-  // @ts-expect-error -- its definitions are a readonly list
-  expect(() => kit.definitions.push(glow)).toThrow(TypeError);
   // @ts-expect-error -- its views are a readonly list
   expect(() => kit.views.push(kit.views[0]!)).toThrow(TypeError);
   // @ts-expect-error -- its keys are a readonly list

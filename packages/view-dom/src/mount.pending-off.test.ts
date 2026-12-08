@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { applyOp, attributesAt, docAtPath, doc, marker, materialize, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
-import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
+import { applyOp, attributesAt, createSchema, defineMark, docAtPath, doc, marker, materialize, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
+import { builtinIslandsForTest, figureIsland, kitDefinitions, testSchema } from "@zettel/test-islands";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { markAt, setMark, toggleMark } from "./commands.js";
@@ -246,7 +246,9 @@ test("a remote insert after the caret leaves it where bold was toggled off: the 
 });
 
 test("nextMarks is the whole set the typed text carries: a host arming bold inside italic suggested text types bold only", () => {
-  handle = mount(root, marked(["italic", "suggest-insert"]));
+  // `suggest-insert` declared as the kit declared it before it moved to @zettel/review: no value, not expanding.
+  const schema = createSchema({ name: "zettel", version: 1, textBlock: "paragraph", use: [kitDefinitions, defineMark("suggest-insert", { expands: false })] });
+  handle = mount(root, marked(["italic", "suggest-insert"]), { schema });
   caret(5);
   handle.run(() => ({ nextMarks: new Set(["bold"]) }));
   type("x");

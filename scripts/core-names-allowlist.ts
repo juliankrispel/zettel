@@ -16,7 +16,6 @@
 
 export const ALLOWED: Readonly<Record<string, number>> = {
   "packages/model/src/ops.ts": 2,
-  "packages/view-dom/src/render.ts": 1,
 };
 
 // Hits read and judged NOT to name a built-in type: the same characters used as something else

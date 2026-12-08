@@ -244,6 +244,8 @@ What the kit's blocks may contain, as `schemaOf(kit)` reads it; `packages/kit/sr
 | `code` | nothing |
 | `details` | `paragraph`, `heading`, `heading-2`, `heading-3`, `blockquote`, `list`, `ordered-list`, `code`, `details` |
 
+Proposed edits are not in the kit: `@zettel/review` holds them. Its `suggest-insert` and `suggest-delete` are marks whose value is the proposal's thread handle, drawn as `<ins class="zsuggest" data-z-suggestion="…">` and `<del class="zsuggest" data-z-suggestion="…">`; its `in-reply-to` is read, not drawn. List them beside the kit's: `createEditor({ ...kit, views: [...kit.views, ...review.views], definitions: [...review.definitions] })`.
+
 ### Testing your extension
 
 `@zettel/editor/testing` has what a test needs, in a DOM such as jsdom's. `press(el, key)` sends a key the way a browser does: a `keydown`, then, unless a command claimed it, the `beforeinput` Enter, Shift-Enter, Backspace or Delete makes. Keys are written as `keymap` writes them. Await each `press`: a key sent in the same tick as one a command claimed is dropped. `outline(editor)` is the document as text, a line per block. To put the caret in a block, read its `id` from `project(editor.doc, undefined, { schema: editor.schema }).children`, the top-level blocks as the editor reads them, and pass it to `editor.select` (a container the reading supplies is a `"shadow"` and has none). There is no shorter public way: `editor.state` needs a selection already. `doc`, `marker`, `text` and `pid` build a starting document by hand. In `src/readme/testing.test.ts`:
@@ -360,6 +362,7 @@ The packages:
 
 - `editor`: `createEditor` and the public surface; start here.
 - `kit`: the built-in vocabulary (blocks, marks, their views, keys, commands and Markdown typing and paste) and the Markdown reader and writer, built on `editor`'s public surface only.
+- `review`: proposed edits and replies (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks), built on `editor`'s public surface only.
 - `model`: the document, ids, operations, transactions, history, the schema and serialisation. No DOM.
 - `projection`: reads a document against a schema into a tree of blocks.
 - `editor-core`: the DOM-free loop that commits transactions, keeps history and hands out commits.

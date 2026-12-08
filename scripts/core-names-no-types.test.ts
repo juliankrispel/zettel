@@ -18,7 +18,8 @@ import { ALLOWED, NOT_A_NAME_HERE } from "./core-names-allowlist.js";
 // WHAT COUNTS, per line (a line counts once however many hits it has):
 //   1. A string literal -- '...', "..." or a backtick template with NO interpolation -- whose
 //      whole content is exactly a built-in type name. The names are read from the code
-//      (the kit's `blocks`, `marks` and `inlineObjects`, and the island packages' views), not typed here.
+//      (the kit's `blocks`, `marks` and `inlineObjects`, @zettel/review's `marks`, and the island
+//      packages' views), not typed here.
 //   2. An identifier that IS the default vocabulary or its default behaviour (IDENTIFIERS below),
 //      and a string naming a package that is the vocabulary (PACKAGES below): an import, an
 //      export-from, a dynamic `import()`.
@@ -65,8 +66,10 @@ const IDENTIFIERS: ReadonlySet<string> = new Set([
   "adjacentCompatibleLists", "listFamilyOf", "safeHref",
   "defaultSchema", "defaultBlocks", "defaultMarks", "defaultInlineObjects", "defaultDefinitions",
   "defaultViews", "defaultKeys", "defaultBindings", "builtinViews", "editorSchema",
+  // @zettel/review's own names.
+  "review",
 ]);
-const PACKAGES = ["@zettel/kit", "@zettel/island-table", "@zettel/island-figure"] as const;
+const PACKAGES = ["@zettel/kit", "@zettel/review", "@zettel/island-table", "@zettel/island-figure"] as const;
 const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec === p || spec.startsWith(`${p}/`));
 
 // ---- loading: inside tests only, so a broken import is a red test, never a suite of 0 tests ----
@@ -74,10 +77,11 @@ const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec
 let loaded: Promise<ReadonlySet<string>> | undefined;
 const loadNames = () => loaded ??= (async () => {
   const { blocks, marks, inlineObjects } = await import("../packages/kit/src/vocabulary.ts");
+  const { marks: reviewMarks } = await import("../packages/review/src/index.ts");
   const { table } = await import("../packages/island-table/src/index.ts");
   const { figure, file } = await import("../packages/island-figure/src/index.ts");
   return new Set<string>([
-    ...[blocks, marks, inlineObjects].flatMap((defs) => Object.values(defs).map((d) => d.name)),
+    ...[blocks, marks, inlineObjects, reviewMarks].flatMap((defs) => Object.values(defs).map((d) => d.name)),
     ...[table, figure, file].map((v) => v.definition.name),
   ]);
 })();
@@ -296,7 +300,7 @@ test("judge: over, under (with the number to write) and gone", () => {
 test("the names come from the code, and include the ones this gate is anchored on", async () => {
   const names = await loadNames();
   expect(names.size).toBeGreaterThan(10);
-  for (const n of ["paragraph", "bold", "mention", "table", "figure", "file"]) expect([...names]).toContain(n);
+  for (const n of ["paragraph", "bold", "mention", "table", "figure", "file", "suggest-insert"]) expect([...names]).toContain(n);
 });
 
 test("the scan is not vacuous: it read the core and found the anchor hits", async () => {

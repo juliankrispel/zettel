@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // The built-in vocabulary lives in `@zettel/kit`, a package that may depend only on what
 // `@zettel/editor` exports, as an outside developer's package does. This gate holds every non-test
 // `.ts` file under packages/kit/src (found by walking it, so a new file is held too) to that
-// surface:
+// surface, and every non-test `.ts` file under packages/review/src (`@zettel/review`) to the same:
 //   - every import or export-from names `@zettel/editor` or a relative path, never another
 //     package;
 //   - every name imported must be a name `packages/editor/src/index.ts` exports, or one a kit file
@@ -23,10 +23,14 @@ import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "packages/editor/src/index.ts";
-const KIT = globSync(join(REPO, "packages", "kit", "src", "**", "*.ts"))
+// The non-test `.ts` files under packages/<pkg>/src.
+const sourceOf = (pkg: string): string[] => globSync(join(REPO, "packages", pkg, "src", "**", "*.ts"))
   .map((abs) => relative(REPO, abs).split(sep).join("/"))
   .filter((f) => !f.endsWith(".test.ts") && !f.endsWith(".d.ts"))
   .sort();
+const KIT = sourceOf("kit");
+// @zettel/review is held to the same surface, by the same rule.
+const REVIEW = sourceOf("review");
 
 const read = (file: string): string =>
   readFileSync(join(REPO, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/[^\n]*/gm, "");
@@ -112,4 +116,9 @@ test("every kit file imports only names @zettel/editor exports, or the kit's own
   const index = exportsOf(read(INDEX));
   expect([index.size > 100, ["createEditor", "insertBlock", "project", "marker", "EditorState"].filter((n) => !index.has(n))], "the index was read").toEqual([true, []]);
   expect(violations(KIT.map((file) => ({ file, src: read(file) })), index), "A kit file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
+});
+
+test("every review file imports only names @zettel/editor exports, or review's own", () => {
+  expect(REVIEW, "the walk found review's files").toEqual(expect.arrayContaining(["packages/review/src/index.ts"]));
+  expect(violations(REVIEW.map((file) => ({ file, src: read(file) })), exportsOf(read(INDEX))), "A review file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
 });

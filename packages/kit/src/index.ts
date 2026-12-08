@@ -7,7 +7,7 @@ import { landMarkdown, markdownPaste } from "./markdown-paste.js";
 import { markdownTyping } from "./markdown-typing.js";
 import { toMarkdown as markdownOf, type MarkdownWriter } from "./markdown/index.js";
 import { views } from "./views.js";
-import { blocks, marks } from "./vocabulary.js";
+import { blocks } from "./vocabulary.js";
 
 /** Frozen, and its lists with it: every host shares this one value, and the schema derived from it
  *  below is read once. */
@@ -16,8 +16,6 @@ export const kit = Object.freeze({
   views: Object.freeze([...views]),
   keys: Object.freeze([markdownTyping, keymap(bindings)]),
   paste: Object.freeze([markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })]),
-  // The marks no view draws: they are read, not shown.
-  definitions: Object.freeze([marks["in-reply-to"], marks["suggest-insert"], marks["suggest-delete"]]),
 });
 const kitSchema = schemaOf(kit);
 

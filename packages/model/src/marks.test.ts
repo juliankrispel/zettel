@@ -43,7 +43,7 @@ test("code is non-expanding at its right edge, so typing after inline code exits
 import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";
 import { marker } from "./fixtures.js";
 import { offsetOf } from "./doc.js";
-// That the kit registers suggest-insert and suggest-delete non-expanding is in packages/kit/src/marks.test.ts.
+// That @zettel/review registers suggest-insert and suggest-delete non-expanding is in packages/review/src/marks.test.ts.
 
 test("turnInto overrides a marker's block type via a mark", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));

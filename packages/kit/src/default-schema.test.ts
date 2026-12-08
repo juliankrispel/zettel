@@ -10,19 +10,21 @@ const defaultSchema = schemaOf(kit);
 test("schemaOf(kit) declares the default schema's blocks, marks, inline objects and root", () => {
   const { data } = defaultSchema;
   expect(Object.keys(data.blocks).sort()).toEqual(["blockquote", "code", "details", "heading", "heading-2", "heading-3", "list", "list-item", "ordered-list", "paragraph"]);
-  expect(Object.keys(data.marks).sort()).toEqual(["bold", "code", "in-reply-to", "italic", "link", "strikethrough", "suggest-delete", "suggest-insert", "underline"]);
+  // `in-reply-to`, `suggest-insert` and `suggest-delete` moved to @zettel/review.
+  expect(Object.keys(data.marks).sort()).toEqual(["bold", "code", "italic", "link", "strikethrough", "underline"]);
   expect(Object.keys(data.inlineObjects)).toEqual(["mention"]);
   expect([...data.root].sort()).toEqual(["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details"].sort());
   expect(Object.keys(data.islands)).toEqual([]);
 });
 
-// The edge rule each name had in the fixed table the default schema replaced: these nine were
-// non-expanding, and every other name got the expanding default.
+// The edge rule each name had in the fixed table the default schema replaced: these were
+// non-expanding, and every other name got the expanding default. The fixed table's other three
+// names, `in-reply-to`, `suggest-insert` and `suggest-delete`, are @zettel/review's now, and its
+// marks.test.ts pins them.
 const FIXED = { startBias: "before", endBias: "after" } as const;
 const EXPANDING = { startBias: "after", endBias: "before" } as const;
 const previousRules: Record<string, typeof FIXED | typeof EXPANDING> = {
   link: FIXED, code: FIXED, blockType: FIXED, parent: FIXED, checked: FIXED, start: FIXED,
-  "in-reply-to": FIXED, "suggest-insert": FIXED, "suggest-delete": FIXED,
   bold: EXPANDING, italic: EXPANDING, underline: EXPANDING, strikethrough: EXPANDING,
   class: EXPANDING, "never-declared": EXPANDING,
 };

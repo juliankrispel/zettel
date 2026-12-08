@@ -35,7 +35,7 @@ test("the README's table of what the kit's blocks may contain is what schemaOf(k
 
 test("a host block goes where the kit lists a block only when its group is that block's name", () => {
   const own = defineBlock("aside", { text: true }), grouped = defineBlock("note", { text: true, group: "paragraph" });
-  const schema = schemaOf({ ...kit, definitions: [...kit.definitions, own, grouped] });
+  const schema = schemaOf({ ...kit, definitions: [own, grouped] });
   expect(schema.canContain("blockquote", "aside")).toBe(false);
   expect(schema.canContain("blockquote", "note")).toBe(true);
 });

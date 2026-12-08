@@ -30,13 +30,6 @@ export const marks = {
   strikethrough: defineMark("strikethrough", { expands: true }),
   link: defineMark("link", { expands: false, value: "string" }),
   code: defineMark("code", { expands: false }),
-  // A reference to one block, not a style. Expanding, a mark over an empty block's marker ends
-  // at the doc's end and swallows whatever is appended next; non-expanding keeps both ends on
-  // the marker itself.
-  "in-reply-to": defineMark("in-reply-to", { expands: false }),
-  // A proposal's span: typing at either edge must not grow what the proposal covers.
-  "suggest-insert": defineMark("suggest-insert", { expands: false }),
-  "suggest-delete": defineMark("suggest-delete", { expands: false }),
 };
 export const inlineObjects = {
   mention: defineInlineObject("mention", { props: { seat: "string" } }),

@@ -28,6 +28,7 @@
     { "path": "packages/island-figure" },
     { "path": "packages/editor" },
     { "path": "packages/kit" },
+    { "path": "packages/review" },
     { "path": "packages/outsider-probe" },
     { "path": "packages/kitchen-sink" }
   ]
