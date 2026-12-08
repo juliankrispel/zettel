@@ -7,12 +7,16 @@
 // structure. Tab and Enter are the keymap: a surface leaves Tab and Shift-Tab out, and
 // `splitInContainer` out of its Enter commands. Paste is the
 // `paste` list. Closing one door has never closed another's.
+//
+// This file holds core's side: a declined Tab reaches the browser, and paste's context fold. The
+// kit's keymaps with a door closed, and their default-key controls, are in
+// packages/kit/src/mount.doors.test.ts.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { keymap, type Keymap } from "./commands.js";
-import { bindings as defaultBindings, leaveContainer, splitListItem } from "@zettel/kit";
+import { bindings as defaultBindings } from "@zettel/kit";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text, nested
 // (the same shape mount.list-indent.test.ts / mount.backspace.test.ts use).
@@ -48,9 +52,6 @@ const quotedParagraphDoc = () =>
     marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
     text(pid("q", 2), "quoted"),
   );
-
-// A LEAF blockquote (text of its own, no child blocks).
-const leafQuoteDoc = () => doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"));
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -93,15 +94,6 @@ const fireTab = (shiftKey = false): KeyboardEvent => {
   return e;
 };
 
-// Enter, and the typing that follows it -- the newly split block is EMPTY, and an empty block is
-// invisible in `forestShape`, so every split test here types into it to make the result legible.
-const fireEnter = (): void => {
-  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true }));
-};
-const fireInsertText = (data: string): void => {
-  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
-};
-
 // Clipboard text arrives on `dataTransfer` with `data` null, as a real browser delivers it;
 // jsdom's DataTransfer is not constructible, so the property is defined onto the event (the
 // same shape mount.paste.test.ts uses).
@@ -115,22 +107,6 @@ const firePaste = (clipboard: string, html = ""): void => {
 
 // ---------------------------------------------------------------- door 1: Tab / Shift+Tab
 
-test("a keymap without Tab makes Tab inert, and Shift+Tab with it", () => {
-  handle = mountWith(twoItemListDoc(), noTab);
-  const before = forestShape(handle.getDoc());
-  expect(before).toBe('root\n  list\n    list-item "one"\n    list-item "two"');
-
-  caretIn("li", 1, 1); // caret in "two" -- its previous sibling "one" is a ready-made indent target
-  fireTab();
-  expect(forestShape(handle.getDoc()), "Tab must not indent").toBe(before);
-
-  // Now the OUTDENT half, from a state where an outdent would have something to do if the
-  // gesture were live at all: "two" is still a top-level item, so Shift+Tab on the document
-  // surface unlists it (a real, observable structural change). One option, one gesture pair.
-  fireTab(true);
-  expect(forestShape(handle.getDoc()), "one option, one gesture pair").toBe(before);
-});
-
 test("an unbound Tab is NOT preventDefault()ed -- absence refuses, it never substitutes", () => {
   handle = mountWith(twoItemListDoc(), noTab);
   caretIn("li", 1, 1);
@@ -140,26 +116,6 @@ test("an unbound Tab is NOT preventDefault()ed -- absence refuses, it never subs
   expect(fireTab(true).defaultPrevented, "and so must a declined Shift+Tab").toBe(false);
   expect(handle.escapes()).toBe(0);
   expect(handle.bailed()).toBe(0);
-});
-
-test("the default keys indent -- every existing caller is unchanged", () => {
-  handle = mountWith(twoItemListDoc()); // no keys passed AT ALL
-  const before = forestShape(handle.getDoc());
-
-  caretIn("li", 1, 1);
-  const e = fireTab();
-  expect(forestShape(handle.getDoc()), "the document surface still indents").not.toBe(before);
-  expect(forestShape(handle.getDoc())).toBe(
-    'root\n  list\n    list-item "one"\n      list\n        list-item "two"',
-  );
-  expect(e.defaultPrevented, "and the owning branch still swallows the gesture").toBe(true);
-
-  // AND Shift+Tab is live too -- without this the gated test's Shift+Tab assertion would be
-  // vacuous (a gesture that does nothing by default proves nothing when it does nothing under
-  // a guard). Same caret, one level back out.
-  caretIn("li", 1, 1);
-  fireTab(true);
-  expect(forestShape(handle.getDoc()), "the document surface still outdents").toBe(before);
 });
 
 // ---------------------------------------------------------------- door 2: paste context
@@ -195,128 +151,4 @@ test("lines pasted mid-list are items in place, at the caret", () => {
     'root\n  list\n    list-item "one"\n    list-item "X"\n    list-item "Y"\n    list-item "two"',
   );
   expect(materialize(handle.getDoc())).toBe("  one X Y two");
-});
-
-// ---------------------------------------------- door 3: Enter, a keymap that leaves quotes flat
-//
-// Enter's structure comes from the keymap. A surface that cannot keep a quote passes the default
-// keys with `splitInContainer` left out of Enter. `splitListItem` stays: Enter in a FLAT list item
-// makes another FLAT list item, which builds only what the surface already holds.
-// `leaveContainer` stays too: it removes structure rather than building any.
-const flatQuotes = [keymap({ ...defaultBindings, Enter: [splitListItem, leaveContainer] })];
-const mountFlat = (d: ReturnType<typeof twoItemListDoc>): MountHandle => mount(root, d, { keys: flatQuotes });
-
-test("a keymap that leaves quotes flat: Enter in a LEAF blockquote does not build a container quote", () => {
-  handle = mountFlat(leafQuoteDoc());
-  caretIn("blockquote", 0, "quoted".length);
-  fireEnter();
-  fireInsertText("more");
-
-  // The un-gated shape is `blockquote "quoted" > paragraph "more"` -- see the default test below.
-  // Here every block is top level.
-  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "quoted"\n  paragraph "more"');
-  expect(root.querySelectorAll("blockquote > p")).toHaveLength(0);
-  expect(handle.escapes()).toBe(0);
-});
-
-test("a keymap that leaves quotes flat: a quoted PARAGRAPH does not get a quoted sibling either", () => {
-  // A reply surface cannot build this pre-state itself, but it can be SEEDED with one (the
-  // in-turn editor imports a saved reply's markdown), so it is reachable.
-  handle = mountFlat(quotedParagraphDoc());
-  caretIn("blockquote > p", 0, "quoted".length);
-  fireEnter();
-  fireInsertText("more");
-
-  expect(forestShape(handle.getDoc())).toBe(
-    'root\n  blockquote\n    paragraph "quoted"\n  paragraph "more"',
-  );
-  expect(root.querySelectorAll("blockquote > p")).toHaveLength(1);
-});
-
-test("the list-item split STAYS LIVE with a keymap that leaves quotes flat", () => {
-  handle = mountFlat(twoItemListDoc());
-  caretIn("li", 1, "two".length);
-  fireEnter();
-  fireInsertText("three");
-
-  // A THIRD flat sibling -- not a root paragraph hoisted out below the list.
-  expect(forestShape(handle.getDoc())).toBe(
-    'root\n  list\n    list-item "one"\n    list-item "two"\n    list-item "three"',
-  );
-  expect(root.querySelectorAll("li")).toHaveLength(3);
-});
-
-test("the default keys build in a quote -- the document surface still nests", () => {
-  handle = mountWith(leafQuoteDoc()); // no keys passed AT ALL
-  caretIn("blockquote", 0, "quoted".length);
-  fireEnter();
-  fireInsertText("more");
-
-  expect(forestShape(handle.getDoc())).toBe(
-    'root\n  blockquote "quoted"\n    paragraph "more"',
-  );
-  expect(root.querySelectorAll("blockquote > p")).toHaveLength(1);
-});
-
-// `leaveContainer` stays in the flat keymap. It is `turnInto(marker, textBlock)` + `indent(marker,
-// an enclosing block or "root")`: it REMOVES structure, so it cannot be a door, and leaving it out is not free -- an
-// empty blockquote left standing is exported by `from-doc.ts`'s blockquote case (which, unlike its
-// paragraph case, has no empty-inline drop) as a literal `"> "` line the author never typed.
-// Reachable with no vocabulary at all: quote an empty paragraph from the toolbar, change your
-// mind, press Enter.
-
-test("the EMPTY-LEAF-QUOTE exit stays live with a keymap that leaves quotes flat", () => {
-  handle = mountFlat(doc(marker(pid("q", 0), "blockquote")));
-  caretIn("blockquote", 0, 0);
-  fireEnter();
-  fireInsertText("outside");
-
-  // The quote's OWN marker became the root paragraph -- no quote is left behind to export.
-  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "outside"');
-  expect(root.querySelectorAll("blockquote")).toHaveLength(0);
-});
-
-test("the EMPTY-QUOTED-PARAGRAPH exit stays live with it too", () => {
-  handle = mountFlat(
-    doc(
-      marker(pid("q", 0), "blockquote"),
-      marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
-      text(pid("q", 2), "quoted"),
-      marker(pid("q", 20), "paragraph", {}, pid("q", 0)), // empty second line, the "let me out" caret
-    ),
-  );
-  caretIn("blockquote > p", 1, 0);
-  fireEnter();
-  fireInsertText("outside");
-
-  expect(forestShape(handle.getDoc())).toBe(
-    'root\n  blockquote\n    paragraph "quoted"\n  paragraph "outside"',
-  );
-});
-
-test("CONTROL: both exits are byte-identical with the default keys -- the flat keymap changes nothing here", () => {
-  // Without this pair the two tests above would still pass if the exit had been re-implemented
-  // differently in the flat keymap; this says it IS the default one.
-  handle = mountWith(doc(marker(pid("q", 0), "blockquote")));
-  caretIn("blockquote", 0, 0);
-  fireEnter();
-  fireInsertText("outside");
-  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "outside"');
-
-  handle.destroy();
-  root.replaceChildren();
-  handle = mountWith(
-    doc(
-      marker(pid("q", 0), "blockquote"),
-      marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
-      text(pid("q", 2), "quoted"),
-      marker(pid("q", 20), "paragraph", {}, pid("q", 0)),
-    ),
-  );
-  caretIn("blockquote > p", 1, 0);
-  fireEnter();
-  fireInsertText("outside");
-  expect(forestShape(handle.getDoc())).toBe(
-    'root\n  blockquote\n    paragraph "quoted"\n  paragraph "outside"',
-  );
 });
