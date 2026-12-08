@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import {
-  apply, createAllocator, createSchema, defineBlock, doc, docAtPath, indent, liveBlockIds, marker,
+  apply, createAllocator, createSchema, defineBlock, deserialize, doc, docAtPath, indent, liveBlockIds, marker, serialize,
   materialize, pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
 } from "@zettel/model";
 import { islandSlotDocs, type BlockNode, type IslandNode } from "@zettel/projection";
@@ -55,9 +55,9 @@ test("addRow, addColumn, removeRow and removeColumn are path splices that read n
   const x = pid("x", 9), l = pid("l", 4);
   for (const outer of [undefined, [{ islandId: pid("o", 0), slotId: "body" }]]) {
     const at = (slotId: string) => [...(outer ?? []), { islandId: T, slotId }];
-    expect(addRow(T, x, r0, outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: r0, content: [marker(x, "paragraph")] }, path: at("rows") });
-    expect(addRow(T, x, "start", outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(x, "paragraph")] }, path: at("rows") });
-    expect(addColumn(T, x, c0, outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: c0, content: [marker(x, "paragraph")] }, path: at("columns") });
+    expect(addRow(T, x, r0, outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: r0, content: [marker(x, "table-axis")] }, path: at("rows") });
+    expect(addRow(T, x, "start", outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: "doc-start", content: [marker(x, "table-axis")] }, path: at("rows") });
+    expect(addColumn(T, x, c0, outer)).toEqual({ op: "splice", deleteIds: [], insert: { after: c0, content: [marker(x, "table-axis")] }, path: at("columns") });
     expect(removeRow(T, r0, l, outer)).toEqual({ op: "splice", deleteIds: [r0], livenessId: l, path: at("rows") });
     expect(removeColumn(T, c0, l, outer)).toEqual({ op: "splice", deleteIds: [c0], livenessId: l, path: at("columns") });
   }
@@ -169,6 +169,40 @@ test("a table under a schema with no paragraph block still draws its rows and co
   const d = doc(marker(pid("p", 0), "line"), tableIsland(T, [r0, r1], [c0, c1, c2]));
   mounted(d, { schema: lines });
   expect(trs(host!).map((tr) => tr.querySelectorAll("td").length)).toEqual([3, 3]);
+});
+
+// The axis markers are the island's own type, not a vocabulary block. Under a schema that declares
+// no `paragraph` (and no `table-axis`), rows and columns are added, removed, drawn, undone and
+// round-tripped as under the kit.
+const axisTypes = (d: Doc): string[] =>
+  ["rows", "columns"].flatMap((s) => [...slotOf(d, s).store.runs()].flatMap((r) => r.kind === "marker" ? [r.markerType] : []));
+
+test("rows and columns are table-axis markers, and work under a schema with no paragraph", () => {
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", use: [defineBlock("line"), table.definition] });
+  const d = doc(marker(pid("p", 0), "line"), tableIsland(T, [r0, r1], [c0, c1, c2]));
+  expect(new Set(axisTypes(d))).toEqual(new Set(["table-axis"]));
+  const h = mounted(d, { schema: lines });
+  const shape = (root: HTMLElement): number[] => trs(root).map((tr) => tr.querySelectorAll("td").length);
+
+  h.dispatch(addRow(T, pid("a", 10), r1));
+  h.dispatch(addColumn(T, pid("a", 11), c2));
+  expect(shape(host!)).toEqual([4, 4, 4]);
+  h.dispatch(removeRow(T, r0, pid("a", 12)));
+  h.dispatch(removeColumn(T, c0, pid("a", 13)));
+  expect(shape(host!)).toEqual([3, 3]);
+  expect(new Set(axisTypes(h.getDoc()))).toEqual(new Set(["table-axis"]));
+
+  h.undo();
+  expect(shape(host!)).toEqual([4, 4]);
+  h.undo();
+  expect(shape(host!)).toEqual([4, 4, 4]);
+  expect(rowsOf(h.getDoc())).toEqual(["r:1", "r:2", "a:10"]);
+
+  const back = deserialize(serialize(h.getDoc()));
+  expect(rowsOf(back)).toEqual(rowsOf(h.getDoc()));
+  expect(ids(liveBlockIds(slotOf(back, "columns")))).toEqual(["c:1", "c:2", "c:3", "a:11"]);
+  expect(shape(render(project(back, undefined, { schema: lines }), { views: islands }).root)).toEqual([4, 4, 4]);
+  expect(h.escapes()).toBe(0);
 });
 
 test("fromHtml places each cell at its grid position, a spanning cell at its top-left, and claims only a table with a cell", () => {

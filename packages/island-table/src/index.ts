@@ -13,8 +13,10 @@ import { view } from "@zettel/view-dom/island-view";
 const pk = (p: PositionId): string => `${p.peer}:${p.counter}`;
 export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
 
-// Row and column markers are paragraphs: nothing reads their type, and the slot is never drawn.
-const axis = (ids: readonly PositionId[]): Doc => ({ store: arrayStore(ids.map((id) => marker(id, "paragraph"))), markOps: [] });
+// Row and column markers are the table's own type, which no schema declares: nothing reads their
+// type, and the slot is never drawn.
+const AXIS = "table-axis";
+const axis = (ids: readonly PositionId[]): Doc => ({ store: arrayStore(ids.map((id) => marker(id, AXIS))), markOps: [] });
 
 export const tableIsland = (
   id: PositionId,
@@ -34,7 +36,7 @@ const into = (islandId: PositionId, slotId: SlotId, path?: Path): Path => [...(p
 const add = (slotId: SlotId) => (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): Splice => ({
   op: "splice",
   deleteIds: [],
-  insert: { after: after === "start" ? "doc-start" : after, content: [marker(id, "paragraph")] },
+  insert: { after: after === "start" ? "doc-start" : after, content: [marker(id, AXIS)] },
   path: into(islandId, slotId, path),
 });
 
