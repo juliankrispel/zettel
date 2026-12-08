@@ -141,6 +141,18 @@ test("a large paste, re-sent or partly held, is still refused whole", () => {
   expect(serialize(after)).toBe(serialize(holding));
 });
 
+test("a mid-size paste into a big sumtree doc asks per position and never walks the store's runs", () => {
+  const big: Doc = { store: sumTree([marker(pid("m", 0), "paragraph"), ...Array.from({ length: 19999 }, (_, i) => text(pid(i % 2 === 0 ? "p" : "q", 10 + i), "a"))]), markOps: [] };
+  let walks = 0;
+  const store = Object.create(big.store, { runs: { value: () => { walks++; return big.store.runs(); } } }) as Doc["store"];
+  const paste = t(spliceAt(big, 1000, 0, [text(pid("z", 1), "x".repeat(500))]));
+  const skips: Skip[] = [];
+  const after = apply({ ...big, store }, paste, (s) => skips.push(s));
+  expect(skips).toEqual([]);
+  expect(materialize(after)).toContain("x".repeat(500));
+  expect(walks).toBe(0);
+});
+
 test("on the sumtree store too, a large paste re-sent is refused, and so is one re-sent after it was deleted", () => {
   const d: Doc = { store: sumTree([marker(pid("m", 0), "paragraph"), text(pid("p", 1), "ab")]), markOps: [] };
   const paste = t(spliceAt(d, 2, 0, [text(pid("z", 1), "x".repeat(200))]));
