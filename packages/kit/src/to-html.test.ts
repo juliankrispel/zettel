@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// The kit's views drawn as output: the whole default vocabulary round trip, a code block's leading
-// newline, and the mention chip. Core's output mode (no controls, no requests, shadows, host block
+// The kit's views drawn as output: the whole default vocabulary round trip and a code block's
+// leading newline (the mention chip is @zettel/review's mention.test.ts). Core's output mode (no controls, no requests, shadows, host block
 // views, islands) is in packages/view-dom/src/to-html.test.ts.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, apply, createSchema, doc, inlineObject, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, createSchema, doc, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
 import { figure, file, kitDefinitions, table } from "@zettel/test-islands";
 import { mount, renderInert, type MountHandle, type View } from "@zettel/view-dom";
@@ -132,13 +132,4 @@ test("a code block whose text starts with a newline keeps it", () => {
   const html = toHtml(d, { schema, views });
   expect(html).toBe("<pre>\n\nx</pre>");
   expect(outline(pasted(html))).toBe(outline(d));
-});
-
-// PINNED, not round-tripping: the mention view reads nothing back from HTML (it has no
-// `fromHtml`), so its chip pastes as its text.
-test("a mention is drawn as its chip, and pastes back as the chip's text", () => {
-  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "hi "), inlineObject(pid("m", 10), "mention", { seat: "ann" }));
-  const html = toHtml(d, { schema, views });
-  expect(html).toBe('<p>hi <span class="mention" data-seat="ann" title="ann">@ann</span></p>');
-  expect(outline(pasted(html))).toBe('paragraph "hi @ann"');
 });

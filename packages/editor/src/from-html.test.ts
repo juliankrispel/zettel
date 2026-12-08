@@ -5,11 +5,13 @@ import { test, expect, afterEach } from "vitest";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { fromMarkdown, kit } from "@zettel/kit";
+import { review } from "@zettel/review";
 import { createEditor, defineMark, fromHtml as coreFromHtml, toHtml as coreToHtml, serialize, view, type Doc, type Vocabulary } from "./index.js";
 import { outline, doc, marker, text, island, inlineObject, pid } from "./testing.js";
 
-// Read and written with the kit's vocabulary and the island views unless a test names another.
-const withIslands: Vocabulary = { ...kit, views: [...kit.views, table, figure, file] };
+// Read and written with the kit's vocabulary, review's (for the mention) and the island views
+// unless a test names another.
+const withIslands: Vocabulary = { ...kit, views: [...kit.views, ...review.views, table, figure, file], definitions: [...review.definitions] };
 const fromHtml = (html: string, vocabulary: Vocabulary = withIslands): Doc => coreFromHtml(html, vocabulary);
 const toHtml = (d: Doc): string => coreToHtml(d, withIslands);
 const shape = (d: Doc): string => outline(createEditor({ ...withIslands, doc: d }));

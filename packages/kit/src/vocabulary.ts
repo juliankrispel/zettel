@@ -1,6 +1,6 @@
 // The kit's vocabulary, written as schema data. It reproduces the nesting and mark edge behaviour
 // that were hard-coded before, row for row; tests pin it against those tables.
-import { defineBlock, defineInlineObject, defineMark } from "@zettel/editor";
+import { defineBlock, defineMark } from "@zettel/editor";
 
 const HEADINGS = ["heading", "heading-2", "heading-3"] as const;
 
@@ -30,7 +30,4 @@ export const marks = {
   strikethrough: defineMark("strikethrough", { expands: true }),
   link: defineMark("link", { expands: false, value: "string" }),
   code: defineMark("code", { expands: false }),
-};
-export const inlineObjects = {
-  mention: defineInlineObject("mention", { props: { seat: "string" } }),
 };

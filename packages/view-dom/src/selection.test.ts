@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { expect, test, describe } from "vitest";
-import { doc, marker, text, inlineObject, island, pid, applyOp, offsetOf, type Doc } from "@zettel/model";
+import { doc, marker, text, inlineObject, island, pid, applyOp, offsetOf, createSchema, type Doc } from "@zettel/model";
+import { kitDefinitions } from "@zettel/test-islands";
+import { inlineObjects as reviewObjects, review } from "@zettel/review";
 import { addMark, project, render } from "@zettel/test-islands/bound";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import type { OffsetMap, OffsetMapEntry } from "./render.js";
@@ -680,7 +682,9 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
 
 test("mention boundaries keep the caret outside the uneditable chip and round-trip", () => {
   const d = doc(marker(pid("m", 0), "paragraph"), inlineObject(pid("m", 1), "mention", { seat: "nik" }));
-  const { root, map } = render(project(d));
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, reviewObjects.mention] });
+  const { root, map } = render(project(d, undefined, { schema }), { views: [...kit.views, ...review.views] });
+  expect(root.querySelector(".mention"), "fixture: the chip is drawn").not.toBeNull();
   const paragraph = root.querySelector("p")!;
   for (const offset of [1, 2]) {
     const point = offsetToDomPoint(d, map, offset);

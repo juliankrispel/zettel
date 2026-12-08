@@ -106,7 +106,8 @@ const vocabulary = (): Doc => build([
 ]);
 
 // How the kit's views draw as output (the default vocabulary's round trip, a code block's leading
-// newline, the mention chip) is in packages/kit/src/to-html.test.ts.
+// newline) is in packages/kit/src/to-html.test.ts; the mention chip in
+// packages/review/src/mention.test.ts.
 
 // The caret filler stays: an empty block draws as the editor draws it, and pastes back empty. An
 // empty document is read as one empty text block.

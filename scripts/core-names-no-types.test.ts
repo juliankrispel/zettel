@@ -18,7 +18,7 @@ import { ALLOWED, NOT_A_NAME_HERE } from "./core-names-allowlist.js";
 // WHAT COUNTS, per line (a line counts once however many hits it has):
 //   1. A string literal -- '...', "..." or a backtick template with NO interpolation -- whose
 //      whole content is exactly a built-in type name. The names are read from the code
-//      (the kit's `blocks`, `marks` and `inlineObjects`, @zettel/review's `marks`, and the island
+//      (the kit's `blocks` and `marks`, @zettel/review's `marks` and `inlineObjects`, and the island
 //      packages' views), not typed here.
 //   2. An identifier that IS the default vocabulary or its default behaviour (IDENTIFIERS below),
 //      and a string naming a package that is the vocabulary (PACKAGES below): an import, an
@@ -78,12 +78,12 @@ const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec
 
 let loaded: Promise<ReadonlySet<string>> | undefined;
 const loadNames = () => loaded ??= (async () => {
-  const { blocks, marks, inlineObjects } = await import("../packages/kit/src/vocabulary.ts");
-  const { marks: reviewMarks } = await import("../packages/review/src/index.ts");
+  const { blocks, marks } = await import("../packages/kit/src/vocabulary.ts");
+  const { marks: reviewMarks, inlineObjects } = await import("../packages/review/src/index.ts");
   const { table } = await import("../packages/island-table/src/index.ts");
   const { figure, file } = await import("../packages/island-figure/src/index.ts");
   return new Set<string>([
-    ...[blocks, marks, inlineObjects, reviewMarks].flatMap((defs) => Object.values(defs).map((d) => d.name)),
+    ...[blocks, marks, reviewMarks, inlineObjects].flatMap((defs) => Object.values(defs).map((d) => d.name)),
     ...[table, figure, file].map((v) => v.definition.name),
   ]);
 })();

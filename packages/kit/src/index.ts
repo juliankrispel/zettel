@@ -1,6 +1,6 @@
 // THE KIT: a vocabulary built on `@zettel/editor`'s public surface alone, as a host's own would be.
 // `createEditor(kit)` is an editor with paragraphs, headings, lists, quotes, code, details, the
-// inline marks, links and mentions, the keys and Markdown typing, and Markdown and todo-aware paste.
+// inline marks and links, the keys and Markdown typing, and Markdown and todo-aware paste.
 import { defaultPaste, docFrom, keymap, schemaOf, type Doc, type Schema, type SkipSink, type Vocabulary } from "@zettel/editor";
 import { bindings, todoSiblings } from "./keys.js";
 import { landMarkdown, markdownPaste } from "./markdown-paste.js";
@@ -19,7 +19,7 @@ export const kit = Object.freeze({
 });
 const kitSchema = schemaOf(kit);
 
-export { blocks, marks, inlineObjects } from "./vocabulary.js";
+export { blocks, marks } from "./vocabulary.js";
 export { safeHref } from "./views.js";
 export {
   bindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, leftOutOfListItem, joinListItem, joinAfterDetails,

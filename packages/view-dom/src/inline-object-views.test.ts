@@ -7,6 +7,7 @@ import { createSchema, defineInlineObject, doc, inlineObject, marker, pid, posit
 import { mount, project, render } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { kit } from "@zettel/kit";
+import { inlineObjects as reviewObjects, marks as reviewMarks, review } from "@zettel/review";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import { view, type InlineObject } from "./islands/island-view.js";
 
@@ -28,8 +29,10 @@ const card: InlineObject = {
     return el;
   },
 };
-const schema: Schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, date.definition, card.definition] });
-const views = [...kit.views, date, card];
+// With @zettel/review's vocabulary, for its mention: the kit's inline object until it moved.
+const reviewMarkDefs = Object.values(reviewMarks);
+const schema: Schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, reviewMarkDefs, date.definition, card.definition, reviewObjects.mention] });
+const views = [...kit.views, ...review.views, date, card];
 
 // " ab<object>cd": marker@0, a@1, b@2, object@3, c@4, d@5.
 const around = (type: string, props: Record<string, unknown> = {}): Doc =>
@@ -102,7 +105,7 @@ test("an inline object's element is opaque: typing on both sides of it reuses no
 });
 
 test("typing after a mention keeps the caret's text node, and the chip keeps its own text", () => {
-  const p = mounted(around("mention", { seat: "nik" }), { schema });
+  const p = mounted(around("mention", { seat: "nik" }));
   const right = p.querySelector(".mention")!.nextSibling!;
   typeAt(5, "Y", 100);
   expect(p.querySelector(".mention")!.textContent).toBe("@nik");
@@ -111,7 +114,8 @@ test("typing after a mention keeps the caret's text node, and the chip keeps its
 });
 
 test("a block holding a mention is checked by the divergence oracle, not reported unchecked", () => {
-  mounted(around("mention", { seat: "nik" }), { schema });
+  const p = mounted(around("mention", { seat: "nik" }));
+  expect(p.querySelector(".mention"), "fixture: the chip is drawn").not.toBeNull();
   expect(handle!.divergence()).toEqual([]);
 });
 
@@ -136,19 +140,12 @@ test("mount hands an inline-object view only the declared props whose values fit
   expect(seen).toEqual([{}, { iso: "2026-12-01" }]);
 });
 
-// The default vocabulary, but its mention declares one more prop, or declares `seat` as a number.
+// The kit's vocabulary with a mention that declares one more prop, or declares `seat` as a number.
 const mentionAs = (props: Readonly<Record<string, AttrType>>): Schema =>
-  createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions.filter((d) => d.name !== "mention"), defineInlineObject("mention", { props })] });
+  createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, reviewMarkDefs, defineInlineObject("mention", { props })] });
 
-// `mount` here is @zettel/test-islands/bound's: with no views it fills in kit.views. Core's own
-// mount with no views draws no mention view.
-test("bound's mount with no views fills in kit.views, which draw a mention whose schema declares one more prop", () => {
-  const p = mounted(around("mention", { seat: "nik", colour: "red" }), { schema: mentionAs({ seat: "string", colour: "string" }) });
-  expect(p.querySelector(".mention")!.textContent).toBe("@nik");
-});
-
-test("kit.views passed with a schema that declares mention with one more prop is accepted", () => {
-  const p = mounted(around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "string", colour: "string" }), views: [...kit.views] });
+test("review's mention view, listed with a schema that declares mention with one more prop, is accepted", () => {
+  const p = mounted(around("mention", { seat: "nik", colour: "red" }), { schema: mentionAs({ seat: "string", colour: "string" }), views: [...kit.views, ...review.views] });
   expect(p.querySelector(".mention")!.textContent).toBe("@nik");
 });
 
@@ -156,10 +153,10 @@ test("mount refuses a listed inline object whose prop the schema declares with a
   root = document.createElement("div");
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
-  expect(() => { handle = mount(root, around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "number" }), views: [...kit.views] }); })
+  expect(() => { handle = mount(root, around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "number" }), views: [...kit.views, ...review.views] }); })
     .toThrow('mount: inline-object "mention" is declared differently in the schema');
   expect(root.outerHTML).toBe(before);
 });
 
-// That the kit's mention view draws the placeholder for a seat that is not a string is in
-// packages/kit/src/inline-object-views.test.ts.
+// That review's mention view draws the placeholder for a seat that is not a string is in
+// packages/review/src/mention.test.ts.

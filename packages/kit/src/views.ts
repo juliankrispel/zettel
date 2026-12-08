@@ -1,8 +1,8 @@
 /// <reference lib="dom" />
-// How the kit's blocks, marks and inline objects are drawn: `kit.views`, which a host spreads to add
-// its own (`[...kit.views, mine]`).
+// How the kit's blocks and marks are drawn: `kit.views`, which a host spreads to add its own
+// (`[...kit.views, mine]`).
 import { view, type Block, type BlockDef, type Mark, type MarkDef, type View } from "@zettel/editor";
-import { blocks, inlineObjects, marks } from "./vocabulary.js";
+import { blocks, marks } from "./vocabulary.js";
 
 /** Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
  *  Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation). */
@@ -152,14 +152,4 @@ export const views: readonly View[] = [
     return a;
   }, { fromHtml: (el) => tagged(el, "A") ? el.getAttribute("href") : null }),
   tag(marks.code, "code", (el) => tagged(el, "CODE") && el.parentElement?.tagName !== "PRE"),
-  // The whole name, verbatim: the chip assumes nothing about how a name is spelled.
-  view(inlineObjects.mention, ({ seat }) => {
-    if (seat === undefined) return null;
-    const chip = document.createElement("span");
-    chip.className = "mention";
-    chip.dataset["seat"] = seat;
-    chip.title = seat;
-    chip.textContent = `@${seat}`;
-    return chip;
-  }),
 ];
