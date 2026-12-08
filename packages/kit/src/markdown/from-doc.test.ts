@@ -7,9 +7,11 @@
 // notices until they diff a file against the record it came from, so every one of them is
 // REPORTED through the skip sink. That is G-11.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, applyOp, island, inlineObject, type Skip } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, island, inlineObject, createSchema, defineMark, type Skip } from "@zettel/model";
 import { addMark, fromDoc } from "@zettel/test-islands/bound";
+import { kitDefinitions } from "@zettel/test-islands";
 import { serialize } from "./serialize.js";
+import { markdownWriter, toMarkdown } from "./from-doc.js";
 
 const collect = (d: Parameters<typeof fromDoc>[0]) => {
   const skips: Skip[] = [];
@@ -164,17 +166,24 @@ test("G-11: one unspellable mark reports ONCE, not once per run", () => {
   expect(skips.filter((s) => s.code === "no-markdown-spelling")).toHaveLength(1);
 });
 
-test("export is the CURRENT text: a pending suggest-insert is dropped and reported, a suggest-delete stays (spec §4)", () => {
+test("the kit names no review mark: text under a suggest-insert with no writer is written, and the mark reported", () => {
   let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "the quick brown fox"));
-  // Insert "slow " after "quick": creates "the quickslow  brown fox" with "slow " in a new text node
   d = applyOp(d, { op: "splice", deleteIds: [], insert: { after: pid("a", 9), content: [text(pid("bot", 20), "slow ")] } });
-  // Now mark "quick" for deletion and "slow " for insertion as a proposal
-  d = applyOp(d, addMark(d, 5, 10, "suggest-delete", pid("bot", 50), "bot.99"));
   d = applyOp(d, addMark(d, 10, 15, "suggest-insert", pid("bot", 51), "bot.99"));
   const { md, skips } = collect(d);
-  expect(md.trim()).toBe("the quick brown fox");
-  expect(skips).toContainEqual({ code: "no-markdown-spelling", detail: "proposed text (pending suggestion)" });
-  expect(skips).toContainEqual({ code: "no-markdown-spelling", detail: "mark 'suggest-delete'" });
+  expect(md.trim()).toBe("the quickslow  brown fox");
+  expect(skips).toEqual([{ code: "no-markdown-spelling", detail: "mark 'suggest-insert'" }]);
+});
+
+test("a mark writer that returns null drops the text it marks, and the drop is reported once", () => {
+  const flag = defineMark("flag", { expands: true, value: "string" });
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "keep drop keep"));
+  d = applyOp(d, addMark(d, 4, 9, "flag", pid("m", 1), "x"));
+  const skips: Skip[] = [];
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, flag] });
+  const md = toMarkdown(d, { schema, writers: [markdownWriter(flag, () => null)], onSkip: (s) => skips.push(s) });
+  expect(md).toBe("keep keep\n");
+  expect(skips).toEqual([{ code: "no-markdown-spelling", detail: "text marked 'flag', which its writer drops" }]);
 });
 
 test("G-11: an inline object is skipped as no-markdown-spelling", () => {

@@ -29,10 +29,14 @@ const proposal = (tag: "ins" | "del") => (handle: string): HTMLElement => {
 /** The review marks for a host to list: `views` draws a proposal to add as
  *  `<ins class="zsuggest" data-z-suggestion="…">` and one to remove as `<del …>`, outside the
  *  marks with no value and inside those with one listed before them; `definitions` holds
- *  `in-reply-to`, which is read, not shown. Frozen, and its lists with it. */
+ *  `in-reply-to`, which is read, not shown; `markdown`, passed to the kit's `toMarkdown` as
+ *  `writers`, leaves out the text a proposal adds, since a pending proposal's words are not the
+ *  document. Frozen, and its lists with it. */
 export const review = Object.freeze({
   // A mark with a value is drawn outside those listed after it: on text carrying both, the <del>
   // is outside the <ins>.
   views: Object.freeze([view(marks["suggest-delete"], proposal("del")), view(marks["suggest-insert"], proposal("ins"))]),
   definitions: Object.freeze([marks["in-reply-to"]]),
+  // The kit's mark writer, by its shape: a writer that returns null writes nothing for the text.
+  markdown: Object.freeze([Object.freeze({ definition: marks["suggest-insert"], write: (): null => null })]),
 });

@@ -244,7 +244,7 @@ What the kit's blocks may contain, as `schemaOf(kit)` reads it; `packages/kit/sr
 | `code` | nothing |
 | `details` | `paragraph`, `heading`, `heading-2`, `heading-3`, `blockquote`, `list`, `ordered-list`, `code`, `details` |
 
-Proposed edits are not in the kit: `@zettel/review` holds them. Its `suggest-insert` and `suggest-delete` are marks whose value is the proposal's thread handle, drawn as `<ins class="zsuggest" data-z-suggestion="…">` and `<del class="zsuggest" data-z-suggestion="…">`; its `in-reply-to` is read, not drawn. List them beside the kit's: `createEditor({ ...kit, views: [...kit.views, ...review.views], definitions: [...review.definitions] })`.
+Proposed edits are not in the kit: `@zettel/review` holds them. Its `suggest-insert` and `suggest-delete` are marks whose value is the proposal's thread handle, drawn as `<ins class="zsuggest" data-z-suggestion="…">` and `<del class="zsuggest" data-z-suggestion="…">`; its `in-reply-to` is read, not drawn. List them beside the kit's: `createEditor({ ...kit, views: [...kit.views, ...review.views], definitions: [...review.definitions] })`. The kit's `toMarkdown` writes a proposal's text like any other unless it is given `writers: [...review.markdown]`, which leaves out the text a proposal adds; a mark writer that returns `null` writes nothing for the text it marks.
 
 ### Testing your extension
 

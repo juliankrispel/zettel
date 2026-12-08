@@ -28,11 +28,12 @@ export interface BlockWriter<A extends AttrTypes = AttrTypes> {
   write(attrs: AttrValues<A>, body: string): string;
 }
 /** A host's Markdown for its own mark. `write` gets `true` (a mark that declares no value) or the
- *  value, and returns the delimiters around the marked text, written as is. A mark Markdown already
- *  spells keeps that spelling; its writer is not asked. */
+ *  value, and returns the delimiters around the marked text, written as is, or `null` to write
+ *  nothing for that text: the text is left out and reported once per block to `onSkip`. A mark
+ *  Markdown already spells keeps that spelling; its writer is not asked. */
 export interface MarkWriter<V extends MarkDef["value"] = MarkDef["value"]> {
   readonly definition: MarkDef<V>;
-  write(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): readonly [open: string, close: string];
+  write(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): readonly [open: string, close: string] | null;
 }
 /** A block writer or a mark writer, as `toMarkdown`'s `writers` lists them. */
 export type MarkdownWriter = BlockWriter | MarkWriter;
@@ -110,25 +111,26 @@ const inlineOf = (node: BlockNode, { onSkip, marks }: Cx): Inline => {
       onSkip?.({ code: "no-markdown-spelling", detail: `inline object '${n.objectType}'` });
       continue;
     }
-    // A PENDING PROPOSAL'S WORDS ARE NOT THE DOCUMENT (spec §4): the export is the current text.
-    if (typeof n.attrs["suggest-insert"] === "string") {
-      if (!reported.has("suggest-insert")) { reported.add("suggest-insert"); onSkip?.({ code: "no-markdown-spelling", detail: "proposed text (pending suggestion)" }); }
+    // As a mark's view is drawn: a plain mark where its value is `true`, a valued one where the value
+    // fits and is not "". Any other value is reported below, as a mark with no writer is.
+    const written = Object.entries(n.attrs).map(([attr, value]) => {
+      const w = SPELLABLE.has(attr) ? undefined : marks.get(attr);
+      const declared = w?.definition.value;
+      const fit = w === undefined ? undefined : declared === undefined ? (value === true ? true : undefined) : attrFits(value, declared) && value !== "" ? value : undefined;
+      return { attr, value, delimiters: fit === undefined ? undefined : w!.write(fit) };
+    });
+    const dropped = written.find((m) => m.delimiters === null);
+    if (dropped !== undefined) {
+      if (!reported.has(dropped.attr)) { reported.add(dropped.attr); onSkip?.({ code: "no-markdown-spelling", detail: `text marked '${dropped.attr}', which its writer drops` }); }
       continue;
     }
     const from = text.length;
     text += n.text;
-    for (const [attr, value] of Object.entries(n.attrs)) {
-      const w = SPELLABLE.has(attr) ? undefined : marks.get(attr);
-      if (w) {
-        // As a mark's view is drawn: a plain mark where its value is `true`, a valued one where the
-        // value fits and is not "". Any other value is reported below, as a mark with no writer is.
-        const declared = w.definition.value;
-        const fit = declared === undefined ? (value === true ? true : undefined) : attrFits(value, declared) && value !== "" ? value : undefined;
-        if (fit !== undefined) {
-          const [open, close] = w.write(fit);
-          spans.push({ type: "host", from, to: text.length, value: JSON.stringify([attr, value]), open, close });
-          continue;
-        }
+    for (const { attr, value, delimiters } of written) {
+      if (delimiters) {
+        const [open, close] = delimiters;
+        spans.push({ type: "host", from, to: text.length, value: JSON.stringify([attr, value]), open, close });
+        continue;
       }
       if (!SPELLABLE.has(attr)) {
         if (!reported.has(attr)) {
