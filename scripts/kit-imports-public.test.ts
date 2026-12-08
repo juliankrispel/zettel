@@ -29,8 +29,9 @@ const sourceOf = (pkg: string): string[] => globSync(join(REPO, "packages", pkg,
   .filter((f) => !f.endsWith(".test.ts") && !f.endsWith(".d.ts"))
   .sort();
 const KIT = sourceOf("kit");
-// @zettel/review is held to the same surface, by the same rule.
+// @zettel/review and @zettel/sync are held to the same surface, by the same rule.
 const REVIEW = sourceOf("review");
+const SYNC = sourceOf("sync");
 
 const read = (file: string): string =>
   readFileSync(join(REPO, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/[^\n]*/gm, "");
@@ -121,4 +122,9 @@ test("every kit file imports only names @zettel/editor exports, or the kit's own
 test("every review file imports only names @zettel/editor exports, or review's own", () => {
   expect(REVIEW, "the walk found review's files").toEqual(expect.arrayContaining(["packages/review/src/index.ts"]));
   expect(violations(REVIEW.map((file) => ({ file, src: read(file) })), exportsOf(read(INDEX))), "A review file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
+});
+
+test("every sync file imports only names @zettel/editor exports, or sync's own", () => {
+  expect(SYNC, "the walk found sync's files, the testing helpers included").toEqual(["packages/sync/src/index.ts", "packages/sync/src/testing.ts"]);
+  expect(violations(SYNC.map((file) => ({ file, src: read(file) })), exportsOf(read(INDEX))), "A sync file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
 });

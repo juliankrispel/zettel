@@ -5,5 +5,5 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "dependencies": { "@zettel/editor": "workspace:*", "@zettel/kit": "workspace:*" }
+  "dependencies": { "@zettel/editor": "workspace:*", "@zettel/kit": "workspace:*", "@zettel/sync": "workspace:*" }
 }

@@ -334,7 +334,46 @@ export const pair = (left: HTMLElement, right: HTMLElement): [Editor, Editor] =>
 };
 ```
 
-Zettel has no network transport, no server and no storage. `serialize(doc)` writes a document as one canonical JSON string and `deserialize` reads it back. Carrying transactions between machines, keeping them, and catching up an editor that was offline are yours to build. The kitchen sink runs two editors that keep their transactions while one is offline and deliver them when it is back.
+`serialize(doc)` writes a document as one canonical JSON string and `deserialize` reads it back; `encodeTransaction(txn)` and `decodeTransaction` do the same for a transaction. To carry transactions between machines, `@zettel/sync` connects an editor to a relay, below. Zettel has no relay server and no storage of its own.
+
+## Sync through a relay
+
+`connect(editor, { send })` from `@zettel/sync` keeps a mounted editor in step with every other editor on a relay. It sends each change the editor commits, undo and redo included, through `send`, and you hand it each message the relay sends with `link.receive(message)`. When a connection is lost, open a new one and call `link.reconnect(send)`: the link catches up on what it missed and sends again what the relay did not get. `link.close()` stops it. Every editor must start from the same document. An editor that joins later catches up from the whole log. In `src/readme/sync.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/sync.ts -->
+```ts
+import type { Editor } from "@zettel/editor";
+import { connect } from "@zettel/sync";
+
+// Keeps `editor` in step with every editor on the relay at `url`, opening the socket again when it
+// closes. Returns what stops it.
+export const sync = (editor: Editor, url: string): (() => void) => {
+  let socket: WebSocket | undefined;
+  let stopped = false;
+  // What is sent while the socket is not open is dropped; the link sends it again on reconnect.
+  const send = (message: string): void => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(message);
+  };
+  const link = connect(editor, { send });
+  const open = (): void => {
+    socket = new WebSocket(url);
+    socket.onopen = () => link.reconnect(send);
+    socket.onmessage = (event) => link.receive(String(event.data));
+    socket.onclose = () => { if (!stopped) setTimeout(open, 1000); };
+  };
+  open();
+  return () => { stopped = true; link.close(); socket?.close(); };
+};
+```
+
+A relay can be written in any language. Every message is a JSON object, and the relay does four things:
+
+- It keeps one log per document, numbered from 1.
+- When a connection sends `{"after": n}`, it sends that connection every logged message numbered above n, in order, and from then on each new one.
+- When a connection sends any other message, it adds `"seq"` (the next number) to the object, appends it to the log, and sends it to every connection that has said `after`, the sender included.
+- It sends each connection its messages in log order, over a transport that keeps order, such as a WebSocket. Messages lost with a dropped connection are recovered when the client reconnects.
+
+`@zettel/sync/testing` has `createRelay()`, a relay in memory, which the kitchen sink uses.
 
 ## How it works
 
@@ -363,6 +402,7 @@ The packages:
 - `editor`: `createEditor` and the public surface; start here.
 - `kit`: the built-in vocabulary (blocks, marks, their views, keys, commands and Markdown typing and paste) and the Markdown reader and writer, built on `editor`'s public surface only.
 - `review`: proposed edits, replies and mentions (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks and the `mention` inline object), built on `editor`'s public surface only.
+- `sync`: keeps an editor in step with others through a relay, built on `editor`'s public surface only; its `testing` entry has a relay in memory.
 - `model`: the document, ids, operations, transactions, history, the schema and serialisation. No DOM.
 - `projection`: reads a document against a schema into a tree of blocks.
 - `editor-core`: the DOM-free loop that commits transactions, keeps history and hands out commits.
@@ -391,4 +431,4 @@ Known not to work:
 - The figure draws an image only from a path `assets/<sha256>.png` (or `.jpg`, `.gif`, `.webp`).
 - The kit's list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
 - Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
-- No collaboration transport, server or storage.
+- No relay server and no storage: `@zettel/sync` is the client, and its relay in `@zettel/sync/testing` runs in memory.

@@ -1,9 +1,11 @@
-// Zettel kitchen sink: one document in two editors that send each other their changes, a toolbar
+// Zettel kitchen sink: one document in two editors kept in step through a relay, a toolbar
 // for each, and the first editor's document as HTML, Markdown and an outline. Public surface only.
 import {
   fromHtml, landPaste, markAt, toggleMark, toHtml,
-  type BlockHandle, type Editor, type EditorState, type Transaction, type Vocabulary,
+  type BlockHandle, type Editor, type EditorState, type Vocabulary,
 } from "@zettel/editor";
+import { connect } from "@zettel/sync";
+import { createRelay } from "@zettel/sync/testing";
 import { doc, island, marker, outline, pid, text } from "@zettel/editor/testing";
 import {
   blocks as defaultBlocks, kit, marks as defaultMarks, promptLink, setBlockType, todoSiblings, toggleList, toggleTodoList, toMarkdown, wrapInDetails,
@@ -37,12 +39,12 @@ const start = fromHtml([
   "<table><tr><td>A table</td><td>of two columns</td></tr><tr><td>and two</td><td>rows</td></tr></table>",
 ].join(""), vocabulary);
 
-// --- Two editors. Each sends its commits to the other; a side that is offline holds both what
-// it sends and what it is sent until it is back.
+// --- Two editors, kept in step through a relay in this page. A side that is offline is
+// disconnected from the relay; its link keeps what it sends until it reconnects.
 const sides = (["a", "b"] as const).map((peer) => {
   const el = document.getElementById(peer)!;
   const editor = createCalloutEditor({ peer, doc: start, views }).mount(el.querySelector<HTMLElement>(".editor")!);
-  return { el, editor, online: true, inbox: [] as Transaction[] };
+  return { el, editor };
 });
 const [a, b] = sides as [typeof sides[0], typeof sides[0]];
 
@@ -63,13 +65,22 @@ window.getSelection()!.removeAllRanges();
 
 const html = (editor: Editor) => toHtml(editor.doc, vocabulary);
 const sync = document.getElementById("sync")!;
-const deliver = (): void => {
-  if (a.online && b.online) for (const side of sides) if (side.inbox.length > 0) side.editor.applyExternal(side.inbox.splice(0));
+const compare = (): void => {
   const same = outline(a.editor) === outline(b.editor) && html(a.editor) === html(b.editor);
   sync.textContent = same ? "in sync" : "differs";
   sync.dataset["same"] = String(same);
 };
-for (const [from, to] of [[a, b], [b, a]] as const) from.editor.onCommit((txn) => { to.inbox.push(txn); deliver(); });
+const relay = createRelay();
+const online = sides.map((side) => {
+  let connection = relay.connect((message) => link.receive(message));
+  const send = (message: string): void => connection.receive(message);
+  const link = connect(side.editor, { send });
+  side.editor.subscribe(compare);
+  return (on: boolean): void => {
+    connection.close();
+    if (on) { connection = relay.connect((message) => link.receive(message)); link.reconnect(send); }
+  };
+});
 
 // --- One toolbar description; `on` reads the button's state off the editor's state.
 const startBlock = (s: EditorState) => s.selection.kind === "range" ? s.selection.start.block : s.selection.block;
@@ -96,7 +107,7 @@ const tools: [label: string, act: (editor: Editor) => unknown, on?: (s: EditorSt
   ["undo", (e) => e.undo()],
   ["redo", (e) => e.redo()],
 ];
-const refreshers = sides.map((side) => {
+const refreshers = sides.map((side, i) => {
   const buttons = tools.map(([label, act, on]) => {
     const button = side.el.querySelector(".toolbar")!.appendChild(document.createElement("button"));
     button.type = "button";
@@ -105,8 +116,8 @@ const refreshers = sides.map((side) => {
     button.addEventListener("click", () => act(side.editor));
     return { button, on };
   });
-  const online = side.el.querySelector<HTMLInputElement>(".online")!;
-  online.addEventListener("change", () => { side.online = online.checked; deliver(); });
+  const toggle = side.el.querySelector<HTMLInputElement>(".online")!;
+  toggle.addEventListener("change", () => { online[i]!(toggle.checked); compare(); });
   return () => {
     const state = side.editor.state;
     for (const { button, on } of buttons) if (on) button.setAttribute("aria-pressed", String(state !== undefined && on(state)));
@@ -147,4 +158,4 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#tabs button"
 a.editor.subscribe(show);
 for (const side of sides) side.editor.subscribe(refresh);
 show();
-deliver();
+compare();

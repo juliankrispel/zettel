@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // The number of ts blocks README.md holds. A README the parser reads wrongly finds fewer.
-const BLOCKS = 11;
+const BLOCKS = 12;
 
 interface Fence { readonly lang: string; readonly body: string; readonly line: number; readonly source: string | undefined }
 

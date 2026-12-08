@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Runs each example the README shows.
-import { afterEach, expect, test } from "vitest";
-import { fromHtml, markAt, type Editor } from "@zettel/editor";
-import { kit, marks as defaultMarks } from "@zettel/kit";
+import { afterEach, expect, test, vi } from "vitest";
+import { createEditor, fromHtml, markAt, serialize, type Editor } from "@zettel/editor";
+import { fromMarkdown, kit, marks as defaultMarks } from "@zettel/kit";
+import { createRelay } from "@zettel/sync/testing";
 import { highlightDef } from "../definitions.js";
 import { callout, createCalloutEditor, highlight } from "../index.js";
 import { caret, select, shape, type } from "../harness.js";
@@ -10,6 +11,7 @@ import { start, save } from "./start.js";
 import { save as saveCallout } from "./out.js";
 import { toolbar } from "./toolbar.js";
 import { pair } from "./two-editors.js";
+import { sync } from "./sync.js";
 
 const editors: Editor[] = [];
 const cleanups: (() => void)[] = [];
@@ -55,6 +57,51 @@ test("two editors: each types, and both end at the same document", () => {
   expect(shape(a)).toBe('paragraph "Left. One document. Right."');
   expect(shape(b)).toBe(shape(a));
   expect(right.innerHTML).toBe(left.innerHTML);
+});
+
+test("sync: two editors on one relay over sockets; an edit made while a socket is closed arrives when it opens again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  const relay = createRelay();
+  const sockets: FakeSocket[] = [];
+  // A socket to the in-memory relay: it opens on a timer and closes when told.
+  class FakeSocket {
+    static readonly OPEN = 1;
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    private readonly connection = relay.connect((message) => this.onmessage?.({ data: message }));
+    constructor(_url: string) {
+      sockets.push(this);
+      setTimeout(() => { this.readyState = FakeSocket.OPEN; this.onopen?.(); }, 0);
+    }
+    send(message: string): void { this.connection.receive(message); }
+    close(): void { this.readyState = 3; this.connection.close(); this.onclose?.(); }
+  }
+  vi.stubGlobal("WebSocket", FakeSocket);
+  try {
+    const left = box(), right = box();
+    const a = createEditor({ ...kit, peer: "a", doc: fromMarkdown("One document.") }).mount(left);
+    const b = createEditor({ ...kit, peer: "b", doc: fromMarkdown("One document.") }).mount(right);
+    editors.push(a, b);
+    cleanups.push(sync(a, "wss://relay.example/doc"), sync(b, "wss://relay.example/doc"));
+    await vi.runAllTimersAsync();
+    caret(left.querySelector("p")!, 0);
+    type(left, "Left. ");
+    await vi.runAllTimersAsync();
+    expect(shape(b)).toBe('paragraph "Left. One document."');
+
+    sockets[1]!.close(); // b's socket drops; b edits; the socket opens again a second later
+    caret(right.querySelector("p")!, "Left. One document.".length);
+    type(right, " Right.");
+    await vi.runAllTimersAsync();
+    expect(sockets).toHaveLength(3);
+    expect(shape(a)).toBe('paragraph "Left. One document. Right."');
+    expect(serialize(a.doc)).toBe(serialize(b.doc));
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 test("toolbar: a button runs its command, shows as on inside the mark, and markAt reads the mark", async () => {
