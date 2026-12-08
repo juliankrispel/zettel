@@ -4,7 +4,8 @@
 // included.
 import { expectTypeOf, test } from "vitest";
 import { defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type MarkDef } from "@zettel/model";
-import { kit, marks as defaultMarks } from "@zettel/kit";
+import { kit } from "@zettel/kit";
+// That the kit's link mark view is handed a string is in packages/kit/src/view-types.test.ts.
 import { view, type Block, type BlockCtx, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
 
 const callout = view(defineIsland("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean", width: "number" } }), (node, ctx) => {
@@ -73,11 +74,6 @@ test("a mark that declares nothing is handed exactly true; a valued mark its val
   expectTypeOf(defineMark("bold", { expands: true })).toEqualTypeOf<MarkDef<undefined>>();
   expectTypeOf(highlight.view).parameter(0).toEqualTypeOf<true>();
   expectTypeOf(comment.view).parameter(0).toEqualTypeOf<string>();
-});
-
-test("the default link mark's view is handed a string", () => {
-  expectTypeOf(defaultMarks.link).toEqualTypeOf<MarkDef<"string">>();
-  expectTypeOf(view(defaultMarks.link, () => document.createElement("a")).view).parameter(0).toEqualTypeOf<string>();
 });
 
 test("an inline object's view is handed its declared props", () => {

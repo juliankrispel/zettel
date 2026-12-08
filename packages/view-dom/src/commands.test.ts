@@ -6,7 +6,8 @@ import {
 } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, kitDefinitions, tableIsland, testSchema } from "@zettel/test-islands";
-import { bindings, blocks as defaultBlocks, kit, marks as defaultMarks, promptLink } from "@zettel/kit";
+import { bindings, blocks as defaultBlocks, kit, marks as defaultMarks } from "@zettel/kit";
+// The kit's Mod-k on a schema without link, and Tab on a selected island, are in packages/kit/src/commands.test.ts.
 import { declaredViews, type MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { view } from "./islands/island-view.js";
@@ -480,17 +481,6 @@ test("an edit with only a selection moves the caret", () => {
   expect([commits, h().getDoc()]).toEqual([0, before]);
 });
 
-test("Mod-k on a schema without link does not prompt", () => {
-  let prompts = 0;
-  const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
-  start(oneBlock("hello"), { schema: bare, views: [], keys: [keymap({ "Mod-k": [promptLink(() => { prompts++; return "https://x"; })] }), ...defaultKeys] });
-  select(0, 5);
-  const before = h().getDoc();
-  expect(press("k").defaultPrevented).toBe(true);
-  expect(prompts).toBe(0);
-  expect(h().getDoc()).toBe(before);
-});
-
 // The state a command is handed at the selection `lo`..`hi`.
 const stateAt = (lo: number, hi = lo, backward = false): EditorState => {
   let state: EditorState | undefined;
@@ -830,19 +820,6 @@ test("islandAt names the island at a position of a block's text, and a selected 
   const para = state.block(PARA)!;
   expect([islandAt(state, para, 1), islandAt(state, para, 0), islandAt(state, para, 2), islandAt(state, para, -1)]).toEqual([{ id: FIG, type: "figure" }, undefined, undefined, undefined]);
   expect(state.selection.kind === "island" && state.selection.offset).toBe(1);
-});
-
-test("Tab on a selected island in a list item nests the item and keeps the island selected", () => {
-  const FIG = pid("f", 0);
-  handle = mount(root, doc(
-    marker(LIST, "list"), marker(ITEM_A, "list-item", {}, LIST), text(pid("a", 1), "aa"),
-    marker(ITEM_B, "list-item", {}, LIST), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph"))), text(pid("b", 1), "bb"),
-  ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, keys: defaultKeys });
-  const at = offsetOf(h().getDoc(), FIG)!;
-  h().debugWriteSelection({ lo: at, hi: at + 1 });
-  root.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true }));
-  const moved = offsetOf(h().getDoc(), FIG)!;
-  expect([moved > at, h().selectionOffsets()]).toEqual([true, { from: moved, to: moved + 1 }]);
 });
 
 test("every helper is null for a block the document has deleted, and for a parent it has deleted", () => {

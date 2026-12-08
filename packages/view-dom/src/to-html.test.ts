@@ -3,7 +3,7 @@
 // attributes. The oracle is the round trip: the HTML pasted into an empty surface of the same
 // schema and views reads as the same outline, and draws as the same HTML.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { addMark, apply, createSchema, defineBlock, doc, inlineObject, island, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, createSchema, defineBlock, doc, island, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
 import { cellKey, figure, file, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
@@ -105,30 +105,8 @@ const vocabulary = (): Doc => build([
   { type: "code", text: "let x = 1;", attrs: { lang: "ts" } },
 ]);
 
-test("the default vocabulary: drawn as output, and the round trip gives the same outline and the same HTML", () => {
-  const d = vocabulary();
-  // In an editor the same views draw controls: the task boxes and the details toggle.
-  const drawn = renderInert(project(d, undefined, { schema }), { views });
-  expect(drawn.querySelectorAll("input.z-task-checkbox").length).toBe(2);
-  expect(drawn.querySelectorAll("button.z-details-toggle").length).toBe(1);
-  const html = toHtml(d, { schema, views });
-  expect(html).toBe(
-    "<h1>Title</h1><h2>Sub</h2><h3>Subsub</h3>"
-    + '<p><strong>bold</strong> <em>italic</em> <a href="https://example.com">link</a> <u>under</u> <s>strike</s> <code>code</code></p>'
-    + "<ul><li>one<ul><li>nested</li></ul></li><li>two</li></ul>"
-    + '<ol start="3"><li>three</li><li>four</li></ol>'
-    + '<ul><li class="z-task-list-item" data-z-checked="true"><input type="checkbox" checked="" disabled="">done</li>'
-    + '<li class="z-task-list-item" data-z-checked="false"><input type="checkbox" disabled="">todo</li></ul>'
-    + "<blockquote><p>q1</p><p>q2</p></blockquote>"
-    + "<details><summary>sum</summary><p>body</p></details>"
-    + '<pre data-lang="ts">let x = 1;</pre>',
-  );
-  const back = pasted(html);
-  expect(outline(back)).toBe(outline(d));
-  expect(toHtml(back, { schema, views })).toBe(html);
-  // The box alone carries the state back: without data-z-checked a checked box still reads as checked.
-  expect(outline(pasted('<ul><li><input type="checkbox" checked="" disabled="">done</li></ul>'))).toBe('list\n  list-item[checked=true] "done"');
-});
+// How the kit's views draw as output (the default vocabulary's round trip, a code block's leading
+// newline, the mention chip) is in packages/kit/src/to-html.test.ts.
 
 // The caret filler stays: an empty block draws as the editor draws it, and pastes back empty. An
 // empty document is read as one empty text block.
@@ -138,15 +116,6 @@ test("an empty document and an empty paragraph", () => {
   const html = toHtml(d, { schema, views });
   expect(html).toBe("<p><br></p><p>b</p>");
   expect(outline(pasted(html))).toBe('paragraph\nparagraph "b"');
-});
-
-// The HTML parser drops a newline straight after <pre>, so a code block whose text starts with one
-// is written with one more.
-test("a code block whose text starts with a newline keeps it", () => {
-  const d = build([{ type: "code", text: "\nx" }]);
-  const html = toHtml(d, { schema, views });
-  expect(html).toBe("<pre>\n\nx</pre>");
-  expect(outline(pasted(html))).toBe(outline(d));
 });
 
 const fileProps = { asset: `assets/${"b".repeat(64)}.bin`, name: "report.pdf", bytes: 2048 };
@@ -239,13 +208,4 @@ test("what a host block view draws beside its text stays; a control it draws onl
   const d = build([{ type: "card", text: "hi" }], s);
   expect(renderInert(project(d, undefined, { schema: s }), { views: v }).querySelector("button")).not.toBeNull();
   expect(toHtml(d, { schema: s, views: v })).toBe('<div class="card"><img src="pic.png" alt="Pic"><div>hi</div><small>Photo: me</small></div>');
-});
-
-// PINNED, not round-tripping: the mention view reads nothing back from HTML (it has no
-// `fromHtml`), so its chip pastes as its text.
-test("a mention is drawn as its chip, and pastes back as the chip's text", () => {
-  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "hi "), inlineObject(pid("m", 10), "mention", { seat: "ann" }));
-  const html = toHtml(d, { schema, views });
-  expect(html).toBe('<p>hi <span class="mention" data-seat="ann" title="ann">@ann</span></p>');
-  expect(outline(pasted(html))).toBe('paragraph "hi @ann"');
 });

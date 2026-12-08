@@ -4,7 +4,7 @@
 import { test, expect, afterEach } from "vitest";
 import { table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
-import { fromMarkdown, kit, toMarkdown } from "@zettel/kit";
+import { fromMarkdown, kit } from "@zettel/kit";
 import { createEditor, defineMark, fromHtml as coreFromHtml, toHtml as coreToHtml, serialize, view, type Doc, type Vocabulary } from "./index.js";
 import { outline, doc, marker, text, island, inlineObject, pid } from "./testing.js";
 
@@ -127,27 +127,8 @@ test("fromHtml(toHtml(d)) keeps the built-in blocks and marks", () => {
   expect(toHtml(back)).toBe(toHtml(d));
 });
 
-test("fromMarkdown reads Markdown as a paste of recognised Markdown does", () => {
-  const md = "# Title\n\n**Bold**, *italic*, ~~strike~~, `code` and [a link](https://example.com).\n\n- A bullet\n  - Nested\n- Another\n\n1. First\n2. Second\n\n- [x] Done\n- [ ] Open\n\n> A quotation\n\n```ts\nconst x = 1;\n```";
-  const d = fromMarkdown(md);
-  expect(shape(d)).toBe(SHAPE.split("\n").filter((line) => !/^(heading-2|heading-3|details|  paragraph "Hidden")/.test(line)).join("\n").replace("underline, strike", "strike"));
-  const byHand = pastedByHand(md, "");
-  expect(shape(d)).toBe(shape(byHand));
-  expect(toHtml(d)).toBe(toHtml(byHand));
-});
-
-test("Markdown a paste would land as plain text is still read as Markdown", () => {
-  expect(shape(fromMarkdown("one\n\ntwo"))).toBe('paragraph "one"\nparagraph "two"');
-});
-
-test("fromMarkdown(toMarkdown(d)) keeps the shapes Markdown spells", () => {
-  const d = fromHtml(HTML.replace(/<details>.*<\/details>/, ""));
-  const back = fromMarkdown(toMarkdown(d));
-  expect(shape(back)).toBe(shape(d));
-  expect(toHtml(back)).toBe(toHtml(d));
-  // Markdown has no details: `toMarkdown` writes its summary and body as paragraphs.
-  expect(shape(fromMarkdown(toMarkdown(fromHtml("<details><summary>S</summary><p>H</p></details>"))))).toBe('paragraph "S"\nparagraph "H"');
-});
+// `fromMarkdown` alone (reading Markdown, and its round trip with `toMarkdown`) is in
+// packages/kit/src/from-markdown.test.ts.
 
 // Pinned gaps, as they are: what paste cannot read today.
 test("GAP: a table and a figure as they draw themselves, and a mention, do not come back", () => {

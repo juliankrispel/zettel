@@ -140,7 +140,9 @@ test("mount hands an inline-object view only the declared props whose values fit
 const mentionAs = (props: Readonly<Record<string, AttrType>>): Schema =>
   createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions.filter((d) => d.name !== "mention"), defineInlineObject("mention", { props })] });
 
-test("a schema that declares mention with one more prop, and no views, still draws the default mention view", () => {
+// `mount` here is @zettel/test-islands/bound's: with no views it fills in kit.views. Core's own
+// mount with no views draws no mention view.
+test("bound's mount with no views fills in kit.views, which draw a mention whose schema declares one more prop", () => {
   const p = mounted(around("mention", { seat: "nik", colour: "red" }), { schema: mentionAs({ seat: "string", colour: "string" }) });
   expect(p.querySelector(".mention")!.textContent).toBe("@nik");
 });
@@ -159,8 +161,5 @@ test("mount refuses a listed inline object whose prop the schema declares with a
   expect(root.outerHTML).toBe(before);
 });
 
-test("the default mention view draws the placeholder for a seat that is not a string", () => {
-  const { root: r } = render(project(around("mention", { seat: 7 })));
-  expect(r.querySelector(".mention")).toBeNull();
-  expect(r.querySelector("p")!.textContent).toBe("ab￼cd");
-});
+// That the kit's mention view draws the placeholder for a seat that is not a string is in
+// packages/kit/src/inline-object-views.test.ts.

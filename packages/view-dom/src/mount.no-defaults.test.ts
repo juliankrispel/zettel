@@ -2,9 +2,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { applyOp, attributesAt, doc, marker, offsetOf, pid, setIslandAttr, text, type Doc } from "@zettel/model";
 import { schemaOf } from "@zettel/editor";
-import { kit, todoSiblings } from "@zettel/kit";
+import { kit } from "@zettel/kit";
 import { mount, type MountHandle } from "./mount.js";
-import { defaultPaste } from "./default-paste.js";
 
 const defaultSchema = schemaOf(kit);
 
@@ -76,9 +75,5 @@ test("pasting a <ul>, and lines of text, into a todo item writes no box", () => 
   expect(blocks(handle.getDoc()).length).toBeGreaterThan(3);
 });
 
-test("a host that passes the todo-aware paste gets each pasted line's box, as the default editor does", () => {
-  handle = mount(root, listDoc("bb", true), { schema: defaultSchema, paste: [defaultPaste({ siblingAttrs: todoSiblings })] });
-  caretIn("a:0", 2);
-  paste("p\nq");
-  expect(blocks(handle.getDoc())).toEqual([["list", undefined], ["list-item", false], ["list-item", false], ["list-item", undefined]]);
-});
+// The control (a host passing the kit's todo-aware paste gets each line's box) is in
+// packages/kit/src/todo-siblings.test.ts.

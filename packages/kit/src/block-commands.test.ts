@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, createSchema, defineBlock, doc, docAtPath, marker, pid, text, type Doc } from "@zettel/model";
-import { bindings, blocks as defaultBlocks, kit, leftOutOfListItem, marks as defaultMarks, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "@zettel/kit";
+import { bindings, blocks as defaultBlocks, kit, leftOutOfListItem, marks as defaultMarks, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./index.js";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
-import type { MountHandle } from "./mount.js";
+import type { MountHandle } from "@zettel/view-dom";
 import { addMark, mount } from "@zettel/test-islands/bound";
-import { keymap, setMark, type Command, type EditorState } from "./commands.js";
+import { keymap, setMark, type Command, type EditorState } from "@zettel/editor";
 
 // The default keys with Cmd+K asking `ask`.
 const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), keymap(bindings)] });
