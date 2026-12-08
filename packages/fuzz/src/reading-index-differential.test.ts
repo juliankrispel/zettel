@@ -13,7 +13,7 @@
 // same reason; the plan's sketch put this file in `packages/model/src/`.
 import { expect, test } from "vitest";
 import {
-  apply, effectiveOf, foldTxn, pid, recomputeIndex, serializePositionId, tx,
+  apply, effectiveOf, foldTxn, marker, pid, recomputeIndex, serializePositionId, spliceAt, text, tx,
   type Doc, type IndexState,
 } from "@zettel/model";
 import { OP_CORPUS } from "./op-corpus.js";
@@ -42,6 +42,39 @@ test("the incremental fold equals the frozen oracle at every corpus generation",
       );
     }
   }
+});
+
+// Duplicate delivery: after every corpus generation, the same transactions are delivered again, at
+// a later clock too, as a relay that logged a change twice would. `apply` refuses each repeat as
+// `already-applied`, and the fold must agree with what it left.
+test("the fold equals the oracle when every corpus transaction is delivered again, at its own clock and a later one", () => {
+  for (const member of OP_CORPUS) {
+    if (member.pending !== undefined) continue;
+    const start = buildAgedRecord(8);
+    const txns = member.txns(start);
+    const later = txns.map((t) => ({ ...t, meta: { ...t.meta, clock: (t.meta.clock ?? 0) + 1000 } }));
+    let doc = start;
+    let state = recomputeIndex(start);
+    for (const [i, t] of [...txns, ...txns, ...later].entries()) {
+      doc = apply(doc, t);
+      state = foldTxn(state, t);
+      expectEqualIndexes(state, recomputeIndex(doc), `corpus shape "${member.name}" delivery ${i + 1} diverged from the oracle`);
+    }
+  }
+  // No corpus shape deletes a marker it inserted, so a re-sent insert there lands on a live marker
+  // either way. This one does: a block is inserted, deleted, and its insert delivered again.
+  const start = buildAgedRecord(8);
+  const birth = tx({ origin: "test", peer: "dup", clock: 1 }, spliceAt(start, 1, 0, [marker(pid("dup", 1), "heading"), text(pid("dup", 2), "x")]));
+  const born = apply(start, birth);
+  const death = tx({ origin: "test", peer: "dup", clock: 2 }, spliceAt(born, 1, 1, undefined, undefined, undefined, pid("dup", 3)));
+  let doc = start;
+  let state = recomputeIndex(start);
+  for (const [i, t] of [birth, death, birth, { ...birth, meta: { ...birth.meta, clock: 9 } }].entries()) {
+    doc = apply(doc, t);
+    state = foldTxn(state, t);
+    expectEqualIndexes(state, recomputeIndex(doc), `marker lifecycle delivery ${i + 1} diverged from the oracle`);
+  }
+  expect(state.byMarker.get(serializePositionId(pid("dup", 1)))?.run?.deleted, "fixture: the delete took the marker").toBe(true);
 });
 
 // THE MEMBER'S OWN POINT, asserted at the level the gate above cannot see. `toEqual` on the whole

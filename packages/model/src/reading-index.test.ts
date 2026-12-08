@@ -165,6 +165,41 @@ test("an op of a kind this version does not know does not touch the index", () =
   expect(foldTxn(state, tx(meta, unknown))).toEqual(state);
 });
 
+// `apply` refuses an insert whose ids the doc already holds (`already-applied`), so the fold must
+// too: a marker inserted, deleted, then inserted again by a re-sent transaction stays deleted.
+test("a re-sent insert of a marker the doc holds, deleted since, leaves it deleted", () => {
+  const start = twoBlocks();
+  const birth = tx(meta, spliceAt(start, 3, 0, [marker(pid("t", 30), "heading"), text(pid("t", 31), "x")]));
+  const born = apply(start, birth);
+  const death = tx({ ...meta, clock: 2 }, spliceAt(born, 3, 1, undefined, undefined, undefined, pid("t", 40)));
+  expect(effective(walk(start, [birth, death]).state, pid("t", 30)), "fixture: the delete takes the marker").toBe(null);
+  const { state } = walk(start, [birth, death, birth]);
+  expect(effective(state, pid("t", 30))).toBe(null);
+});
+
+// The same for a mark op: `apply` refuses one whose id is in the mark log, whatever its clock, so a
+// re-sent claim at a higher clock must not join the claims beside the original.
+test("a re-sent blockType claim at a higher clock is not a second claim", () => {
+  const start = twoBlocks();
+  const claim = turnInto(start, pid("t", 1), "list-item", pid("t", 20));
+  const rival = turnInto(start, pid("t", 1), "quote", pid("u", 20));
+  const { state } = walk(start, [tx({ ...meta, clock: 1 }, claim), tx({ ...meta, peer: "u", clock: 2 }, rival), tx({ ...meta, clock: 9 }, claim)]);
+  expect(effective(state, pid("t", 1))?.type).toBe("quote");
+});
+
+// `apply` refuses a whole splice whose inserted ids do not ascend (`insert-ids-not-ascending`),
+// its deletes included, so the fold must neither insert its markers nor apply its deletes.
+test("a splice whose inserted ids do not ascend changes nothing in the index", () => {
+  const start = twoBlocks();
+  const unordered: Op = {
+    op: "splice", deleteIds: [pid("t", 5)], livenessId: pid("t", 60),
+    insert: { after: pid("t", 4), content: [marker(pid("t", 50), "heading"), marker(pid("t", 45), "quote")] },
+  };
+  const { state } = walk(start, [tx(meta, unordered)]);
+  expect(effective(state, pid("t", 5))?.type).toBe("heading");
+  expect(state.byMarker.has(serializePositionId(pid("t", 50)))).toBe(false);
+});
+
 // A claim anchored on a marker this doc has never held is indexed under a key with no run: it can
 // neither name a block nor be counted as a child, and the oracle agrees because it builds the same
 // shape from the mark log.

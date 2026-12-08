@@ -1,4 +1,4 @@
-import { pid, pidEquals, rankCompare, stampCompare, stampEquals, withClock, type PositionId, type Stamp } from "./ids.js";
+import { pidEquals, rankCompare, stampCompare, stampEquals, withClock, type PositionId, type Stamp } from "./ids.js";
 import { txnStamp } from "./txn-stamp.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
@@ -8,6 +8,7 @@ import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
 import type { Skip, SkipSink } from "./skip.js";
 import { carryReadings } from "./scoped-reading.js";
+import { idOfPositionInRun, outOfOrder } from "./insert-order.js";
 import { findIsland } from "./resolve-island.js";
 import { ownSlot } from "./own-slot.js";
 
@@ -32,8 +33,6 @@ export interface MarkChange {
  *  skips it as `unknown-op` (see `applyOpUncached`), so code past that check may assume this union. */
 export type Op = Splice | MarkChange;
 
-const idOfPositionInRun = (r: Run, i: number): PositionId =>
-  r.kind === "text" ? pid(r.startId.peer, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 // `clock` is the enclosing transaction's Lamport clock (`TxMeta.clock`); a splice stamps it onto
@@ -50,18 +49,14 @@ const at = (id: PositionId): string => `${id.peer}@${id.counter}`;
 // `carryReadings` sees the anchor actually used.
 const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefined => {
   const report = (code: Skip["code"], detail: string): void => onSkip?.({ code, detail });
-  let first: PositionId | undefined;
-  let last: PositionId | undefined;
-  for (const r of op.insert?.content ?? []) {
-    if (runLength(r) === 0) continue;
-    const id = idOfPositionInRun(r, 0);
-    if (last !== undefined && rankCompare(id, last) <= 0) {
-      report("insert-ids-not-ascending", `${at(id)} does not outrank ${at(last)}`);
-      return undefined;
-    }
-    first ??= id;
-    last = idOfPositionInRun(r, runLength(r) - 1);
+  const content = op.insert?.content ?? [];
+  const disorder = outOfOrder(content);
+  if (disorder !== undefined) {
+    report("insert-ids-not-ascending", `${at(disorder[0])} does not outrank ${at(disorder[1])}`);
+    return undefined;
   }
+  const firstRun = content.find((r) => runLength(r) > 0);
+  const first = firstRun === undefined ? undefined : idOfPositionInRun(firstRun, 0);
   const targets = [...op.deleteIds, ...(op.reviveIds ?? [])];
   const absent = targets.filter((id) => doc.store.offsetOf(id) === null).length;
   if (absent > 0) report("target-absent", `${absent} of ${targets.length} delete/revive ids not in doc`);

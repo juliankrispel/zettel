@@ -38,6 +38,7 @@ import { txnStamp } from "./txn-stamp.js";
 import type { Doc } from "./doc.js";
 import type { Transaction } from "./transaction.js";
 import type { Op, Splice } from "./ops.js";
+import { outOfOrder } from "./insert-order.js";
 import { isLiveClaim, retiredSet, type MarkOp, type MarkOpId } from "./marks.js";
 
 // `MarkOpId` is a `Stamp` (marks.ts), which is why `stampCompare` orders claims -- the same
@@ -193,11 +194,20 @@ const setLiveness = (
 
 // `clock` is the transaction's (`TxMeta.clock`): the fold sees only `(state, txn)`, so it stamps
 // the op's livenessId itself, the same way `applyOp` does before the store sees it.
+// `apply`'s refusals, mirrored from `(state, txn)` alone: a splice whose inserted ids do not ascend
+// is refused whole; an insert naming a marker the doc has held (`already-applied`, a re-sent
+// change) is refused while its deletes and revives still apply. The fold sees only markers, so an
+// insert whose only held ids are text it cannot see -- possible only when a peer name is reused --
+// is not mirrored.
 const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice, clock: number | undefined): void => {
+  const content = s.insert?.content ?? [];
+  if (outOfOrder(content) !== undefined) return;
   const stamp = s.livenessId === undefined ? undefined : txnStamp(s.livenessId, clock);
   for (const id of s.deleteIds) setLiveness(byMarker, id, true, stamp);
   for (const id of s.reviveIds ?? []) setLiveness(byMarker, id, false, stamp);
-  for (const r of s.insert?.content ?? []) {
+  const held = content.some((r) => r.kind === "marker" && (byMarker.get(serializePositionId(r.id))?.run ?? null) !== null);
+  if (held) return;
+  for (const r of content) {
     if (r.kind !== "marker") continue;
     const key = serializePositionId(r.id);
     // Inserted atoms carry NO livenessId and are always live (`spliceRuns`: "creation is not a
@@ -228,6 +238,10 @@ const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m
   if (retired.has(serializePositionId(m.id))) return; // named by a retirement that arrived first
   const key = anchorMarkerKey(m);
   if (key === null) return;
+  // `apply` refuses a mark op whose id is in the mark log, whatever its clock (`already-applied`).
+  // A re-sent claim names the same marker, so its first copy is among that marker's claims.
+  const entry = byMarker.get(key);
+  if (entry !== undefined && entry[m.type].some((c) => c.opId.peer === m.id.peer && c.opId.counter === m.id.counter)) return;
   byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: txnStamp(m.id, clock), value: m.value }));
 };
 
