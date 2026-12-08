@@ -1,0 +1,92 @@
+// Keeps an editor in step with others through a relay: a server that numbers every change it is
+// sent, keeps them in a log, and sends each to every connection. See the README's "Sync through a
+// relay" for what a relay must do.
+//
+// The messages, all JSON:
+//   to the relay    {"after": n}             "send me every logged change after n, then each new one"
+//                   {"id": "...", "txn": "..."}  a change: an id unique to this link, and the
+//                                            transaction as `encodeTransaction` wrote it
+//   from the relay  the change as sent, with "seq": its number in the log
+import { decodeTransaction, encodeTransaction, type Editor, type Transaction } from "@zettel/editor";
+
+/** An editor's connection to a relay, made by `connect`. */
+export interface Link {
+  /** Hands the link a message the relay sent. */
+  receive(message: string): void;
+  /** Starts over on a new connection to the relay: says which change it has applied up to, then
+   *  sends again each change of its own the relay has not sent back. Call it when the old
+   *  connection is lost, with the new connection's `send`. */
+  reconnect(send: (message: string) => void): void;
+  /** Stops sending this editor's changes and applying the relay's. */
+  close(): void;
+}
+
+interface Logged { readonly seq: number; readonly id: string; readonly txn: string }
+
+const read = (message: string): Logged => {
+  const m = JSON.parse(message) as Partial<Record<keyof Logged, unknown>>;
+  if (!Number.isSafeInteger(m.seq) || (m.seq as number) < 1 || typeof m.id !== "string" || typeof m.txn !== "string")
+    throw new Error(`@zettel/sync: not a logged change: ${message.slice(0, 200)}`);
+  return m as Logged;
+};
+
+const linkId = (): string =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+
+/**
+ * Connects `editor` to a relay through `send`, and says hello: "after 0". Each change the editor
+ * commits (undo and redo included) is sent; each change the relay sends is applied once, in the
+ * relay's order, and a change that arrives early waits for the ones before it. The editor must be
+ * mounted.
+ */
+export const connect = (editor: Editor, options: { readonly send: (message: string) => void }): Link => {
+  let send = options.send;
+  let closed = false;
+  let applied = 0; // the number of the last logged change applied
+  const early = new Map<number, Logged>(); // changes that came before the one after `applied`
+  const tag = linkId();
+  let sent = 0;
+  // Ids this link has sent or applied. A change whose id is here is never applied again: the relay
+  // sends this link's own changes back, and logs a change twice when a link sends it again after
+  // losing the connection before the change came back. Applying a change twice is not harmless.
+  const known = new Set<string>();
+  const unechoed = new Map<string, string>(); // this link's changes, until the relay sends them back
+
+  const stop = editor.onCommit((txn) => {
+    const id = `${tag}:${++sent}`;
+    const message = JSON.stringify({ id, txn: encodeTransaction(txn) });
+    known.add(id);
+    unechoed.set(id, message);
+    send(message);
+  });
+  const hello = (): void => send(JSON.stringify({ after: applied }));
+  hello();
+
+  return {
+    receive(message) {
+      if (closed) return;
+      const m = read(message);
+      if (m.seq <= applied) return;
+      early.set(m.seq, m);
+      const due: Transaction[] = [];
+      for (let next = early.get(applied + 1); next !== undefined; next = early.get(applied + 1)) {
+        early.delete(++applied);
+        unechoed.delete(next.id);
+        if (known.has(next.id)) continue;
+        known.add(next.id);
+        due.push(decodeTransaction(next.txn));
+      }
+      if (due.length > 0) editor.applyExternal(due);
+    },
+    reconnect(next) {
+      if (closed) return;
+      send = next;
+      hello();
+      for (const message of unechoed.values()) send(message);
+    },
+    close() {
+      closed = true;
+      stop();
+    },
+  };
+};
