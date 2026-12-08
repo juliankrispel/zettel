@@ -68,15 +68,26 @@ export const connect = (editor: Editor, options: { readonly send: (message: stri
       const m = read(message);
       if (m.seq <= applied) return;
       early.set(m.seq, m);
+      // A change that does not decode stops the link at it: what is due before it applies, then
+      // the error is thrown, and the change stays held as the next one, so the link stalls there
+      // until a good copy of it arrives (a reconnect replays it) rather than skipping it.
       const due: Transaction[] = [];
+      let failure: { readonly error: unknown } | undefined;
       for (let next = early.get(applied + 1); next !== undefined; next = early.get(applied + 1)) {
+        if (!known.has(next.id)) {
+          try {
+            due.push(decodeTransaction(next.txn));
+          } catch (error) {
+            failure = { error };
+            break;
+          }
+          known.add(next.id);
+        }
         early.delete(++applied);
         unechoed.delete(next.id);
-        if (known.has(next.id)) continue;
-        known.add(next.id);
-        due.push(decodeTransaction(next.txn));
       }
       if (due.length > 0) editor.applyExternal(due);
+      if (failure !== undefined) throw failure.error;
     },
     reconnect(next) {
       if (closed) return;

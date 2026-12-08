@@ -132,8 +132,9 @@ const opToSer = (op: Op): unknown =>
 export const encodeTransaction = (txn: Transaction): string =>
   canonicalJson(withoutUndefined({ v: TXN_FORMAT_VERSION, ops: txn.ops.map(opToSer), meta: txn.meta }));
 
-/** The transaction `encodeTransaction` wrote. Throws for another format version, and for an op or
- *  run that is not a plain object or names no kind it knows. */
+/** The transaction `encodeTransaction` wrote. Throws for another format version, for an op that is
+ *  not a plain object with a string `op`, and for an inserted run that is not a plain object or
+ *  names no kind it knows. An op of a kind it does not know is kept, for `apply` to skip. */
 export const decodeTransaction = (str: string): Transaction => {
   const o = JSON.parse(str) as { v?: unknown; ops?: unknown; meta?: unknown };
   if (o.v !== TXN_FORMAT_VERSION)
@@ -141,8 +142,10 @@ export const decodeTransaction = (str: string): Transaction => {
   if (!Array.isArray(o.ops) || !isPlainObject(o.meta))
     throw new Error(`@zettel/model: malformed transaction — "ops" must be an array and "meta" an object`);
   const ops = o.ops.map((op): Op => {
-    if (!isPlainObject(op) || (op["op"] !== "splice" && op["op"] !== "mark"))
-      throw new Error(`@zettel/model: unknown op ${JSON.stringify(op)}`);
+    // An op of a kind this version does not know passes through as it is: `apply` skips it as
+    // `unknown-op` and applies the rest, and the codec is no stricter than `apply`.
+    if (!isPlainObject(op) || typeof op["op"] !== "string")
+      throw new Error(`@zettel/model: an op must be an object with a string "op": ${JSON.stringify(op)}`);
     const insert = op["insert"];
     if (op["op"] !== "splice" || !isPlainObject(insert)) return op as unknown as Op;
     if (!Array.isArray(insert["content"])) throw new Error(`@zettel/model: malformed splice — "insert.content" must be an array`);

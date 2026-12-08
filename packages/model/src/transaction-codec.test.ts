@@ -75,6 +75,18 @@ test("a transaction's meta round-trips, undo group included", () => {
   expect(decodeTransaction(encodeTransaction(original)).meta).toEqual(original.meta);
 });
 
+test("an op of a kind this version does not know passes through, so apply skips it as unknown-op and applies the rest", () => {
+  const insert = spliceAt(base, 1, 0, [text(pid("b", 1), "x")]);
+  const original = tx({ origin: "test", peer: "b" }, { op: "from-the-future", payload: { n: 1 } } as unknown as Op, insert);
+  const decoded = decodeTransaction(encodeTransaction(original));
+  const skips: { code: string }[] = [];
+  const after = apply(base, decoded, (s) => skips.push(s));
+  expect(skips.map((s) => s.code)).toEqual(["unknown-op"]);
+  expect(serialize(after)).toBe(serialize(apply(base, tx({ origin: "test", peer: "b" }, insert))));
+  // Still refused: an op that is not a plain object with a string `op`.
+  expect(() => decodeTransaction(JSON.stringify({ ...(JSON.parse(encodeTransaction(original)) as object), ops: [{ op: 3 }] }))).toThrow(/op/);
+});
+
 test("a wrong version throws", () => {
   const s = encodeTransaction(t("b", spliceAt(base, 1, 0, [text(pid("b", 1), "x")])));
   const wrong = JSON.stringify({ ...JSON.parse(s) as object, v: 999 });

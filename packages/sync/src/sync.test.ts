@@ -185,6 +185,42 @@ test("duplicates, gaps and reordering: each logged change is applied once, in lo
   same([a, b]);
 });
 
+// Three changes from `a` through a relay, and an editor `b` whose link is fed by hand.
+const threeAndAHandFedLink = () => {
+  const relay = createRelay();
+  const a = open("a");
+  direct(relay, a);
+  caret(a, 1, 0); a.type("one ");
+  caret(a, 2, 0); a.type("two ");
+  caret(a, 3, 0); a.type("three ");
+  const b = open("b");
+  const link = connect(b, { send: () => {} });
+  return { a, b, link, log: relay.log as [string, string, string] };
+};
+
+test("a change that does not decode stops the link at it: what is before it applies, nothing is lost, and a good copy goes on", () => {
+  const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
+  const bad = JSON.stringify({ ...(JSON.parse(m2) as object), txn: "{}" });
+  link.receive(m3); // held
+  link.receive(bad); // held
+  expect(() => link.receive(m1)).toThrow(/version/);
+  expect(outline(b)).toContain('"one First paragraph."'); // 1 applied
+  expect(outline(b)).not.toContain("two");
+  expect(() => link.receive(m3)).toThrow(/version/); // still stopped at 2, visibly
+  link.receive(m2); // a good copy of 2, as a reconnect would replay it: 2 and 3 apply
+  same([a, b]);
+});
+
+test("a message the link cannot read throws and loses nothing it holds", () => {
+  const { a, b, link, log: [m1, m2, m3] } = threeAndAHandFedLink();
+  link.receive(m3);
+  expect(() => link.receive("not json")).toThrow();
+  expect(() => link.receive(JSON.stringify({ seq: 2, txn: "{}" }))).toThrow(/not a logged change/);
+  link.receive(m1);
+  link.receive(m2);
+  same([a, b]);
+});
+
 test("a link's own changes come back from the relay and are not applied twice", async () => {
   const relay = createRelay();
   const a = open("a");
