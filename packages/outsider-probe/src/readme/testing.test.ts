@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test } from "vitest";
 // #region test
+import { afterEach, expect, test } from "vitest";
 import { project, type Editor } from "@zettel/editor";
 import { outline, press } from "@zettel/editor/testing";
 import { fromMarkdown } from "@zettel/kit";

@@ -51,6 +51,20 @@ test("Mod-b runs the command bound to it", async () => {
   expect(runs).toBe(2);
 });
 
+test("with Shift held, a letter is sent as a capital, as a browser sends it, and still runs its binding", async () => {
+  let runs = 0;
+  const count: Command = () => { runs++; return {}; };
+  const e = start([keymap({ "Mod-Shift-h": [count] })]);
+  e.select({ anchor: { block: blockId(e, 0), offset: 1 } });
+  const keys: string[] = [];
+  el.addEventListener("keydown", (ev) => keys.push(ev.key));
+  await press(el, "Mod-Shift-h");
+  await press(el, "Mod-h");
+  await press(el, "Shift-Enter");
+  expect(keys).toEqual(["H", "h", "Enter"]);
+  expect(runs).toBe(1);
+});
+
 test("a keydown the keymap claims sends no beforeinput", async () => {
   const e = start([keymap({ Backspace: [stay] })]);
   e.select({ anchor: { block: blockId(e, 1), offset: 0 } });

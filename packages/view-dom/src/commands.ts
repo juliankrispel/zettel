@@ -96,7 +96,8 @@ const spell = (key: string): string => {
 /** Binds each key to its commands, asked in order until one returns an edit. A key is `Mod-`,
  *  `Alt-`, `Shift-` in that order, then the key as `KeyboardEvent.key` names it (`"Enter"`,
  *  `"Mod-b"`); `input:` and a `beforeinput` type; or `text:` and the text about to be typed. `Mod`
- *  is Cmd or Ctrl: a keydown with either held reads as `Mod`, on every platform. Throws for a key
+ *  is Cmd or Ctrl: a keydown with either held reads as `Mod`, on every platform. A one-character
+ *  key matches in either case, so `"Mod-Shift-h"` matches the `"H"` a browser sends. Throws for a key
  *  written any other way. */
 export const keymap = (bindings: Record<string, readonly Command[]>): Keymap => {
   const out: Record<string, readonly Command[]> = Object.create(null);
@@ -151,8 +152,18 @@ export const selectedBlocks = (state: EditorState): readonly BlockHandle[] => {
   return out.reverse();
 };
 
-// Claims a key and changes nothing.
+/** Claims a key and changes nothing. */
 export const stay: Command = () => ({});
+
+/** Edits made from the same `state`, applied together as one undo step: each edit's ops, in the
+ *  order given. Null when any edit is null. The selection is that of the last edit that names
+ *  one; none when none does. */
+export const combine = (...edits: readonly (Edit | null)[]): Edit | null => {
+  if (edits.includes(null)) return null;
+  let selection: Edit["selection"];
+  for (const e of edits) if (e?.selection !== undefined) selection = e.selection;
+  return { ops: edits.flatMap((e) => e?.ops ?? []), ...(selection === undefined ? {} : { selection }) };
+};
 
 // A cursor at its block's first or last position.
 export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;
@@ -289,9 +300,12 @@ export const removeBlock = (state: EditorState, block: BlockHandle): Edit | null
 export const retype = (state: EditorState, block: BlockHandle, def: BlockDef): Edit | null =>
   state.schema.block(def.name) === undefined || liveAt(state.doc, block.id) === null ? null : { ops: [turnInto(state.doc, block.id, def.name, state.id())] };
 
-// Sets attribute `name` of `block`, as `def` declares it; the block may become a `def` in the same
-// edit. Null when the schema's `def` declares no such attribute or does not take `value`, and for
-// a block the document has deleted.
+/** Sets attribute `name` of `block`, checked against what `def` declares, not against the block's
+ *  own type; it never changes the block's type. On a block of another type the attribute is
+ *  stored but not shown, and nothing visible changes, until the block becomes a `def`: to make
+ *  it one and set the attribute in one step, combine this edit with `retype`'s, both made from the
+ *  same state, with `combine`. Null when the schema's `def` declares no such attribute or does not
+ *  take `value`, and for a block the document has deleted. */
 export const setBlockAttr = <A extends AttrTypes, K extends keyof A & string>(state: EditorState, block: BlockHandle, def: BlockDef<A>, name: K, value: AttrValue<A[K]>): Edit | null =>
   takes(state.schema.block(def.name)?.attrs, name, value) && liveAt(state.doc, block.id) !== null ? { ops: [setIslandAttr(block.id, name, value, state.id())] } : null;
 

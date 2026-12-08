@@ -95,7 +95,7 @@ export const highlight = view(highlightDef, (color) => {
 
 ### Bind keys
 
-A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. In `keys.ts`:
+A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. `retype` does not check nesting: on a list item it leaves the item's list behind, empty, while `setBlockType` takes the item out of its list. In `keys.ts`:
 
 <!-- source: packages/outsider-probe/src/keys.ts -->
 ```ts
@@ -144,26 +144,23 @@ export const calloutKeys: Keymap = keymap({
 
 ### Add a typing rule
 
-A key name can also be `text:` and the text about to be typed. This rule claims a space typed after `!!!` at the start of a top-level paragraph: it turns the block into a callout and deletes the `!!!` in one edit, and the space is not typed. `deleteText` makes the edit that deletes part of a block's text. In `typing.ts`:
+A key name can also be `text:` and the text about to be typed. This rule claims a space typed after `!!!` at the start of a top-level paragraph: it turns the block into a callout and deletes the `!!!` in one edit, and the space is not typed. `deleteText` makes the edit that deletes part of a block's text, with the caret where the text was. `combine` joins edits made from the same `state` into one undo step: their operations in order, null if any of them is null, and the selection of the last one that names one. In `typing.ts`:
 
 <!-- source: packages/outsider-probe/src/typing.ts -->
 ```ts
-import { deleteText, keymap, type Command, type Keymap } from "@zettel/editor";
+import { combine, deleteText, keymap, type Command, type Keymap } from "@zettel/editor";
 import { setBlockType } from "@zettel/kit";
 import { calloutDef } from "./definitions.js";
 
 const TRIGGER = "!!!";
 
 // "!!!" then a space at the start of a top-level text block: the block becomes a callout and the
-// "!!!" goes.
+// "!!!" goes, in one undo step, with the caret where the "!!!" was.
 export const calloutTyping: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || s.block.parent !== undefined || s.block.type !== state.schema.textBlock) return null;
   if (s.block.text.slice(0, s.offset) !== TRIGGER) return null;
-  const turned = setBlockType(calloutDef)(state);
-  const cut = deleteText(state, s.block, 0, TRIGGER.length);
-  if (turned?.ops === undefined || cut?.ops === undefined) return null;
-  return { ops: [...turned.ops, ...cut.ops], selection: { anchor: { block: s.block.id, offset: 0 } } };
+  return combine(setBlockType(calloutDef)(state), deleteText(state, s.block, 0, TRIGGER.length));
 };
 
 export const calloutTypingKeys: Keymap = keymap({ "text: ": [calloutTyping] });
@@ -230,12 +227,30 @@ export const save = (editor: Editor): { html: string; markdown: string } => ({
 
 The kit's Enter and Backspace already act in a block of yours. Enter at the end of a block that may hold paragraphs, like the callout, puts an empty paragraph inside it, and Enter in its middle moves the rest of its text into a paragraph inside it; in a block that holds no blocks, that paragraph goes after it. Backspace at the start of a block joins its text onto the block before. To do otherwise, bind your own commands before `kit.keys`. `packages/kit/src/host-block-keys.test.ts` shows each case.
 
+What the kit's blocks may contain, as `schemaOf(kit)` reads it; `packages/kit/src/readme-contains.test.ts` keeps this table true. No kit block lists a block of yours, so with the kit's blocks yours sit at the top level, or inside one of your own:
+
+<!-- kit-contains -->
+| Block | May contain |
+|---|---|
+| the top level | `paragraph`, `heading`, `heading-2`, `heading-3`, `blockquote`, `list`, `ordered-list`, `code`, `details` |
+| `paragraph` | nothing |
+| `heading` | nothing |
+| `heading-2` | nothing |
+| `heading-3` | nothing |
+| `list-item` | `paragraph`, `heading`, `heading-2`, `heading-3`, `list`, `ordered-list`, `code` |
+| `blockquote` | `paragraph`, `heading`, `heading-2`, `heading-3`, `list`, `ordered-list` |
+| `list` | `list-item` |
+| `ordered-list` | `list-item` |
+| `code` | nothing |
+| `details` | `paragraph`, `heading`, `heading-2`, `heading-3`, `blockquote`, `list`, `ordered-list`, `code`, `details` |
+
 ### Testing your extension
 
 `@zettel/editor/testing` has what a test needs, in a DOM such as jsdom's. `press(el, key)` sends a key the way a browser does: a `keydown`, then, unless a command claimed it, the `beforeinput` Enter, Shift-Enter, Backspace or Delete makes. Keys are written as `keymap` writes them. Await each `press`: a key sent in the same tick as one a command claimed is dropped. `outline(editor)` is the document as text, a line per block. To put the caret in a block, read its `id` from `project(editor.doc, undefined, { schema: editor.schema }).children`, the top-level blocks as the editor reads them, and pass it to `editor.select` (a container the reading supplies is a `"shadow"` and has none). There is no shorter public way: `editor.state` needs a selection already. `doc`, `marker`, `text` and `pid` build a starting document by hand. In `src/readme/testing.test.ts`:
 
 <!-- source: packages/outsider-probe/src/readme/testing.test.ts#test -->
 ```ts
+import { afterEach, expect, test } from "vitest";
 import { project, type Editor } from "@zettel/editor";
 import { outline, press } from "@zettel/editor/testing";
 import { fromMarkdown } from "@zettel/kit";

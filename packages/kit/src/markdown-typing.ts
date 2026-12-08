@@ -1,4 +1,4 @@
-import { deleteText, insertText, keymap, markText, retype, ROOT, setBlockAttr, type BlockDef, type BlockHandle, type Command, type Edit, type EditorState, type Keymap } from "@zettel/editor";
+import { combine, deleteText, insertText, keymap, markText, retype, ROOT, setBlockAttr, type BlockDef, type BlockHandle, type Command, type Edit, type EditorState, type Keymap } from "@zettel/editor";
 import type { ListFamily } from "./adjacent-lists.js";
 import { intoList } from "./keys.js";
 import { blocks, marks } from "./vocabulary.js";
@@ -21,10 +21,11 @@ const typing = (state: EditorState): { readonly block: BlockHandle; readonly bef
 const convertible = (state: EditorState, block: BlockHandle, type: BlockDef): boolean =>
   block.type !== listItem.name && block.children.length === 0 && state.schema.canContain(block.parent?.type ?? ROOT, type.name);
 
-// The ops of `edits`, each built against the same state, in order, with the caret at `offset` of
-// `block`, where typing continues; null when any is null.
-const converted = (block: BlockHandle, offset: number, ...edits: readonly (Edit | null)[]): Edit | null =>
-  edits.includes(null) ? null : { ops: edits.flatMap((e) => e?.ops ?? []), selection: { anchor: { block: block.id, offset } } };
+// `edits` combined, with the caret at `offset` of `block`, where typing continues.
+const converted = (block: BlockHandle, offset: number, ...edits: readonly (Edit | null)[]): Edit | null => {
+  const edit = combine(...edits);
+  return edit && { ...edit, selection: { anchor: { block: block.id, offset } } };
+};
 
 // "```" and a language, then a space or Enter: the block becomes code with that `lang`.
 const fence: Command = (state) => {

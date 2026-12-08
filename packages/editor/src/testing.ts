@@ -43,6 +43,8 @@ const MODIFIERS = ["Mod", "Alt", "Shift"] as const;
  *  keydown was default-prevented, the `beforeinput` the key makes. `key` is written as `keymap`
  *  writes it: `Mod-`, `Alt-`, `Shift-` in that order, then the key (`"Enter"`, `"Mod-b"`,
  *  `"Shift-Tab"`). `Mod` is sent as Ctrl; the editor reads Cmd or Ctrl as `Mod` on every platform.
+ *  With Shift, a letter is sent as a capital (`"Mod-Shift-h"` sends `"H"`), as a browser sends it;
+ *  a binding matches either case.
  *  The `beforeinput` is `insertParagraph` for Enter, `insertLineBreak` for Shift-Enter,
  *  `deleteContentBackward` for Backspace and `deleteContentForward` for Delete, each without `Mod`
  *  or `Alt`; any other key sends only the keydown. Type text with `editor.type`. Put the
@@ -54,7 +56,7 @@ export const press = async (el: HTMLElement, key: string): Promise<void> => {
   const on = { Mod: false, Alt: false, Shift: false };
   let name = key;
   for (const m of MODIFIERS) if (name.startsWith(`${m}-`) && name.length > m.length + 1) { on[m] = true; name = name.slice(m.length + 1); }
-  const down = new KeyboardEvent("keydown", { key: name, ctrlKey: on.Mod, altKey: on.Alt, shiftKey: on.Shift, bubbles: true, cancelable: true });
+  const down = new KeyboardEvent("keydown", { key: on.Shift && name.length === 1 ? name.toUpperCase() : name, ctrlKey: on.Mod, altKey: on.Alt, shiftKey: on.Shift, bubbles: true, cancelable: true });
   const inputType = on.Mod || on.Alt ? undefined
     : name === "Enter" ? (on.Shift ? "insertLineBreak" : "insertParagraph")
     : name === "Backspace" ? "deleteContentBackward" : name === "Delete" ? "deleteContentForward" : undefined;

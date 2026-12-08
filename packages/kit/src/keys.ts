@@ -1,4 +1,4 @@
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, combine, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
 import { blocks as kitBlocks, marks } from "./vocabulary.js";
 
@@ -53,13 +53,10 @@ const link = marks.link;
 const listOf = (ordered: boolean): BlockDef => (ordered ? kitBlocks["ordered-list"] : kitBlocks.list);
 const kindOf = (list: BlockHandle): BlockDef => listOf(list.type === kitBlocks["ordered-list"].name);
 
-// One edit of the ops of `edits`, each built against the same state, in order; null when any is.
-const all = (...edits: readonly (Edit | null)[]): Edit | null => (edits.includes(null) ? null : { ops: edits.flatMap((e) => e?.ops ?? []) });
-
 // `block` becomes a `type` (the schema's text block when undefined) where it stands, inside
 // `under` (the top level when undefined); nothing is deleted, and the caret goes to its start.
 const leave = (state: EditorState, block: BlockHandle, type = state.schema.block(state.schema.textBlock), under?: BlockHandle): Edit | null => {
-  const edit = type === undefined ? null : all(retype(state, block, type), moveBlock(state, block, under));
+  const edit = type === undefined ? null : combine(retype(state, block, type), moveBlock(state, block, under));
   return edit && { ...edit, selection: { anchor: { block: block.id, offset: 0 } } };
 };
 
@@ -73,12 +70,12 @@ const splitList = (state: EditorState, item: BlockHandle, list: BlockHandle, und
   const i = items.findIndex((child) => pidEquals(child.id, item.id));
   const after = items.slice(i + 1);
   const made = after.length === 0 ? undefined : insertBlock(state, after[0]!, kindOf(list), { parent: under });
-  return all(made === undefined ? {} : made && all(made, ...after.map((next) => moveBlock(state, next, made.id))), i === 0 ? removeBlock(state, list) : {});
+  return combine(made === undefined ? {} : made && combine(made, ...after.map((next) => moveBlock(state, next, made.id))), i === 0 ? removeBlock(state, list) : {});
 };
 
 // Takes `item` out of every list: it becomes a top-level `type` where it stands.
 const unlist = (state: EditorState, item: BlockHandle, type?: BlockDef): Edit | null =>
-  all(leave(state, item, type), item.parent === undefined ? {} : splitList(state, item, item.parent, undefined));
+  combine(leave(state, item, type), item.parent === undefined ? {} : splitList(state, item, item.parent, undefined));
 
 // Moves `item` one level out: an item of a sub-list becomes an item of the list above, and its
 // later siblings its children; an item of a list inside a block that can hold the text block
@@ -92,9 +89,9 @@ const outdent = (state: EditorState, item: BlockHandle): Edit | null => {
   const up = list.parent;
   if (!state.schema.canContain(up.parent?.type ?? ROOT, item.type) && holdsText(state, up)) {
     if (item.children.some((child) => !state.schema.canContain(up.type, child.type))) return { ops: [] };
-    return all(leave(state, item, undefined, up), ...item.children.map((child) => moveBlock(state, child, up)), splitList(state, item, list, up));
+    return combine(leave(state, item, undefined, up), ...item.children.map((child) => moveBlock(state, child, up)), splitList(state, item, list, up));
   }
-  return all(moveBlock(state, item, up.parent), splitList(state, item, list, item));
+  return combine(moveBlock(state, item, up.parent), splitList(state, item, list, item));
 };
 
 // Makes `block` an item of the list of `family` just before it, else of a new list where it
@@ -106,7 +103,7 @@ export const intoList = (state: EditorState, block: BlockHandle, family: ListFam
 }): Edit | null => {
   const { previous, following } = adjacentCompatibleLists(state.doc, block.id, family, state.schema);
   const made = previous === null ? insertBlock(state, block, listOf(family === "ordered"), as) : { id: previous, ops: [] };
-  return made && all(made, retype(state, block, listItem), moveBlock(state, block, made.id), ...following.flatMap((id) => {
+  return made && combine(made, retype(state, block, listItem), moveBlock(state, block, made.id), ...following.flatMap((id) => {
     const list = state.block(id);
     return list === undefined ? [null] : [...list.children.map((child) => moveBlock(state, child, made.id)), removeBlock(state, list)];
   }));
@@ -140,7 +137,7 @@ const indent = (state: EditorState, item: BlockHandle): Edit | null => {
   const sub = prev.children.find((child) => child.type === kindOf(list).name);
   if (sub !== undefined) return moveBlock(state, item, sub);
   const made = insertBlock(state, item, kindOf(list), { parent: prev });
-  return made && all(made, moveBlock(state, item, made.id));
+  return made && combine(made, moveBlock(state, item, made.id));
 };
 
 // The selected blocks `keep` takes, in document order, less those inside another one it takes.
@@ -246,7 +243,7 @@ export const splitInContainer: Command = (state) => {
   if (t === undefined || parent === undefined || !holdsText(state, parent)) return null;
   const edit = split(state, { block: t, parent });
   const atStart = parent === block && !block.isEmpty && (s.kind === "range" ? s.start.offset : s.kind === "cursor" ? s.offset : 1) === 0;
-  return atStart && edit !== null ? { ...edit, ...all(insertBlock(state, { block, offset: 0 }, t, { parent: block }), edit) } : edit;
+  return atStart && edit !== null ? combine(insertBlock(state, { block, offset: 0 }, t, { parent: block }), edit) : edit;
 };
 
 // Each selected block that holds text and is not a list item becomes an item of a list of
@@ -258,7 +255,7 @@ const listEach = (state: EditorState, family: "bullet" | "task"): Edit | null =>
     // The block as the item it becomes: a checked attribute it holds is read as the item's.
     const item = family !== "task" || made?.ops === undefined ? block : at.after(made.ops).block(block.id);
     const box = family === "task" && typeof item?.attrs["checked"] !== "boolean";
-    return all(made, box ? setBlockAttr(at, block, listItem, "checked", false) : {})?.ops ?? [];
+    return combine(made, box ? setBlockAttr(at, block, listItem, "checked", false) : {})?.ops ?? [];
   });
   return ops.length === 0 ? null : kept(state, { ops });
 };
@@ -308,7 +305,7 @@ export const wrapInDetails: Command = (state) => {
   if (!schema.canContain(parent?.type ?? ROOT, details.name) || wrapped.some((root) => !schema.canContain(details.name, root.type))) return {};
   const summary = "Details";
   const made = insertBlock(state, wrapped[0]!, details, { parent, text: summary });
-  const edit = made && all(made, ...wrapped.map((root) => moveBlock(state, root, made.id)));
+  const edit = made && combine(made, ...wrapped.map((root) => moveBlock(state, root, made.id)));
   return made === null || edit === null ? {} : { ...edit, selection: { anchor: { block: made.id, offset: 0 }, focus: { block: made.id, offset: summary.length } } };
 };
 
