@@ -271,25 +271,24 @@ const tree = (): ProjTree => ({
   ],
 });
 
-test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", () => {
+test("a deleted TextNode renders inside a classless <del> naming its deleter in data-deleted-by", () => {
   const { root } = render(tree());
   const dels = root.querySelectorAll("del");
   expect(dels.length).toBe(2); // the two deleted runs, not the live one
-  const withDeleter = root.querySelector("del.del-author-b");
+  const withDeleter = root.querySelector('del[data-deleted-by="B"]');
   expect(withDeleter).not.toBeNull();
   expect(withDeleter!.textContent).toBe("gone");
+  expect(root.querySelectorAll("del[class]")).toHaveLength(0);
 });
 
-test("a live TextNode renders NO <del>; a deleted node with no deletedBy renders a bare <del> (no colour class)", () => {
+test("a live TextNode renders NO <del>; a deleted node with no deletedBy renders a bare <del>", () => {
   const { root } = render(tree());
   // live text is not inside any <del>
   const live = [...root.querySelectorAll("p")][0]!;
   expect(live.textContent).toBe("livegoneanon");
-  // the anonymous-deleter <del> has NO class
   const anon = [...root.querySelectorAll("del")].find((d) => d.textContent === "anon")!;
-  expect(anon.className).toBe("");
-  // exactly one classed del
-  expect(root.querySelectorAll("del[class]").length).toBe(1);
+  expect(anon.attributes).toHaveLength(0);
+  expect(root.querySelectorAll("del[data-deleted-by]").length).toBe(1);
 });
 
 test("a table island renders as a ce=false <table> with ce=true cell hosts keyed by islandId|slotId", () => {
@@ -383,9 +382,9 @@ test("a well-formed list renders with no shadow element", () => {
 });
 
 // THE OTHER HALF OF A DIFF READING. A tombstone renders inside <del> (above); text a named write
-// ADDED renders inside <ins>, coloured by the same author-slug rule -- so a read-only surface
-// showing what changed can show BOTH halves, in place, without a second renderer inventing its
-// own paint. Live text outside a change set carries neither attribute and is untouched.
+// ADDED renders inside <ins>, naming its writer in data-written-by -- so a read-only surface
+// showing what changed can show BOTH halves, in place, and colour them itself. Core writes no
+// class. Live text outside a change set carries neither attribute and is untouched.
 const changedTree = (): ProjTree => ({
   kind: "root",
   children: [
@@ -400,14 +399,18 @@ const changedTree = (): ProjTree => ({
   ],
 });
 
-test("an inserted TextNode renders inside <ins>, coloured by the peer that added it", () => {
+test("an inserted TextNode renders inside a classless <ins> naming its writer in data-written-by", () => {
   const { root } = render(changedTree());
 
-  const ins = root.querySelector("ins.ins-author-nik");
-  expect(ins).not.toBeNull();
-  expect(ins!.textContent).toBe("new");
-  // The removal keeps its own paint, and the untouched text gets neither.
-  expect(root.querySelector("del.del-author-alex")!.textContent).toBe("gone");
+  const ins = root.querySelector("ins")!;
+  expect(ins.getAttribute("data-written-by")).toBe("nik");
+  expect(ins.textContent).toBe("new");
+  expect(ins.hasAttribute("class")).toBe(false);
+  // The removal keeps its own attribute, and the untouched text gets neither.
+  const del = root.querySelector("del")!;
+  expect(del.getAttribute("data-deleted-by")).toBe("alex");
+  expect(del.textContent).toBe("gone");
+  expect(del.hasAttribute("class")).toBe(false);
   expect(root.querySelectorAll("ins").length).toBe(1);
 });
 
@@ -420,18 +423,21 @@ test("an inserted node with no author renders a bare <ins>", () => {
     }],
   });
   const ins = root.querySelector("ins")!;
-  expect(ins.className).toBe("");
+  expect(ins.attributes).toHaveLength(0);
   expect(ins.textContent).toBe("new");
 });
 
+// The raw peer name, whatever it holds: setAttribute stores the string as is, and the HTML
+// serializer escapes `&`, `"` and non-breaking space in an attribute value, so a name cannot
+// break out of it. An empty name is no name.
 test.each([
-  ["nik", "del-author-nik"], // an ordinary name
-  ["cc/perf", "del-author-cc-perf"], // punctuation folds to `-`
-  ["Ada Lovelace", "del-author-ada-lovelace"], // upper case folds, a space folds to `-`
-  ["-a.b:c-", "del-author-a-b-c"], // leading/trailing runs are trimmed
-  ["é", ""], // no ASCII letter or digit: a bare <del>, no author class
-  ["", ""], // an empty name: a bare <del>, no author class
-])("the author class is the peer name's plain slug (%j -> %j)", (peer, expected) => {
+  ["nik", "nik"],
+  ["cc/perf", "cc/perf"],
+  ["Ada Lovelace", "Ada Lovelace"],
+  ['a"b<c>&d', 'a"b<c>&d'],
+  ["é", "é"],
+  ["", null],
+])("data-deleted-by is the raw peer name (%j -> %j), and the <del> has no class", (peer, expected) => {
   const { root } = render({
     kind: "root",
     children: [{
@@ -441,7 +447,24 @@ test.each([
   });
   const dels = root.querySelectorAll("del");
   expect(dels).toHaveLength(1);
-  expect(dels[0]!.className).toBe(expected);
+  expect(dels[0]!.getAttribute("data-deleted-by")).toBe(expected);
+  expect(dels[0]!.hasAttribute("class")).toBe(false);
+});
+
+test("a peer name with a quote and an ampersand is escaped in the drawn HTML and reads back whole", () => {
+  const { root } = render({
+    kind: "root",
+    children: [{
+      kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
+      inline: [{ kind: "text", text: "new", attrs: { inserted: true, insertedBy: 'x" onclick="y&' } }],
+    }],
+  });
+  const html = root.querySelector("ins")!.outerHTML;
+  expect(html).toBe('<ins data-written-by="x&quot; onclick=&quot;y&amp;">new</ins>');
+  const back = document.createElement("div");
+  back.innerHTML = html;
+  expect(back.querySelector("ins")!.getAttribute("data-written-by")).toBe('x" onclick="y&');
+  expect(back.querySelector("ins")!.hasAttribute("onclick")).toBe(false);
 });
 
 test("a removed block is named on the element, so a surface can show it as gone", () => {

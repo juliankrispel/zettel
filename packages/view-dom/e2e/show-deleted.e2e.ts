@@ -5,7 +5,8 @@ import { test, expect } from "@playwright/test";
 // #editor. Deleting text in the live editor makes it reappear struck-through, coloured
 // by its DELETER, in the panel — while the live editor's own DOM stays free of <del>.
 // The seeded doc's trailing blockquote is "Local wrote this. Remote wrote this."; the
-// LOCAL peer is "user" (mount()'s default), so text it deletes is del-author-user.
+// LOCAL peer is "user" (mount()'s default), so text it deletes is del[data-deleted-by="user"],
+// which the playground's CSS colours.
 
 declare global {
   interface Window {
@@ -34,8 +35,12 @@ test("deleting live text surfaces it struck-through & deleter-coloured in the re
   await page.keyboard.press("Delete");
 
   // the panel now shows the deleted "Local" struck-through, coloured by the local
-  // peer "user" (del-author-user). Poll — the panel re-renders on the doc subscribe.
-  const struck = panel.locator("del.del-author-user");
+  // peer "user" (data-deleted-by="user"). Poll — the panel re-renders on the doc subscribe.
+  const struck = panel.locator('del[data-deleted-by="user"]');
+  await expect.poll(() => struck.count()).toBeGreaterThan(0);
+  // the colour the playground's attribute selector gives the local deleter, as the class gave it.
+  await expect(struck.first()).toHaveCSS("text-decoration-color", "rgba(181, 84, 26, 0.6)");
+  await expect(panel.locator("del[class]")).toHaveCount(0);
   await expect.poll(() => struck.count()).toBeGreaterThan(0);
   await expect.poll(() => struck.first().evaluate((el) => el.textContent)).toBe("Local");
 

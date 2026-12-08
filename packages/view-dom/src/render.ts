@@ -174,15 +174,13 @@ const classOf = (attrs: Attrs): string | undefined => {
   return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
-// A peer name → a plain CSS-class slug for `del-author-<slug>` / `ins-author-<slug>` (the
-// showDeleted reading colours struck text by its deleter): lower-cased, every run of characters
-// outside `[a-z0-9]` becomes `-`, leading/trailing `-` trimmed. Non-string / empty ⇒ undefined ⇒
-// a bare <del> with no colour class. Two known limits: different names can fold to the same
-// class (`a/b` and `a-b`), and a name with no ASCII letter or digit gets no class at all.
-const slugOf = (deletedBy: unknown): string | undefined => {
-  if (typeof deletedBy !== "string" || deletedBy.length === 0) return undefined;
-  const s = deletedBy.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return s.length > 0 ? s : undefined;
+// A diff reading's <del> or <ins> around `inner`, naming the peer in `attr` when one is known: the
+// raw name, which setAttribute stores as is (the serializer escapes it). Core gives it no colour.
+const changed = (tag: "del" | "ins", inner: Node, attr: string, peer: unknown): HTMLElement => {
+  const el = document.createElement(tag);
+  if (typeof peer === "string" && peer.length > 0) el.setAttribute(attr, peer);
+  el.appendChild(inner);
+  return el;
 };
 
 // What an island's element was last built from, kept against the element because a reused element
@@ -402,32 +400,19 @@ export const captureInline = (
     // preserved across reconcile. `node` itself is never wrapped in place: the OffsetMap always
     // records the TEXT node, never any wrapper.
     let inner = inl.kind === "text" ? wrapMarks(node, inl.attrs, byType.plain) : node;
-    // showDeleted reading: a tombstoned text node is struck through. <del> is the
-    // semantic strike; `del-author-<slug>` colours it by its deleter. Deleted nodes
-    // carry no marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner`
-    // here is the bare text node — the <del> is its sole wrapper. Live nodes never
-    // enter this branch, so the live editor's DOM has no <del>.
-    if (inl.kind === "text" && inl.attrs["deleted"] === true) {
-      const del = document.createElement("del");
-      const slug = slugOf(inl.attrs["deletedBy"]);
-      if (slug !== undefined) del.className = `del-author-${slug}`;
-      del.appendChild(inner);
-      inner = del;
-    }
+    // showDeleted reading: a tombstoned text node is struck through. <del> is the semantic
+    // strike; `data-deleted-by` names its deleter, for a host to colour. Deleted nodes carry no
+    // marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner` here is the bare text
+    // node — the <del> is its sole wrapper. Live nodes never enter this branch, so the live
+    // editor's DOM has no <del>.
+    if (inl.kind === "text" && inl.attrs["deleted"] === true) inner = changed("del", inner, "data-deleted-by", inl.attrs["deletedBy"]);
     // THE OTHER HALF OF A DIFF READING (2026-09-23): text a NAMED WRITE added, in a reading
-    // scoped to a set of writes. <ins> is <del>'s semantic pair and takes the same author-slug
-    // rule, so a read-only surface can show both halves of what changed without a second
-    // renderer inventing its own paint. Absent from the live editor's DOM for the same reason
-    // <del> is: nothing sets `inserted` unless a change set was asked for, and a change set
-    // never reaches a `mount()` -- a tombstone occupies no live offset, so the DOM and the model
-    // would disagree over it (block-text.ts's binding note).
-    if (inl.kind === "text" && inl.attrs["inserted"] === true) {
-      const ins = document.createElement("ins");
-      const slug = slugOf(inl.attrs["insertedBy"]);
-      if (slug !== undefined) ins.className = `ins-author-${slug}`;
-      ins.appendChild(inner);
-      inner = ins;
-    }
+    // scoped to a set of writes. <ins> is <del>'s semantic pair; `data-written-by` names the peer
+    // that added it. Absent from the live editor's DOM for the same reason <del> is: nothing sets
+    // `inserted` unless a change set was asked for, and a change set never reaches a `mount()` --
+    // a tombstone occupies no live offset, so the DOM and the model would disagree over it
+    // (block-text.ts's binding note).
+    if (inl.kind === "text" && inl.attrs["inserted"] === true) inner = changed("ins", inner, "data-written-by", inl.attrs["insertedBy"]);
     // The coalescing wrappers, closed then opened OUTERMOST-FIRST. The first level whose value
     // differs from the open one closes, and every level inside it closes with it; a change at an
     // inner level alone reopens inside the SAME still-open outer elements. A placeholder carries
