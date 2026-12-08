@@ -30,6 +30,15 @@ const read = (message: string): Logged => {
   return m as Logged;
 };
 
+const knownBy = new WeakMap<Editor, Set<string>>();
+
+// Every editor session needs a peer name no other session has used. A change written under this
+// editor's peer name that none of its links sent came from another session using the name (a
+// reload, a second tab): its ids collide with this editor's, and each side would refuse the
+// other's changes as already applied, so the documents would part for good without a word.
+const reused = (peer: string): Error =>
+  new Error(`@zettel/sync: another session is using peer name ${JSON.stringify(peer)}; every session needs its own`);
+
 const linkId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
 
@@ -46,10 +55,12 @@ export const connect = (editor: Editor, options: { readonly send: (message: stri
   const early = new Map<number, Logged>(); // changes that came before the one after `applied`
   const tag = linkId();
   let sent = 0;
-  // Ids this link has sent or applied. A change whose id is here is never applied again: the relay
-  // sends this link's own changes back, and logs a change twice when a link sends it again after
-  // losing the connection before the change came back. Applying a change twice is not harmless.
-  const known = new Set<string>();
+  // Ids this editor's links have sent or applied. A change whose id is here is not applied again:
+  // the relay sends a link's own changes back, and logs a change twice when a link sends it again
+  // after losing the connection before the change came back. Kept per editor, not per link, so a
+  // fresh `connect` after `close` knows the changes the editor already holds.
+  const known = knownBy.get(editor) ?? new Set<string>();
+  knownBy.set(editor, known);
   const unechoed = new Map<string, string>(); // this link's changes, until the relay sends them back
 
   const stop = editor.onCommit((txn) => {
@@ -68,7 +79,8 @@ export const connect = (editor: Editor, options: { readonly send: (message: stri
       const m = read(message);
       if (m.seq <= applied) return;
       early.set(m.seq, m);
-      // The changes due, in order, up to the first that does not decode. That one stops the link:
+      // The changes due, in order, up to the first that does not decode or that another session
+      // wrote under this editor's peer name. That one stops the link:
       // what is due before it applies, then the error is thrown, and it stays held as the next
       // change, so the link stalls there until a good copy arrives (a reconnect replays it).
       const due: Transaction[] = [];
@@ -77,12 +89,16 @@ export const connect = (editor: Editor, options: { readonly send: (message: stri
       let failure: { readonly error: unknown } | undefined;
       for (let next = early.get(applied + 1 + ids.length); next !== undefined; next = early.get(applied + 1 + ids.length)) {
         if (!known.has(next.id) && !batch.has(next.id)) {
+          let txn: Transaction;
           try {
-            due.push(decodeTransaction(next.txn));
+            txn = decodeTransaction(next.txn);
           } catch (error) {
             failure = { error };
             break;
           }
+          // Not applied, and the link stops here as at a change that does not decode.
+          if (txn.meta.peer === editor.peer) { failure = { error: reused(editor.peer) }; break; }
+          due.push(txn);
         }
         ids.push(next.id);
         batch.add(next.id);

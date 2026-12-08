@@ -126,8 +126,16 @@ const direct = (relay: Relay, editor: Editor): Link => {
   return link;
 };
 
-test("a reloaded editor that reuses its peer name catches up, and its new changes reach the others", async () => {
-  const relay = createRelay();
+// A direct connection that keeps what `receive` throws, as a socket's message handler would log it.
+const caught = (relay: Relay, editor: Editor, errors: unknown[]): Link => {
+  let link: Link | undefined;
+  const conn = relay.connect((m) => { try { link!.receive(m); } catch (e) { errors.push(e); } });
+  link = connect(editor, { send: (m) => conn.receive(m) });
+  return link;
+};
+
+// One session of `a` types and adds a table, then closes and its editor goes.
+const firstSession = async (relay: Relay): Promise<Editor> => {
   const [a, b] = [open("a"), open("b")];
   const first = direct(relay, a);
   direct(relay, b);
@@ -140,9 +148,15 @@ test("a reloaded editor that reuses its peer name catches up, and its new change
   first.close();
   a.destroy();
   editors.splice(editors.indexOf(a), 1);
+  return b;
+};
 
-  const again = open("a");
-  direct(relay, again);
+test("a reloaded editor under a fresh peer name catches up, and its new changes reach the others", async () => {
+  const relay = createRelay();
+  const b = await firstSession(relay);
+  const again = open("a/2");
+  const errors: unknown[] = [];
+  caught(relay, again, errors);
   await tick();
   same([again, b]);
   expect(outline(again)).toContain("from a ");
@@ -150,11 +164,76 @@ test("a reloaded editor that reuses its peer name catches up, and its new change
   await tick();
   same([again, b]);
   expect(outline(b)).toContain("after reload from a ");
-  // The reloaded editor made its new ids past the ones it made before: no id is used twice.
-  const ids = [...again.doc.store.runs()].flatMap((r) =>
-    r.kind === "text" ? [...r.text].map((_, i) => `${r.startId.peer}@${r.startId.counter + i}`) : [`${r.id.peer}@${r.id.counter}`]);
-  expect(ids.length).toBeGreaterThan(60);
-  expect(new Set(ids).size).toBe(ids.length);
+  expect(errors).toEqual([]);
+});
+
+const REUSE = /another session is using peer name "a"; every session needs its own/;
+
+test("a reload under the same peer name, typing before it has caught up, is told the name is in use and applies nothing of the other session's", async () => {
+  const relay = createRelay();
+  await firstSession(relay);
+  const again = open("a");
+  const errors: unknown[] = [];
+  caught(relay, again, errors);
+  caret(again, 1, 0); again.type("typed at once ");
+  await tick();
+  // The link stops at the first of the other session's changes and says so again on every
+  // message after it.
+  expect(errors.length).toBeGreaterThan(0);
+  expect(errors.map(String)).toEqual(errors.map(() => expect.stringMatching(REUSE)));
+  expect(outline(again)).not.toContain("from a ");
+  expect(outline(again)).not.toContain("from b "); // stopped at the first of the other session's changes
+});
+
+test("two live sessions under one peer name both type, and both are told the name is in use", async () => {
+  const relay = createRelay();
+  const [one, two] = [open("a"), open("a")];
+  const errors: [unknown[], unknown[]] = [[], []];
+  caught(relay, one, errors[0]);
+  caught(relay, two, errors[1]);
+  await tick();
+  caret(one, 1, 0); one.type("tab one ");
+  caret(two, 2, 0); two.type("tab two ");
+  await tick();
+  for (const e of errors) {
+    expect(e.length).toBeGreaterThan(0);
+    expect(e.map(String)).toEqual(e.map(() => expect.stringMatching(REUSE)));
+  }
+  expect(outline(one)).not.toContain("tab two");
+  expect(outline(two)).not.toContain("tab one");
+});
+
+test("the link stays stopped at the reused name's change: a later receive throws again", async () => {
+  const relay = createRelay();
+  const [one, two] = [open("a"), open("a")];
+  direct(relay, two);
+  caret(two, 1, 0); two.type("tab two ");
+  const errors: unknown[] = [];
+  const link = caught(relay, one, errors);
+  await tick();
+  expect(errors.map(String)).toEqual([expect.stringMatching(REUSE)]);
+  expect(() => link.receive(relay.log[0]!)).toThrow(REUSE);
+  expect(outline(one)).not.toContain("tab two");
+});
+
+test("no false alarm: closing a link and connecting the same editor again replays its own changes without a reuse error", async () => {
+  const relay = createRelay();
+  const [a, b] = [open("a"), open("b")];
+  const errors: unknown[] = [];
+  const first = caught(relay, a, errors);
+  direct(relay, b);
+  await tick();
+  caret(a, 1, 0); a.type("before close ");
+  caret(b, 2, 0); b.type("from b ");
+  await tick();
+  first.close();
+  caught(relay, a, errors); // replays the log from the start, a's own changes in it
+  await tick();
+  caret(a, 3, 0); a.type("after ");
+  await tick();
+  expect(errors).toEqual([]);
+  same([a, b]);
+  expect(serialize(a.doc).split('"text":"before close "')).toHaveLength(2);
 });
 
 test("duplicates, gaps and reordering: each logged change is applied once, in log order", () => {
@@ -253,38 +332,32 @@ test("a message the link cannot read throws and loses nothing it holds", () => {
 });
 
 test("past the id guard, a change logged twice under two ids still lands once: apply refuses the repeat", async () => {
-  // A transport that sends every change twice, the copy under a fresh id, so the link's id guard
-  // cannot tell them apart and each copy reaches applyExternal.
+  // `b` is handed every change `a` logged twice, the copy re-tagged with a fresh id and its own
+  // number, so the link's id guard cannot tell them apart and each copy reaches applyExternal. (A
+  // copy of `b`'s OWN change under a fresh id would instead be reported as its peer name in use by
+  // another session: a re-tagged message and a reused name look the same to a link.)
   const relay = createRelay();
-  const twice = (editor: Editor): Link => {
-    let link: Link | undefined;
-    const conn = relay.connect((m) => link!.receive(m));
-    let n = 0;
-    link = connect(editor, {
-      send: (m) => {
-        conn.receive(m);
-        const o = JSON.parse(m) as Record<string, unknown>;
-        if (typeof o["id"] === "string") conn.receive(JSON.stringify({ ...o, id: `copy-${++n}-${o["id"]}` }));
-      },
-    });
-    return link;
-  };
-  const [a, b, c] = [open("a"), open("b"), open("c")];
-  for (const e of [a, b, c]) twice(e);
-  await tick();
+  const a = open("a");
+  direct(relay, a);
   caret(a, 1, 0); a.type("Alpha ");
-  caret(b, 2, 0); b.type("Bravo ");
-  caret(c, 3, 5); insertTable(c);
+  caret(a, 3, 5); insertTable(a);
   range(a, 1, 0, 5); a.run(toggleMark(marks.bold));
-  caret(b, 2, 2); b.run(setBlockType(blocks["heading-2"]));
+  caret(a, 2, 2); a.run(setBlockType(blocks["heading-2"]));
   a.undo();
+  a.redo();
   await tick();
-  same([a, b, c]);
-  expect(relay.log.length).toBeGreaterThan(10);
-  const bytes = serialize(a.doc);
+  const b = open("b");
+  const link = connect(b, { send: () => {} });
+  relay.log.forEach((m, i) => {
+    const o = JSON.parse(m) as Record<string, unknown>;
+    link.receive(JSON.stringify({ ...o, seq: 2 * i + 1 }));
+    link.receive(JSON.stringify({ ...o, seq: 2 * i + 2, id: `copy-${String(o["id"])}` }));
+  });
+  same([a, b]);
+  const bytes = serialize(b.doc);
   expect(bytes.split('"text":"Alpha "')).toHaveLength(2); // once
   expect(bytes.split('"islandType":"table"')).toHaveLength(2);
-  expect(outline(a)).toContain('heading-2 "Bravo Second paragraph."');
+  expect(outline(b)).toContain('heading-2 "Second paragraph."');
 });
 
 test("a link's own changes come back from the relay and are not applied twice", async () => {
