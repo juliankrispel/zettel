@@ -66,6 +66,12 @@ const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefine
   const absent = targets.filter((id) => doc.store.offsetOf(id) === null).length;
   if (absent > 0) report("target-absent", `${absent} of ${targets.length} delete/revive ids not in doc`);
   if (first === undefined) return absent > 0 && absent === targets.length && !op.insert ? undefined : op;
+  const held = heldId(doc.store, op.insert!.content);
+  if (held !== undefined) {
+    report("already-applied", `insert of ${at(first)}…, and the doc already holds ${at(held)}`);
+    const { insert: _, ...rest } = op;
+    return targets.length > 0 ? rest : undefined;
+  }
   const after = effectiveAfter(doc.store, op.insert!.after, first);
   if (after === undefined) {
     report("anchor-absent", `insert after ${at(op.insert!.after as PositionId)}, not in doc`);
@@ -73,6 +79,18 @@ const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefine
     return targets.length > 0 ? rest : undefined;
   }
   return after === op.insert!.after ? op : { ...op, insert: { ...op.insert!, after } };
+};
+
+// The first position of `content` the store has ever held (a tombstone counts), if any. Every
+// position is asked, not only the first, so an insert only some of whose ids the doc holds is
+// found too.
+const heldId = (store: RunStore, content: readonly Run[]): PositionId | undefined => {
+  for (const r of content)
+    for (let i = 0; i < runLength(r); i++) {
+      const id = idOfPositionInRun(r, i);
+      if (store.offsetOf(id) !== null) return id;
+    }
+  return undefined;
 };
 
 // Steps past the atoms after `after` that outrank `first`: concurrent siblings at this anchor,
@@ -118,7 +136,20 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps };
   }
 
-  if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, { ...op.markOp, id: txnStamp(op.markOp.id, clock) }] };
+  if (op.op === "mark") {
+    // A mark op is one id, whatever clock stamps it. Looking for it is folded into the copy the
+    // log needs anyway, so a mark change still walks the log once.
+    const { peer, counter } = op.markOp.id;
+    const n = doc.markOps.length;
+    const markOps = new Array<MarkOp>(n + 1);
+    for (let i = 0; i < n; i++) {
+      const m = doc.markOps[i]!;
+      if (m.id.counter === counter && m.id.peer === peer) return skip("already-applied", `mark ${at(op.markOp.id)} is in the doc's mark log`);
+      markOps[i] = m;
+    }
+    markOps[n] = { ...op.markOp, id: txnStamp(op.markOp.id, clock) };
+    return { ...doc, markOps };
+  }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.

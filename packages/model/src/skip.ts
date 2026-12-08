@@ -41,7 +41,13 @@ export type SkipCode =
   // revives still apply.
   | "anchor-absent"
   // A splice deleting or reviving ids the doc does not hold. The ids it does hold still apply.
-  | "target-absent";
+  | "target-absent"
+  // A change the doc already holds: a splice inserting ids the doc has seen (live or deleted),
+  // or a mark change whose id is in the doc's mark log, whatever clock it carries. Applying it
+  // again would add a second copy, so it is not applied; a splice's deletes and revives still
+  // apply. An insert only some of whose ids the doc holds is refused whole. `detail` names the
+  // first id found.
+  | "already-applied";
 
 export interface Skip {
   readonly code: SkipCode;

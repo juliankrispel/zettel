@@ -221,6 +221,41 @@ test("a message the link cannot read throws and loses nothing it holds", () => {
   same([a, b]);
 });
 
+test("past the id guard, a change logged twice under two ids still lands once: apply refuses the repeat", async () => {
+  // A transport that sends every change twice, the copy under a fresh id, so the link's id guard
+  // cannot tell them apart and each copy reaches applyExternal.
+  const relay = createRelay();
+  const twice = (editor: Editor): Link => {
+    let link: Link | undefined;
+    const conn = relay.connect((m) => link!.receive(m));
+    let n = 0;
+    link = connect(editor, {
+      send: (m) => {
+        conn.receive(m);
+        const o = JSON.parse(m) as Record<string, unknown>;
+        if (typeof o["id"] === "string") conn.receive(JSON.stringify({ ...o, id: `copy-${++n}-${o["id"]}` }));
+      },
+    });
+    return link;
+  };
+  const [a, b, c] = [open("a"), open("b"), open("c")];
+  for (const e of [a, b, c]) twice(e);
+  await tick();
+  caret(a, 1, 0); a.type("Alpha ");
+  caret(b, 2, 0); b.type("Bravo ");
+  caret(c, 3, 5); insertTable(c);
+  range(a, 1, 0, 5); a.run(toggleMark(marks.bold));
+  caret(b, 2, 2); b.run(setBlockType(blocks["heading-2"]));
+  a.undo();
+  await tick();
+  same([a, b, c]);
+  expect(relay.log.length).toBeGreaterThan(10);
+  const bytes = serialize(a.doc);
+  expect(bytes.split('"text":"Alpha "')).toHaveLength(2); // once
+  expect(bytes.split('"islandType":"table"')).toHaveLength(2);
+  expect(outline(a)).toContain('heading-2 "Bravo Second paragraph."');
+});
+
 test("a link's own changes come back from the relay and are not applied twice", async () => {
   const relay = createRelay();
   const a = open("a");
