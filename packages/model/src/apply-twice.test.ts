@@ -99,3 +99,43 @@ test("partial overlap: an insert some of whose ids the doc holds is refused whol
   expect(serialize(after)).toBe(serialize(deletesOnly));
   expect(serialize(after)).not.toContain("abcde");
 });
+
+// A doc of 2,000 one-character runs on the array store (as an island slot is), where each
+// `offsetOf` is a scan of every run: a check that asked it once per pasted position cost ~40 ms
+// for a 2,000-character paste.
+const manyRuns = (): Doc => {
+  const runs = [marker(pid("m", 0), "paragraph"), ...Array.from({ length: 1999 }, (_, i) => text(pid(i % 2 === 0 ? "p" : "q", 10 + i), "a"))];
+  return doc(...runs);
+};
+const counting = (d: Doc): { doc: Doc; calls: () => number } => {
+  let n = 0;
+  const store = Object.create(d.store, { offsetOf: { value: (id: Parameters<Doc["store"]["offsetOf"]>[0]) => (n++, d.store.offsetOf(id)) } }) as Doc["store"];
+  return { doc: { ...d, store }, calls: () => n };
+};
+
+test("a large paste asks the store where its ids are a bounded number of times, not once per position", () => {
+  const d = manyRuns();
+  const paste = t(spliceAt(d, 1000, 0, [text(pid("z", 1), "x".repeat(2000))]));
+  const c = counting(d);
+  const skips: Skip[] = [];
+  const after = apply(c.doc, paste, (s) => skips.push(s));
+  expect(skips).toEqual([]);
+  expect(serialize(after)).toContain("x".repeat(2000));
+  expect(c.calls()).toBeLessThan(10);
+});
+
+test("a large paste, re-sent or partly held, is still refused whole", () => {
+  const d = manyRuns();
+  const paste = t(spliceAt(d, 1000, 0, [text(pid("z", 1), "x".repeat(2000))]));
+  const once = apply(d, paste);
+  const second: Skip[] = [];
+  expect(serialize(apply(once, paste, (s) => second.push(s)))).toBe(serialize(once));
+  expect(second.map((s) => s.code)).toEqual(["already-applied"]);
+  // Held only at z@1500, deep inside the paste's range.
+  const holding = apply(d, t(spliceAt(d, 5, 0, [text(pid("z", 1500), "Q")])));
+  const partial: Skip[] = [];
+  const after = apply(holding, t(spliceAt(holding, 1000, 0, [text(pid("z", 1), "x".repeat(2000))])), (s) => partial.push(s));
+  expect(partial.map((s) => s.code)).toEqual(["already-applied"]);
+  expect(partial[0]!.detail).toContain("z@1500");
+  expect(serialize(after)).toBe(serialize(holding));
+});
