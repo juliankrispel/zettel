@@ -316,12 +316,16 @@ export const wrapInDetails: Command = (state) => {
   return made === null || edit === null ? {} : { ...edit, selection: { anchor: { block: made.id, offset: 0 }, focus: { block: made.id, offset: summary.length } } };
 };
 
-/** Over a range, asks for a URL, showing the range's current one, and links the range to it; an
- *  empty answer removes the link. Nothing changes when the person cancels, at a cursor or island,
- *  or on a schema without the link mark. */
+/** Asks for a URL, showing the current one, and links to it; an empty answer removes the link.
+ *  Over a range it acts on the range. At a cursor inside a link it acts on that whole link, and
+ *  the cursor stays put; a cursor at a link's edge is not inside it, since text typed there is not
+ *  linked. Nothing changes when the person cancels, at any other cursor or an island, or on a
+ *  schema without the link mark. */
 export const promptLink = (ask: (current: string | undefined) => string | null = (current) => window.prompt("Link URL:", current ?? "")): Command => (state) => {
-  if (state.selection.kind !== "range" || state.schema.mark(link.name)?.value !== "string") return {};
-  const url = ask(markAt(state, link));
+  if (state.selection.kind === "island" || state.schema.mark(link.name)?.value !== "string") return {};
+  const current = markAt(state, link);
+  if (state.selection.kind === "cursor" && current === undefined) return {};
+  const url = ask(current);
   return url === null ? {} : setMark(link, url || null)(state);
 };
 

@@ -312,7 +312,7 @@ export const toolbar = (editor: Editor, into: HTMLElement): (() => void) => {
 };
 ```
 
-The kit's vocabulary is edited the same way, with its `marks`, `blocks` and commands: `editor.run(toggleMark(marks.bold))`, `editor.run(setMark(marks.link, url))` (null removes the link), `editor.run(toggleList)`, `editor.run(toggleTodoList)`, `editor.run(wrapInDetails)` and `editor.run(setBlockType(blocks.heading))`. A command does nothing for a mark or block the editor's schema does not declare. The editor also has `undo()` and `redo()`.
+The kit's vocabulary is edited the same way, with its `marks`, `blocks` and commands: `editor.run(toggleMark(marks.bold))`, `editor.run(setMark(marks.link, url))` (null removes the link; at a caret inside a link it changes that whole link, which is what the kit's Mod-k does), `editor.run(toggleList)`, `editor.run(toggleTodoList)`, `editor.run(wrapInDetails)` and `editor.run(setBlockType(blocks.heading))`. A command does nothing for a mark or block the editor's schema does not declare. The editor also has `undo()` and `redo()`.
 
 ## Two editors on one document
 

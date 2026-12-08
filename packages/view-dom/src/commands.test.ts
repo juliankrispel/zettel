@@ -293,7 +293,7 @@ test("handle.run returns whether the command had an edit", () => {
   expect(marksAt(1)["highlight"]).toBe(true);
 });
 
-test("setMark sets and removes a valued mark over a range and returns null at a cursor", () => {
+test("setMark sets and removes a valued mark over a range and returns null at a cursor outside the mark", () => {
   start(oneBlock("hello"));
   select(0, 5);
   expect(h().run(setMark(defaultMarks.link, "https://x"))).toBe(true);

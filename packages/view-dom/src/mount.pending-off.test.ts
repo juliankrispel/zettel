@@ -4,7 +4,7 @@ import { applyOp, attributesAt, createSchema, defineMark, docAtPath, doc, marker
 import { builtinIslandsForTest, figureIsland, kitDefinitions, testSchema } from "@zettel/test-islands";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { markAt, setMark, toggleMark } from "./commands.js";
+import { markAt, toggleMark } from "./commands.js";
 import { kit, marks as defaultMarks } from "@zettel/kit";
 
 // Toggling a mark off at a caret inside a run that carries it: the state a command reads says it
@@ -125,10 +125,11 @@ test("one undo takes back the typed character with the mark it was typed without
   expect([materialize(handle.getDoc()), [3, 4, 5, 6].map((o) => marksAt(o))]).toEqual([materialize(before), Array(4).fill({ bold: true })]);
 });
 
+// (`setMark` at a caret inside a mark acts on the whole mark around it: see packages/kit/src/link-at-caret.test.ts.)
 test("inside a bold link: bold off keeps the link on the typed text; the link itself is not toggled at a caret", () => {
   handle = mount(root, marked(["bold", ["link", "https://example.com"]]));
   caret(5);
-  expect([handle.run(toggleMark(defaultMarks.link, "https://example.com")), handle.run(setMark(defaultMarks.link, null))]).toEqual([false, false]);
+  expect(handle.run(toggleMark(defaultMarks.link, "https://example.com"))).toBe(false);
   offBold();
   type("x");
   expect(marksAt(5)).toEqual({ link: "https://example.com" });

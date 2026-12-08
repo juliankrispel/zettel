@@ -388,6 +388,18 @@ const carried = (state: EditorState, mark: MarkDef): unknown => {
   return first;
 };
 
+// The text around a cursor, in its block, carrying the value `markAt` reads there (the value text
+// typed at the cursor would get), as document offsets; undefined when it reads none.
+const extentAt = (state: EditorState, s: EditorSelection & { kind: "cursor" }, mark: MarkDef): readonly [number, number] | undefined => {
+  const value = carried(state, mark);
+  if (value === undefined) return undefined;
+  const first = offsetAt(state.doc, { block: s.block, offset: 0 }), end = first + s.block.length;
+  let lo = offsetAt(state.doc, s), hi = lo;
+  while (lo > first && attributesAt(state.doc, lo - 1)[mark.name] === value) lo--;
+  while (hi < end && attributesAt(state.doc, hi)[mark.name] === value) hi++;
+  return lo < hi ? [lo, hi] : undefined;
+};
+
 /** A plain mark, over a range: removed when every position has it, else added over all of it; at a
  *  cursor: toggled in the marks the next typed text gets. A mark with a value, over a range:
  *  removed when all of it carries `value`, else set to it. Null for a mark the schema does not
@@ -412,12 +424,16 @@ export function toggleMark(mark: MarkDef, value?: unknown): Command {
   };
 }
 
-/** Over a range: sets the mark's value on all of it, or removes the mark for null. Null for a mark
- *  the schema does not declare, or a value of another type than it declares. */
+/** Sets the mark's value, or removes the mark for null: over a range, on all of it; at a cursor
+ *  where `markAt` reads a value, on the text around the cursor in its block that carries that
+ *  value. Null at any other cursor, for a mark the schema does not declare, or a value of another
+ *  type than it declares. */
 export const setMark = <V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V> | null): Command => (state) => {
   const { doc, schema, selection: s } = state;
-  if (s.kind !== "range" || (value === null ? state.schema.mark(mark.name) === undefined : !declares(state, mark, value))) return null;
-  const lo = offsetAt(doc, s.start), hi = offsetAt(doc, s.end);
+  if (s.kind === "island" || (value === null ? state.schema.mark(mark.name) === undefined : !declares(state, mark, value))) return null;
+  const span = s.kind === "range" ? [offsetAt(doc, s.start), offsetAt(doc, s.end)] as const : extentAt(state, s, mark);
+  if (span === undefined) return null;
+  const [lo, hi] = span;
   const op = value === null
     ? removeMark(doc, lo, hi, mark.name, state.id(), undefined, schema)
     : addMark(doc, lo, hi, mark.name, state.id(), value, undefined, schema);
