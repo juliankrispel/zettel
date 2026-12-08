@@ -41,12 +41,9 @@ test("code is non-expanding at its right edge, so typing after inline code exits
 });
 
 import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";
-import { schemaOf } from "@zettel/editor";
-import { kit } from "@zettel/kit";
 import { marker } from "./fixtures.js";
 import { offsetOf } from "./doc.js";
-
-const defaultSchema = schemaOf(kit);
+// That the kit registers suggest-insert and suggest-delete non-expanding is in packages/kit/src/marks.test.ts.
 
 test("turnInto overrides a marker's block type via a mark", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));
@@ -113,15 +110,6 @@ test("resolving a doc's marks happens once for the doc, not once per offset aske
   // And asking again costs nothing at all.
   attributesAt(counting, 2);
   expect(lookups, "a fifth question about the same doc must resolve nothing new").toBe(afterFour);
-});
-
-test("suggest-insert and suggest-delete are registered non-expanding (spec §3.1)", () => {
-  // A proposal names a span; a human typing at its edge must not grow it. Same reason
-  // `in-reply-to` is pinned: the expanding default would let a mark over an empty span swallow
-  // whatever is typed next.
-  expect(defaultSchema.markBias("suggest-insert")).toEqual({ startBias: "before", endBias: "after" });
-  expect(defaultSchema.markBias("suggest-delete")).toEqual({ startBias: "before", endBias: "after" });
-  expect(defaultSchema.markBias("some-unknown-mark")).toEqual({ startBias: "after", endBias: "before" }); // control
 });
 
 test("a doc that has actually changed is resolved afresh, not answered from the old one", () => {
