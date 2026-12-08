@@ -93,6 +93,11 @@ const spell = (key: string): string => {
   throw new Error(`keymap: cannot read the key "${key}": write Mod-, Alt-, Shift- in that order, then the key, input: and a beforeinput type, or text: and the typed text`);
 };
 
+/** Binds each key to its commands, asked in order until one returns an edit. A key is `Mod-`,
+ *  `Alt-`, `Shift-` in that order, then the key as `KeyboardEvent.key` names it (`"Enter"`,
+ *  `"Mod-b"`); `input:` and a `beforeinput` type; or `text:` and the text about to be typed. `Mod`
+ *  is Cmd or Ctrl: a keydown with either held reads as `Mod`, on every platform. Throws for a key
+ *  written any other way. */
 export const keymap = (bindings: Record<string, readonly Command[]>): Keymap => {
   const out: Record<string, readonly Command[]> = Object.create(null);
   for (const [key, commands] of Object.entries(bindings)) {
@@ -278,8 +283,9 @@ export const removeBlock = (state: EditorState, block: BlockHandle): Edit | null
   return { ops: [spliceAt(state.doc, off, 1, [], undefined, undefined, state.id())] };
 };
 
-// `block` becomes a `def` where it stands, its text, attributes and children kept. Null when the
-// schema does not declare `def`, and for a block the document has deleted.
+/** `block` becomes a `def` where it stands, its text, attributes and children kept. The edit names
+ *  no selection, so the caret stays where it was, in the same block. Null when the schema does not
+ *  declare `def`, and for a block the document has deleted. */
 export const retype = (state: EditorState, block: BlockHandle, def: BlockDef): Edit | null =>
   state.schema.block(def.name) === undefined || liveAt(state.doc, block.id) === null ? null : { ops: [turnInto(state.doc, block.id, def.name, state.id())] };
 

@@ -34,7 +34,8 @@ export { markdownPaste } from "./markdown-paste.js";
 export { markdownWriter, type MarkdownWriter, type BlockWriter, type MarkWriter } from "./markdown/index.js";
 
 /** The document as Markdown, read against `schema` (the kit's when omitted). `writers` spell the
- *  host's own blocks and marks; what has no spelling is told to `onSkip`. */
+ *  host's own blocks and marks; what has no spelling is told to `onSkip`. Blocks are separated by
+ *  a blank line, and the text ends with a newline; with no blocks to write, it is `""`. */
 export const toMarkdown = (doc: Doc, opts: { readonly schema?: Schema | undefined; readonly writers?: readonly MarkdownWriter[] | undefined; readonly onSkip?: SkipSink | undefined } = {}): string =>
   markdownOf(doc, { ...opts, schema: opts.schema ?? kitSchema });
 
