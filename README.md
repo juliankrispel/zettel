@@ -338,7 +338,7 @@ export const pair = (left: HTMLElement, right: HTMLElement): [Editor, Editor] =>
 
 ## Sync through a relay
 
-`connect(editor, { send })` from `@zettel/sync` keeps a mounted editor in step with every other editor on a relay. It sends each change the editor commits, undo and redo included, through `send`, and you hand it each message the relay sends with `link.receive(message)`. When a connection is lost, open a new one and call `link.reconnect(send)`: the link catches up on what it missed and sends again what the relay did not get. `link.close()` stops it. Every editor must start from the same document. An editor that joins later catches up from the whole log. In `src/readme/sync.ts`:
+`connect(editor, { send })` from `@zettel/sync` keeps a mounted editor in step with every other editor on a relay. It sends each change the editor commits, undo and redo included, through `send`, and you hand it each message the relay sends with `link.receive(message)`. When a connection is lost, open a new one and call `link.reconnect(send)`: the link catches up on what it missed and sends again what the relay did not get. `link.close()` stops it; close the link before you destroy the editor. Every editor must start from the same document. An editor that joins later catches up from the whole log. In `src/readme/sync.ts`:
 
 <!-- source: packages/outsider-probe/src/readme/sync.ts -->
 ```ts

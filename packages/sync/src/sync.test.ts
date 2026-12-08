@@ -150,6 +150,11 @@ test("a reloaded editor that reuses its peer name catches up, and its new change
   await tick();
   same([again, b]);
   expect(outline(b)).toContain("after reload from a ");
+  // The reloaded editor made its new ids past the ones it made before: no id is used twice.
+  const ids = [...again.doc.store.runs()].flatMap((r) =>
+    r.kind === "text" ? [...r.text].map((_, i) => `${r.startId.peer}@${r.startId.counter + i}`) : [`${r.id.peer}@${r.id.counter}`]);
+  expect(ids.length).toBeGreaterThan(60);
+  expect(new Set(ids).size).toBe(ids.length);
 });
 
 test("duplicates, gaps and reordering: each logged change is applied once, in log order", () => {
