@@ -25,9 +25,9 @@
 // right while the model is empty. Asserting on rendered text would pass while the bug stands.
 // Every assertion below reads the MODEL (`editor.doc`) or the block structure the model owns.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
-import { materialize, sumTree, type Doc } from "@zettel/model";
+import { isDeleted, materialize, sumTree, type Doc } from "@zettel/model";
 import { blocks as defaultBlocks, kit, setBlockType } from "@zettel/kit";
-import { createEditor, walkBlocks, type Editor } from "./index.js";
+import { createEditor, project, type BlockNode, type Editor } from "./index.js";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -50,7 +50,8 @@ const caretAtStart = (host: HTMLElement): void => {
 };
 
 /** Blocks the model actually owns -- not what the DOM happens to be showing. */
-const modelBlocks = (e: Editor) => walkBlocks(e.doc);
+const modelBlocks = (e: Editor): BlockNode[] =>
+  project(e.doc, undefined, { schema: e.schema }).children.filter((c): c is BlockNode => c.kind === "block");
 
 // IMPLEMENTED in packages/editor-core's createTxnLoop. NOT in @zettel/editor. The repair must mint a block,
 // `MountHandle` exposes no allocator, and `dispatch` takes caller-minted ops -- so repairing
@@ -91,16 +92,16 @@ test("a block feature applies in a repaired document", () => {
   editor.run(setBlockType(defaultBlocks.heading));
   const blocks = modelBlocks(editor);
   expect(blocks).toHaveLength(1);
-  expect(blocks[0]!.type, "no block at the caret to turn into a heading").toBe("heading");
+  expect(blocks[0]!.blockType, "no block at the caret to turn into a heading").toBe("heading");
 });
 
 // The minted block must be REAL -- owned by the model, with an id -- not a shadow the DOM shows
 // and the record cannot name. That is the whole difference between this fix and the defect.
-test("the minted block is owned by the model, with a resolvable handle", () => {
+test("the minted block is owned by the model, with a live id", () => {
   editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   const blocks = modelBlocks(editor);
-  expect(blocks[0]!.key, "the minted block has no handle, so nothing can name it").toBeTruthy();
-  expect(editor.resolveBlockHandle(blocks[0]!.key)?.exact).toBe(true);
+  expect(blocks[0]!.id, "the minted block has no id, so nothing can name it").toBeTruthy();
+  expect(isDeleted(editor.doc, blocks[0]!.id)).toBe(false);
 });
 
 

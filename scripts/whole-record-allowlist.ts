@@ -48,8 +48,4 @@ export const EXPIRY_ANCHORS: Record<ExpiryToken, readonly Anchor[]> = {
   "audit-row-1-fallback": [],
 };
 
-export const ALLOWLIST: readonly AllowRow[] = [
-  { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },
-  { file: "packages/editor/src/editor.ts", callee: "effectiveBlockTypes", count: 2, rowClass: "migrate", receipt: "audit row 2 -- O(record) fold, cost class stated in the row" },
-  { file: "packages/editor/src/editor.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "audit row 2" },
-];
+export const ALLOWLIST: readonly AllowRow[] = [];

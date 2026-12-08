@@ -1,17 +1,9 @@
-import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defineBlock, apply, tx, highClock, pidEquals, type BlockDef, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { createAllocator, marker, sumTree, createSchema, defineBlock, apply, tx, highClock, pidEquals, type BlockDef, type Definitions, type Doc, type Op, type Transaction, type Allocator, type SkipSink, type Schema } from "@zettel/model";
 import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 
-/** A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
- *  offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
- *  (doc-offset [from,to) + className) once per block, via each block's content-start
- *  offset (the marker's own offset + 1). */
-export type TokenRange = { readonly from: number; readonly to: number; readonly className: string };
-/** A tokenizer: given a block's plain text, the ranges of it to decorate. */
-export type Tokenize = (text: string) => readonly TokenRange[];
-
-/** An editor made by `createEditor`. Every member but `peer`, `schema`, `doc`, `mount`, `destroy`,
- *  `decorate` and `retokenized` throws until `mount` is called. */
+/** An editor made by `createEditor`. Every member but `peer`, `schema`, `doc`, `mount` and
+ *  `destroy` throws until `mount` is called. */
 export interface Editor {
   /** This editor's peer name: the name in every id it makes. */
   readonly peer: string;
@@ -73,21 +65,6 @@ export interface Editor {
   activeSelection(): ActiveSelection | null;
   /** Takes the editor out of its element. */
   destroy(): void;
-  /** A string naming the block at document `offset` that stays valid across edits; null at
-   *  offset 0. Turn it back into an offset with `resolveBlockHandle`. */
-  blockHandleAt(offset: number): string | null;
-  /** Where the block `token` names is now: `exact` with its offset while the document holds it;
-   *  not `exact`, with the offset it collapsed to, once deleted; null when the document never held
-   *  it. Throws for a token `blockHandleAt` could not have made. */
-  resolveBlockHandle(token: string): { position: number; exact: boolean } | null;
-  /** Paints each block of type `blockType` with the classes `tokenize` returns for its text. A
-   *  block is tokenized again only when its text changes. Takes effect at the next redraw; may be
-   *  called before `mount`. A second call for one type replaces the first. */
-  decorate(blockType: string, tokenize: Tokenize): void;
-  /** For tests: how many times a `tokenize` has run. */
-  retokenized(): number;
-  /** For tests: how many changes the browser made to the editor's DOM that the editor did not. */
-  escapes(): number;
 }
 
 const genPeer = (): string =>
@@ -157,144 +134,6 @@ const landed = (vocabulary: Vocabulary | undefined, command: Command, text: stri
   return ops.length === 0 ? empty : apply(empty, tx({ origin: "user", peer: "seed", clock: highClock(empty) + 1 }, ...ops));
 };
 
-// DELIBERATELY NOT `export type { BlockSpan } from "@zettel/model"`. Task 3's plan
-// (pre-Task-7) called for that re-export, but Task 7 split the model's `BlockSpan`
-// into `structuralType`/`effectiveType` and dropped the single `type` field this
-// local shape still has. `walkBlocks` below is row 2, a separately scheduled
-// migration -- it and every one of its own callers here (`blockKeyAt`,
-// `boundaryAfterBlock`, the `decorationsProvider` loop) read `.type`, produced by
-// an O(record) walk over `effectiveBlockTypes`, not `Reading`. MEASURED, not
-// asserted: swapping this interface for the model's re-export and running
-// `tsc -b` produces FIVE errors, not zero. Named by SYMBOL rather than line, because
-// a line number drifts on the next unrelated edit to this file and goes wrong
-// silently, where a symbol that stops existing goes wrong loudly (this exact
-// comment carried stale line numbers once already -- see the fix-round history in
-// the Task 3 report): `WalkedBlock extends Omit<BlockSpan, "type">` (below) demands
-// `structuralType`/`effectiveType` on every value `walkBlocks` pushes into its
-// `blocks: WalkedBlock[]` array, and the `MutableWalkedBlock` values it actually
-// pushes there have neither ("missing structuralType, effectiveType", both of
-// `walkBlocks`'s own `blocks.push(current)` call sites); the `decorationsProvider`
-// closure's `block.type` read (its `tokenizers.get(block.type)` lookup) no longer
-// resolves ("Property 'type' does not exist"); and `decoration.test.ts`'s two
-// `walkBlocks(...)[0]?.type` assertions fail the same way. The re-export would not
-// merely misdescribe what `walkBlocks` returns -- it does not compile, in this file
-// or its test. This local interface stays until `walkBlocks` itself migrates onto
-// `Reading` (row 2); it should die WITH that migration, not be discovered stale by
-// a future `tsc -b` failure the way this decision itself was probed.
-/** One block's identity (its marker's serialized PositionId -- stable across
- *  edits, since an edit never changes a live marker's own id), effective
- *  blockType, plain text content, and content-start doc offset (the marker's
- *  own offset + 1 -- text immediately follows the marker it belongs to). */
-export interface BlockSpan {
-  readonly key: string;
-  readonly type: string;
-  readonly text: string;
-  readonly contentStart: number;
-}
-
-interface WalkedBlock extends Omit<BlockSpan, "type"> {
-  readonly markerOffset: number;
-  readonly markerType: string;
-}
-
-interface MutableWalkedBlock {
-  readonly key: string;
-  text: string;
-  readonly contentStart: number;
-  readonly markerOffset: number;
-  readonly markerType: string;
-}
-
-const lowerBound = (values: readonly number[], needle: number): number => {
-  let lo = 0;
-  let hi = values.length;
-  while (lo < hi) {
-    const mid = lo + Math.floor((hi - lo) / 2);
-    if (values[mid]! < needle) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-};
-
-// `blockTypeAt()` is the general-purpose point query: it folds every mark and
-// resolves every live claim. Calling it once per marker made ordinary typing
-// O(blocks * marks), including comment anchors unrelated to block type. This
-// batch form preserves its LWW result for every marker while resolving only
-// live blockType claims once per projection. Known caller: `walkBlocks` below.
-const effectiveBlockTypes = (doc: Doc, blocks: readonly WalkedBlock[]): ReadonlyMap<number, string> => {
-  const retired = retiredSet(doc.markOps);
-  const markerOffsets = blocks.map((block) => block.markerOffset);
-  const winners = new Map<number, MarkOp>();
-  for (const op of doc.markOps) {
-    if (op.type !== "blockType" || !isLiveClaim(op, retired)) continue;
-    const from = resolveAnchor(doc, op.start);
-    const to = resolveAnchor(doc, op.end);
-    for (let i = lowerBound(markerOffsets, from); i < blocks.length && markerOffsets[i]! < to; i++) {
-      const markerOffset = markerOffsets[i]!;
-      const previous = winners.get(markerOffset);
-      if (previous === undefined || stampCompare(op.id, previous.id) > 0) winners.set(markerOffset, op);
-    }
-  }
-  const out = new Map<number, string>();
-  for (const [markerOffset, op] of winners)
-    if (op.action === "add" && typeof op.value === "string") out.set(markerOffset, op.value);
-  return out;
-};
-
-/** Walks `doc.store.runs()` once, in document order, mirroring segment.ts's own
- *  rule for what starts a block: a live marker starts a new block at its
- *  offset; every following live TEXT run (until the next marker) is that
- *  block's content. Islands/inline-objects occupy one offset each but
- *  contribute no text (a decorated block is plain-text-only, same scope as
- *  segment.ts's per-block text). Doc-only, no view/model-mutation: pure read. */
-export const walkBlocks = (doc: Doc): BlockSpan[] => {
-  const blocks: WalkedBlock[] = [];
-  let current: MutableWalkedBlock | null = null;
-  let offset = 0;
-  for (const r of doc.store.runs()) {
-    if (r.deleted) continue; // tombstone: invisible, contributes no live offset
-    if (r.kind === "marker") {
-      if (current) blocks.push(current);
-      current = {
-        key: serializePositionId(r.id), text: "", contentStart: offset + 1,
-        markerOffset: offset, markerType: r.markerType,
-      };
-      offset += 1;
-      continue;
-    }
-    if (r.kind === "text") {
-      if (current) current.text += r.text;
-      offset += r.text.length;
-      continue;
-    }
-    offset += 1; // island / inline-object: one live position, no text contribution
-  }
-  if (current) blocks.push(current);
-  const types = effectiveBlockTypes(doc, blocks);
-  return blocks.map(({ markerOffset, markerType, ...block }) => ({
-    ...block,
-    type: types.get(markerOffset) ?? markerType,
-  }));
-};
-
-/** Stable marker identity for the block containing a model offset. */
-export const blockKeyAt = (doc: Doc, offset: number): string | null => {
-  let found: BlockSpan | null = null;
-  for (const block of walkBlocks(doc)) {
-    if (block.contentStart > offset) break;
-    found = block;
-  }
-  return found?.key ?? null;
-};
-
-/** Current insertion boundary immediately after a stable block marker. */
-export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
-  const blocks = walkBlocks(doc);
-  const index = blocks.findIndex((block) => block.key === key);
-  if (index < 0) return null;
-  return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
-};
-
 /** What `createEditor` takes: a vocabulary, and how the editor starts and behaves. */
 export interface EditorOptions extends Vocabulary {
   /** This editor's peer name; a random one when omitted. Two editors on one document need two. */
@@ -307,7 +146,7 @@ export interface EditorOptions extends Vocabulary {
    *  could not apply, a drawing hook that threw, an input it cancelled. Nothing is told when
    *  omitted. */
   readonly onSkip?: SkipSink | undefined;
-  /** Classes painted over ranges of the document, asked at each redraw, beside `decorate`'s. */
+  /** Classes painted over ranges of the document, asked at each redraw; none when omitted. */
   readonly decorations?: ((doc: Doc) => readonly Decoration[]) | undefined;
   /** Which top-level blocks are drawn, by type; every block when omitted. A block not drawn has no
    *  caret and is not changed. */
@@ -335,63 +174,14 @@ export const createEditor = (opts?: EditorOptions): Editor => {
     return handle;
   };
 
-  // `decorate()`'s registry -- effective blockType -> tokenize. Callable
-  // before OR after mount (see the Editor.decorate doc comment); the
-  // decorations provider below reads it live on every project() call, so a
-  // tokenizer registered pre-mount is already in effect for the initial
-  // render, and one registered post-mount takes effect on the next edit.
-  const tokenizers = new Map<string, Tokenize>();
-  // Per-block memo: blockKey -> the text `tokenize()` last saw + the ranges it
-  // returned. A block whose CURRENT text still matches the cached text is a
-  // memo hit (reuse `ranges`, no retokenize) -- this is the incrementality
-  // guarantee (retokenized rises only for blocks whose text actually changed
-  // since their last tokenize). Entries for blocks no longer in the doc are
-  // simply never read again (harmless, bounded by live edit history's block
-  // churn -- not pruned, same spirit as other append-only session state here
-  // like undoStack).
-  const memo = new Map<string, { text: string; ranges: readonly TokenRange[] }>();
-  let retokenizedCount = 0;
-
-  // The decorations provider handed to `mount` (Task 4's wiring): walks every
-  // block in `d`, and for each one whose effective type has a registered
-  // tokenizer, consults the memo -- reusing cached ranges on a text-unchanged
-  // hit, else calling `tokenize` and counting a retokenize. Each returned
-  // LOCAL range (offsets within the block's own text) is mapped to a real
-  // doc-offset `Decoration` via `contentStart + local offset`.
-  const decorationsProvider = (d: Doc): readonly Decoration[] => {
-    const out: Decoration[] = [];
-    for (const block of walkBlocks(d)) {
-      const tokenize = tokenizers.get(block.type);
-      if (!tokenize) continue;
-      const cached = memo.get(block.key);
-      let ranges: readonly TokenRange[];
-      if (cached && cached.text === block.text) {
-        ranges = cached.ranges;
-      } else {
-        ranges = tokenize(block.text);
-        memo.set(block.key, { text: block.text, ranges });
-        retokenizedCount++;
-      }
-      for (const r of ranges) out.push({ from: block.contentStart + r.from, to: block.contentStart + r.to, className: r.className });
-    }
-    return out;
-  };
-
   const editor: Editor = {
     get peer() { return peer; },
     get schema() { return schema; },
     get doc() { return handle ? handle.getDoc() : seed; },
     mount(el) {
-      // Concatenate the tokenizer-driven decorations with the caller's pass-through (if
-      // any) -- `buildClassAt` (projection/segment.ts) merges overlapping classNames per
-      // offset additively, so this is safe even where both providers cover the same range.
-      const consumerDecorations = opts?.decorations;
-      const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
-        ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
-        : decorationsProvider;
       const mountOpts: {
         peer: string;
-        decorations: (doc: Doc) => readonly Decoration[];
+        decorations?: (doc: Doc) => readonly Decoration[];
         alloc?: Allocator;
         showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
@@ -399,8 +189,9 @@ export const createEditor = (opts?: EditorOptions): Editor => {
         schema: Schema;
         views: readonly View[];
         keys: readonly Keymap[];
-      } = { peer, decorations, schema, views, keys: opts?.keys ?? [], paste: opts?.paste ?? [defaultPaste()] };
+      } = { peer, schema, views, keys: opts?.keys ?? [], paste: opts?.paste ?? [defaultPaste()] };
       mountOpts.alloc = alloc;
+      if (opts?.decorations !== undefined) mountOpts.decorations = opts.decorations;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       handle = mount(el, seed, mountOpts);
@@ -455,18 +246,7 @@ export const createEditor = (opts?: EditorOptions): Editor => {
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },
     activeSelection() { return need().activeSelection(); },
-    blockHandleAt(offset) {
-      const d = need().getDoc();
-      const m = d.store.blockAt(offset);
-      return m === null ? null : serializePositionId(m);
-    },
-    resolveBlockHandle(token) {
-      return resolveBlock(need().getDoc(), parsePositionId(token));
-    },
     destroy() { handle?.destroy(); handle = null; },
-    decorate(blockType, tokenize) { tokenizers.set(blockType, tokenize); },
-    retokenized() { return retokenizedCount; },
-    escapes() { return need().escapes(); },
   };
   return editor;
 };

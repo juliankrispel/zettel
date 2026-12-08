@@ -2,7 +2,8 @@
 // `createEditor()` alone is a plain-text editor: one block type, `text`, and no marks.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { materialize } from "@zettel/model";
-import { createEditor, walkBlocks, type Editor } from "./index.js";
+import { createEditor, type Editor } from "./index.js";
+import { outline } from "./testing.js";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -14,7 +15,7 @@ test("createEditor() mounts, types, and Enter splits the text into a second text
   editor.type("hello");
   el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true }));
   editor.type("world");
-  expect(walkBlocks(editor.doc).map((b) => [b.type, b.text])).toEqual([["text", "hello"], ["text", "world"]]);
+  expect(outline(editor)).toBe('text "hello"\ntext "world"');
   expect(materialize(editor.doc)).toBe(" hello world");
 });
 

@@ -3,7 +3,8 @@
 // island views: a Markdown image is its alt text unless the host lists the figure.
 import { expect, test } from "vitest";
 import type { IslandRun } from "@zettel/model";
-import { walkBlocks, type Doc } from "@zettel/editor";
+import { createEditor, type Doc } from "@zettel/editor";
+import { outline } from "@zettel/editor/testing";
 import { figure } from "@zettel/test-islands";
 import { fromMarkdown, kit } from "./index.js";
 
@@ -24,7 +25,7 @@ const islands = (d: Doc): IslandRun[] => [...d.store.runs()].filter((r): r is Is
 test("a Markdown image reads as its alt text when the figure is not listed", () => {
   const d = fromMarkdown(IMAGE);
   expect(islands(d)).toEqual([]);
-  expect(walkBlocks(d).map((b) => [b.type, b.text])).toEqual([["paragraph", "diagram"]]);
+  expect(outline(createEditor({ ...kit, doc: d }))).toBe('paragraph "diagram"');
 });
 
 test("a Markdown image reads as a figure when the host lists the figure's view", () => {
