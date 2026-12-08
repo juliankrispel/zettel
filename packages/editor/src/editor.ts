@@ -9,12 +9,18 @@ import type { Decoration } from "@zettel/projection";
 export type TokenRange = { readonly from: number; readonly to: number; readonly className: string };
 export type Tokenize = (text: string) => readonly TokenRange[];
 
+/** An editor made by `createEditor`. Every member but `peer`, `schema`, `doc`, `mount`, `destroy`,
+ *  `decorate` and `retokenized` throws until `mount` is called. */
 export interface Editor {
+  /** This editor's peer name: the name in every id it makes. */
   readonly peer: string;
   /** The schema this editor reads and edits against. */
   readonly schema: Schema;
+  /** The document as it is now; before `mount`, the starting document. */
   readonly doc: Doc;
+  /** Draws the document into `el` and makes it editable. Returns this editor. */
   mount(el: HTMLElement): Editor;
+  /** Inserts `text` at the selection. */
   type(text: string): void;
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
    *  another change (an `onCommit` listener), it runs after that change and returns false. */
@@ -29,102 +35,57 @@ export interface Editor {
    *  document at a selection the change has not put back yet: where redrawing left it, which can
    *  be the start of the block. Read it again once the change is done (a `selectionchange`). */
   readonly state: EditorState | undefined;
+  /** Selects all the document's text. Where there is no text it selects no block: use `select`. */
   selectAll(): void;
+  /** Undoes this editor's last change; nothing when there is none. */
   undo(): void;
+  /** Redoes the last change `undo` undid; nothing when there is none. */
   redo(): void;
-  // Commands IN (the mount transaction seam): re-exposes
-  // MountHandle.dispatch (see @zettel/view-dom's mount.ts) -- commits a
-  // caller-built op (or ops) through the real commit/history/render/selection
-  // loop, as one undo unit. The seam a collaboration client (or any code
-  // driving the editor programmatically -- e.g. a structural table op)
-  // targets instead of re-implementing the doc/commit loop beside the editor.
-  // `opts.select` names where the caret belongs afterwards, in POST-commit offsets.
-  // Omit it only when the op leaves the positions before the caret untouched: without
-  // it the mount preserves the caret's stale NUMBER, which after a structural op lands
-  // in whatever now occupies that offset (see mount.ts's dispatch).
-  //
-  // Typed `Sel` (Pin 1, closing the KNOWN CARRY-IN this slice's Task 3 deliberately left
-  // open): this was an inline `{ lo, hi }` -- a TYPE-level instance of the same drop channel
-  // as mount.ts's old `resolveRange()`/`debugSnapshotCaretAsAnchor` annotations, since this
-  // method is a pure pass-through (`dispatch(op, opts) { need().dispatch(op, opts); }`,
-  // below) to MountHandle.dispatch, which already accepts `{ select?: Sel }`. No caller
-  // passes a `backward`-carrying Sel through this seam today, so this is a widening with no
-  // behavioral diff -- but the old narrower type would silently strip `backward` off a
-  // caller that started supplying it, exactly the hazard Pin 1 exists to close.
+  /** Commits `op` as one undo step, as an edit is committed: redrawn and handed to `onCommit`.
+   *  `opts.select` is where the selection goes, in offsets after the op. Without it the selection
+   *  keeps its offsets, which after an op that adds or removes positions before it are another
+   *  place. */
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
-  /** Commit a structural op against the outer document even when focus is inside an island slot. */
+  /** As `dispatch`, against the outer document even when the selection is in an island's slot. */
   dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
-  // Transactions OUT (the mount transaction seam): re-exposes
-  // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
-  // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
-  // comment for the full contract (no echo for applyExternal, re-entrancy queueing).
+  /** Calls `listener` with each transaction this editor commits (typing, `run`, `dispatch`, undo,
+   *  redo) and what made it; not for `applyExternal`. Returns what removes the listener. */
   onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
-  // Transactions IN (the mount transaction seam): re-exposes
-  // MountHandle.applyExternal -- integrates a peer's transaction(s) into the
-  // local doc: applies the ops, re-renders once, preserves the local caret,
-  // advances the id clock (so a later local undo still dominates an
-  // overlapping same-peer remote op), and adds NO History entry (no local
-  // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
-  // applyExternal doc comment for the full contract.
+  /** Applies another editor's transactions, in the order given, and redraws once. The selection
+   *  stays where it was; no undo step is added and no `onCommit` listener is called. Deliver each
+   *  transaction after every transaction it was made on top of. */
   applyExternal(txn: Transaction | readonly Transaction[]): void;
-  // Re-exposes MountHandle.observeIds -- advance the id
-  // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
+  /** Moves this editor's ids past every id in `txn`, without applying it: for a host that applies
+   *  transactions later. */
   observeIds(txn: Transaction | readonly Transaction[]): void;
-  // Re-exposes MountHandle.isComposing -- the ONE
-  // authority on "is a composition open right now", reaching mount's own composition gate.
-  // No consumer of this editor may keep its own tracker of composition state; this is the
-  // read side, and mount's own private compositionstart/compositionend listeners are the
-  // only write side. See mount.ts's isComposing doc comment for the full contract.
+  /** Whether an input method's composition is open. */
   isComposing(): boolean;
+  /** Calls `listener` after each redraw for a change, local or applied, and when a command arms
+   *  marks for the next typed text. Returns what removes the listener. */
   subscribe(listener: () => void): () => void;
-  // Re-render the current Doc and decoration providers without producing a transaction.
+  /** Redraws the document and its decorations, changing nothing. */
   refresh(): void;
-  // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
-  // resolvable selection (the production selection->model-offset seam --
-  // re-exposes MountHandle.selectionOffsets). This is the production path from a live
-  // Selection to a model offset a consumer building a comment op needs (buildComment's
-  // `[from, to)`), replacing the TEST/DEBUG-ONLY debugResolveDomPoint the seam-demo page
-  // could not reach (createEditor keeps its MountHandle private). A collapsed caret resolves
-  // to from === to (never null). A selection inside a table cell returns null -- the same
-  // Minor nested-host limitation as applyExternal's caret snapshot (see mount.ts).
+  /** The selection as document offsets `[from, to)`, `from === to` for a caret, `backward` when it
+   *  was made from its end; null when there is none or it is inside an island's slot. */
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   /** The selection in its owning host's local offsets; carries a non-empty path in island slots. */
   activeSelection(): ActiveSelection | null;
+  /** Takes the editor out of its element. */
   destroy(): void;
-  // A URL-safe handle for the block whose marker most closely precedes
-  // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
-  // store.blockAt). `offset` sits AT the implicit head block when no marker
-  // precedes it (e.g. offset 0, always -- nothing is ever strictly before
-  // the very first position): that block is unlinkable, so this returns
-  // null rather than a handle. Use `resolveBlockHandle` to turn the handle
-  // back into a live position later.
+  /** A string naming the block at document `offset` that stays valid across edits; null at
+   *  offset 0. Turn it back into an offset with `resolveBlockHandle`. */
   blockHandleAt(offset: number): string | null;
-  // Resolve a block handle minted by `blockHandleAt` against the CURRENT
-  // doc. {exact:true} -> the block is still live, `position` is its offset
-  // now. {exact:false} -> the block existed and died (merge/delete);
-  // `position` is the collapse point. null -> this id was never in the doc.
-  // A MALFORMED token (fails `parsePositionId`, e.g. bad base64 or a
-  // non-canonical counter) THROWS rather than returning null -- callers
-  // handling untrusted/foreign tokens must guard for that separately.
+  /** Where the block `token` names is now: `exact` with its offset while the document holds it;
+   *  not `exact`, with the offset it collapsed to, once deleted; null when the document never held
+   *  it. Throws for a token `blockHandleAt` could not have made. */
   resolveBlockHandle(token: string): { position: number; exact: boolean } | null;
-  // Registers `tokenize` as the paint-decoration source for every block whose
-  // EFFECTIVE blockType (blockTypeAt mark ?? the marker run's own markerType)
-  // equals `blockType`. Callable BEFORE mount (stored in a map the mount-time
-  // decorations provider reads) or after -- either way it takes effect on the
-  // NEXT project() call (initial mount, or the next syncDom re-project if
-  // called post-mount). Registering again for the same blockType replaces the
-  // prior tokenizer.
+  /** Paints each block of type `blockType` with the classes `tokenize` returns for its text. A
+   *  block is tokenized again only when its text changes. Takes effect at the next redraw; may be
+   *  called before `mount`. A second call for one type replaces the first. */
   decorate(blockType: string, tokenize: Tokenize): void;
-  // Cumulative count of per-block `tokenize()` calls across this editor's
-  // lifetime (mount + every edit) -- the memo-miss counter. A single-block
-  // edit must raise this by exactly 1 (that block's cached text no longer
-  // matches); an edit that never dirties a decorated block's text -- a mark
-  // toggle, a caret move, an edit to a block with no registered tokenizer --
-  // must leave it unchanged. This is the load-bearing retokenized<=dirty gate.
+  /** For tests: how many times a `tokenize` has run. */
   retokenized(): number;
-  // TEST/DEBUG ONLY, mirrors MountHandle.escapes() -- see its doc comment in
-  // @zettel/view-dom's mount.ts. Exposed here so decoration tests can assert
-  // a decorated caret's typing never slips a DOM mutation past our control.
+  /** For tests: how many changes the browser made to the editor's DOM that the editor did not. */
   escapes(): number;
 }
 
@@ -334,41 +295,33 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
   return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
 };
 
-// Create an editor of `opts`'s vocabulary: with nothing passed, plain text in `textBlock`s, with no
-// keys but core's own editing. `opts.peer` defaults to a fresh opaque id.
-export const createEditor = (opts?: Vocabulary & {
-  peer?: string;
-  doc?: Doc;
-  // The loop observes its starting doc into whichever allocator it holds. Pass one only to share
-  // it between sibling editors under one peer name; inserted ids must come from it.
-  alloc?: Allocator;
-  // Skip-sink pass-through (Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
-  // createTxnLoop's `onSkip` (see txn-loop.ts). Omitted -> silent, byte-identical to prior
-  // behavior. One sink for both Task 5's hook-containment (`hook-threw`) and a peer transaction's
-  // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/a host's
-  // peer-txn fold-in both go through.
-  onSkip?: SkipSink;
-  // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
-  // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
-  // ALONGSIDE `decorate()`'s per-blockType tokenizer decorations (below): both are
-  // consulted on every project() call and their `Decoration`s are concatenated, so a
-  // consumer can drive arbitrary-offset decorations (e.g. highlights keyed
-  // off live mark state, which isn't expressible as a per-blockType plain-text tokenizer)
-  // without losing `decorate()`'s existing paint-decoration mechanics.
-  decorations?: (doc: Doc) => readonly Decoration[];
-  // Pass-through to core view-dom `mount`'s own `showBlock` option (see mount.ts for the full
-  // contract) -- NOT a new view-dom surface, just re-exposing the existing one at this layer.
-  // A VIEW filter over top-level blockTypes: a rejected block is not rendered, has no DOM and
-  // no caret, and its model offsets are untouched (block offsets come from each block's own
-  // marker id, never from tree order). Omitted -> every block renders, unchanged.
-  showBlock?: (blockType: string) => boolean;
-  // Pass-through to core view-dom `mount`'s own `paste` option: the handlers a paste asks, in
-  // order. Omitted -> `[defaultPaste()]`: rich HTML as the views read it, else plain text.
-  paste?: readonly PasteHandler[] | undefined;
-  // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> none: core's own typing,
-  // deleting, Enter and undo only.
-  keys?: readonly Keymap[] | undefined;
-}): Editor => {
+/** What `createEditor` takes: a vocabulary, and how the editor starts and behaves. */
+export interface EditorOptions extends Vocabulary {
+  /** This editor's peer name; a random one when omitted. Two editors on one document need two. */
+  readonly peer?: string | undefined;
+  /** The starting document; one empty text block when omitted. */
+  readonly doc?: Doc | undefined;
+  /** Where new ids come from. Pass one only to share it between editors with one peer name. */
+  readonly alloc?: Allocator | undefined;
+  /** Told of what the editor did not do, with a code and why: an operation of a transaction it
+   *  could not apply, a drawing hook that threw, an input it cancelled. Nothing is told when
+   *  omitted. */
+  readonly onSkip?: SkipSink | undefined;
+  /** Classes painted over ranges of the document, asked at each redraw, beside `decorate`'s. */
+  readonly decorations?: ((doc: Doc) => readonly Decoration[]) | undefined;
+  /** Which top-level blocks are drawn, by type; every block when omitted. A block not drawn has no
+   *  caret and is not changed. */
+  readonly showBlock?: ((blockType: string) => boolean) | undefined;
+  /** The handlers a paste asks, in order; `[defaultPaste()]` when omitted: HTML as the views read
+   *  it, else plain text. */
+  readonly paste?: readonly PasteHandler[] | undefined;
+  /** The keymaps, asked in order; none when omitted, which leaves typing, deleting, Enter and undo. */
+  readonly keys?: readonly Keymap[] | undefined;
+}
+
+/** An editor of `opts`'s vocabulary, not yet drawn: call `mount`. With nothing passed, it edits
+ *  plain text in core's `textBlock`, with no keys. */
+export const createEditor = (opts?: EditorOptions): Editor => {
   // The schema is `schemaOf(opts)`, read as `editor.schema`: the vocabulary's types and nothing else.
   const schema = schemaOf(opts), views = opts?.views ?? [];
   const peer = opts?.peer ?? genPeer();

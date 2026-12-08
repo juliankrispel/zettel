@@ -1,5 +1,5 @@
 export { serialize, deserialize } from "./serialize.js";
-export { createEditor, textBlock, schemaOf, toHtml, fromHtml, docFrom, walkBlocks, blockKeyAt, boundaryAfterBlock, type Editor, type Vocabulary, type BlockSpan, type Tokenize, type TokenRange } from "./editor.js";
+export { createEditor, textBlock, schemaOf, toHtml, fromHtml, docFrom, walkBlocks, blockKeyAt, boundaryAfterBlock, type Editor, type EditorOptions, type Vocabulary, type BlockSpan, type Tokenize, type TokenRange } from "./editor.js";
 
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "@zettel/view-dom";
 export {

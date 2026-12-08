@@ -95,7 +95,7 @@ export const highlight = view(highlightDef, (color) => {
 
 ### Bind keys
 
-A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. In `keys.ts`:
+A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. In `keys.ts`:
 
 <!-- source: packages/outsider-probe/src/keys.ts -->
 ```ts
@@ -186,11 +186,11 @@ export const highlightMd = markdownWriter(highlightDef, () => ["==", "=="]);
 
 ### Put it together
 
-The package's `index.ts` exports all of it and an editor that uses it. The editor's schema is the definitions of the views you pass, with the text block and any `definitions`, so spread `kit.views` to keep the kit's blocks and marks. The keys you pass replace the kit's in the same way, so list `kit.keys` after your own.
+The package's `index.ts` exports all of it and an editor that uses it. The editor's schema is the definitions of the views you pass, with the text block and any `definitions`, so spread `kit.views` to keep the kit's blocks and marks. The keys you pass replace the kit's in the same way, so list `kit.keys` after your own. `EditorOptions` is the type of what `createEditor` takes.
 
 <!-- source: packages/outsider-probe/src/index.ts -->
 ```ts
-import { createEditor, type Editor } from "@zettel/editor";
+import { createEditor, type Editor, type EditorOptions } from "@zettel/editor";
 import { kit } from "@zettel/kit";
 import { callout, highlight } from "./views.js";
 import { calloutKeys } from "./keys.js";
@@ -204,7 +204,7 @@ export { calloutTyping, calloutTypingKeys } from "./typing.js";
 
 // The kit's editor with the callout and highlight added: the views extend the kit's (the schema is
 // derived from them), and the keys go before the kit's, which `keys` otherwise replaces.
-export const createCalloutEditor = (opts: Parameters<typeof createEditor>[0] = {}): Editor => createEditor({
+export const createCalloutEditor = (opts: EditorOptions = {}): Editor => createEditor({
   ...kit,
   views: [...kit.views, callout, highlight],
   keys: [calloutKeys, calloutTypingKeys, ...kit.keys],
@@ -225,6 +225,37 @@ import { callout, calloutMd, highlight, highlightMd } from "../index.js";
 export const save = (editor: Editor): { html: string; markdown: string } => ({
   html: toHtml(editor.doc, { ...kit, views: [...kit.views, callout, highlight] }),
   markdown: toMarkdown(editor.doc, { schema: editor.schema, writers: [calloutMd, highlightMd] }),
+});
+```
+
+The kit's Enter and Backspace already act in a block of yours. Enter at the end of a block that may hold paragraphs, like the callout, puts an empty paragraph inside it, and Enter in its middle moves the rest of its text into a paragraph inside it; in a block that holds no blocks, that paragraph goes after it. Backspace at the start of a block joins its text onto the block before. To do otherwise, bind your own commands before `kit.keys`. `packages/kit/src/host-block-keys.test.ts` shows each case.
+
+### Testing your extension
+
+`@zettel/editor/testing` has what a test needs, in a DOM such as jsdom's. `press(el, key)` sends a key the way a browser does: a `keydown`, then, unless a command claimed it, the `beforeinput` Enter, Shift-Enter, Backspace or Delete makes. Keys are written as `keymap` writes them. Await each `press`: a key sent in the same tick as one a command claimed is dropped. `outline(editor)` is the document as text, a line per block. To put the caret in a block, read its `id` from `project(editor.doc, undefined, { schema: editor.schema }).children`, the top-level blocks as the editor reads them, and pass it to `editor.select` (a container the reading supplies is a `"shadow"` and has none). There is no shorter public way: `editor.state` needs a selection already. `doc`, `marker`, `text` and `pid` build a starting document by hand. In `src/readme/testing.test.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/testing.test.ts#test -->
+```ts
+import { project, type Editor } from "@zettel/editor";
+import { outline, press } from "@zettel/editor/testing";
+import { fromMarkdown } from "@zettel/kit";
+import { createCalloutEditor } from "../index.js";
+
+let editor: Editor | undefined;
+afterEach(() => editor?.destroy());
+
+test("Mod-Shift-c makes a callout, and Enter at its end a paragraph inside it", async () => {
+  const el = document.body.appendChild(document.createElement("div"));
+  editor = createCalloutEditor({ doc: fromMarkdown("Careful now") }).mount(el);
+
+  // The top-level blocks, each with its `id`, to put the caret in one.
+  const [first] = project(editor.doc, undefined, { schema: editor.schema }).children;
+  if (first?.kind !== "block") throw new Error("no first block");
+  editor.select({ anchor: { block: first.id, offset: "Careful now".length } });
+
+  await press(el, "Mod-Shift-c");
+  await press(el, "Enter");
+  expect(outline(editor)).toBe('callout "Careful now"\n  paragraph');
 });
 ```
 
