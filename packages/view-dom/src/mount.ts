@@ -1770,18 +1770,33 @@ export const mount = (
       return focus < anchor ? { lo: focus, hi: anchor, backward: true } : { lo: anchor, hi: focus };
     };
 
+    // `r` as an edit's selection: each end by its block and offset in the live document; undefined
+    // when an end is in no block.
+    const pointsOf = (r: Sel): Edit["selection"] => {
+      const at = (o: number): EditPoint | null => {
+        const bi = blockInfo(o);
+        return bi === null ? null : { block: bi.markerId, offset: o - bi.off - 1 };
+      };
+      const lo = at(r.lo), hi = at(r.hi);
+      if (lo === null || hi === null) return undefined;
+      return r.backward === true ? { anchor: hi, focus: lo } : { anchor: lo, focus: hi };
+    };
+
     // Applies a command's edit to the selection `before` it was computed for. Ops are their OWN
     // undo unit: a fresh group, never joined to a typing burst, and `resetBurst()` after so a
     // later keystroke cannot continue into it. Undo restores `before`, direction included.
+    // An edit with ops that names no selection keeps `before` by block and offset, and as
+    // document offsets when one of its blocks is gone.
     // `nextMarks` alone arms the schema's plain marks it names for the next typed text, at `before`'s caret.
     // An edit that asks for nothing counts as a bail.
     const applyEdit = (before: Sel, edit: Edit): void => {
       if (edit.ops !== undefined && edit.ops.length > 0) {
         if (pendingMarks !== null) clearPending();
+        const kept = edit.selection ?? pointsOf(before);
         const group = `group-${groupSeq++}`;
         ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
         syncDom();
-        const selAfter = clampSel(selOf(edit.selection) ?? before);
+        const selAfter = clampSel(selOf(kept) ?? before);
         writeSelection(selAfter);
         pushUndo({ group, selBefore: before, selAfter });
         redoStack = [];

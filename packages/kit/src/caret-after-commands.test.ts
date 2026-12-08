@@ -29,6 +29,10 @@ test("the caret stays in its block after the kit's structural commands", () => {
   expect(caretAfter(toggleList, outdentListItem)).toEqual(["p:0", "paragraph", 1]);
 });
 
+test("a host command built on intoList leaves the caret at its offset in its block", () => {
+  expect(caretAfter((state) => state.selection.kind === "cursor" ? intoList(state, state.selection.block, "bullet") : null)).toEqual(["p:0", "list-item", 1]);
+});
+
 test("intoList names no selection", () => {
   editor = createEditor({ ...kit, doc: doc(marker(id, "paragraph"), text(pid("p", 1), "abc")) }).mount(el);
   editor.select({ anchor: { block: id, offset: 1 } });
