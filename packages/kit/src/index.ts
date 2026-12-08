@@ -9,14 +9,17 @@ import { toMarkdown as markdownOf, type MarkdownWriter } from "./markdown/index.
 import { views } from "./views.js";
 import { blocks, marks } from "./vocabulary.js";
 
-export const kit = {
+// Frozen, and its lists with it: every host shares this one value, and the schema derived from it
+// below is read once.
+export const kit = Object.freeze({
   textBlock: blocks.paragraph,
-  views,
-  keys: [markdownTyping, keymap(bindings)],
-  paste: [markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })],
+  views: Object.freeze([...views]),
+  keys: Object.freeze([markdownTyping, keymap(bindings)]),
+  paste: Object.freeze([markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })]),
   // The marks no view draws: they are read, not shown.
-  definitions: [marks["in-reply-to"], marks["suggest-insert"], marks["suggest-delete"]],
-};
+  definitions: Object.freeze([marks["in-reply-to"], marks["suggest-insert"], marks["suggest-delete"]]),
+});
+const kitSchema = schemaOf(kit);
 
 export { blocks, marks, inlineObjects } from "./vocabulary.js";
 export { safeHref } from "./views.js";
@@ -33,7 +36,7 @@ export { markdownWriter, type MarkdownWriter, type BlockWriter, type MarkWriter 
 /** The document as Markdown, read against `schema` (the kit's when omitted). `writers` spell the
  *  host's own blocks and marks; what has no spelling is told to `onSkip`. */
 export const toMarkdown = (doc: Doc, opts: { readonly schema?: Schema | undefined; readonly writers?: readonly MarkdownWriter[] | undefined; readonly onSkip?: SkipSink | undefined } = {}): string =>
-  markdownOf(doc, { ...opts, schema: opts.schema ?? schemaOf(kit) });
+  markdownOf(doc, { ...opts, schema: opts.schema ?? kitSchema });
 
 /** The document a paste of `markdown` into an empty editor of `vocabulary` makes, read as
  *  `markdownPaste` reads recognised Markdown, whether a paste would recognise it or not. */

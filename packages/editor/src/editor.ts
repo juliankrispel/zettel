@@ -145,21 +145,13 @@ export type Vocabulary = {
   readonly definitions?: Definitions | undefined;
 };
 
-const NOTHING: Vocabulary = {};
-const derived = new WeakMap<Vocabulary, Schema>();
-
-/** The schema `vocabulary` declares: its text block, its definitions and its views' definitions,
- *  with every block that names no default container allowed at the top level. One definition listed
- *  twice is declared once; two different ones of one name throw. The same vocabulary object gives
- *  the same schema. */
-export const schemaOf = (vocabulary: Vocabulary = NOTHING): Schema => {
-  let schema = derived.get(vocabulary);
-  if (schema === undefined) {
-    const text = vocabulary.textBlock ?? textBlock;
-    schema = createSchema({ name: "zettel", version: 1, textBlock: text.name, use: [text, vocabulary.definitions ?? [], (vocabulary.views ?? []).map((v) => v.definition)] });
-    derived.set(vocabulary, schema);
-  }
-  return schema;
+/** The schema `vocabulary` declares, derived on every call from what it holds now: its text block,
+ *  its definitions and its views' definitions, with every block that names no default container
+ *  allowed at the top level. One definition listed twice is declared once; two different ones of
+ *  one name throw. */
+export const schemaOf = (vocabulary: Vocabulary = {}): Schema => {
+  const text = vocabulary.textBlock ?? textBlock;
+  return createSchema({ name: "zettel", version: 1, textBlock: text.name, use: [text, vocabulary.definitions ?? [], (vocabulary.views ?? []).map((v) => v.definition)] });
 };
 
 /** The document as HTML, drawn as output by the views of `vocabulary`. NOT sanitised: the HTML is

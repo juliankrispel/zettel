@@ -1,36 +1,32 @@
 import { expect, test } from "vitest";
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { globSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // THE KIT USES ONLY THE PUBLIC SURFACE.
 //
 // The built-in vocabulary lives in `@zettel/kit`, a package that may depend only on what
-// `@zettel/editor` exports, as an outside developer's package does. This gate holds the kit's
-// files to that surface: every name one of them imports must be a name
-// `packages/editor/src/index.ts` exports, or one a kit file itself exports (the kit's own names,
-// as `intoList` and `adjacentCompatibleLists`). The imported name is compared, not its local alias
-// (`text as textRun` imports `text`).
+// `@zettel/editor` exports, as an outside developer's package does. This gate holds every non-test
+// `.ts` file under packages/kit/src (found by walking it, so a new file is held too) to that
+// surface:
+//   - every import or export-from names `@zettel/editor` or a relative path, never another
+//     package;
+//   - every name imported must be a name `packages/editor/src/index.ts` exports, or one a kit file
+//     itself exports (the kit's own names, as `intoList` and `adjacentCompatibleLists`). The
+//     imported name is compared, not its local alias (`text as textRun` imports `text`).
 //
-// Exempt: a relative import of a file inside packages/kit/src/markdown, the kit's Markdown reader
-// and writer. NOT listed: default-paste.ts, whose landing rules stay in core and use the model's
-// `apply`, `tx` and the input planner; its todo-box function (`todoSiblings`) is in kit/src/keys.ts.
+// NOT the kit: default-paste.ts, whose landing rules stay in core and use the model's `apply`,
+// `tx` and the input planner; its todo-box function (`todoSiblings`) is in kit/src/keys.ts.
 //
 // KNOWN BLIND SPOTS (a regex, not a parser): a default or namespace import is not read, and fails
 // the shape check below; an `import()` fails outright.
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "packages/editor/src/index.ts";
-const KIT = [
-  "packages/kit/src/index.ts",
-  "packages/kit/src/vocabulary.ts",
-  "packages/kit/src/views.ts",
-  "packages/kit/src/keys.ts",
-  "packages/kit/src/markdown-typing.ts",
-  "packages/kit/src/markdown-paste.ts",
-  "packages/kit/src/adjacent-lists.ts",
-  "packages/kit/src/markdown/from-doc.ts",
-] as const;
+const KIT = globSync(join(REPO, "packages", "kit", "src", "**", "*.ts"))
+  .map((abs) => relative(REPO, abs).split(sep).join("/"))
+  .filter((f) => !f.endsWith(".test.ts") && !f.endsWith(".d.ts"))
+  .sort();
 
 const read = (file: string): string =>
   readFileSync(join(REPO, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/[^\n]*/gm, "");
@@ -51,13 +47,17 @@ const exportsOf = (src: string): Set<string> => new Set([
 const importsOf = (src: string): { names: string[]; from: string }[] =>
   [...src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)].map((m) => ({ names: names(m[1]!, "left"), from: m[2]! }));
 
-// Imported by a file in `dir`: whether `from` is the kit's Markdown reader and writer.
-const kitModule = (dir: string, from: string): boolean =>
-  from.startsWith(".") && resolve(REPO, dir, from).startsWith(join(REPO, "packages/kit/src/markdown/"));
+/** Every module `src` imports from or re-exports from, by any form of import or export-from. */
+const specifiersOf = (src: string): string[] =>
+  [...src.matchAll(/\b(?:import|export)\b[^;"]*?\bfrom\s*"([^"]+)"|\bimport\s*"([^"]+)"/g)].map((m) => (m[1] ?? m[2])!);
+
+/** The modules `src` names that are neither `@zettel/editor` nor a relative path. */
+const otherPackages = (src: string): string[] =>
+  specifiersOf(src).filter((s) => s !== "@zettel/editor" && !s.startsWith("."));
 
 /** The names `file` imports that are neither public nor the kit's own. */
-const privateImports = (file: string, src: string, allowed: ReadonlySet<string>): string[] =>
-  importsOf(src).filter((i) => !kitModule(dirname(file), i.from)).flatMap((i) => i.names.filter((n) => !allowed.has(n)).map((n) => `${n} from "${i.from}"`));
+const privateImports = (_file: string, src: string, allowed: ReadonlySet<string>): string[] =>
+  importsOf(src).flatMap((i) => i.names.filter((n) => !allowed.has(n)).map((n) => `${n} from "${i.from}"`));
 
 /** What is wrong with `kit`'s imports, given the names the index exports: one line each. */
 const violations = (kit: readonly { readonly file: string; readonly src: string }[], index: ReadonlySet<string>): string[] => {
@@ -72,7 +72,7 @@ const violations = (kit: readonly { readonly file: string; readonly src: string 
     // Every import is one the reader reads: no default, namespace or side-effect import, no import().
     ...((src.match(/^import\s/gm)?.length ?? 0) === importsOf(src).length ? [] : [`${file}: an import the reader cannot read`]),
     ...(/\bimport\s*\(/.test(src) ? [`${file}: a dynamic import()`] : []),
-    ...(importsOf(src).length > 0 ? [] : [`${file}: read no import`]),
+    ...otherPackages(src).map((s) => `${file}: names "${s}", a package other than @zettel/editor`),
     ...privateImports(file, src, allowed).map((n) => `${file}: ${n}`),
   ]);
 };
@@ -81,7 +81,16 @@ test("a name a kit file re-exports from a package is not the kit's own", () => {
   expect(violations([
     { file: "packages/view-dom/src/a.ts", src: 'import { x } from "@zettel/editor";\nexport { spliceAt } from "@zettel/model";' },
     { file: "packages/view-dom/src/b.ts", src: 'import { spliceAt } from "@zettel/model";' },
-  ], new Set(["x"]))).toEqual(['packages/view-dom/src/b.ts: spliceAt from "@zettel/model"']);
+  ], new Set(["x"]))).toEqual([
+    'packages/view-dom/src/a.ts: names "@zettel/model", a package other than @zettel/editor',
+    'packages/view-dom/src/b.ts: names "@zettel/model", a package other than @zettel/editor',
+    'packages/view-dom/src/b.ts: spliceAt from "@zettel/model"',
+  ]);
+});
+
+test("a kit file may name @zettel/editor and relative paths only", () => {
+  const src = 'import { a } from "@zettel/editor";\nimport type { B } from "./b.js";\nexport * from "../c.js";\nimport { k } from "@zettel/view-dom";\nexport { m } from "@zettel/model/src/x.js";\nimport "@zettel/kit";';
+  expect(otherPackages(src)).toEqual(["@zettel/view-dom", "@zettel/model/src/x.js", "@zettel/kit"]);
 });
 
 test("a dynamic import in a kit file fails", () => {
@@ -94,11 +103,12 @@ test("the reader: brace lists, aliases, type imports and multi-line imports", ()
   expect(importsOf(src)).toEqual([{ names: ["a", "B", "c"], from: "@zettel/model" }, { names: ["E", "F"], from: "./x.js" }]);
   expect([...exportsOf(src)].sort()).toEqual(["K", "L", "h", "j"]);
   expect(privateImports("packages/view-dom/src/x.ts", src, new Set(["a", "B"]))).toEqual(['c from "@zettel/model"', 'E from "./x.js"', 'F from "./x.js"']);
-  expect(privateImports("packages/kit/src/markdown/x.ts", 'import { s } from "./serialize.js";', new Set())).toEqual([]);
-  expect(privateImports("packages/kit/src/x.ts", 'import { p } from "./markdown/index.js";\nimport { q } from "./keys.js";', new Set())).toEqual(['q from "./keys.js"']);
 });
 
 test("every kit file imports only names @zettel/editor exports, or the kit's own", () => {
+  expect(KIT, "the walk found the kit's files, the Markdown ones included").toEqual(expect.arrayContaining([
+    "packages/kit/src/index.ts", "packages/kit/src/keys.ts", "packages/kit/src/markdown/from-doc.ts", "packages/kit/src/markdown/parse.ts",
+  ]));
   const index = exportsOf(read(INDEX));
   expect([index.size > 100, ["createEditor", "insertBlock", "project", "marker", "EditorState"].filter((n) => !index.has(n))], "the index was read").toEqual([true, []]);
   expect(violations(KIT.map((file) => ({ file, src: read(file) })), index), "A kit file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);

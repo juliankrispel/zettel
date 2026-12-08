@@ -15,12 +15,7 @@
 // They count LINES, not hits: a line naming three types counts once.
 
 export const ALLOWED: Readonly<Record<string, number>> = {
-  "packages/editor/src/editor.ts": 3,
-  "packages/editor/src/index.ts": 1,
   "packages/model/src/ops.ts": 2,
-  "packages/view-dom/src/default-paste.ts": 1,
-  "packages/view-dom/src/index.ts": 1,
-  "packages/view-dom/src/mount.ts": 2,
   "packages/view-dom/src/render.ts": 1,
 };
 

@@ -6,11 +6,7 @@ import {
   addMark, removeMark, attributesAt, createSchema, defineBlock, defineMark, doc, marker, pid,
   spliceAt, text, tx, type Doc,
 } from "@zettel/model";
-import { createTxnLoop } from "@zettel/test-islands/bound";
-import { schemaOf } from "@zettel/editor";
-import { kit } from "@zettel/kit";
-
-const defaultSchema = schemaOf(kit);
+import { createTxnLoop, kitSchema as defaultSchema } from "@zettel/test-islands/bound";
 
 const lineSchema = createSchema({ name: "t", version: 1, textBlock: "line", use: defineBlock("line") });
 

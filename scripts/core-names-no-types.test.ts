@@ -55,12 +55,18 @@ import { ALLOWED, NOT_A_NAME_HERE } from "./core-names-allowlist.js";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCOPE = ["model", "projection", "editor-core", "view-dom", "editor"] as const;
 
+// The kit's own names (what `packages/kit/src/index.ts` exports that is vocabulary or its
+// behaviour), and the names the default vocabulary had in core before it moved, so none comes back.
+// `defaultPaste` is not here: it stayed in core as the paste that reads HTML by whatever views are
+// listed, and names no vocabulary.
 const IDENTIFIERS: ReadonlySet<string> = new Set([
+  "kit", "markdownTyping", "markdownPaste", "markdownWriter", "toMarkdown", "fromMarkdown", "todoSiblings",
+  "toggleList", "toggleTodoList", "wrapInDetails", "setBlockType", "promptLink", "intoList",
+  "adjacentCompatibleLists", "listFamilyOf", "safeHref",
   "defaultSchema", "defaultBlocks", "defaultMarks", "defaultInlineObjects", "defaultDefinitions",
-  "defaultViews", "defaultKeys", "defaultBindings", "defaultPaste", "builtinViews", "editorSchema",
-  "markdownTyping", "markdownPaste",
+  "defaultViews", "defaultKeys", "defaultBindings", "builtinViews", "editorSchema",
 ]);
-const PACKAGES = ["@zettel/markdown", "@zettel/island-table", "@zettel/island-figure"] as const;
+const PACKAGES = ["@zettel/kit", "@zettel/island-table", "@zettel/island-figure"] as const;
 const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec === p || spec.startsWith(`${p}/`));
 
 // ---- loading: inside tests only, so a broken import is a red test, never a suite of 0 tests ----
@@ -269,7 +275,7 @@ test("scanner: a regex literal holding a quote or slash does not desynchronise t
 });
 
 test("scanner: an import from a vocabulary package counts, a similar name does not", () => {
-  expect(unit('import { x } from "@zettel/markdown";\nimport y from "@zettel/island-figure/sub";\nimport z from "@zettel/markdownish";\nexport * from "@zettel/island-table";')).toEqual([1, 2, 4]);
+  expect(unit('import { x } from "@zettel/kit";\nimport y from "@zettel/island-figure/sub";\nimport z from "@zettel/kitchen-sink";\nexport * from "@zettel/island-table";')).toEqual([1, 2, 4]);
 });
 
 test("scanner: a lexer that loses its place throws, never under-counts", () => {
@@ -298,10 +304,12 @@ test("the scan is not vacuous: it read the core and found the anchor hits", asyn
   expect(files.length, "files scanned").toBeGreaterThan(60);
   expect(files).toContain("packages/editor/src/editor.ts");
   expect(files.some((f) => f.startsWith("packages/kit/")), "the kit is not core").toBe(false);
-  expect(hits.get("packages/editor/src/editor.ts")?.some((h) => h.text.includes("defaultPaste"))).toBe(true);
-  // The scanner, run on the vocabulary itself, finds its names.
-  const vocabulary = scanSource(readFileSync(join(REPO, "packages/kit/src/vocabulary.ts"), "utf8"), names);
-  expect(vocabulary.some((h) => h.text.includes('"paragraph"'))).toBe(true);
+  expect(hits.size, "some core file still hits").toBeGreaterThan(0);
+  // The scanner, run on the kit itself, finds its type names, its identifiers and its packages.
+  const kitHits = (file: string) => scanSource(readFileSync(join(REPO, file), "utf8"), names);
+  expect(kitHits("packages/kit/src/vocabulary.ts").some((h) => h.text.includes('"paragraph"'))).toBe(true);
+  expect(kitHits("packages/kit/src/index.ts").some((h) => h.text.startsWith("export const kit"))).toBe(true);
+  expect(kitHits("packages/outsider-probe/src/index.ts").some((h) => h.text.includes('"@zettel/kit"'))).toBe(true);
 });
 
 test("no file names more built-in types than it is allowed, and no unlisted file names any", async () => {

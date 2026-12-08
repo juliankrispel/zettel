@@ -17,6 +17,8 @@ import * as D from "../../kit/src/markdown/index.js";
 import type { Allocator, Doc, History, MarkOpId, Path, PositionId, Schema, SkipSink, Transaction } from "@zettel/model";
 
 const s = schemaOf(kit);
+/** The schema every bound call fills in: `schemaOf(kit)`, derived once here. */
+export const kitSchema = s;
 type Arg<F extends (...a: never) => unknown, I extends number> = Parameters<F>[I];
 // An options bag with its `schema` optional; `bag` fills it.
 type Bag<O> = Omit<NonNullable<O>, "schema"> & { readonly schema?: Schema | undefined };

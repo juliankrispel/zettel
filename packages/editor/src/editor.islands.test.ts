@@ -8,7 +8,7 @@ import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, table } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { blocks, kit } from "@zettel/kit";
-import { createEditor, schemaOf, view, type Island, type IslandView, type Mark, type Vocabulary } from "./index.js";
+import { createEditor, schemaOf, view, type Island, type IslandView, type Mark, type View, type Vocabulary } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
 import { addMark } from "@zettel/test-islands/bound";
 
@@ -159,9 +159,21 @@ test("a table the vocabulary declares but no view draws is a placeholder and not
   el.remove();
 });
 
-test("two editors created with no options share one schema object", () => {
-  expect(createEditor().schema).toBe(createEditor().schema);
-  expect(createEditor().schema).toBe(schemaOf());
+test("two editors created with no options declare the same vocabulary", () => {
+  expect(createEditor().schema.data).toEqual(createEditor().schema.data);
+  expect(createEditor().schema.data).toEqual(schemaOf().data);
+});
+
+test("a vocabulary changed after it was first read is read as it is now", () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const v = { ...kit, doc: oneByOneTableDoc(), views: kit.views as readonly View[] };
+  schemaOf(v);
+  v.views = [...kit.views, table];
+  const editor = createEditor(v).mount(el);
+  try {
+    expect(el.querySelector("table")).not.toBeNull();
+  } finally { editor.destroy(); el.remove(); }
 });
 
 test("createEditor draws a table, a figure and a file card from the island views listed beside the kit's", () => {
