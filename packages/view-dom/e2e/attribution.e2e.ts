@@ -1,14 +1,8 @@
 import { test, expect } from "@playwright/test";
 
-// Task 3 (attribution-exposure slice): the visible payoff for `authorship(doc, from, to)`
-// (@zettel/model) -- per-author coloring on the SAME paint-decoration layer the
-// paint-decorations slice shipped (../src/mount.ts's `opts.decorations`), proven end to
-// end in a real Chromium. The playground's decorator (../demo/playground.ts,
-// `authorDecorationsProvider`) maps `authorship()` segments -> a small deterministic
-// peer -> class map ("user" -> "author-a", the LOCAL peer mount() stamps on typed
-// text by default; "collab" -> "author-b", a seeded stand-in remote co-author) and is
-// composed with the existing keyword-highlight decorator (Task 5, ../e2e/decoration.e2e.ts)
-// into the ONE provider `mount()` accepts.
+// Per-author colouring from `authorship` (@zettel/review) as a paint decoration, in a real
+// Chromium. The playground's `authorDecorationsProvider` maps peer "user" (the local peer
+// mount stamps on typed text) to "author-a" and "collab" (a seeded co-author) to "author-b".
 //
 // The playground's starter doc (see ../demo/playground.ts) now ends with a trailing
 // block (deliberately a <blockquote>, not a <p> -- see playground.ts's comment on why:

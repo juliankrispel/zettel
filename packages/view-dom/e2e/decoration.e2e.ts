@@ -1,16 +1,9 @@
 import { test, expect } from "@playwright/test";
 
-// Task 5 (paint-decorations slice): the headline paint-decoration consumer --
-// syntax highlighting -- proven end to end in a REAL Chromium. The
-// playground's decorator (../demo/playground.ts) is a hand-rolled provider
-// wired via `mount`'s `opts.decorations` (this playground uses the raw
-// `mount()`, not @zettel/editor's `createEditor` -- see playground.ts's own
-// comment on why there's no `editor.decorate` here). It highlights every
-// whole-word occurrence of `function`/`return`/`const` in a block's text as
-// `<span class="tok-kw">`, memoized per block (../../editor/src/editor.ts's
-// `walkBlocks`/per-block-memo shape, reimplemented locally): a block whose
-// text hasn't changed since its last tokenize is a cache hit, so editing ONE
-// block's text retokenizes only that block.
+// Syntax highlighting as a paint decoration, in a real Chromium. The playground
+// (../demo/playground.ts) mounts with a `decorations` provider that marks every
+// whole-word `function`/`return`/`const` as `<span class="tok-kw">`, memoized per
+// block, so editing one block's text retokenizes only that block.
 //
 // The playground's starter doc (see ../demo/playground.ts):
 //   block 0: paragraph "Select me and use the toolbar." (untouched by this
@@ -29,10 +22,7 @@ declare global {
     __editor: {
       escapes(): number;
       bailed(): number;
-      // Task 5: the hand-rolled decorator's own retokenize counter, exposed
-      // for this e2e (see playground.ts's `editorHandle`) -- mirrors
-      // @zettel/editor's `Editor.retokenized()` shape/contract exactly, just
-      // sourced from a local provider instead of `editor.decorate`'s registry.
+      // How many blocks the playground's tokenizer has re-run (its `editorHandle`).
       retokenized(): number;
     };
   }

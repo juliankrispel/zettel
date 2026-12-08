@@ -399,9 +399,9 @@ pnpm test:e2e
 
 The packages:
 
-- `editor`: `createEditor` and the public surface; start here.
+- `editor`: `createEditor` and the public surface; start here. It also exports the low-level model names packages like `review` build on: `resolveAnchor`, `retiredSet`, `isLiveClaim`, `stampCompare`, `MarkOp`, `Anchor` and `Stamp`.
 - `kit`: the built-in vocabulary (blocks, marks, their views, keys, commands and Markdown typing and paste) and the Markdown reader and writer, built on `editor`'s public surface only.
-- `review`: proposed edits, replies and mentions (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks and the `mention` inline object), built on `editor`'s public surface only.
+- `review`: proposed edits, replies and mentions (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks and the `mention` inline object) and who wrote what (`authorOf`, `authorship`, `markOpAt`, `deleterOf`), built on `editor`'s public surface only.
 - `sync`: keeps an editor in step with others through a relay, built on `editor`'s public surface only; its `testing` entry has a relay in memory.
 - `model`: the document, ids, operations, transactions, history, the schema and serialisation. No DOM.
 - `projection`: reads a document against a schema into a tree of blocks.

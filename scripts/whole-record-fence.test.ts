@@ -1,8 +1,9 @@
 // THE WHOLE-RECORD FENCE -- a shrinking DENYLIST with a known hole, not a proof of boundedness.
 //
-// WHAT IT IS: 44 grandfathered call sites of 6 banned names (`store.runs()`, `store.chunks()`,
-// `x.markOps`, `effectiveBlockTypes`, `allRuns()`, `allMarkOps()`) across 4 fenced directories,
-// each grandfathered row (file, callee, count) in `whole-record-allowlist.ts`. The last two names
+// WHAT IT IS: 6 banned names (`store.runs()`, `store.chunks()`, `x.markOps`,
+// `effectiveBlockTypes`, `allRuns()`, `allMarkOps()`) refused in the 2 fenced directories
+// (`FENCED_DIRS`). The allowlist (`whole-record-allowlist.ts`, rows of file, callee, count) is
+// empty: no call site is grandfathered any more. The last two names
 // are the sanctioned whole-record door itself (`@zettel/model`'s `allRuns`/`allMarkOps`), banned
 // HERE because calling the door FROM a fenced layer is the same O(record) read wearing a new
 // name -- see the BANNED comment in whole-record-scan.ts. They grandfather zero sites; every call

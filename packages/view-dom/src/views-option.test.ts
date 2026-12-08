@@ -5,7 +5,7 @@ import { schemaOf } from "@zettel/editor";
 import { kit } from "@zettel/kit";
 import { addMark, project } from "@zettel/test-islands/bound";
 import { figure } from "@zettel/island-figure";
-import { kitDefinitions, table, testSchema } from "@zettel/test-islands";
+import { kitDefinitions, table } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
@@ -162,9 +162,12 @@ test("mount throws when an island is listed twice", () => {
 test("views: [table] draws no default view: bold text is plain, a mention is the placeholder, and nothing throws", () => {
   let d = doc(marker(pid("p", 0), "paragraph"), text(pid("t", 0), "ab"), inlineObject(pid("o", 0), "mention", { seat: "nik" }));
   d = applyOp(d, addMark(d, 1, 3, "bold", pid("m", 0), true));
+  // `mention` is declared here, so the placeholder is what a declared inline object with no listed
+  // view draws, not what an undeclared one does.
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, table.definition, defineInlineObject("mention")] });
   const root = document.createElement("div");
   document.body.appendChild(root);
-  expect(() => { handle = mount(root, d, { views: [table], schema: testSchema }); }).not.toThrow();
+  expect(() => { handle = mount(root, d, { views: [table], schema }); }).not.toThrow();
   expect(root.querySelector('div[data-block-type="paragraph"]')!.innerHTML).toBe("ab￼");
   root.remove();
 });

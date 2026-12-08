@@ -85,12 +85,8 @@ const tokenizeKeywords = (text: string): readonly { from: number; to: number; cl
   return ranges;
 };
 
-// One block's stable key (its marker's serialized PositionId -- unchanged
-// across edits to a live marker) + plain text + doc-offset where that text
-// starts (the marker's own offset + 1). Mirrors @zettel/editor's own
-// `walkBlocks`: a live marker starts a new block; every following live TEXT
-// run (until the next marker) is that block's content; islands/inline-objects
-// occupy one offset each but contribute no text. Doc-only, no mutation.
+// Each block's stable key (its marker's id), its text, and the offset where that text starts. A
+// live marker starts a block; islands and inline objects take one offset and add no text.
 const walkBlocks = (d: Doc): { key: string; text: string; contentStart: number }[] => {
   const blocks: { key: string; text: string; contentStart: number }[] = [];
   let current: { key: string; text: string; contentStart: number } | null = null;
@@ -141,16 +137,9 @@ const tokenizeDecorationsProvider = (d: Doc): readonly Decoration[] => {
   return out;
 };
 
-// Task 3 (attribution-exposure slice): a per-author decorator -- the second paint-
-// decoration consumer alongside the keyword tokenizer above, composed into the SAME
-// `opts.decorations` provider (mount() accepts exactly one; see ../src/mount.ts's
-// `decorations?: (doc: Doc) => readonly Decoration[]`). `authorship(doc, 0, positionCount
-// (doc))` (@zettel/model) walks the WHOLE live doc and returns maximal same-peer segments
-// in live-offset space -- exactly the `{from, to}` shape a `Decoration` needs, just missing
-// a `className`. A small, deterministic peer -> class map covers the demo's two peers;
-// any OTHER peer (e.g. "base", the seed content's own peer for block 0/the list) maps to
-// no class at all, so those blocks stay uncolored -- the coloring is scoped to the
-// two-author paragraph on purpose, not a blanket "everything gets a color" overlay.
+// A per-author decorator, merged with the tokenizer above into the one `decorations` provider
+// mount takes. `authorship` (@zettel/review) gives same-peer segments in live offsets; only the
+// demo's two authors get a class, so the seed's "base" text stays uncoloured.
 const PEER_CLASS: Readonly<Record<string, string>> = { user: "author-a", collab: "author-b" };
 const classForPeer = (peer: string): string | undefined => PEER_CLASS[peer];
 
@@ -179,11 +168,6 @@ const views = kit.views;
 const handle = mount(host as HTMLElement, start, {
   decorations: decorationsProvider, schema: defaultSchema, views, keys: [keymap(bindings)], paste: [defaultPaste({ siblingAttrs: todoSiblings })],
 });
-// Extend the mount handle with the tokenizer's own retokenize counter for the
-// e2e (mount's MountHandle has no `retokenized` -- that's @zettel/editor's
-// Editor API, which this raw-mount playground doesn't use -- so the hand
-// -written provider's own counter is exposed here instead, same shape:
-// `window.__editor.retokenized()`).
 // What the toolbar lights, read off the editor state: the marks as `markAt` reads them, and the
 // type of the block the selection starts in.
 const toolbar = (): { bold: boolean; italic: boolean; link: string | undefined; blockType: string | undefined } => {
@@ -192,7 +176,8 @@ const toolbar = (): { bold: boolean; italic: boolean; link: string | undefined; 
   const sel = s.selection;
   return { bold: markAt(s, defaultMarks.bold), italic: markAt(s, defaultMarks.italic), link: markAt(s, defaultMarks.link), blockType: (sel.kind === "range" ? sel.start.block : sel.block).type };
 };
-// `todoList` and `toolbar` are here for the e2e too: a page script cannot be handed a command or `markAt`.
+// For the e2e: the tokenizer's count of blocks it re-ran, and `todoList` and `toolbar`, since a
+// page script cannot be handed a command or `markAt`.
 const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount, todoList: (): void => { handle.run(toggleTodoList); }, toolbar });
 (window as unknown as { __editor: typeof editorHandle }).__editor = editorHandle; // for the e2e
 

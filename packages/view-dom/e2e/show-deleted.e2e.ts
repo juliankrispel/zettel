@@ -41,7 +41,6 @@ test("deleting live text surfaces it struck-through & deleter-coloured in the re
   // the colour the playground's attribute selector gives the local deleter, as the class gave it.
   await expect(struck.first()).toHaveCSS("text-decoration-color", "rgba(181, 84, 26, 0.6)");
   await expect(panel.locator("del[class]")).toHaveCount(0);
-  await expect.poll(() => struck.count()).toBeGreaterThan(0);
   await expect.poll(() => struck.first().evaluate((el) => el.textContent)).toBe("Local");
 
   // the live editor's own DOM has NO <del> — deletions stay invisible in the editable

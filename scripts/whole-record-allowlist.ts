@@ -7,7 +7,7 @@
 // unrelated edit. Per-file-per-callee counts, shrink-only, is the proportional-bound idiom the
 // house already uses.
 //
-// COUNTS ARE CALL SITES, not lines. `grep -c` reports 46 for this fence; the truth is 44.
+// COUNTS ARE CALL SITES, not lines. The list is empty now: every grandfathered site is gone.
 import type { BannedName } from "./whole-record-scan.js";
 
 export type RowClass = "migrate" | "by-design";
