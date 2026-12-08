@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, materialize, type Doc, type PositionId } from "@zettel/model";
-import type { MountHandle } from "./mount.js";
+import type { MountHandle } from "@zettel/view-dom";
 import { mount } from "@zettel/test-islands/bound";
-import { toggleList } from "@zettel/kit";
+import { toggleList } from "./index.js";
 
 // Task 1 of the m3.1c-list-depth slice: Tab indents the current list-item
 // under its previous sibling (create/join a sub-list) -- composed from

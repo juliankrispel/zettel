@@ -2,8 +2,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
-import type { MountHandle } from "./mount.js";
-import { toggleList } from "@zettel/kit";
+import type { MountHandle } from "@zettel/view-dom";
+import { toggleList } from "./index.js";
 
 // Slice: forward Delete at a list-item's content END pulls the NEXT content
 // block up into it (reparent its children onto the caret's item, delete its

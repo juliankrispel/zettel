@@ -3,8 +3,8 @@
 // so a surface can bind Cmd/Ctrl+E to it without reaching through to the MountHandle.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt } from "@zettel/model";
-import { kit, marks as defaultMarks } from "@zettel/kit";
-import { createEditor, toggleMark } from "./index.js";
+import { kit, marks as defaultMarks } from "./index.js";
+import { createEditor, toggleMark } from "@zettel/editor";
 
 let el: HTMLElement;
 beforeEach(() => { el = document.createElement("div"); document.body.append(el); });

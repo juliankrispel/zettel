@@ -126,7 +126,7 @@ test("paste over a selection replaces it", () => {
   expect(handle.escapes()).toBe(0);
 });
 
-// Bare `mount` reads no Markdown: `@zettel/editor`'s `markdownPaste` does (markdown-paste.test.ts there).
+// Bare `mount` reads no Markdown: `@zettel/kit`'s `markdownPaste` does (markdown-paste.test.ts there).
 test("Markdown pasted through bare mount lands as its literal text", () => {
   handle = mount(root, paraDoc());
   caretIn("p", 0, 5);

@@ -8,8 +8,8 @@ import { cellKey, table, tableIsland } from "@zettel/island-table";
 import { figure, figureIsland, file } from "@zettel/island-figure";
 import { mount } from "@zettel/view-dom";
 import { carriedMarks } from "@zettel/test-islands/bound";
-import { bindings, kit, markdownTyping } from "@zettel/kit";
-import { createEditor, keymap, schemaOf, type Editor, type Keymap, type Vocabulary } from "./index.js";
+import { bindings, kit, markdownTyping } from "./index.js";
+import { createEditor, keymap, schemaOf, type Editor, type Keymap, type Vocabulary } from "@zettel/editor";
 
 const builtinViews = [...kit.views, table, figure, file];
 const withIslands: Vocabulary = { ...kit, views: builtinViews };

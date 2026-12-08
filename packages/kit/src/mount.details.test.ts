@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
-import type { MountHandle } from "./mount.js";
+import type { MountHandle } from "@zettel/view-dom";
 import { mount } from "@zettel/test-islands/bound";
-import { wrapInDetails } from "@zettel/kit";
+import { wrapInDetails } from "./index.js";
 
 const detailsDoc = () => {
   const details = pid("a", 0);

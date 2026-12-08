@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, blockTypeAt, doc, marker, offsetOf, parentAt, pid, text } from "@zettel/model";
-import type { MountHandle } from "./mount.js";
+import type { MountHandle } from "@zettel/view-dom";
 import { addMark, mount } from "@zettel/test-islands/bound";
-import { toggleTodoList } from "@zettel/kit";
+import { toggleTodoList } from "./keys.js";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

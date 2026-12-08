@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
-import type { MountHandle } from "./mount.js";
+import type { MountHandle } from "@zettel/view-dom";
 import { mount } from "@zettel/test-islands/bound";
-import { keymap } from "./commands.js";
-import { bindings, promptLink } from "@zettel/kit";
+import { keymap } from "@zettel/editor";
+import { bindings, promptLink } from "./index.js";
 
 // Task 2: Ctrl/Cmd+K prompt to add/edit/remove a link over a selected range,
 // with value-exact undo. Mirrors mount.marks.test.ts's mount + real-event

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, pid, ROOT, text } from "@zettel/model";
 import { schemaOf } from "@zettel/editor";
-import { kit } from "@zettel/kit";
+import { kit } from "./index.js";
 import { project } from "@zettel/test-islands/bound";
 
 const defaultSchema = schemaOf(kit);

@@ -9,7 +9,7 @@ import { createEditor } from "./index.js";
 // {exact:true}, position tracking the edit), and must report {exact:false}
 // -- not null, not a throw -- once a real merge gesture kills the block it
 // pointed at. Both gestures are dispatched as real DOM events (beforeinput),
-// the same way view-dom's own mount.input.test.ts / mount.backspace.test.ts
+// the same way view-dom's mount.input.test.ts / the kit's mount.backspace.test.ts
 // drive Enter/Backspace, so this exercises the actual input pipeline, not a
 // shortcut through the model layer.
 
@@ -19,7 +19,7 @@ afterEach(() => { el.remove(); });
 
 // Places a collapsed caret `charOffset` characters into `container`'s
 // rendered text (walking its text nodes), mirroring the selectIn/domPointAt
-// helpers view-dom's own mount.backspace.test.ts uses to drive real gestures.
+// helpers the kit's mount.backspace.test.ts uses to drive real gestures.
 const selectAt = (container: HTMLElement, charOffset: number): void => {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   let remaining = charOffset;

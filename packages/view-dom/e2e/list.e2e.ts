@@ -3,7 +3,7 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 // M3.1c Task 3: the playground's List toolbar button (../demo/playground.ts's
 // #tb-list, wired to handle.run(toggleList)) driven end to end in a REAL
 // Chromium, against Tasks 1-2's list-editing core (toggleList/Enter-continue/
-// empty-Enter-exit -- see ../src/mount.list.test.ts for the jsdom-level
+// empty-Enter-exit -- see ../../kit/src/mount.list.test.ts for the jsdom-level
 // proof). jsdom cannot fire a genuine native `beforeinput`/Enter split, nor a
 // real click's hit-testing, nor a real `selectionchange` -- this file is the
 // first place the WHOLE toolbar-driven loop (click List -> real DOM renders
@@ -280,7 +280,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
 
 // M3.1c Task 3 (list depth): Tab/Shift+Tab driven by a REAL keydown in
 // Chromium, against Tasks 1-2's list-depth core (indentItem/outdentItem --
-// see ../src/mount.listdepth.test.ts for the jsdom-level proof of the exact
+// see ../../kit/src/mount.listdepth.test.ts for the jsdom-level proof of the exact
 // DOM/model shapes asserted below). jsdom can dispatch a synthetic Tab
 // keydown and inspect `defaultPrevented`, but it cannot prove the thing that
 // actually matters in a browser: that preventDefault() genuinely SUPPRESSES
@@ -520,7 +520,7 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
 // items, instead of leaving it IN PLACE where the item was. The fix splits
 // the list: trailing same-list siblings move into a NEW <ul> inserted right
 // after the un-listed paragraph, so render order matches where the item
-// visually was. See ../src/mount.listsplit.test.ts for the jsdom-level proof
+// visually was. See ../../kit/src/mount.listsplit.test.ts for the jsdom-level proof
 // of the identical scenario (its first test, "Shift+Tab on the FIRST item of
 // a 3-item list leaves it IN PLACE") -- this file is the first place it's
 // checked against a real browser's actual DOM/selection/keydown handling
@@ -631,7 +631,7 @@ test("List: Shift+Tab on the FIRST fixture item un-lists it IN PLACE as a paragr
 // M3.1c "Backspace-at-item-start" slice (Task 2): Backspace pressed at a
 // list-item's own content start, driven by a REAL keydown in Chromium,
 // against Task 1's structural handling (../src/mount.ts) -- see
-// ../src/mount.backspace.test.ts for the jsdom-level proof of the identical
+// ../../kit/src/mount.backspace.test.ts for the jsdom-level proof of the identical
 // scenarios (its "merges it into the item above" and "outdents it (equal to
 // Shift+Tab)" tests). jsdom can dispatch a synthetic Backspace keydown and
 // inspect defaultPrevented, but it can't prove the thing that actually
@@ -799,7 +799,7 @@ test("List: Backspace at the START of the FIRST fixture item outdents it to a pa
 // sub-list used to de-nest that sub-list to a top-level bullet when the
 // owning item's marker was deleted; the fix reparents the nested children
 // onto the merge target FIRST, then deletes the marker, so they re-home
-// under the target instead. See ../src/mount.backspace.test.ts (or
+// under the target instead. See ../../kit/src/mount.backspace.test.ts (or
 // equivalent) for the jsdom-level proof; this file is the first place it's
 // checked against a real DOM/selection/keydown pipeline.
 //
@@ -951,7 +951,7 @@ test("List: Backspace at the START of a LATER item that OWNS a nested sub-list r
 // Backspace-merge scenario above -- Delete pressed at a list-item's own
 // content END, driven by a REAL keydown in Chromium, against Task 1's
 // structural handling (../src/mount.ts's Delete branch) -- see
-// ../src/mount.forwarddelete.test.ts for the jsdom-level proof of the
+// ../../kit/src/mount.forwarddelete.test.ts for the jsdom-level proof of the
 // identical scenario ("flat: Delete at END of a list-item pulls the next item
 // up (delete its marker)"). jsdom can dispatch a synthetic Delete keydown and
 // inspect defaultPrevented, but it can't prove the thing that actually

@@ -159,7 +159,7 @@ test("a rich paste over a range covering a hidden block lands as its plain text,
 // ---------------------------------------------------------------- markdown through bare mount
 
 // Flipped by slice 4b: bare `mount` reads no Markdown, so these land as their literal text. The
-// base results are pinned through `createEditor` in @zettel/editor's markdown-paste.test.ts.
+// base results are pinned through `createEditor` in @zettel/kit's markdown-paste.test.ts.
 test("markdown pasted in a list item through bare mount lands as its literal text", () => {
   handle = mount(root, listDoc());
   caretIn(root.querySelector("li")!, 3);

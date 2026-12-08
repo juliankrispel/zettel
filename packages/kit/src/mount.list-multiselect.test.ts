@@ -3,8 +3,8 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { Doc } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
-import type { MountHandle } from "./mount.js";
-import { toggleList } from "@zettel/kit";
+import type { MountHandle } from "@zettel/view-dom";
+import { toggleList } from "./index.js";
 
 // Multi-item list indent/outdent: Tab/Shift+Tab on a selection spanning
 // several list-items batches indentListItem/outdentListItem (default-keys.ts)

@@ -323,7 +323,7 @@ test("core's own refusal of what an island built is contained as a view's throw 
 const paragraphsOnly = createSchema({ name: "plain", version: 1, textBlock: "paragraph", use: [defaultBlocks.paragraph] });
 const markerTypes = (d: Doc): string[] => [...d.store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [r.markerType] : []);
 
-// The pasted `# x` half is in @zettel/editor's markdown-paste.test.ts.
+// The pasted `# x` half is in @zettel/kit's markdown-paste.test.ts.
 test("with a schema that has no heading, a pasted <h1> is a text block reading \"x\"", () => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph")), { schema: paragraphsOnly });
   caretIn(root.firstElementChild!, 0);

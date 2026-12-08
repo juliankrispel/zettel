@@ -4,9 +4,8 @@
 // an assumed door is how an earlier finding happened; these walk it.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt } from "@zettel/model";
-import { kit, promptLink } from "@zettel/kit";
-import { createEditor, type Editor } from "./editor.js";
-import { keymap } from "./index.js";
+import { kit, promptLink } from "./index.js";
+import { createEditor, keymap, type Editor } from "@zettel/editor";
 
 // The kit with Cmd+K asking `ask`.
 const asking = (ask: (current: string | undefined) => string | null) => ({ ...kit, keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...kit.keys] });

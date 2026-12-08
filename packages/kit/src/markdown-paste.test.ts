@@ -6,11 +6,11 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { apply, defineMark, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
 import { rootBlocks, type BlockNode } from "@zettel/projection";
 import { project } from "@zettel/test-islands/bound";
-import { blocks, kit, markdownPaste, toMarkdown } from "@zettel/kit";
+import { blocks, kit, markdownPaste, toMarkdown } from "./index.js";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
 import { figure, file } from "@zettel/island-figure";
 import { view } from "@zettel/view-dom";
-import { createEditor, type Editor } from "./editor.js";
+import { createEditor, type Editor } from "@zettel/editor";
 
 let root: HTMLElement;
 let editor: Editor | undefined;

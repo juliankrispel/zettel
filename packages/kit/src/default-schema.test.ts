@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { schemaOf } from "@zettel/editor";
-import { kit } from "@zettel/kit";
+import { kit } from "./index.js";
 import { kitDefinitions as defaultDefinitions } from "@zettel/test-islands";
 
 const defaultSchema = schemaOf(kit);

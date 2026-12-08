@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { ROOT } from "@zettel/model";
 import { schemaOf } from "@zettel/editor";
-import { kit } from "@zettel/kit";
+import { kit } from "./index.js";
 
 const defaultSchema = schemaOf(kit);
 

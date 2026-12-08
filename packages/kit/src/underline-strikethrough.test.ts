@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { attributesAt } from "@zettel/model";
-import { kit, marks as defaultMarks } from "@zettel/kit";
-import { createEditor, toggleMark } from "./index.js";
+import { kit, marks as defaultMarks } from "./index.js";
+import { createEditor, toggleMark } from "@zettel/editor";
 
 let root: HTMLElement;
 
