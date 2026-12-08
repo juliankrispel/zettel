@@ -47,13 +47,13 @@ import {
   type Transaction,
 } from "@zettel/model";
 
-// Transactions OUT (the mount transaction seam): who "caused" a committed
-// transaction, threaded from the commit site all the way to `onCommit`'s listeners.
-// "edit" covers every gesture/programmatic edit that isn't dispatch/undo/redo -- typing,
-// toggleMark/link/toggleList/insertText, and their internal multi-transaction bursts
-// (e.g. a pending-mark consume alongside a typed insert) all tag "edit". `applyExternal`
-// integrates a transaction WITHOUT going through this seam at all -- no CommitOrigin
-// exists for it because it never reaches onCommit.
+/** Transactions OUT (the mount transaction seam): who "caused" a committed
+ *  transaction, threaded from the commit site all the way to `onCommit`'s listeners.
+ *  "edit" covers every gesture/programmatic edit that isn't dispatch/undo/redo -- typing,
+ *  toggleMark/link/toggleList/insertText, and their internal multi-transaction bursts
+ *  (e.g. a pending-mark consume alongside a typed insert) all tag "edit". `applyExternal`
+ *  integrates a transaction WITHOUT going through this seam at all -- no CommitOrigin
+ *  exists for it because it never reaches onCommit. */
 export type CommitOrigin = "edit" | "dispatch" | "undo" | "redo";
 
 // The caret/selection snapshot `applyExternal` preserves across a batch of integrated

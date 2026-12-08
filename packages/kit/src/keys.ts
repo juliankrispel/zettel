@@ -7,10 +7,10 @@ const italic = toggleMark(marks.italic);
 const underline = toggleMark(marks.underline);
 const strikethrough = toggleMark(marks.strikethrough);
 
-// Backspace at the start of a list item that is not the first of its list joins it onto the block
-// before, children and all; where that block cannot hold the children nothing changes. The first
-// item is left to `outdentFirstListItem`. An item is first when the block before it is its own
-// list.
+/** Backspace at the start of a list item that is not the first of its list joins it onto the block
+ *  before, children and all; where that block cannot hold the children nothing changes. The first
+ *  item is left to `outdentFirstListItem`. An item is first when the block before it is its own
+ *  list. */
 export const joinListItem: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.type !== "list-item") return null;
@@ -19,9 +19,9 @@ export const joinListItem: Command = (state) => {
   return join(state, s.block) ?? {};
 };
 
-// Backspace at the start of a top-level block with no children, just after the last block inside
-// a details, joins it onto that block. An empty block after one that ends in an island a view
-// draws is left to the editor, which selects the island.
+/** Backspace at the start of a top-level block with no children, just after the last block inside
+ *  a details, joins it onto that block. An empty block after one that ends in an island a view
+ *  draws is left to the editor, which selects the island. */
 export const joinAfterDetails: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined || s.block.children.length > 0) return null;
@@ -32,9 +32,9 @@ export const joinAfterDetails: Command = (state) => {
   return s.block.isEmpty && drawn ? null : join(state, s.block);
 };
 
-// Delete at the end of a list item pulls the block that follows it into it when that block holds
-// its own text: a list item, paragraph or heading. Before anything else (a nested list, a quote,
-// a level-2 or level-3 heading) nothing changes.
+/** Delete at the end of a list item pulls the block that follows it into it when that block holds
+ *  its own text: a list item, paragraph or heading. Before anything else (a nested list, a quote,
+ *  a level-2 or level-3 heading) nothing changes. */
 export const pullIntoListItem: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockEnd(s) || s.block.type !== "list-item") return null;
@@ -94,9 +94,9 @@ const outdent = (state: EditorState, item: BlockHandle): Edit | null => {
   return combine(moveBlock(state, item, up.parent), splitList(state, item, list, item));
 };
 
-// Makes `block` an item of the list of `family` just before it, else of a new list where it
-// stands, inside `as.parent` (the top level when undefined) and with `as.attrs`; and folds the
-// lists of that family just after it into the same list. Null where a helper is.
+/** Makes `block` an item of the list of `family` just before it, else of a new list where it
+ *  stands, inside `as.parent` (the top level when undefined) and with `as.attrs`; and folds the
+ *  lists of that family just after it into the same list. Null where a helper is. */
 export const intoList = (state: EditorState, block: BlockHandle, family: ListFamily, as?: {
   readonly parent?: BlockHandle | undefined;
   readonly attrs?: AttrValues<AttrTypes> | undefined;
@@ -171,14 +171,14 @@ const kept = (state: EditorState, edit: Edit | null = {}): Edit | null => {
   };
 };
 
-// Tab nests each selected list item under the item before it; a first item stays.
+/** Tab nests each selected list item under the item before it; a first item stays. */
 export const indentListItem: Command = (state) => moveItems(state, (items) => items, indent);
 
-// Shift-Tab moves each selected list item one level out, the last first.
+/** Shift-Tab moves each selected list item one level out, the last first. */
 export const outdentListItem: Command = (state) => moveItems(state, (items) => [...items].reverse(), outdent);
 
-// Backspace at the start of a list's first item moves it one level out. An item is first when the
-// block before it is its own list.
+/** Backspace at the start of a list's first item moves it one level out. An item is first when the
+ *  block before it is its own list. */
 export const outdentFirstListItem: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.type !== "list-item" || s.block.parent === undefined) return null;
@@ -186,23 +186,23 @@ export const outdentFirstListItem: Command = (state) => {
   return before !== undefined && pidEquals(before.id, s.block.parent.id) ? kept(state, outdent(state, s.block)) : null;
 };
 
-// ArrowLeft at the start of a list item moves the caret to the end of the block just before it, its
-// own list included; elsewhere the browser moves it.
+/** ArrowLeft at the start of a list item moves the caret to the end of the block just before it, its
+ *  own list included; elsewhere the browser moves it. */
 export const leftOutOfListItem: Command = (state) => {
   const s = state.selection;
   const before = s.kind === "cursor" && atBlockStart(s) && s.block.type === listItem.name ? blockBefore(state, s.block) : undefined;
   return before === undefined ? null : { selection: { anchor: { block: before.id, offset: before.length } } };
 };
 
-// Enter at a cursor in an empty list item moves it one level out.
+/** Enter at a cursor in an empty list item moves it one level out. */
 export const leaveEmptyListItem: Command = (state) => {
   const s = state.selection;
   return s.kind === "cursor" && s.block.type === "list-item" && s.block.isEmpty ? kept(state, outdent(state, s.block)) : null;
 };
 
-// Enter in a list item makes another item of its list, unchecked in a todo list, and the item's
-// children follow the new one. An empty item over a range leaves the list. An item drawn outside
-// any list is left to the plain split.
+/** Enter in a list item makes another item of its list, unchecked in a todo list, and the item's
+ *  children follow the new one. An empty item over a range leaves the list. An item drawn outside
+ *  any list is left to the plain split. */
 export const splitListItem: Command = (state) => {
   const block = startBlock(state.selection);
   if (block.type !== "list-item" || block.parent === undefined) return null;
@@ -213,11 +213,11 @@ export const splitListItem: Command = (state) => {
   });
 };
 
-// Enter at a caret in an empty block with nothing inside removes structure, and deletes nothing. A
-// block that can hold the schema's text block becomes one where it stands, at the top level when
-// its parent cannot hold one. The empty last block of a block that can hold one becomes one after
-// it, in the nearest block above that can hold one, else at the top level, when every block it
-// climbs out of on the way is the last in its parent; otherwise null.
+/** Enter at a caret in an empty block with nothing inside removes structure, and deletes nothing. A
+ *  block that can hold the schema's text block becomes one where it stands, at the top level when
+ *  its parent cannot hold one. The empty last block of a block that can hold one becomes one after
+ *  it, in the nearest block above that can hold one, else at the top level, when every block it
+ *  climbs out of on the way is the last in its parent; otherwise null. */
 export const leaveContainer: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !s.block.isEmpty || s.block.children.length > 0) return null;
@@ -234,9 +234,9 @@ export const leaveContainer: Command = (state) => {
   return leave(state, block, undefined, up);
 };
 
-// Enter in a block that can hold the schema's text block makes one first inside it, of what
-// follows the caret, after an empty one when the caret is at the start of its own text; in a block
-// inside one, one after it there. Elsewhere it is left to the plain split.
+/** Enter in a block that can hold the schema's text block makes one first inside it, of what
+ *  follows the caret, after an empty one when the caret is at the start of its own text; in a block
+ *  inside one, one after it there. Elsewhere it is left to the plain split. */
 export const splitInContainer: Command = (state) => {
   const s = state.selection, block = startBlock(s), t = state.schema.block(state.schema.textBlock);
   const parent = holdsText(state, block) ? block : block.parent;
@@ -260,19 +260,19 @@ const listEach = (state: EditorState, family: "bullet" | "task"): Edit | null =>
   return ops.length === 0 ? null : kept(state, { ops });
 };
 
-// A list item at the selection's start leaves every list for the top level, as the text block; any
-// other block becomes a bullet item.
+/** A list item at the selection's start leaves every list for the top level, as the text block; any
+ *  other block becomes a bullet item. */
 export const toggleList: Command = (state) => {
   const block = startBlock(state.selection);
   return kept(state, block.type === listItem.name ? unlist(state, block) : intoList(state, block, "bullet"));
 };
 
-// The selected blocks become todo items, unchecked.
+/** The selected blocks become todo items, unchecked. */
 export const toggleTodoList: Command = (state) => listEach(state, "task");
 
-// Each selected block that holds text becomes `block`; a list item leaves every list for the top
-// level. `list-item` makes bullet items. Null on a schema without `block`. A plain type change
-// names its block by id, so only list items leaving a list are built on the ones before.
+/** Each selected block that holds text becomes `block`; a list item leaves every list for the top
+ *  level. `list-item` makes bullet items. Null on a schema without `block`. A plain type change
+ *  names its block by id, so only list items leaving a list are built on the ones before. */
 export const setBlockType = <A extends AttrTypes>(block: BlockDef<A>): Command => (state) => {
   if (state.schema.block(block.name) === undefined) return null;
   if (block.name === listItem.name) return listEach(state, "bullet");
@@ -282,8 +282,8 @@ export const setBlockType = <A extends AttrTypes>(block: BlockDef<A>): Command =
   return ops.length === 0 ? null : kept(state, { ops });
 };
 
-// The selected blocks, under their common parent, go inside a new details whose summary reads
-// "Details", selected. Nothing changes at a cursor, or where the schema does not allow it.
+/** The selected blocks, under their common parent, go inside a new details whose summary reads
+ *  "Details", selected. Nothing changes at a cursor, or where the schema does not allow it. */
 export const wrapInDetails: Command = (state) => {
   const { doc, schema, selection } = state;
   const blocks = selectedText(state);
@@ -309,17 +309,17 @@ export const wrapInDetails: Command = (state) => {
   return made === null || edit === null ? {} : { ...edit, selection: { anchor: { block: made.id, offset: 0 }, focus: { block: made.id, offset: summary.length } } };
 };
 
-// Over a range, asks for a URL, showing the range's current one, and links the range to it; an
-// empty answer removes the link. Nothing changes when the person cancels, at a cursor or island,
-// or on a schema without the link mark.
+/** Over a range, asks for a URL, showing the range's current one, and links the range to it; an
+ *  empty answer removes the link. Nothing changes when the person cancels, at a cursor or island,
+ *  or on a schema without the link mark. */
 export const promptLink = (ask: (current: string | undefined) => string | null = (current) => window.prompt("Link URL:", current ?? "")): Command => (state) => {
   if (state.selection.kind !== "range" || state.schema.mark(link.name)?.value !== "string") return {};
   const url = ask(markAt(state, link));
   return url === null ? {} : setMark(link, url || null)(state);
 };
 
-// The kit's keys (`kit.keys` holds them as `keymap(bindings)`, after `markdownTyping`). A host drops
-// one with `keymap({ ...bindings, Tab: [], "Shift-Tab": [] })`.
+/** The kit's keys (`kit.keys` holds them as `keymap(bindings)`, after `markdownTyping`). A host drops
+ *  one with `keymap({ ...bindings, Tab: [], "Shift-Tab": [] })`. */
 export const bindings = {
   "Mod-b": [bold],
   "Mod-i": [italic],
@@ -340,8 +340,8 @@ export const bindings = {
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 
-// What a paste makes beside a todo item is todos, each with an empty box unless it brings its own:
-// `defaultPaste({ siblingAttrs: todoSiblings })`, or `landPaste`'s last argument.
+/** What a paste makes beside a todo item is todos, each with an empty box unless it brings its own:
+ *  `defaultPaste({ siblingAttrs: todoSiblings })`, or `landPaste`'s last argument. */
 export const todoSiblings = (state: EditorState): AttrValues<AttrTypes> => {
   const s = state.selection;
   return typeof (s.kind === "range" ? s.start.block : s.block).attrs["checked"] === "boolean" ? { checked: false } : {};

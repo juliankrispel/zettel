@@ -9,8 +9,8 @@ import { toMarkdown as markdownOf, type MarkdownWriter } from "./markdown/index.
 import { views } from "./views.js";
 import { blocks, marks } from "./vocabulary.js";
 
-// Frozen, and its lists with it: every host shares this one value, and the schema derived from it
-// below is read once.
+/** Frozen, and its lists with it: every host shares this one value, and the schema derived from it
+ *  below is read once. */
 export const kit = Object.freeze({
   textBlock: blocks.paragraph,
   views: Object.freeze([...views]),

@@ -2,15 +2,15 @@ import { attrFits } from "@zettel/projection";
 import { addMark, applyOp, attributesAt, findIsland, indent, isDeleted, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
 
-// What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes.
+/** What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes. */
 export type Command = (state: EditorState) => Edit | null;
 
-// What a paste carries: its plain text and its HTML, each "" when the clipboard holds none.
+/** What a paste carries: its plain text and its HTML, each "" when the clipboard holds none. */
 export interface Clipboard { readonly text: string; readonly html: string }
-// What a host lists to handle a paste, asked as a command is: null passes to the next.
+/** What a host lists to handle a paste, asked as a command is: null passes to the next. */
 export type PasteHandler = (clipboard: Clipboard, state: EditorState) => Edit | null;
 
-// What a command is handed: one surface's document, read at the moment the key arrived.
+/** What a command is handed: one surface's document, read at the moment the key arrived. */
 export interface EditorState {
   readonly doc: Doc;
   readonly schema: Schema;
@@ -33,10 +33,10 @@ export interface EditorState {
   after(ops: readonly Op[]): EditorState;
 }
 
-// One block, as this state reads it. `text` reads an island or inline object as U+FFFC, so its
-// length is `length`: positions, not characters. `parent` and `children` are where the surface
-// draws it, which can differ from where it is stored; a container the reading made up to repair
-// the document has no id and is skipped.
+/** One block, as this state reads it. `text` reads an island or inline object as U+FFFC, so its
+ *  length is `length`: positions, not characters. `parent` and `children` are where the surface
+ *  draws it, which can differ from where it is stored; a container the reading made up to repair
+ *  the document has no id and is skipped. */
 export interface BlockHandle {
   readonly id: PositionId;
   readonly type: string;
@@ -50,25 +50,25 @@ export interface BlockHandle {
   readonly children: readonly BlockHandle[];
 }
 export interface Point { readonly block: BlockHandle; readonly offset: number }
-// `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
-// user selected them, which is what a command passes back to keep the direction. A selected
-// island is the one position at `offset` of `block`.
+/** `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
+ *  user selected them, which is what a command passes back to keep the direction. A selected
+ *  island is the one position at `offset` of `block`. */
 export type EditorSelection =
   | { readonly kind: "cursor"; readonly block: BlockHandle; readonly offset: number }
   | { readonly kind: "range"; readonly anchor: Point; readonly focus: Point; readonly start: Point; readonly end: Point }
   | { readonly kind: "island"; readonly island: { readonly id: PositionId; readonly type: string }; readonly block: BlockHandle; readonly offset: number };
 
-// A place in the document after an edit, named by block so it can name a block the edit's ops
-// moved. `offset` counts positions in that block.
+/** A place in the document after an edit, named by block so it can name a block the edit's ops
+ *  moved. `offset` counts positions in that block. */
 export interface EditPoint { readonly block: PositionId; readonly offset: number }
 
-// What a command asks for. Ops are one undo step, and `selection` is where the selection goes
-// after them (omitted, or naming a block the document no longer holds: it stays as the state had
-// it), a caret when `focus` is omitted; without ops, `selection` only moves it. With neither,
-// `nextMarks` arms, at the caret, the WHOLE set of value-less marks the next typed text carries:
-// each it names is put on that text, and each value-less mark it does not name comes off it, even
-// one the text would carry from its neighbours. `toggleMark` builds the set from what typed text
-// would carry, so it changes only its one mark. Moving the selection drops the armed set.
+/** What a command asks for. Ops are one undo step, and `selection` is where the selection goes
+ *  after them (omitted, or naming a block the document no longer holds: it stays as the state had
+ *  it), a caret when `focus` is omitted; without ops, `selection` only moves it. With neither,
+ *  `nextMarks` arms, at the caret, the WHOLE set of value-less marks the next typed text carries:
+ *  each it names is put on that text, and each value-less mark it does not name comes off it, even
+ *  one the text would carry from its neighbours. `toggleMark` builds the set from what typed text
+ *  would carry, so it changes only its one mark. Moving the selection drops the armed set. */
 export interface Edit {
   readonly ops?: readonly Op[];
   readonly selection?: { readonly anchor: EditPoint; readonly focus?: EditPoint };
@@ -124,11 +124,11 @@ const liveAt = (doc: Doc, id: PositionId): number | null => {
   return off === null || isDeleted(doc, id) ? null : off;
 };
 
-// A point's offset in its document.
+/** A point's offset in its document. */
 export const offsetAt = (doc: Doc, p: Point): number => at(doc, p.block.id) + 1 + p.offset;
 
-// The block just before `block` in the document, and the block just after its own text, containers
-// included; undefined when there is none or the surface does not draw it.
+/** The block just before `block` in the document, and the block just after its own text, containers
+ *  included; undefined when there is none or the surface does not draw it. */
 export const blockBefore = (state: EditorState, block: BlockHandle): BlockHandle | undefined => {
   const id = state.doc.store.blockAt(at(state.doc, block.id));
   return id === null ? undefined : state.block(id);
@@ -138,8 +138,8 @@ export const blockAfter = (state: EditorState, block: BlockHandle): BlockHandle 
   return next < positionCount(state.doc) ? state.block(positionIdAt(state.doc, next)) : undefined;
 };
 
-// The blocks the selection touches, in document order, as drawn: the start block, then each block
-// after it up to and including the end block. Containers are included.
+/** The blocks the selection touches, in document order, as drawn: the start block, then each block
+ *  after it up to and including the end block. Containers are included. */
 export const selectedBlocks = (state: EditorState): readonly BlockHandle[] => {
   const s = state.selection;
   if (s.kind !== "range") return [s.block];
@@ -165,14 +165,14 @@ export const combine = (...edits: readonly (Edit | null)[]): Edit | null => {
   return { ops: edits.flatMap((e) => e?.ops ?? []), ...(selection === undefined ? {} : { selection }) };
 };
 
-// A cursor at its block's first or last position.
+/** A cursor at its block's first or last position. */
 export const atBlockStart = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === 0;
 export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" && s.offset === s.block.length;
 
-// Joins `block` onto the block before it: its text follows that block's text, its children become
-// that block's children, and the caret lands at the join. Null for a block the document has
-// deleted, when no drawn block is before it, when the block before holds no text of its own, or
-// when the schema does not let that block hold the children.
+/** Joins `block` onto the block before it: its text follows that block's text, its children become
+ *  that block's children, and the caret lands at the join. Null for a block the document has
+ *  deleted, when no drawn block is before it, when the block before holds no text of its own, or
+ *  when the schema does not let that block hold the children. */
 export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   const { doc, schema } = state;
   if (liveAt(doc, block.id) === null) return null;
@@ -185,11 +185,11 @@ export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   };
 };
 
-// Splits at the selection: a range, or a selected island, is deleted first, then what follows the
-// caret in its block moves into a new block, and the caret lands at that block's start. The new
-// block is the schema's text block at the top level unless `as` says otherwise: its definition,
-// attributes and parent, and whether the split block's children move under it. Null when the
-// schema does not let the parent hold the new block, or the new block hold those children.
+/** Splits at the selection: a range, or a selected island, is deleted first, then what follows the
+ *  caret in its block moves into a new block, and the caret lands at that block's start. The new
+ *  block is the schema's text block at the top level unless `as` says otherwise: its definition,
+ *  attributes and parent, and whether the split block's children move under it. Null when the
+ *  schema does not let the parent hold the new block, or the new block hold those children. */
 export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
   readonly block: BlockDef<A>;
   readonly attrs?: Partial<AttrValues<A>> | undefined;
@@ -210,8 +210,8 @@ export const split = <A extends AttrTypes = {}>(state: EditorState, as?: {
   return { ops, selection: { anchor: { block: id, offset: 0 } } };
 };
 
-// Deletes positions `from` to `to` of `block`'s own text; the caret lands at `from`. Null for an
-// empty range or one outside the block, and for a block the document has deleted.
+/** Deletes positions `from` to `to` of `block`'s own text; the caret lands at `from`. Null for an
+ *  empty range or one outside the block, and for a block the document has deleted. */
 export const deleteText = (state: EditorState, block: BlockHandle, from: number, to: number): Edit | null => {
   const off = liveAt(state.doc, block.id);
   if (off === null || from < 0 || to > block.length || from >= to) return null;
@@ -221,11 +221,11 @@ export const deleteText = (state: EditorState, block: BlockHandle, from: number,
   };
 };
 
-// Inserts `text` at position `offset` of `block`'s own text; the caret lands after it. It takes the
-// marks text typed there takes from the text around it; marks armed for the next typed text are
-// not applied. Null for empty text, an offset that is not a whole position inside the block, a
-// block whose definition holds no text or that the document has deleted, or a line break in a
-// block not declared multiline.
+/** Inserts `text` at position `offset` of `block`'s own text; the caret lands after it. It takes the
+ *  marks text typed there takes from the text around it; marks armed for the next typed text are
+ *  not applied. Null for empty text, an offset that is not a whole position inside the block, a
+ *  block whose definition holds no text or that the document has deleted, or a line break in a
+ *  block not declared multiline. */
 export const insertText = (state: EditorState, block: BlockHandle, offset: number, text: string): Edit | null => {
   const def = state.schema.block(block.type), off = liveAt(state.doc, block.id);
   if (off === null || !Number.isInteger(offset) || offset < 0 || offset > block.length || text.length === 0 || def?.text !== true || (text.includes("\n") && def.multiline !== true)) return null;
@@ -248,12 +248,12 @@ const deleted = (doc: Doc, b: BlockHandle | PositionId): boolean => ("id" in b ?
 const takes = (attrs: AttrTypes | undefined, name: string, value: unknown): boolean =>
   attrs !== undefined && Object.hasOwn(attrs, name) && attrFits(value, attrs[name]!);
 
-// A new block of type `def` just before `where`, or at a point of a block's text, what follows the
-// point moving into it; inside `as.parent` (the top level when undefined), with `as.attrs` and
-// `as.text`. The caret lands at the end of its text. Null when the schema does not declare `def`
-// or one of `as.attrs` as given, for text in a block that holds none or a line break in one not
-// multiline, for a point that is not a whole position of its block, and for a `where` or `parent`
-// the document has deleted.
+/** A new block of type `def` just before `where`, or at a point of a block's text, what follows the
+ *  point moving into it; inside `as.parent` (the top level when undefined), with `as.attrs` and
+ *  `as.text`. The caret lands at the end of its text. Null when the schema does not declare `def`
+ *  or one of `as.attrs` as given, for text in a block that holds none or a line break in one not
+ *  multiline, for a point that is not a whole position of its block, and for a `where` or `parent`
+ *  the document has deleted. */
 export const insertBlock = <A extends AttrTypes>(state: EditorState, where: BlockHandle | Point, def: BlockDef<A>, as?: {
   readonly parent?: BlockHandle | PositionId | undefined;
   readonly attrs?: ([keyof A] extends [never] ? never : AttrValues<A>) | undefined;
@@ -273,9 +273,9 @@ export const insertBlock = <A extends AttrTypes>(state: EditorState, where: Bloc
   return { id, ops, selection: { anchor: { block: id, offset: text.length } } };
 };
 
-// Moves `block` inside `parent` (the top level when undefined), a block this edit may make. Null
-// when `parent`, by handle or by the id of a block the state draws, is the block or drawn inside
-// it, and when the document has deleted either.
+/** Moves `block` inside `parent` (the top level when undefined), a block this edit may make. Null
+ *  when `parent`, by handle or by the id of a block the state draws, is the block or drawn inside
+ *  it, and when the document has deleted either. */
 export const moveBlock = (state: EditorState, block: BlockHandle, parent: BlockHandle | PositionId | undefined): Edit | null => {
   const inside = (b: BlockHandle | undefined): boolean => b !== undefined && (pidEquals(b.id, block.id) || inside(b.parent));
   const drawn = parent === undefined || "id" in parent ? parent : state.block(parent);
@@ -283,10 +283,10 @@ export const moveBlock = (state: EditorState, block: BlockHandle, parent: BlockH
   return { ops: [indent(state.doc, block.id, parent === undefined ? ROOT : idOf(parent), state.id())] };
 };
 
-// Deletes `block`'s marker: its text joins the block before it. Its children, if any are left,
-// keep naming it as their parent, and the reading draws them where it draws a block whose parent
-// is gone. Null when it holds text and the block before it is not drawn or holds no text (the
-// document's first block included), and for a block the document has deleted.
+/** Deletes `block`'s marker: its text joins the block before it. Its children, if any are left,
+ *  keep naming it as their parent, and the reading draws them where it draws a block whose parent
+ *  is gone. Null when it holds text and the block before it is not drawn or holds no text (the
+ *  document's first block included), and for a block the document has deleted. */
 export const removeBlock = (state: EditorState, block: BlockHandle): Edit | null => {
   const off = liveAt(state.doc, block.id);
   const before = block.length > 0 && off !== null ? blockBefore(state, block) : undefined;
@@ -303,7 +303,7 @@ export const retype = (state: EditorState, block: BlockHandle, def: BlockDef): E
 /** Sets attribute `name` of `block`, checked against what `def` declares, not against the block's
  *  own type; it never changes the block's type. On a block of another type the attribute is
  *  stored but not shown, and nothing visible changes, until the block becomes a `def`: to make
- *  it one and set the attribute in one step, combine this edit with `retype`'s, both made from the
+ *  it one and set the attribute in one step, join this edit and `retype`'s, both made from the
  *  same state, with `combine`. Null when the schema's `def` declares no such attribute or does not
  *  take `value`, and for a block the document has deleted. */
 export const setBlockAttr = <A extends AttrTypes, K extends keyof A & string>(state: EditorState, block: BlockHandle, def: BlockDef<A>, name: K, value: AttrValue<A[K]>): Edit | null =>
@@ -315,10 +315,10 @@ const declares = (state: EditorState, mark: MarkDef, value: unknown): boolean =>
   return declared !== undefined && (declared.value === undefined ? value === true : attrFits(value, declared.value));
 };
 
-// Marks positions `from` to `to` of `block`'s own text with `mark`, with `value` when the mark
-// declares one. Null unless `from` and `to` are whole positions of the block with `from` before
-// `to`, for a mark the schema does not declare or a value of another type than it declares, and
-// for a block the document has deleted.
+/** Marks positions `from` to `to` of `block`'s own text with `mark`, with `value` when the mark
+ *  declares one. Null unless `from` and `to` are whole positions of the block with `from` before
+ *  `to`, for a mark the schema does not declare or a value of another type than it declares, and
+ *  for a block the document has deleted. */
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<undefined>): Edit | null;
 export function markText<V extends "string" | "number" | "boolean">(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<V>, value: AttrValue<V>): Edit | null;
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef, value: unknown = true): Edit | null {
@@ -328,8 +328,8 @@ export function markText(state: EditorState, block: BlockHandle, from: number, t
   return { ops: [addMark(state.doc, off + 1 + from, off + 1 + to, mark.name, state.id(), value, undefined, state.schema)] };
 }
 
-// The island at position `offset` of `block`'s text; undefined when there is none, and for a block
-// the document has deleted.
+/** The island at position `offset` of `block`'s text; undefined when there is none, and for a block
+ *  the document has deleted. */
 export const islandAt = (state: EditorState, block: BlockHandle, offset: number): { readonly id: PositionId; readonly type: string } | undefined => {
   const off = liveAt(state.doc, block.id);
   if (off === null || !Number.isInteger(offset) || offset < 0 || offset >= block.length) return undefined;
@@ -337,9 +337,9 @@ export const islandAt = (state: EditorState, block: BlockHandle, offset: number)
   return hit && { id: hit.id, type: hit.islandType };
 };
 
-// Sets attribute `name` on each selected block of type `block`, or on the nearest block of that
-// type a selected block is drawn inside. Null when there is none, or the schema declares no such
-// attribute on it.
+/** Sets attribute `name` on each selected block of type `block`, or on the nearest block of that
+ *  type a selected block is drawn inside. Null when there is none, or the schema declares no such
+ *  attribute on it. */
 export const setAttr = <A extends AttrTypes, K extends keyof A & string>(block: BlockDef<A>, name: K, value: AttrValue<A[K]>): Command => (state) => {
   if (!Object.hasOwn(state.schema.block(block.name)?.attrs ?? {}, name)) return null;
   const found = new Map<string, BlockHandle>();
@@ -360,8 +360,8 @@ const typedAt = (state: EditorState, cursor: Point): Readonly<Record<string, unk
   return attributesAt(applyOp(state.doc, spliceAt(state.doc, at, 0, [textRun(state.id(), "x")])), at);
 };
 
-// The mark as the selection carries it. A range: the one value every position has (a plain mark:
-// whether every position has it). A cursor: what the next typed text gets.
+/** The mark as the selection carries it. A range: the one value every position has (a plain mark:
+ *  whether every position has it). A cursor: what the next typed text gets. */
 export function markAt(state: EditorState, mark: MarkDef<undefined>): boolean;
 export function markAt<V extends "string" | "number" | "boolean">(state: EditorState, mark: MarkDef<V>): AttrValue<V> | undefined;
 export function markAt(state: EditorState, mark: MarkDef): unknown {
@@ -378,10 +378,10 @@ const carried = (state: EditorState, mark: MarkDef): unknown => {
   return first;
 };
 
-// A plain mark, over a range: removed when every position has it, else added over all of it; at a
-// cursor: toggled in the marks the next typed text gets. A mark with a value, over a range:
-// removed when all of it carries `value`, else set to it. Null for a mark the schema does not
-// declare, or declares with another value type.
+/** A plain mark, over a range: removed when every position has it, else added over all of it; at a
+ *  cursor: toggled in the marks the next typed text gets. A mark with a value, over a range:
+ *  removed when all of it carries `value`, else set to it. Null for a mark the schema does not
+ *  declare, or declares with another value type. */
 export function toggleMark(mark: MarkDef<undefined>): Command;
 export function toggleMark<V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V>): Command;
 export function toggleMark(mark: MarkDef, value?: unknown): Command {
@@ -402,8 +402,8 @@ export function toggleMark(mark: MarkDef, value?: unknown): Command {
   };
 }
 
-// Over a range: sets the mark's value on all of it, or removes the mark for null. Null for a mark
-// the schema does not declare, or a value of another type than it declares.
+/** Over a range: sets the mark's value on all of it, or removes the mark for null. Null for a mark
+ *  the schema does not declare, or a value of another type than it declares. */
 export const setMark = <V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V> | null): Command => (state) => {
   const { doc, schema, selection: s } = state;
   if (s.kind !== "range" || (value === null ? state.schema.mark(mark.name) === undefined : !declares(state, mark, value))) return null;

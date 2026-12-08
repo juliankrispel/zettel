@@ -20,10 +20,10 @@ import type { IslandNode } from "@zettel/projection";
 // Each entry's view is typed by what its definition declares (`A`, `P`, `V`); the default type
 // arguments hold any entry of the kind, so one `View[]` holds them all.
 
-// What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
-// internal (Pin 1 — the reference module never escapes its package): the `data-z` key
-// format, `slot`, through which core paints a slot's blocks, `blocks`, and `setAttr`, handed in
-// by render.ts (the sole caller).
+/** What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
+ *  internal (Pin 1 — the reference module never escapes its package): the `data-z` key
+ *  format, `slot`, through which core paints a slot's blocks, `blocks`, and `setAttr`, handed in
+ *  by render.ts (the sole caller). */
 export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
   readonly zid: (id: PositionId) => string; // the `data-z` key format (peer:counter)
   /** Paints slot `key` into `el`, replacing its children. By default `el` also becomes the slot's
@@ -49,11 +49,11 @@ export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
   readonly editable: boolean;
 }
 
-// What an island package exports and a host lists in `views` for `mount`, `render`, `renderInert`
-// or `reconcile`: the definition a schema declares and the view that draws it, found by the
-// definition's name. The view returns the DOM shell, given the node with the attributes its
-// definition declares. An island type with no listed view is drawn as the one-character `￼`
-// placeholder, silently. `mount` refuses a listed island its schema does not declare.
+/** What an island package exports and a host lists in `views` for `mount`, `render`, `renderInert`
+ *  or `reconcile`: the definition a schema declares and the view that draws it, found by the
+ *  definition's name. The view returns the DOM shell, given the node with the attributes its
+ *  definition declares. An island type with no listed view is drawn as the one-character `￼`
+ *  placeholder, silently. `mount` refuses a listed island its schema does not declare. */
 export interface Island<A extends AttrTypes = AttrTypes> {
   readonly definition: IslandDef<A>;
   view(node: Omit<IslandNode, "attrs"> & { readonly attrs: AttrValues<A> }, ctx: IslandRenderCtx<A>): HTMLElement;
@@ -63,11 +63,11 @@ export interface Island<A extends AttrTypes = AttrTypes> {
 }
 export type IslandView<A extends AttrTypes = AttrTypes> = Island<A>["view"];
 
-// A mark's view: the element that wraps text carrying the mark. A mark that declares a value is
-// handed it, once per element shared by adjacent runs carrying that value; one that declares none
-// is handed `true`, once per run. The view returns an empty element; core puts the text inside.
-// A mark that declares none is drawn where its value is `true`; one that declares a value, where the
-// value fits that type and is not the empty string.
+/** A mark's view: the element that wraps text carrying the mark. A mark that declares a value is
+ *  handed it, once per element shared by adjacent runs carrying that value; one that declares none
+ *  is handed `true`, once per run. The view returns an empty element; core puts the text inside.
+ *  A mark that declares none is drawn where its value is `true`; one that declares a value, where the
+ *  value fits that type and is not the empty string. */
 export interface Mark<V extends MarkDef["value"] = MarkDef["value"]> {
   readonly definition: MarkDef<V>;
   view(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): HTMLElement;
@@ -76,15 +76,15 @@ export interface Mark<V extends MarkDef["value"] = MarkDef["value"]> {
   readonly fromHtml?: (el: HTMLElement) => V extends undefined ? boolean : AttrValue<Exclude<V, undefined>> | null;
 }
 
-// An inline object's view: its element, given the props its definition declares that the object
-// carries with a value that fits. Core makes the element non-editable and counts it as one
-// position. Null draws the one-character `￼` placeholder.
+/** An inline object's view: its element, given the props its definition declares that the object
+ *  carries with a value that fits. Core makes the element non-editable and counts it as one
+ *  position. Null draws the one-character `￼` placeholder. */
 export interface InlineObject<P extends AttrTypes = AttrTypes> {
   readonly definition: InlineObjectDef<P>;
   view(props: AttrValues<P>): HTMLElement | null;
 }
 
-// What a block view is handed beside its attributes.
+/** What a block view is handed beside its attributes. */
 export interface BlockCtx<A extends AttrTypes = AttrTypes> {
   /** Changes one attribute of this block as one undoable change. Same contract as an island's
    *  `setAttr`: throws for an undeclared name, a value of the wrong type, or a call while the view
@@ -100,11 +100,11 @@ export interface BlockCtx<A extends AttrTypes = AttrTypes> {
   readonly editable: boolean;
 }
 
-// A block's view: the block's element, given the attributes its definition declares that the block
-// carries with a value that fits. Whatever the view puts inside the element is the view's: core never
-// reads it as text, moves or removes it, and puts the block's text and child blocks after it. A block
-// with no listed view, or listed as `{ definition }` alone, is a `<div data-block-type="…">`. Core
-// calls the view again, and replaces the element, only when the block's type or those attributes change.
+/** A block's view: the block's element, given the attributes its definition declares that the block
+ *  carries with a value that fits. Whatever the view puts inside the element is the view's: core never
+ *  reads it as text, moves or removes it, and puts the block's text and child blocks after it. A block
+ *  with no listed view, or listed as `{ definition }` alone, is a `<div data-block-type="…">`. Core
+ *  calls the view again, and replaces the element, only when the block's type or those attributes change. */
 export interface Block<A extends AttrTypes = AttrTypes> {
   readonly definition: BlockDef<A>;
   view?(attrs: AttrValues<A>, ctx: BlockCtx<A>): HTMLElement;
@@ -114,11 +114,11 @@ export interface Block<A extends AttrTypes = AttrTypes> {
   readonly fromHtml?: (el: HTMLElement) => { readonly [K in keyof A]?: string | number | boolean | undefined } | null;
 }
 
-// One entry of the `views` list, told apart by `definition.kind`.
+/** One entry of the `views` list, told apart by `definition.kind`. */
 export type View = Block | Mark | InlineObject | Island;
 
-// An entry whose view's parameters are inferred from its definition: `view(definition, draw)`,
-// and for a block, mark or island `view(definition, draw, { fromHtml })`.
+/** An entry whose view's parameters are inferred from its definition: `view(definition, draw)`,
+ *  and for a block, mark or island `view(definition, draw, { fromHtml })`. */
 export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>, ctx: BlockCtx<A>) => HTMLElement, more?: Pick<Block<A>, "fromHtml">): Block<A>;
 export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"], more?: Pick<Mark<V>, "fromHtml">): Mark<V>;
 export function view<P extends AttrTypes>(definition: InlineObjectDef<P>, draw: InlineObject<P>["view"]): InlineObject<P>;
@@ -127,8 +127,8 @@ export function view(definition: View["definition"], draw: NonNullable<View["vie
   return { definition, view: draw, ...more } as View;
 }
 
-// What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted
-// nodes into a slot document by paste's own rules, asking the same islands.
+/** What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted
+ *  nodes into a slot document by paste's own rules, asking the same islands. */
 export interface PasteCtx {
   readonly alloc: Allocator;
   slot(nodes: Iterable<Node>): Doc;

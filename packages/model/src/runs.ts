@@ -3,10 +3,10 @@ import type { Attrs } from "./attrs.js";
 import type { Props, SlotId } from "./props.js";
 import type { Doc } from "./doc.js";
 
-// `livenessId` is the LWW register identity for a run's liveness (deleted-or-not):
-// the stamp of the highest-ranked delete/revive op (stampCompare: clock, then name) that
-// last set this span's liveness. Absent ⇒ never contested ⇒ −∞ priority (so any delete/revive overrides it).
-// Freshly-INSERTED atoms carry no livenessId (creation is not a liveness assertion).
+/** `livenessId` is the LWW register identity for a run's liveness (deleted-or-not):
+ *  the stamp of the highest-ranked delete/revive op (stampCompare: clock, then name) that
+ *  last set this span's liveness. Absent ⇒ never contested ⇒ −∞ priority (so any delete/revive overrides it).
+ *  Freshly-INSERTED atoms carry no livenessId (creation is not a liveness assertion). */
 export interface TextRun { readonly kind: "text"; readonly startId: PositionId; readonly text: string; readonly attrs: Attrs; readonly deleted?: boolean; readonly livenessId?: Stamp }
 export interface MarkerRun { readonly kind: "marker"; readonly id: PositionId; readonly markerType: string; readonly attrs: Attrs; readonly parent?: PositionId; readonly deleted?: boolean; readonly livenessId?: Stamp }
 export interface IslandRun { readonly kind: "island"; readonly id: PositionId; readonly islandType: string; readonly props: Props; readonly slots: Readonly<Record<SlotId, Doc>>; readonly deleted?: boolean; readonly livenessId?: Stamp }

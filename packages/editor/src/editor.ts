@@ -2,10 +2,10 @@ import { createAllocator, marker, sumTree, serializePositionId, parsePositionId,
 import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 
-// A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
-// offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
-// (doc-offset [from,to) + className) once per block, via each block's content-start
-// offset (the marker's own offset + 1).
+/** A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
+ *  offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
+ *  (doc-offset [from,to) + className) once per block, via each block's content-start
+ *  offset (the marker's own offset + 1). */
 export type TokenRange = { readonly from: number; readonly to: number; readonly className: string };
 export type Tokenize = (text: string) => readonly TokenRange[];
 
@@ -156,11 +156,6 @@ const landed = (vocabulary: Vocabulary | undefined, command: Command, text: stri
   return ops.length === 0 ? empty : apply(empty, tx({ origin: "user", peer: "seed", clock: highClock(empty) + 1 }, ...ops));
 };
 
-// One block's identity (its marker's serialized PositionId -- stable across
-// edits, since an edit never changes a live marker's own id), effective
-// blockType, plain text content, and content-start doc offset (the marker's
-// own offset + 1 -- text immediately follows the marker it belongs to).
-//
 // DELIBERATELY NOT `export type { BlockSpan } from "@zettel/model"`. Task 3's plan
 // (pre-Task-7) called for that re-export, but Task 7 split the model's `BlockSpan`
 // into `structuralType`/`effectiveType` and dropped the single `type` field this
@@ -185,6 +180,10 @@ const landed = (vocabulary: Vocabulary | undefined, command: Command, text: stri
 // or its test. This local interface stays until `walkBlocks` itself migrates onto
 // `Reading` (row 2); it should die WITH that migration, not be discovered stale by
 // a future `tsc -b` failure the way this decision itself was probed.
+/** One block's identity (its marker's serialized PositionId -- stable across
+ *  edits, since an edit never changes a live marker's own id), effective
+ *  blockType, plain text content, and content-start doc offset (the marker's
+ *  own offset + 1 -- text immediately follows the marker it belongs to). */
 export interface BlockSpan {
   readonly key: string;
   readonly type: string;
@@ -241,12 +240,12 @@ const effectiveBlockTypes = (doc: Doc, blocks: readonly WalkedBlock[]): Readonly
   return out;
 };
 
-// Walks `doc.store.runs()` once, in document order, mirroring segment.ts's own
-// rule for what starts a block: a live marker starts a new block at its
-// offset; every following live TEXT run (until the next marker) is that
-// block's content. Islands/inline-objects occupy one offset each but
-// contribute no text (a decorated block is plain-text-only, same scope as
-// segment.ts's per-block text). Doc-only, no view/model-mutation: pure read.
+/** Walks `doc.store.runs()` once, in document order, mirroring segment.ts's own
+ *  rule for what starts a block: a live marker starts a new block at its
+ *  offset; every following live TEXT run (until the next marker) is that
+ *  block's content. Islands/inline-objects occupy one offset each but
+ *  contribute no text (a decorated block is plain-text-only, same scope as
+ *  segment.ts's per-block text). Doc-only, no view/model-mutation: pure read. */
 export const walkBlocks = (doc: Doc): BlockSpan[] => {
   const blocks: WalkedBlock[] = [];
   let current: MutableWalkedBlock | null = null;

@@ -4,8 +4,8 @@
 import { view, type Block, type BlockDef, type Mark, type MarkDef, type View } from "@zettel/editor";
 import { blocks, inlineObjects, marks } from "./vocabulary.js";
 
-// Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
-// Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).
+/** Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
+ *  Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation). */
 export const safeHref = (url: unknown): string | undefined => {
   if (typeof url !== "string" || url.length === 0) return undefined;
   // strip ASCII control chars (\u0000-\u001F) and spaces before scheme-sniffing (the classic

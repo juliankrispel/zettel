@@ -3,13 +3,13 @@ import { declared, htmlContent, htmlPasteOf, type PasteMark } from "./clipboard-
 import { offsetAt, type BlockHandle, type Clipboard, type EditPoint, type Edit, type EditorState, type PasteHandler } from "./commands.js";
 import { planEdit } from "./input.js";
 
-// THE DEFAULT PASTE: what pasting does beyond core's plain text, for any schema.
-//
-// Clipboard HTML is read through the surface's views and lands where `landPaste` says. Plain text
-// needs this handler only where the place decides it: lines in a block that holds the text block
-// are its text blocks, lines among siblings get `siblingAttrs` (none when omitted), and a line's
-// leading indentation among siblings of the caret's own type is dropped. Anything else is null,
-// and core lands it.
+/** THE DEFAULT PASTE: what pasting does beyond core's plain text, for any schema.
+ *
+ *  Clipboard HTML is read through the surface's views and lands where `landPaste` says. Plain text
+ *  needs this handler only where the place decides it: lines in a block that holds the text block
+ *  are its text blocks, lines among siblings get `siblingAttrs` (none when omitted), and a line's
+ *  leading indentation among siblings of the caret's own type is dropped. Anything else is null,
+ *  and core lands it. */
 export const defaultPaste = (opts?: {
   /** The attributes each block of the caret block's type a paste makes among its siblings gets, where it brings none. */
   readonly siblingAttrs?: ((state: EditorState) => AttrValues<AttrTypes>) | undefined;

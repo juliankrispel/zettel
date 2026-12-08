@@ -19,12 +19,12 @@ import type { Block, Inline, ListItem, Span } from "./blocks.js";
 const SPELLABLE = new Set(["bold", "italic", "underline", "strikethrough", "link", "code"]);
 
 // A host's Markdown for its own block or mark, typed by the definition as `view()` types a view.
-// A block writer gets the attributes the definition declares that the block carries with a value
-// that fits, and `body`: the block's own text as a paragraph (when not empty) and then the blocks
-// inside it, written and separated by a blank line, with no trailing newline. It returns the whole
-// block's Markdown. A mark writer gets `true` (a mark that declares no value) or the value, and
-// returns the delimiters around the marked text. Both are written as is. A type Markdown already
-// spells keeps that spelling; its writer is not asked.
+/** A block writer gets the attributes the definition declares that the block carries with a value
+ *  that fits, and `body`: the block's own text as a paragraph (when not empty) and then the blocks
+ *  inside it, written and separated by a blank line, with no trailing newline. It returns the whole
+ *  block's Markdown. A mark writer gets `true` (a mark that declares no value) or the value, and
+ *  returns the delimiters around the marked text. Both are written as is. A type Markdown already
+ *  spells keeps that spelling; its writer is not asked. */
 export interface BlockWriter<A extends AttrTypes = AttrTypes> {
   readonly definition: BlockDef<A>;
   write(attrs: AttrValues<A>, body: string): string;
@@ -35,8 +35,8 @@ export interface MarkWriter<V extends MarkDef["value"] = MarkDef["value"]> {
 }
 export type MarkdownWriter = BlockWriter | MarkWriter;
 
-// The mark overload goes first: a writer with no inferred parameters is typed by the first
-// overload it is tried against, and a block's `string` return would make `["==", "=="]` a `string[]`.
+/** The mark overload goes first: a writer with no inferred parameters is typed by the first
+ *  overload it is tried against, and a block's `string` return would make `["==", "=="]` a `string[]`. */
 export function markdownWriter<V extends MarkDef["value"]>(definition: MarkDef<V>, write: MarkWriter<V>["write"]): MarkWriter<V>;
 export function markdownWriter<A extends AttrTypes>(definition: BlockDef<A>, write: BlockWriter<A>["write"]): BlockWriter<A>;
 export function markdownWriter(definition: MarkdownWriter["definition"], write: MarkdownWriter["write"]): MarkdownWriter {

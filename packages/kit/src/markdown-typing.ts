@@ -78,7 +78,7 @@ const blockTrigger: Command = (state) => {
     checked === undefined ? {} : setBlockAttr(state, block, listItem, "checked", checked));
 };
 
-// Markdown typed at the start of a block, or a fence and Enter, converts it; one undo gives the
-// typed characters back, without the space. Inside code nothing converts. `kit.keys` lists it
-// before the kit's bindings.
+/** Markdown typed at the start of a block, or a fence and Enter, converts it; one undo gives the
+ *  typed characters back, without the space. Inside code nothing converts. `kit.keys` lists it
+ *  before the kit's bindings. */
 export const markdownTyping: Keymap = keymap({ "text: ": [fence, inlineCode, blockTrigger], Enter: [fence] });

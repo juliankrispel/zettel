@@ -4,15 +4,15 @@ import type { Bias } from "./anchor.js";
 import type { MarkTypeConfig } from "./marks.js";
 
 export type AttrType = "string" | "number" | "boolean" | readonly (string | number | boolean)[];
-// What a definition declares, name by name, and the values that fit it: an enum declares its members.
+/** What a definition declares, name by name, and the values that fit it: an enum declares its members. */
 export type AttrTypes = Readonly<Record<string, AttrType>>;
 export type AttrValue<T extends AttrType> =
   T extends "string" ? string : T extends "number" ? number : T extends "boolean" ? boolean : T extends readonly (infer M)[] ? M : never;
 export type AttrValues<A extends AttrTypes> = { readonly [K in keyof A]?: AttrValue<A[K]> };
 
-// Each definition remembers what it declares: `defineBlock("p")` is a `BlockDef<{}>`, and
-// `defineMark("bold", { expands: true })` a `MarkDef<undefined>`. The default type arguments hold
-// any definition of the kind.
+/** Each definition remembers what it declares: `defineBlock("p")` is a `BlockDef<{}>`, and
+ *  `defineMark("bold", { expands: true })` a `MarkDef<undefined>`. The default type arguments hold
+ *  any definition of the kind. */
 export interface BlockDef<A extends AttrTypes = AttrTypes> {
   readonly kind: "block"; readonly name: string;
   readonly group?: string;
@@ -44,9 +44,9 @@ const copyType = (t: AttrType): AttrType => (typeof t === "string" ? t : [...t])
 const copyTypes = <A extends AttrTypes>(r: A | undefined): A =>
   Object.fromEntries(Object.entries<AttrType>(r ?? {}).map(([k, t]) => [k, copyType(t)])) as A;
 
-// Each `define*` returns plain frozen data built from copies of the caller's arrays and records,
-// so neither a later change to what the caller passed nor a write to the result can change a
-// definition.
+/** Each `define*` returns plain frozen data built from copies of the caller's arrays and records,
+ *  so neither a later change to what the caller passed nor a write to the result can change a
+ *  definition. */
 export const defineBlock = <const A extends AttrTypes = {}>(name: string, spec: {
   readonly group?: string; readonly text?: boolean; readonly multiline?: boolean; readonly contains?: readonly string[];
   readonly attrs?: A; readonly defaultContainer?: string;

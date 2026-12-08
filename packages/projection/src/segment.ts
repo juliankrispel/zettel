@@ -67,9 +67,9 @@ export const resolveDecorations = (doc: Doc, decorations: readonly Decoration[])
   return out;
 };
 
-// showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
-// deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
-// WITHOUT advancing the live offset. Absent / false ⇒ byte-identical to the live projection.
+/** showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
+ *  deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
+ *  WITHOUT advancing the live offset. Absent / false ⇒ byte-identical to the live projection. */
 export interface ProjectOpts {
   readonly showDeleted?: boolean;
   /**

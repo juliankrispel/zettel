@@ -48,6 +48,6 @@ export interface Skip {
   readonly detail: string;
 }
 
-// Where a skip goes. Injectable everywhere it is accepted, exactly as `loadDoc`'s `onQuarantine`
-// already is — the shape this generalizes.
+/** Where a skip goes. Injectable everywhere it is accepted, exactly as `loadDoc`'s `onQuarantine`
+ *  already is — the shape this generalizes. */
 export type SkipSink = (skip: Skip) => void;

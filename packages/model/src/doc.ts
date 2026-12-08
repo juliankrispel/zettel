@@ -3,9 +3,9 @@ import type { PositionId } from "./ids.js";
 import type { MarkOp } from "./marks.js";
 import type { RunStore } from "./store.js";
 
-// Doc talks only to its store — never a raw run array. This makes Doc
-// store-agnostic (rider 3): today `store` is an ArrayStore, but any
-// RunStore-conformant backend (e.g. a future SumTree) is a drop-in.
+/** Doc talks only to its store — never a raw run array. This makes Doc
+ *  store-agnostic (rider 3): today `store` is an ArrayStore, but any
+ *  RunStore-conformant backend (e.g. a future SumTree) is a drop-in. */
 export interface Doc {
   readonly store: RunStore;
   readonly markOps: readonly MarkOp[];

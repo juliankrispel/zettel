@@ -28,8 +28,8 @@ export interface MarkChange {
   readonly markOp: MarkOp;
   readonly path?: Path;
 }
-// The two kinds of change. A peer on another version can send a kind not listed here: `apply`
-// skips it as `unknown-op` (see `applyOpUncached`), so code past that check may assume this union.
+/** The two kinds of change. A peer on another version can send a kind not listed here: `apply`
+ *  skips it as `unknown-op` (see `applyOpUncached`), so code past that check may assume this union. */
 export type Op = Splice | MarkChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
