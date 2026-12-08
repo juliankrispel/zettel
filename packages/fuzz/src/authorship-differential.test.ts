@@ -1,7 +1,8 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, authorship, authorOf, positionIdAt, positionCount, type Doc } from "@zettel/model";
+import { apply, positionIdAt, positionCount, type Doc } from "@zettel/model";
+import { authorship, authorOf } from "@zettel/review";
 import { arbMultiPeerBase, arbConcurrentPair, arbCrossPair } from "./arbitraries.js";
 
 // The differential + structure assertions (PIN 2, design spec): `authorship`'s RLE

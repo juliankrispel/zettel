@@ -3,7 +3,6 @@ import { pid } from "./ids.js";
 import { doc, marker, text } from "./fixtures.js";
 import { attributesAt, retireMark, turnInto, type MarkOp } from "./marks.js";
 import { addMark } from "@zettel/test-islands/bound";
-import { markAuthorOf } from "./attribution.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { effectiveOf, foldTxn, recomputeIndex } from "./reading-index.js";
 import type { Doc } from "./doc.js";
@@ -40,10 +39,6 @@ describe("marks decided by clock", () => {
     );
     expect(attributesAt(d, 1)["bold"]).toBe("high");
     expect(d.markOps.every((m) => !("clock" in m.id))).toBe(true);
-  });
-  test("attribution names the clock winner", () => {
-    const d = apply(apply(base, add("z", 1, 1, "high")), add("a", 1, 2, "low"));
-    expect(markAuthorOf(d, 1, "bold")).toBe("a");
   });
   test("retirement by name still retires regardless of clock", () => {
     const d1 = apply(base, add("z", 1, 9, "high"));

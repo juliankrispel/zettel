@@ -1,7 +1,8 @@
 import { test } from "vitest";
 import fc from "fast-check";
 
-import { apply, deleterOf, type Doc, type PositionId } from "@zettel/model";
+import { apply, type Doc, type PositionId } from "@zettel/model";
+import { deleterOf } from "@zettel/review";
 import { project } from "@zettel/test-islands/bound";
 import type { TextNode } from "@zettel/projection";
 import { arbMultiPeerBase, arbCrossPair } from "./arbitraries.js";

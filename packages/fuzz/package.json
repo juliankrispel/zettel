@@ -11,5 +11,5 @@
     "@zettel/projection": "workspace:*",
     "fast-check": "4.9.0"
   },
-  "devDependencies": { "@zettel/test-islands": "workspace:*" }
+  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/review": "workspace:*" }
 }

@@ -22,7 +22,6 @@ export * from "./transaction.js";
 export { highClock, propsIds } from "./high-clock.js";
 export * from "./mark-invert.js";
 export * from "./history.js";
-export * from "./attribution.js";
 export * from "./canonical-json.js";
 export * from "./serialize.js";
 export * from "./whole-record.js";

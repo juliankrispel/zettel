@@ -1,4 +1,5 @@
-import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, positionCount, type Doc } from "@zettel/model";
+import { authorship } from "@zettel/review";
 import { defaultPaste, keymap, markAt, mount, render, toggleMark } from "../src/index.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, marks as defaultMarks, promptLink, todoSiblings, toggleList, toggleTodoList } from "../../kit/src/index.js";

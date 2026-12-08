@@ -6,7 +6,6 @@ import { attributesAt, retiredSet, isLiveClaim, retireMark, type MarkOp } from "
 import { createAllocator, serializePositionId } from "./ids.js";
 import { apply, tx } from "./transaction.js";
 import { invert } from "@zettel/test-islands/bound";
-import { markAuthorOf } from "./attribution.js";
 
 // Retirement by name. A `remove` that names the op id it retires wins regardless of
 // the peer-name ordering pidCompare imposes. These pins are written against the live record's
@@ -126,23 +125,5 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   expect(isLiveClaim(original, retiredSet(undone.markOps))).toBe(false);
 });
 
-// ---- the fifth reader ---------------------------------------------------------------------
-//
-// Found by a "did any reader get missed?" sweep, not by a failing test.
-// `markAuthorOf` (attribution.ts) documents itself as "The IDENTICAL LWW fold as attributesAt"
-// — and identical it was, including in not knowing about retirement. It answers "who bolded
-// this?", so a retired mark's author would keep being credited for a claim that is no longer
-// live. This is the fifth reader to honour retirement.
-
-test("markAuthorOf does not credit the author of a retired mark", () => {
-  const withMark = { ...base, markOps: [original] };
-  expect(markAuthorOf(withMark, 1, "gloss"), "fixture: the author is credited while live").toBe(IMPORT);
-
-  const retiredDoc = { ...base, markOps: [original, retire] };
-  expect(markAuthorOf(retiredDoc, 1, "gloss")).toBeUndefined();
-});
-
-test("markAuthorOf credits the live replacement's author, not the retired original's", () => {
-  const d = { ...base, markOps: [original, retire, replacement] };
-  expect(markAuthorOf(d, 1, "gloss")).toBe(MIGRATE);
-});
+// The fifth reader to honour retirement, the attribution fold, is pinned in
+// packages/review/src/attribution.test.ts.

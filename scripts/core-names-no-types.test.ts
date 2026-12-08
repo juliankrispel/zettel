@@ -67,7 +67,9 @@ const IDENTIFIERS: ReadonlySet<string> = new Set([
   "defaultSchema", "defaultBlocks", "defaultMarks", "defaultInlineObjects", "defaultDefinitions",
   "defaultViews", "defaultKeys", "defaultBindings", "builtinViews", "editorSchema",
   // @zettel/review's own names.
-  "review",
+  "review", "authorOf", "authorship", "markOpAt", "deleterOf",
+  // Deleted when the attribution helpers left the model, so none comes back.
+  "markAuthorOf", "liveClaimsCovering", "addedSince",
 ]);
 const PACKAGES = ["@zettel/kit", "@zettel/review", "@zettel/island-table", "@zettel/island-figure"] as const;
 const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec === p || spec.startsWith(`${p}/`));

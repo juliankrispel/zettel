@@ -18,3 +18,5 @@ export {
 } from "@zettel/model";
 // The runs a paste builds for `landPaste`: a block's marker and its text.
 export { marker, text, type MarkerRun, type TextRun } from "@zettel/model";
+// The mark fold's parts, for a host that reads who changed what.
+export { resolveAnchor, retiredSet, isLiveClaim, stampCompare, type MarkOp, type Anchor, type Stamp } from "@zettel/model";

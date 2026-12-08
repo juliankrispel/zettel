@@ -3,6 +3,8 @@
 // `createEditor({ ...kit, views: [...kit.views, ...review.views], definitions: [...review.definitions] })`.
 import { defineMark, view } from "@zettel/editor";
 
+export { authorOf, authorship, deleterOf, markOpAt } from "./attribution.js";
+
 /** The review marks' definitions, by name. */
 export const marks = {
   // A reference to one block, not a style. Expanding, a mark over an empty block's marker ends
