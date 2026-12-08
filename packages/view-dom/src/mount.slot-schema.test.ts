@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, materialize, docAtPath, pid, text, type Doc } from "@zettel/model";
 import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 
 // A table cell's content is read with the mount's schema, before and after an edit inside the
 // cell. The cell holds a list inside a quote: the default schema allows that, `strict` does
@@ -67,7 +67,7 @@ const typeInItem = (data: string): void => {
 const slotText = (): string => materialize(docAtPath(handle!.getDoc(), [{ islandId: ISLAND, slotId: CELL }]));
 
 test("under the test schema the cell's list renders inside its quote, before and after an edit", () => {
-  handle = mount(root, tableDoc(), { views: [...defaultViews, table], schema: testSchema });
+  handle = mount(root, tableDoc(), { views: [...kit.views, table], schema: testSchema });
   expect(cellShape().listInQuote).toBe(true);
   typeInItem("y");
   expect(slotText()).toContain("xy");
@@ -75,7 +75,7 @@ test("under the test schema the cell's list renders inside its quote, before and
 });
 
 test("under a custom schema the cell's list renders beside its quote, before and after an edit", () => {
-  handle = mount(root, tableDoc(), { schema: strict, views: [table, ...defaultViews.filter((v) => v.definition.kind === "block" && strict.knowsBlock(v.definition.name))] });
+  handle = mount(root, tableDoc(), { schema: strict, views: [table, ...kit.views.filter((v) => v.definition.kind === "block" && strict.knowsBlock(v.definition.name))] });
   expect(cellShape()).toEqual({ top: ["blockquote", "ul"], listInQuote: false });
   typeInItem("y");
   expect(slotText()).toContain("xy");

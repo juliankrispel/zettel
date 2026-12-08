@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { wrapInDetails } from "./default-keys.js";
+import { wrapInDetails } from "@zettel/kit";
 
 const detailsDoc = () => {
   const details = pid("a", 0);

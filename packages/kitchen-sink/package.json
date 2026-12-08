@@ -6,5 +6,5 @@
   "scripts": {
     "serve": "esbuild src/main.ts --bundle --format=esm --outdir=public --servedir=public --serve=127.0.0.1:5600"
   },
-  "dependencies": { "@zettel/editor": "workspace:*", "@zettel/outsider-probe": "workspace:*" }
+  "dependencies": { "@zettel/editor": "workspace:*", "@zettel/kit": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*", "@zettel/outsider-probe": "workspace:*" }
 }

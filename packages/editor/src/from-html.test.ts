@@ -2,17 +2,24 @@
 // `fromHtml` and `fromMarkdown`: the document a paste of the same content into an empty editor
 // makes, read with no editor on the page.
 import { test, expect, afterEach } from "vitest";
-import { createEditor, createSchema, defaultDefinitions, defineMark, fromHtml, fromMarkdown, toHtml, toMarkdown, serialize, view, type Doc, type View } from "./index.js";
+import { table } from "@zettel/island-table";
+import { figure, file } from "@zettel/island-figure";
+import { fromMarkdown, kit, toMarkdown } from "@zettel/kit";
+import { createEditor, defineMark, fromHtml as coreFromHtml, toHtml as coreToHtml, serialize, view, type Doc, type Vocabulary } from "./index.js";
 import { outline, doc, marker, text, island, inlineObject, pid } from "./testing.js";
 
-const shape = (d: Doc, opts: { views?: readonly View[] } = {}): string => outline(createEditor({ ...opts, doc: d }));
+// Read and written with the kit's vocabulary and the island views unless a test names another.
+const withIslands: Vocabulary = { ...kit, views: [...kit.views, table, figure, file] };
+const fromHtml = (html: string, vocabulary: Vocabulary = withIslands): Doc => coreFromHtml(html, vocabulary);
+const toHtml = (d: Doc): string => coreToHtml(d, withIslands);
+const shape = (d: Doc): string => outline(createEditor({ ...withIslands, doc: d }));
 
 afterEach(() => { document.body.replaceChildren(); window.getSelection()?.removeAllRanges(); });
 
 // What a user gets pasting `html` (with `text` beside it) into an empty mounted editor.
 const pastedByHand = (text: string, html: string): Doc => {
   const el = document.body.appendChild(document.createElement("div"));
-  const editor = createEditor({ peer: "hand" }).mount(el);
+  const editor = createEditor({ ...withIslands, peer: "hand" }).mount(el);
   const p = el.querySelector("p")!;
   window.getSelection()!.setBaseAndExtent(p, 0, p, 0);
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
@@ -86,7 +93,7 @@ test("the same input gives the same document every time", () => {
 });
 
 test("empty or whitespace input gives the document an editor with no doc starts with", () => {
-  const blank = shape(createEditor().doc);
+  const blank = shape(createEditor(kit).doc);
   expect(blank).toBe("paragraph");
   for (const input of ["", "   ", "\n\n"]) {
     expect(shape(fromHtml(input))).toBe(blank);
@@ -105,14 +112,11 @@ test("HTML that is not rich is its text, as a plain paste lands it, and not Mark
 });
 
 test("fromHtml and fromMarkdown refuse the views an editor refuses", () => {
-  const def = defineMark("glow", { expands: false });
-  const glow = view(def, () => document.createElement("span"));
+  const glow = view(defineMark("glow", { expands: false }), () => document.createElement("span"));
   const other = view(defineMark("glow", { expands: false, value: "string" }), () => document.createElement("span"));
-  const schema = createSchema({ name: "s", version: 1, textBlock: "paragraph", use: [defaultDefinitions, def] });
   for (const read of [fromHtml, fromMarkdown]) {
-    expect(() => read("x", { views: [glow] , schema: createEditor().schema })).toThrow('mount: mark "glow" is listed but the schema does not declare it');
-    expect(() => read("x", { views: [other], schema })).toThrow('mount: mark "glow" is declared differently in the schema');
-    expect(() => read("x", { views: [glow, glow], schema })).toThrow('mount: mark "glow" is listed twice');
+    expect(() => read("x", { ...kit, views: [...kit.views, glow, other] })).toThrow('schema: two definitions named "glow"');
+    expect(() => read("x", { ...kit, views: [...kit.views, glow, glow] })).toThrow('mount: mark "glow" is listed twice');
   }
 });
 

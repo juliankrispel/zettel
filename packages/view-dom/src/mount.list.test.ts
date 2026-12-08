@@ -3,7 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, isDeleted } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { toggleList } from "./default-keys.js";
+import { toggleList } from "@zettel/kit";
 
 // Task 1 of the m3.1c-list-input slice: toggleList() -- a paragraph <->
 // bullet-list toggle composed entirely from existing ops (turnInto + indent,

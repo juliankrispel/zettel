@@ -3,8 +3,12 @@
 // newlines, shape A). Pinned through `corrections()` rather than only against the table,
 // because the table alone cannot show whether a rule is enforced: see the root note below.
 import { expect, test } from "vitest";
-import { pid, marker, text, doc, defaultSchema, ROOT } from "@zettel/model";
+import { pid, marker, text, doc, ROOT } from "@zettel/model";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
 import { corrections, project } from "@zettel/test-islands/bound";
+
+const defaultSchema = schemaOf(kit);
 
 test("an ordered-list containing list-items needs no correction", () => {
   const ol = pid("a", 0);

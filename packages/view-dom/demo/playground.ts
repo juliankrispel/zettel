@@ -1,5 +1,7 @@
-import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, defaultMarks, defaultSchema, type Doc } from "@zettel/model";
-import { declaredViews, defaultKeys, defaultPaste, defaultViews, markAt, mount, promptLink, render, todoSiblings, toggleList, toggleMark, toggleTodoList } from "../src/index.js";
+import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, type Doc } from "@zettel/model";
+import { defaultPaste, keymap, markAt, mount, render, toggleMark } from "../src/index.js";
+import { schemaOf } from "../../editor/src/index.js";
+import { bindings, kit, marks as defaultMarks, promptLink, todoSiblings, toggleList, toggleTodoList } from "../../kit/src/index.js";
 import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
@@ -171,9 +173,10 @@ const decorationsProvider = (d: Doc): readonly Decoration[] => [...tokenizeDecor
 const host = document.getElementById("editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
-const views = declaredViews(defaultSchema, defaultViews);
+const defaultSchema = schemaOf(kit);
+const views = kit.views;
 const handle = mount(host as HTMLElement, start, {
-  decorations: decorationsProvider, schema: defaultSchema, views, keys: defaultKeys, paste: [defaultPaste({ siblingAttrs: todoSiblings })],
+  decorations: decorationsProvider, schema: defaultSchema, views, keys: [keymap(bindings)], paste: [defaultPaste({ siblingAttrs: todoSiblings })],
 });
 // Extend the mount handle with the tokenizer's own retokenize counter for the
 // e2e (mount's MountHandle has no `retokenized` -- that's @zettel/editor's

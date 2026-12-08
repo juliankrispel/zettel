@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, createSchema, defaultBlocks, defaultMarks, defineBlock, doc, docAtPath, marker, pid, text, type Doc } from "@zettel/model";
+import { applyOp, attributesAt, createSchema, defineBlock, doc, docAtPath, marker, pid, text, type Doc } from "@zettel/model";
+import { bindings, blocks as defaultBlocks, kit, leftOutOfListItem, marks as defaultMarks, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "@zettel/kit";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { addMark, mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
 import { keymap, setMark, type Command, type EditorState } from "./commands.js";
-import { defaultKeys, leftOutOfListItem, promptLink, setBlockType, toggleList, toggleTodoList, wrapInDetails } from "./default-keys.js";
 
 // The default keys with Cmd+K asking `ask`.
-const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...defaultKeys] });
+const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), keymap(bindings)] });
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -23,7 +22,7 @@ const h = (): MountHandle => {
 };
 const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle?.destroy();
-  handle = mount(root, d, { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, ...opts });
+  handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
 const select = (lo: number, hi = lo, backward = false): void => h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
@@ -330,7 +329,7 @@ test("setBlockType to a type the surface hides over two list items is skipped an
 test("setBlockType on a schema without the block changes nothing and does not bail", () => {
   const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
   const d = doc(...para(P, "pp"));
-  start(d, { schema: bare, views: defaultViews.filter((v) => v.definition.name === "paragraph") });
+  start(d, { schema: bare, views: kit.views.filter((v) => v.definition.name === "paragraph") });
   select(1, 3);
   expect([h().run(setBlockType(defaultBlocks.heading)), h().getDoc() === d, h().bailed()]).toEqual([false, true, 0]);
 });

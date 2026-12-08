@@ -2,11 +2,11 @@
 // The `paste` list (slice 4b): handlers asked in order as a key's commands are, `defaultPaste()`
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { addMark, apply, createSchema, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, highClock, island, marker, offsetOf, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
+import { addMark, apply, createSchema, defineBlock, defineIsland, defineMark, doc, highClock, island, marker, offsetOf, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
-import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, figure, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { defaultPaste } from "./default-paste.js";
 import { view, type Island, type View } from "./islands/island-view.js";
 import type { Edit, EditorState, PasteHandler } from "./commands.js";
@@ -155,8 +155,8 @@ test("an empty clipboard asks no handler: an unsupported-input skip that says so
 test("HTML with no text and a view that throws reading it: the throw is reported, then the empty text", () => {
   const highlight = defineMark("highlight", { expands: true });
   const throws = view(highlight, () => document.createElement("mark"), { fromHtml: () => { throw new Error("view threw"); } });
-  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight] });
-  handle = mount(root, paraDoc(), { schema, views: [...defaultViews, throws], onSkip: (skip) => skips.push(skip) });
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, highlight] });
+  handle = mount(root, paraDoc(), { schema, views: [...kit.views, throws], onSkip: (skip) => skips.push(skip) });
   caretIn(root.querySelector("p")!, 5);
   expect(firePaste("", "<mark>b</mark>")).toBe(false);
   expect(skips.map((s) => s.code)).toEqual(["hook-threw", "unsupported-input"]);
@@ -207,8 +207,8 @@ test("an island reading pasted HTML may ask the allocator for no ids, and gets n
     view: () => document.createElement("div"),
     fromHtml: (el) => el.tagName === "ASIDE" ? (ctx) => { counts.push(ctx.alloc.alloc(0).length); return island(ctx.alloc.alloc(1)[0]!, "note", {}, {}); } : null,
   };
-  const schema = createSchema({ name: "notes", version: 1, textBlock: "paragraph", use: [defaultDefinitions, note] });
-  handle = mount(root, paraDoc(), { schema, views: [...defaultViews, reads], onSkip: (skip) => skips.push(skip) });
+  const schema = createSchema({ name: "notes", version: 1, textBlock: "paragraph", use: [kitDefinitions, note] });
+  handle = mount(root, paraDoc(), { schema, views: [...kit.views, reads], onSkip: (skip) => skips.push(skip) });
   caretIn(root.querySelector("p")!, 5);
   firePaste("n", "<aside>n</aside>");
   expect(skips).toEqual([]);
@@ -256,7 +256,7 @@ test("insertFromPasteAsQuotation is a paste: rich HTML is read, and plain lines 
   expect(drawn()).toBe("<p>hello</p><p>one<strong>b</strong></p>");
 });
 
-const figureSchema = createSchema({ name: "figures", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
+const figureSchema = createSchema({ name: "figures", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition] });
 const figureDoc = (): Doc => doc(
   marker(pid("p", 0), "paragraph"), text(pid("p", 1), "a"),
   marker(pid("h", 0), "paragraph"), island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}),
@@ -269,7 +269,7 @@ const selectFigure = (): void => {
 
 test("a rich paste over a selected island replaces it", () => {
   const kinds: string[] = [];
-  handle = mount(root, figureDoc(), { schema: figureSchema, views: [...defaultViews, figure], paste: [(c, s) => { kinds.push(s.selection.kind); return null; }, defaultPaste()] });
+  handle = mount(root, figureDoc(), { schema: figureSchema, views: [...kit.views, figure], paste: [(c, s) => { kinds.push(s.selection.kind); return null; }, defaultPaste()] });
   selectFigure();
   firePaste("X", "<b>X</b>");
   expect(kinds).toEqual(["island"]);
@@ -279,7 +279,7 @@ test("a rich paste over a selected island replaces it", () => {
 });
 
 test("a plain paste over a selected island replaces it", () => {
-  handle = mount(root, figureDoc(), { schema: figureSchema, views: [...defaultViews, figure] });
+  handle = mount(root, figureDoc(), { schema: figureSchema, views: [...kit.views, figure] });
   selectFigure();
   firePaste("X\nY");
   expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "a"\n  paragraph "X"\n  paragraph "Y"');
@@ -291,7 +291,7 @@ test("a plain paste over a selected island replaces it", () => {
 const throwingMark = (): { schema: ReturnType<typeof createSchema>; views: readonly View[] } => {
   const highlight = defineMark("highlight", { expands: true });
   const throws = view(highlight, () => document.createElement("mark"), { fromHtml: () => { throw new Error("view threw"); } });
-  return { schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight] }), views: [...defaultViews, throws] };
+  return { schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, highlight] }), views: [...kit.views, throws] };
 };
 
 test("KNOWN LIMIT: when a view throws reading the HTML, lines pasted in a quote that holds its text leave the quote, and lines in a todo item get no box", () => {
@@ -361,7 +361,7 @@ test("a block paste mid-text leaves the caret at the end of the last pasted bloc
 
 // ---------------------------------------------------------------- the default in a table cell
 
-const cellSchema = createSchema({ name: "cells", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
+const cellSchema = createSchema({ name: "cells", version: 1, textBlock: "paragraph", use: [kitDefinitions, table.definition] });
 const cellDoc = (): Doc => {
   const row = pid("r", 0);
   const col = pid("c", 0);
@@ -371,7 +371,7 @@ const cellDoc = (): Doc => {
 const OL = `<ol start="3"><li><b>x</b></li></ol>`;
 
 test("a rich paste in a table cell lands with its mark and its block attribute on the right text", () => {
-  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: cellSchema });
+  handle = mount(root, cellDoc(), { views: [...kit.views, table], schema: cellSchema });
   const td = root.querySelector<HTMLElement>("td")!;
   caretIn(td.querySelector("p")!, 4);
   firePaste("x", OL, td);
@@ -387,7 +387,7 @@ test("a rich paste over cell text that was deleted and undone places its mark on
     seen = { state, edit };
     return edit;
   };
-  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: cellSchema, paste: [recorded] });
+  handle = mount(root, cellDoc(), { views: [...kit.views, table], schema: cellSchema, paste: [recorded] });
   const td = (): HTMLElement => root.querySelector<HTMLElement>("td")!;
   selectIn(td().querySelector("p")!, 1, 3);
   td().dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
@@ -413,7 +413,7 @@ test("a rich paste over cell text that was deleted and undone places its mark on
 });
 
 test("the same over a range inside the cell", () => {
-  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: cellSchema });
+  handle = mount(root, cellDoc(), { views: [...kit.views, table], schema: cellSchema });
   const td = root.querySelector<HTMLElement>("td")!;
   selectIn(td.querySelector("p")!, 1, 3);
   firePaste("x", OL, td);

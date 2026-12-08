@@ -1,5 +1,7 @@
-import { doc, marker, text, pid, materialize, defaultSchema, type Doc } from "@zettel/model";
-import { declaredViews, defaultKeys, defaultPaste, defaultViews, mount, todoSiblings } from "../src/index.js";
+import { doc, marker, text, pid, materialize, type Doc } from "@zettel/model";
+import { defaultPaste, keymap, mount } from "../src/index.js";
+import { schemaOf } from "../../editor/src/index.js";
+import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
 
 // M1 Task 7 (G-A5) fixture: the smallest possible real-browser host for
 // proving mount.ts's IME composition wiring (Tasks 2-6, composition.ts's
@@ -27,7 +29,7 @@ const host = document.getElementById("editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
 const handle = mount(host as HTMLElement, start, {
-  peer: "a", schema: defaultSchema, keys: defaultKeys, views: declaredViews(defaultSchema, defaultViews), paste: [defaultPaste({ siblingAttrs: todoSiblings })],
+  peer: "a", schema: schemaOf(kit), keys: [keymap(bindings)], views: kit.views, paste: [defaultPaste({ siblingAttrs: todoSiblings })],
 });
 
 // The e2e's hooks: materialize() for the model-side read-back, escapes() --

@@ -12,7 +12,7 @@ import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { keymap, type Keymap } from "./commands.js";
-import { defaultBindings, defaultKeys, leaveContainer, splitListItem } from "./default-keys.js";
+import { bindings as defaultBindings, leaveContainer, splitListItem } from "@zettel/kit";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text, nested
 // (the same shape mount.list-indent.test.ts / mount.backspace.test.ts use).
@@ -203,7 +203,7 @@ test("lines pasted mid-list are items in place, at the caret", () => {
 // keys with `splitInContainer` left out of Enter. `splitListItem` stays: Enter in a FLAT list item
 // makes another FLAT list item, which builds only what the surface already holds.
 // `leaveContainer` stays too: it removes structure rather than building any.
-const flatQuotes = [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveContainer] })];
+const flatQuotes = [keymap({ ...defaultBindings, Enter: [splitListItem, leaveContainer] })];
 const mountFlat = (d: ReturnType<typeof twoItemListDoc>): MountHandle => mount(root, d, { keys: flatQuotes });
 
 test("a keymap that leaves quotes flat: Enter in a LEAF blockquote does not build a container quote", () => {

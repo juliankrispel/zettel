@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, blockTypeAt, doc, marker, offsetOf, parentAt, pid, text } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { addMark, mount } from "@zettel/test-islands/bound";
-import { toggleTodoList } from "./default-keys.js";
+import { toggleTodoList } from "@zettel/kit";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

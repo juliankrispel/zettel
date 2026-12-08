@@ -1,11 +1,6 @@
-import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defaultDefinitions, canonicalJson, apply, tx, highClock, pidEquals, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
-import { mount, viewsOf, declaredViews, planEdit, defaultViews, defaultKeys, defaultPaste, todoSiblings, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
+import { createAllocator, marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, stampCompare, resolveAnchor, retiredSet, positionCount, createSchema, defineBlock, apply, tx, highClock, pidEquals, type BlockDef, type Definitions, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId, type Schema } from "@zettel/model";
+import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
-import { toMarkdown as markdownOf } from "@zettel/markdown";
-import { table } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
-import { markdownTyping } from "./markdown-typing.js";
-import { markdownPaste, landMarkdown } from "./markdown-paste.js";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -136,70 +131,70 @@ export interface Editor {
 const genPeer = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `peer-${Math.random().toString(36).slice(2)}`;
 
-export const builtinViews: readonly View[] = [...defaultViews, table, figure, file];
+/** Core's own text block: what an editor holds when its host names none. */
+export const textBlock: BlockDef = defineBlock("text");
 
-// The default vocabulary plus the definitions of `views` it does not already hold: what
-// `createEditor` reads and edits against when no schema is passed. A listed definition named like
-// a default must equal it; a host that declares one differently passes its own schema.
-const schemaFor = (views: readonly View[]): Schema => createSchema({
-  name: "zettel-default", version: 1, textBlock: "paragraph",
-  use: [defaultDefinitions, ...views.map((v) => v.definition).filter((d) => {
-    const held = defaultDefinitions.find((x) => x.kind === d.kind && x.name === d.name);
-    if (held && canonicalJson(held) !== canonicalJson(d)) throw new Error(`createEditor: ${d.kind} "${d.name}" is declared differently from the default: pass a schema`);
-    return !held;
-  })],
-});
+/** What an editor reads, edits and draws. Each part left out is empty, and the text block is core's
+ *  own `textBlock`: a block with no view is drawn as a `<div>`. */
+export type Vocabulary = {
+  /** The block an empty document starts with, a plain split makes and pasted lines become. */
+  readonly textBlock?: BlockDef | undefined;
+  /** How each type is drawn; each view's definition is declared too. */
+  readonly views?: readonly View[] | undefined;
+  /** Types declared without a view. */
+  readonly definitions?: Definitions | undefined;
+};
 
-// The schema of the built-in views.
-export const editorSchema: Schema = schemaFor(builtinViews);
+const NOTHING: Vocabulary = {};
+const derived = new WeakMap<Vocabulary, Schema>();
 
-// The views and schema a host's options name. Views omitted with no schema -> `builtinViews`;
-// with a schema -> the default views it declares. Schema omitted -> the default vocabulary plus
-// the definitions of `views` (`editorSchema` when `views` is omitted too).
-const vocabulary = (opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): { views: readonly View[]; schema: Schema } => ({
-  views: opts?.views ?? (opts?.schema ? declaredViews(opts.schema, defaultViews) : builtinViews),
-  schema: opts?.schema ?? (opts?.views ? schemaFor(opts.views) : editorSchema),
-});
+/** The schema `vocabulary` declares: its text block, its definitions and its views' definitions,
+ *  with every block that names no default container allowed at the top level. One definition listed
+ *  twice is declared once; two different ones of one name throw. The same vocabulary object gives
+ *  the same schema. */
+export const schemaOf = (vocabulary: Vocabulary = NOTHING): Schema => {
+  let schema = derived.get(vocabulary);
+  if (schema === undefined) {
+    const text = vocabulary.textBlock ?? textBlock;
+    schema = createSchema({ name: "zettel", version: 1, textBlock: text.name, use: [text, vocabulary.definitions ?? [], (vocabulary.views ?? []).map((v) => v.definition)] });
+    derived.set(vocabulary, schema);
+  }
+  return schema;
+};
 
-/** The document as HTML, drawn as output by the views an editor with the same `schema` and `views`
- *  draws. NOT sanitised: the HTML is what the views draw, and a view that writes attributes or
- *  elements from document data is responsible for them. */
-export const toHtml = (doc: Doc, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): string => viewToHtml(doc, vocabulary(opts));
-
-/** The document as Markdown, read against `schema` (`editorSchema` when omitted). `writers` spell the
- *  host's own blocks and marks; what has no spelling is told to `onSkip`. */
-export const toMarkdown = (doc: Doc, opts: Omit<Parameters<typeof markdownOf>[1], "schema"> & { readonly schema?: Schema | undefined } = {}): string => markdownOf(doc, { ...opts, schema: opts.schema ?? editorSchema });
+/** The document as HTML, drawn as output by the views of `vocabulary`. NOT sanitised: the HTML is
+ *  what the views draw, and a view that writes attributes or elements from document data is
+ *  responsible for them. */
+export const toHtml = (doc: Doc, vocabulary?: Vocabulary): string => viewToHtml(doc, { schema: schemaOf(vocabulary), views: vocabulary?.views ?? [] });
 
 // A doc holding one empty block of the schema's text block type, so there is somewhere to type.
 const emptyDocFor = (peer: string, schema: Schema): Doc => ({ store: sumTree([marker({ peer, counter: 0 }, schema.textBlock)]), markOps: [] });
 
-/** The document a paste of `html` into an empty editor made with the same `schema` and `views`
- *  makes: read by the views' `fromHtml` as a rich paste is, and HTML that is not rich as its text
- *  (not as Markdown; a script's, style's, noscript's or template's source is no text, a `<br>` a
- *  line break), all whitespace as nothing.
- *  The editor's empty block is replaced (it stays in the store, deleted). Ids are the peer
- *  "seed"'s, so the same input gives the same document. Needs a `document`; mounts nothing. */
-export const fromHtml = (html: string, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): Doc => {
+/** The document a paste of `html` into an empty editor of `vocabulary` makes: read by the views'
+ *  `fromHtml` as a rich paste is, and HTML that is not rich as its text (not as Markdown; a
+ *  script's, style's, noscript's or template's source is no text, a `<br>` a line break), all
+ *  whitespace as nothing. As `docFrom`, otherwise. */
+export const fromHtml = (html: string, vocabulary?: Vocabulary): Doc => {
   const body = new DOMParser().parseFromString(html, "text/html").body;
   for (const el of body.querySelectorAll("script, style, noscript, template")) el.remove();
   for (const br of body.querySelectorAll("br")) br.replaceWith("\n");
   const text = body.textContent;
-  return pasted(opts, (state) => defaultPaste({ siblingAttrs: todoSiblings })({ html, text }, state), text.trim() && text);
+  return landed(vocabulary, (state) => defaultPaste()({ html, text }, state), text.trim() && text);
 };
 
-/** The document a paste of `markdown` into an empty editor made with the same `schema` and `views`
- *  makes, read as `markdownPaste` reads recognised Markdown, whether a paste would recognise it or
- *  not. As `fromHtml`, otherwise. */
-export const fromMarkdown = (markdown: string, opts?: { schema?: Schema | undefined; views?: readonly View[] | undefined }): Doc =>
-  pasted(opts, (state) => landMarkdown(state, markdown), "");
+/** The document `command` makes at the caret of an empty editor of `vocabulary`, committed; the
+ *  empty document when it returns null. The editor's empty block is replaced (it stays in the store,
+ *  deleted). Ids are the peer "seed"'s, so the same input gives the same document. The command
+ *  cannot look ahead (`state.after` throws). Needs a `document`; mounts nothing. */
+export const docFrom = (command: Command, vocabulary?: Vocabulary): Doc => landed(vocabulary, command, "");
 
-// What `read` makes at the caret of an empty editor's one block, committed; `text` landed as a
-// paste no handler claims when `read` returns null.
-const pasted = (opts: Parameters<typeof vocabulary>[0], read: (state: EditorState) => Edit | null, text: string): Doc => {
-  const { schema, views } = vocabulary(opts);
+// What `command` makes at the caret of an empty editor's one block, committed; `text` landed as a
+// paste no handler claims when `command` returns null.
+const landed = (vocabulary: Vocabulary | undefined, command: Command, text: string): Doc => {
+  const schema = schemaOf(vocabulary), views = vocabulary?.views ?? [];
   const empty = emptyDocFor("seed", schema), alloc = createAllocator("seed", 1);
   const block: BlockHandle = { id: { peer: "seed", counter: 0 }, type: schema.textBlock, attrs: {}, text: "", length: 0, isEmpty: true, parent: undefined, children: [] };
-  const ops = read({
+  const ops = command({
     doc: empty, schema, views: viewsOf(schema, views), selection: { kind: "cursor", block, offset: 0 },
     block: (id) => pidEquals(id, block.id) ? block : undefined,
     id: (count) => alloc.alloc(count ?? 1)[0]!,
@@ -347,8 +342,9 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
   return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
 };
 
-// Create an editor. `opts.peer` defaults to a fresh opaque id.
-export const createEditor = (opts?: {
+// Create an editor of `opts`'s vocabulary: with nothing passed, plain text in `textBlock`s, with no
+// keys but core's own editing. `opts.peer` defaults to a fresh opaque id.
+export const createEditor = (opts?: Vocabulary & {
   peer?: string;
   doc?: Doc;
   // The loop observes its starting doc into whichever allocator it holds. Pass one only to share
@@ -375,32 +371,14 @@ export const createEditor = (opts?: {
   // marker id, never from tree order). Omitted -> every block renders, unchanged.
   showBlock?: (blockType: string) => boolean;
   // Pass-through to core view-dom `mount`'s own `paste` option: the handlers a paste asks, in
-  // order. Omitted -> `[markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })]`: rich HTML,
-  // else recognised Markdown, else plain text (`markdownPaste` returns null beside rich HTML);
-  // lines pasted beside a todo item are todos.
-  paste?: readonly PasteHandler[];
-  // Pass-through to core view-dom `mount`'s own `schema` option: the vocabulary the surface reads
-  // and edits against. Reading, the rendering of structure, split, repair, plain paste and mark
-  // edge rules follow it; the default `keys` are the default vocabulary's commands and name its
-  // types. Rich paste writes a block type the schema does not know as its text block. Omitted -> the default vocabulary plus the definitions of `views` (`editorSchema`
-  // when `views` is omitted too). Passed -> used as given, and it must declare every listed
-  // entry exactly (`mount` throws otherwise).
-  schema?: Schema;
-  // The views passed to `mount`. Omitted with no `schema` -> `builtinViews`. Omitted with a
-  // `schema` -> the default views that schema declares, so its islands draw as the placeholder
-  // until listed. Passed -> exactly these: a list without `defaultViews`
-  // draws no bold, link or mention, though they can still be written, and reads none of them
-  // from pasted HTML (a view's `fromHtml` is what reads); `[...builtinViews, mine]` adds to the
-  // built-ins.
-  views?: readonly View[] | undefined;
-  // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> `markdownTyping`, then
-  // `defaultKeys`. Passed -> exactly these: keys without `markdownTyping` close the typing rules.
-  keys?: readonly Keymap[];
+  // order. Omitted -> `[defaultPaste()]`: rich HTML as the views read it, else plain text.
+  paste?: readonly PasteHandler[] | undefined;
+  // Pass-through to core view-dom `mount`'s own `keys` option. Omitted -> none: core's own typing,
+  // deleting, Enter and undo only.
+  keys?: readonly Keymap[] | undefined;
 }): Editor => {
-  // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic), createEditor
-  // passes the built-in views when the host names neither a schema nor views, so a consumer
-  // using `@zettel/editor` gets working islands out of the box.
-  const { views, schema } = vocabulary(opts);
+  // The schema is `schemaOf(opts)`, read as `editor.schema`: the vocabulary's types and nothing else.
+  const schema = schemaOf(opts), views = opts?.views ?? [];
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
   const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
@@ -476,7 +454,7 @@ export const createEditor = (opts?: {
         schema: Schema;
         views: readonly View[];
         keys: readonly Keymap[];
-      } = { peer, decorations, schema, views, keys: opts?.keys ?? [markdownTyping, ...defaultKeys], paste: opts?.paste ?? [markdownPaste, defaultPaste({ siblingAttrs: todoSiblings })] };
+      } = { peer, decorations, schema, views, keys: opts?.keys ?? [], paste: opts?.paste ?? [defaultPaste()] };
       mountOpts.alloc = alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;

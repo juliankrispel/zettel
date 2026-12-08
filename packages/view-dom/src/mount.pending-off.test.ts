@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { applyOp, attributesAt, defaultMarks, docAtPath, doc, marker, materialize, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
+import { applyOp, attributesAt, docAtPath, doc, marker, materialize, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
 import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { markAt, setMark, toggleMark } from "./commands.js";
-import { defaultViews } from "./default-views.js";
+import { kit, marks as defaultMarks } from "@zettel/kit";
 
 // Toggling a mark off at a caret inside a run that carries it: the state a command reads says it
 // is off, and the text typed next is without it, keeping the run's other marks; toggling again
@@ -146,7 +146,7 @@ test("inside a figure caption's bold run: bold off types plain", () => {
   const FIG = pid("f", 0);
   const caption = applyOp(doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP")), addMark(doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP")), 1, 4, "bold", pid("cb", 0), true));
   handle = mount(root, doc(marker(P, "paragraph"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), caption)), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
   const cap = root.querySelector<HTMLElement>('figcaption[data-z-slot="f:0|caption"]')!;
   caret(2, cap);
@@ -162,7 +162,7 @@ const withFigure = (): MountHandle => {
   const plain = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
   const caption = applyOp(plain, addMark(plain, 1, 4, "bold", pid("cb", 0), true));
   const base = doc(marker(P, "paragraph"), text(pid("p", 1), "aaBBBBcc"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), caption));
-  return mount(root, applyOp(base, addMark(base, 3, 7, "bold", pid("m", 0), true)), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  return mount(root, applyOp(base, addMark(base, 3, 7, "bold", pid("m", 0), true)), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
 };
 const figcaption = (): HTMLElement => root.querySelector<HTMLElement>('figcaption[data-z-slot="f:0|caption"]')!;
 const caption = (): Doc => docAtPath(handle!.getDoc(), [{ islandId: FIG, slotId: "caption" }]);

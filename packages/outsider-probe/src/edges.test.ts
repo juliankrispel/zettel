@@ -2,7 +2,8 @@
 // What the public surface does at the edges of the probe: serialising, error messages, and the
 // defaults that surprised.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { builtinViews, createEditor, defineMark, deserialize, markdownWriter, serialize, toHtml, toMarkdown, view, type Editor, type Skip } from "@zettel/editor";
+import { createEditor, defineMark, deserialize, serialize, toHtml, view, type Editor, type Skip } from "@zettel/editor";
+import { kit, markdownWriter, toMarkdown } from "@zettel/kit";
 import { callout, calloutDef, calloutMd, createCalloutEditor, highlight, highlightDef, highlightMd } from "./index.js";
 import { caret, drawn, firePaste, press, select, shape, type } from "./harness.js";
 
@@ -44,7 +45,7 @@ test("serialize/deserialize carry the callout, its tone and the highlight into a
 
 test("the document as HTML: the callout and the highlight drawn by their views, without the tone button, and it pastes back", async () => {
   await sample();
-  const html = toHtml(ed().doc, { views: [...builtinViews, callout, highlight] });
+  const html = toHtml(ed().doc, { ...kit, views: [...kit.views, callout, highlight] });
   expect(html).toBe('<aside class="callout" data-tone="warn">note<p><mark data-color="yellow">inner</mark></p></aside>');
   start();
   firePaste(el, "note\ninner", html);
@@ -91,23 +92,12 @@ test("a pasted tone outside the enum is dropped, not refused: the callout has no
 
 test("a definition that contains a name no block provides is refused when the editor is created", () => {
   const bad = view({ ...calloutDef, contains: ["paragraf"] }, () => document.createElement("aside"));
-  expect(() => createEditor({ views: [...builtinViews, bad] })).toThrow('schema: "callout" contains "paragraf", which no block or group provides');
+  expect(() => createEditor({ ...kit, views: [...kit.views, bad] })).toThrow('schema: "callout" contains "paragraf", which no block or group provides');
 });
 
-test("a mark named like a default one but declared differently is refused, telling you to pass a schema you cannot build", () => {
+test("a mark named like one of the kit's but declared differently is refused", () => {
   const bold = view({ kind: "mark", name: "bold", expands: false } as const, () => document.createElement("b"));
-  expect(() => createEditor({ views: [...builtinViews, bold] })).toThrow('createEditor: mark "bold" is declared differently from the default: pass a schema');
-});
-
-test("passing `views` without `builtinViews` silently drops bold, lists' views, and every other default view", async () => {
-  editor = createEditor({ peer: "me", views: [callout, highlight] }).mount(el);
-  caret(el.firstElementChild!, 0);
-  type(el, "hi");
-  select(el.firstElementChild!, 0, 2);
-  await press(el, "b", { mod: true });
-  // The paragraph is a bare div, and bold is written but not drawn.
-  expect(drawn(el)).toBe('<div data-block-type="paragraph">hi</div>');
-  expect(serialize(ed().doc)).toContain('"bold"');
+  expect(() => createEditor({ ...kit, views: [...kit.views, bold] })).toThrow('schema: two definitions named "bold"');
 });
 
 test("turning a callout that holds a paragraph back into a paragraph: the paragraph cannot hold it, so it is drawn beside", async () => {

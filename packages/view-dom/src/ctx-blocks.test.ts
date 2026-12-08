@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach } from "vitest";
 import {
-  apply, createSchema, defaultDefinitions, defineIsland, doc, docAtPath, indent, island, marker, offsetOf, pid, positionCount, revive, spliceAt, text, tx,
+  apply, createSchema, defineIsland, doc, docAtPath, indent, island, marker, offsetOf, pid, positionCount, revive, spliceAt, text, tx,
   type Doc, type Op, type PositionId,
 } from "@zettel/model";
 import { project } from "@zettel/test-islands/bound";
+import { kitDefinitions } from "@zettel/test-islands";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
@@ -105,7 +106,7 @@ test("the island is rebuilt when a ctx.blocks answer changes, under reconcile an
 
   const host = document.createElement("div");
   document.body.appendChild(host);
-  handle = mount(host, d, { views: islands, schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, islands[0]!.definition] }) });
+  handle = mount(host, d, { views: islands, schema: createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, islands[0]!.definition] }) });
   const mounted = shellOf(host);
   handle.dispatch(addRow(handle.getDoc(), "items", 1));
   const remounted = shellOf(host);

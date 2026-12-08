@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, inlineObject, marker, offsetOf, pid, spliceAt, text, type Doc, type PositionId, type Schema } from "@zettel/model";
+import { applyOp, createSchema, defineBlock, doc, docAtPath, inlineObject, marker, offsetOf, pid, spliceAt, text, type Doc, type PositionId, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, cellKey, kitDefinitions, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, type BlockHandle, type Command, type Edit, type EditorState } from "./commands.js";
-import { defaultKeys } from "./default-keys.js";
+import { bindings, kit } from "@zettel/kit";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, join, keymap, type BlockHandle, type Command, type Edit, type EditorState, type Keymap } from "./commands.js";
+
+// The kit's keys without its Markdown typing.
+const defaultKeys: readonly Keymap[] = [keymap(bindings)];
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -20,7 +22,7 @@ const h = (): MountHandle => {
 };
 const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle?.destroy();
-  handle = mount(root, d, { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, ...opts });
+  handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
 const caretAt = (lo: number): void => h().debugWriteSelection({ lo, hi: lo });
@@ -335,14 +337,14 @@ const deleteForward = beforeInput("deleteContentForward");
 
 test("a host binds Backspace to join for its own block", () => {
   const callout = defineBlock("callout", { contains: ["paragraph"] });
-  const schema = createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout] });
+  const schema = createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout] });
   const joinCallout: Command = (s) => (s.selection.kind === "cursor" && atBlockStart(s.selection) && s.selection.block.type === "callout" ? join(s, s.selection.block) : null);
   const B = pid("b", 0);
   start(doc(
     marker(pid("a", 0), "callout"), text(pid("a", 1), "a"),
     marker(B, "callout"), text(pid("b", 1), "b"),
     marker(pid("k", 0), "paragraph", {}, B), text(pid("k", 1), "kid"),
-  ), { schema, views: defaultViews, keys: [keymap({ Backspace: [joinCallout] }), ...defaultKeys] });
+  ), { schema, views: kit.views, keys: [keymap({ Backspace: [joinCallout] }), ...defaultKeys] });
   const drawn = (): string => shape(h().getDoc(), schema);
   const before = drawn();
   caretAt(3);

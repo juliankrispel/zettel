@@ -5,7 +5,7 @@ import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-island
 import { rootBlocks } from "@zettel/projection";
 import { addMark, project, render, renderInert } from "@zettel/test-islands/bound";
 import type { ProjTree } from "@zettel/projection";
-import { safeHref } from "./default-views.js";
+import { safeHref } from "@zettel/kit";
 
 test("renders a paragraph block with text content", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));

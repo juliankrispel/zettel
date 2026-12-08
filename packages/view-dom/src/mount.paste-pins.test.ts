@@ -2,11 +2,11 @@
 // Paste slice 4b, step 1: what the base does at the places the `paste` list will touch, pinned
 // before anything moves. Each test says what it pins; the slice's report says which ones flip.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { createSchema, defaultDefinitions, doc, marker, pid, text, materialize, type Doc, type Skip } from "@zettel/model";
+import { createSchema, doc, marker, pid, text, materialize, type Doc, type Skip } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
-import { cellKey, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -175,7 +175,7 @@ test("markdown pasted in a quote through bare mount lands as its literal text", 
 });
 
 test("markdown pasted in a table cell through bare mount lands as its literal text", () => {
-  handle = mount(root, cellDoc(), { views: [...defaultViews, table], schema: createSchema({ name: "pins", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] }) });
+  handle = mount(root, cellDoc(), { views: [...kit.views, table], schema: createSchema({ name: "pins", version: 1, textBlock: "paragraph", use: [kitDefinitions, table.definition] }) });
   const td = root.querySelector<HTMLElement>("td")!;
   caretIn(td.querySelector("p")!, 4);
   firePaste("**b**\n\n- one\n- two", "", td);

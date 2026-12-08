@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, marker, offsetOf, pid, setIslandAttr, text, tx, type Doc, type Path, type PositionId } from "@zettel/model";
+import { kit } from "@zettel/kit";
+import { applyOp, attributesAt, createSchema, defineBlock, doc, docAtPath, marker, offsetOf, pid, setIslandAttr, text, tx, type Doc, type Path, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { cellKey, table, tableIsland, testSchema } from "@zettel/test-islands";
+import { cellKey, kitDefinitions, table, tableIsland, testSchema } from "@zettel/test-islands";
 import { blockModelTextOf, blockTextOf } from "./block-text.js";
-import { defaultViews } from "./default-views.js";
 import { view, type BlockCtx } from "./islands/island-view.js";
 import type { MountHandle } from "./mount.js";
 import { addMark, mount } from "@zettel/test-islands/bound";
@@ -21,7 +21,7 @@ afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
 type CalloutAttrs = { readonly collapsed: "boolean" };
 const calloutDef = defineBlock("callout", { contains: ["paragraph"], attrs: { collapsed: "boolean" } });
-const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, calloutDef] });
+const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, calloutDef] });
 let ctxs: BlockCtx<CalloutAttrs>[] = [];
 beforeEach(() => { ctxs = []; });
 // A <section> whose button, labelled by the attribute, flips it.
@@ -74,7 +74,7 @@ const ownText = (el: Element): Text => {
 const button = (): HTMLButtonElement => root.querySelector("section > button")!;
 
 test("a host block's button writes its attribute as one undoable change, and the redraw shows it", () => {
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, callout] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, callout] });
   expect(button().textContent).toBe("close");
   click(button());
   expect(attrOf(handle.getDoc(), C, "collapsed")).toBe(true);
@@ -88,7 +88,7 @@ test("a host block's button writes its attribute as one undoable change, and the
 });
 
 test("typing before and after a click lands in the block's text; the button's label is never read as text", () => {
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, callout] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, callout] });
   caretAt(ownText(root.querySelector("section")!), 5);
   handle.insertText("!");
   click(button());
@@ -96,7 +96,7 @@ test("typing before and after a click lands in the block's text; the button's la
   handle.insertText("?");
   expect(root.querySelector("section")!.textContent).toBe("openhello!?kid");
   expect(handle.divergence()).toEqual([]);
-  const { root: drawn, map } = render(project(handle.getDoc(), undefined, { schema }), { views: [...defaultViews, callout] });
+  const { root: drawn, map } = render(project(handle.getDoc(), undefined, { schema }), { views: [...kit.views, callout] });
   expect(blockTextOf(map.blocks.get(drawn.querySelector("section")!)!)).toBe("hello!?");
 });
 
@@ -108,7 +108,7 @@ test("a button whose view draws nothing for the attribute toggles it on every cl
     el.append(b);
     return el;
   });
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, stale] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, stale] });
   click(button());
   expect(attrOf(handle.getDoc(), C, "collapsed")).toBe(true);
   click(button());
@@ -116,7 +116,7 @@ test("a button whose view draws nothing for the attribute toggles it on every cl
 });
 
 test("typing keeps the view's button: same element, still first, never swept", () => {
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, callout] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, callout] });
   const section = root.querySelector("section")!;
   const b = button();
   caretAt(ownText(section), 2);
@@ -131,7 +131,7 @@ test("typing keeps the view's button: same element, still first, never swept", (
 
 test("ctx.text: the block's text lands in the named element, child blocks in the returned one, and the caret maps inside it", () => {
   const d = calloutDoc();
-  const { root: drawn, map } = render(project(d, undefined, { schema }), { views: [...defaultViews, nested] });
+  const { root: drawn, map } = render(project(d, undefined, { schema }), { views: [...kit.views, nested] });
   const section = drawn.querySelector("section")!;
   const inner = section.querySelector(".text")!;
   expect(inner.textContent).toBe("hello");
@@ -143,7 +143,7 @@ test("ctx.text: the block's text lands in the named element, child blocks in the
 });
 
 test("typing through mount inside a ctx.text host inserts text there", () => {
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, nested] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, nested] });
   const inner = root.querySelector("section .text")!;
   caretAt(inner.firstChild!, 5);
   handle.insertText("!");
@@ -152,7 +152,7 @@ test("typing through mount inside a ctx.text host inserts text there", () => {
 });
 
 test("typing through a real beforeinput inside a ctx.text host inserts text there", () => {
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, nested] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, nested] });
   caretAt(root.querySelector("section .text")!.firstChild!, 5);
   const event = new InputEvent("beforeinput", { inputType: "insertText", data: "!", cancelable: true, bubbles: true });
   root.dispatchEvent(event);
@@ -163,7 +163,7 @@ test("typing through a real beforeinput inside a ctx.text host inserts text ther
 });
 
 test("an empty block with a nested text host: the caret lands in the text host, and typing inserts at the block's start", () => {
-  handle = mount(root, doc(marker(C, "callout")), { schema, views: [...defaultViews, nested] });
+  handle = mount(root, doc(marker(C, "callout")), { schema, views: [...kit.views, nested] });
   const section = root.querySelector("section")!;
   expect(section.querySelector(".text")!.innerHTML).toBe("<br>");
   handle.debugWriteSelection({ lo: 1, hi: 1 });
@@ -201,8 +201,8 @@ test("ctx.setAttr while the view draws throws", () => {
 });
 
 test("ctx.setAttr on a block attribute the schema does not declare throws and commits nothing", () => {
-  const bare = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, defineBlock("callout", { contains: ["paragraph"] })] });
-  handle = mount(root, calloutDoc(), { schema: bare, views: [...defaultViews, callout] });
+  const bare = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, defineBlock("callout", { contains: ["paragraph"] })] });
+  handle = mount(root, calloutDoc(), { schema: bare, views: [...kit.views, callout] });
   const before = handle.getDoc();
   const errors: string[] = [];
   const listen = (e: ErrorEvent): void => { errors.push(e.message); e.preventDefault(); };
@@ -223,25 +223,25 @@ test("ctx.setAttr on a block attribute the schema does not declare throws and co
 test("a block view that returns an element it returned before throws", () => {
   const kept = document.createElement("section");
   const reuses = view(calloutDef, () => kept);
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, reuses] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, reuses] });
   expect(() => handle!.dispatch(setIslandAttr(C, "collapsed", true, pid("x", 0)))).toThrow('block view "callout" returned an element it returned before');
 });
 
 test("a point just after a leading control maps to the start of the block's text", () => {
   const noteDef = defineBlock("note", { contains: [] });
-  const noted = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, noteDef] });
+  const noted = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, noteDef] });
   const note = view(noteDef, () => {
     const el = document.createElement("section");
     el.append(document.createElement("button"));
     return el;
   });
   const d = doc(marker(pid("n", 0), "note"), text(pid("n", 1), "ab"));
-  const { root: drawn, map } = render(project(d, undefined, { schema: noted }), { views: [...defaultViews, note] });
+  const { root: drawn, map } = render(project(d, undefined, { schema: noted }), { views: [...kit.views, note] });
   expect(domPointToOffset(d, map, drawn.querySelector("section")!, 1)).toBe(1);
 });
 
 test("ctx.setAttr from an element that has left the mount does nothing", () => {
-  handle = mount(root, calloutDoc(), { schema, views: [...defaultViews, callout] });
+  handle = mount(root, calloutDoc(), { schema, views: [...kit.views, callout] });
   const first = ctxs[ctxs.length - 1]!;
   click(button());
   expect(attrOf(handle.getDoc(), C, "collapsed")).toBe(true);
@@ -255,7 +255,7 @@ test("a task item inside a table cell writes its own checked state in its cell",
   let cell = doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "todo"));
   cell = applyOp(cell, addMark(cell, 1, 2, "checked", pid("m", 0), false));
   const d = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "a"), tableIsland(T, [R], [K0], { [cellKey(R, K0)]: cell }));
-  handle = mount(root, d, { schema: testSchema, views: [...defaultViews, table] });
+  handle = mount(root, d, { schema: testSchema, views: [...kit.views, table] });
   click(root.querySelector("table input[data-z-task-checkbox]")!);
   const path: Path = [{ islandId: T, slotId: cellKey(R, K0) }];
   expect(attrOf(handle.getDoc(), I, "checked", path)).toBe(true);
@@ -269,7 +269,7 @@ test("checking a task inside a table cell keeps the caret in that cell, and undo
   let cell = doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "todo"));
   cell = applyOp(cell, addMark(cell, 1, 2, "checked", pid("m", 0), false));
   const d = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "a"), tableIsland(T, [R], [K0], { [cellKey(R, K0)]: cell }));
-  handle = mount(root, d, { schema: testSchema, views: [...defaultViews, table] });
+  handle = mount(root, d, { schema: testSchema, views: [...kit.views, table] });
   const path: Path = [{ islandId: T, slotId: cellKey(R, K0) }];
   const caretText = ownText(root.querySelector("table li")!);
   caretAt(caretText, 2);
@@ -288,7 +288,7 @@ test("typing in an island's slot inside a task item still works after the task i
   const cell = doc(marker(P, "paragraph"), text(pid("c", 1), "ab"));
   let d = doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "todo"), tableIsland(T, [R], [K0], { [cellKey(R, K0)]: cell }));
   d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 0), false));
-  handle = mount(root, d, { schema: testSchema, views: [...defaultViews, table] });
+  handle = mount(root, d, { schema: testSchema, views: [...kit.views, table] });
   click(root.querySelector("li > input[data-z-task-checkbox]")!);
   expect(root.querySelector<HTMLInputElement>("li > input[data-z-task-checkbox]")!.checked).toBe(true);
   caretAt(root.querySelector("td p")!.firstChild!, 2);
@@ -344,7 +344,7 @@ test("checking a task in a table cell, caret in a root paragraph: the caret move
   let cell = doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "todo"));
   cell = applyOp(cell, addMark(cell, 1, 2, "checked", pid("m", 0), false));
   const d = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "abc"), tableIsland(T, [R], [K0], { [cellKey(R, K0)]: cell }));
-  handle = mount(root, d, { schema: testSchema, views: [...defaultViews, table] });
+  handle = mount(root, d, { schema: testSchema, views: [...kit.views, table] });
   caretAt(root.querySelector("p")!.firstChild!, 2);
   click(root.querySelector("table input[data-z-task-checkbox]")!);
   expect(root.querySelector("table")!.contains(window.getSelection()!.anchorNode)).toBe(true);

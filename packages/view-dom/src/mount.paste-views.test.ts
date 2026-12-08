@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { apply, createSchema, defaultBlocks, defaultDefinitions, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
+import { apply, createSchema, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
 import { rootBlocks } from "@zettel/projection";
 import { addMark, mount, project } from "@zettel/test-islands/bound";
-import { cellKey, figure, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, figure, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { blocks as defaultBlocks, kit } from "@zettel/kit";
 import { defaultPaste } from "./default-paste.js";
 import type { EditorState } from "./commands.js";
 import { view, type Island, type View } from "./islands/island-view.js";
@@ -31,9 +31,9 @@ const readsHighlight = view(highlight, drawHighlight, { fromHtml: (el) => el.tag
 
 const noteIsland = defineIsland("note");
 const noteView = (fromHtml: NonNullable<Island["fromHtml"]>): Island => ({ definition: noteIsland, view: () => document.createElement("div"), fromHtml });
-const schema = createSchema({ name: "paste-views", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, highlight, table.definition, noteIsland] });
-const hostViews: readonly View[] = [...defaultViews, calloutView, highlightView, table];
-const readingViews: readonly View[] = [...defaultViews, readsCallout, readsHighlight, table];
+const schema = createSchema({ name: "paste-views", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout, highlight, table.definition, noteIsland] });
+const hostViews: readonly View[] = [...kit.views, calloutView, highlightView, table];
+const readingViews: readonly View[] = [...kit.views, readsCallout, readsHighlight, table];
 
 // The demo page: paragraph "before", callout {tone: "warn"} "note text" with highlight on "text", paragraph "after".
 const pageDoc = (): Doc => {
@@ -154,7 +154,7 @@ test("a lone <mark> pasted mid-paragraph lands highlighted with the highlight vi
   expect(drawn(root.querySelector("p")!)).toBe("bef<mark>te</mark>ore");
   handle.destroy();
 
-  handle = mountPage(pageDoc(), [...defaultViews, readsCallout, table]);
+  handle = mountPage(pageDoc(), [...kit.views, readsCallout, table]);
   caretIn(root.querySelectorAll("p")[0]!, 3);
   firePaste("te", "<mark>te</mark>");
   expect(drawn(root.querySelector("p")!)).toBe("befteore");
@@ -179,7 +179,7 @@ test("a claimed block that holds text: its inline nodes are its text, and with n
 test("a claimed block that holds no text reads every child node as its children", () => {
   const box = defineBlock("box", { text: false, contains: ["paragraph"] });
   const boxView = view(box, () => document.createElement("section"), { fromHtml: (el) => el.tagName === "SECTION" ? {} : null });
-  handle = mount(root, xDoc(), { schema: createSchema({ name: "box", version: 1, textBlock: "paragraph", use: [defaultDefinitions, box] }), views: [...defaultViews, boxView] });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "box", version: 1, textBlock: "paragraph", use: [kitDefinitions, box] }), views: [...kit.views, boxView] });
   caretIn(root.querySelector("p")!, 1);
   firePaste("a\nb", `<section><p>a</p>b</section>`);
 
@@ -189,7 +189,7 @@ test("a claimed block that holds no text reads every child node as its children"
 test("a valued mark is written when its answer fits and is not empty", () => {
   const color = defineMark("color", { expands: true, value: "string" });
   const colorView = view(color, (value) => { const el = document.createElement("span"); el.dataset["c"] = value; return el; }, { fromHtml: (el) => el.dataset["color"] ?? null });
-  handle = mount(root, xDoc(), { schema: createSchema({ name: "color", version: 1, textBlock: "paragraph", use: [defaultDefinitions, color] }), views: [...defaultViews, colorView] });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "color", version: 1, textBlock: "paragraph", use: [kitDefinitions, color] }), views: [...kit.views, colorView] });
   caretIn(root.querySelector("p")!, 1);
   firePaste("ab", `<span data-color="red">a</span><span data-color="">b</span>`);
 
@@ -201,7 +201,7 @@ test("a valued mark is written when its answer fits and is not empty", () => {
 test("a host block pasted into a list item joins the item's text, with or without the view reading", () => {
   // A tag that is a block only because a view claims it lands as the structural <aside> does.
   const readsTag = view(callout, drawCallout, { fromHtml: (el) => el.tagName === "X-CALLOUT" ? {} : null });
-  for (const [views, html] of [[hostViews, HOST_ASIDE], [readingViews, HOST_ASIDE], [hostViews, "<x-callout>hi</x-callout>"], [[...defaultViews, readsTag], "<x-callout>hi</x-callout>"]] as const) {
+  for (const [views, html] of [[hostViews, HOST_ASIDE], [readingViews, HOST_ASIDE], [hostViews, "<x-callout>hi</x-callout>"], [[...kit.views, readsTag], "<x-callout>hi</x-callout>"]] as const) {
     handle = mountPage(listDoc(), views);
     caretIn(root.querySelector("li")!, 3);
     firePaste("hi", html);
@@ -217,7 +217,7 @@ test("an island and a block view claiming one element: the island wins and the b
   const blockAsked: string[] = [];
   const asksCallout = view(callout, drawCallout, { fromHtml: (el) => { blockAsked.push(el.tagName); return {}; } });
   const note = noteView((el) => el.tagName === "ASIDE" ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "note", {}, {}) : null);
-  handle = mountPage(xDoc(), [...defaultViews, asksCallout, note]);
+  handle = mountPage(xDoc(), [...kit.views, asksCallout, note]);
   caretIn(root.querySelector("p")!, 1);
   firePaste("hi", HOST_ASIDE);
 
@@ -229,7 +229,7 @@ test("two block views claiming one element: the first listed wins and the second
   const other = defineBlock("other");
   const otherAsked: string[] = [];
   const readsOther = view(other, () => document.createElement("section"), { fromHtml: (el) => { otherAsked.push(el.tagName); return {}; } });
-  handle = mount(root, xDoc(), { schema: createSchema({ name: "two", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, other] }), views: [...defaultViews, readsCallout, readsOther] });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "two", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout, other] }), views: [...kit.views, readsCallout, readsOther] });
   caretIn(root.querySelector("p")!, 1);
   firePaste("hi", HOST_ASIDE);
 
@@ -287,7 +287,7 @@ const throwers: readonly [string, View, string, string, string][] = [
 
 for (const [what, thrower, plain, html, lands] of throwers) {
   test(`${what} that throws: the paste lands as its plain text, one skip is reported, and one undo takes it back`, () => {
-    handle = mountPage(xDoc(), [...defaultViews, thrower]);
+    handle = mountPage(xDoc(), [...kit.views, thrower]);
     caretIn(root.querySelector("p")!, 1);
 
     expect(throwing(() => firePaste(plain, html))).toEqual({ errors: [], leftToBrowser: false });
@@ -308,7 +308,7 @@ for (const [what, thrower, plain, html, lands] of throwers) {
 
 test("core's own refusal of what an island built is contained as a view's throw is: one skip, and the plain text lands", () => {
   const rogue = noteView((el) => el.tagName === "ASIDE" ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "undeclared", {}, {}) : null);
-  handle = mountPage(xDoc(), [...defaultViews, rogue]);
+  handle = mountPage(xDoc(), [...kit.views, rogue]);
   caretIn(root.querySelector("p")!, 1);
 
   expect(throwing(() => firePaste("two", "<aside>two</aside>"))).toEqual({ errors: [], leftToBrowser: false });
@@ -342,7 +342,7 @@ test("what the views read but the schema does not declare: an unknown block is t
     caretIn(root.querySelector("p")!, 1);
     let state: EditorState | undefined;
     handle.run((s) => { state = s; return null; });
-    const ops = defaultPaste()({ text: plain, html }, { ...state!, views: defaultViews })!.ops!;
+    const ops = defaultPaste()({ text: plain, html }, { ...state!, views: kit.views })!.ops!;
     const d = handle.getDoc();
     handle.destroy();
     handle = undefined;
@@ -436,7 +436,7 @@ test("an empty data-lang writes no language", () => {
 test("a block fromHtml answering undefined or false (an untyped host) passes", () => {
   for (const answer of [undefined, false]) {
     const loose = view(callout, drawCallout, { fromHtml: (() => answer) as unknown as () => null });
-    handle = mountPage(xDoc(), [...defaultViews, loose]);
+    handle = mountPage(xDoc(), [...kit.views, loose]);
     caretIn(root.querySelector("p")!, 1);
     expect(throwing(() => firePaste("hi", HOST_ASIDE))).toEqual({ errors: [], leftToBrowser: false });
     expect(drawn()).toBe("<p>x</p><p>hi</p>");
@@ -447,7 +447,7 @@ test("a block fromHtml answering undefined or false (an untyped host) passes", (
 });
 
 test("a block fromHtml that throws while paste decides whether lone inline HTML is rich: plain text lands, one skip", () => {
-  handle = mountPage(xDoc(), [...defaultViews, view(callout, drawCallout, { fromHtml: threw })]);
+  handle = mountPage(xDoc(), [...kit.views, view(callout, drawCallout, { fromHtml: threw })]);
   caretIn(root.querySelector("p")!, 1);
 
   expect(throwing(() => firePaste("one", "<span>one</span>"))).toEqual({ errors: [], leftToBrowser: false });
@@ -483,8 +483,8 @@ test("a child a block view claims, inside a heading, is a block after the headin
 
 const ASSET = `assets/${"a".repeat(64)}.png`;
 test("an asset image an island claims, inside a paragraph with text, is a figure after the paragraph (the base dropped it)", () => {
-  const figureSchema = createSchema({ name: "fig", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
-  expect(textBlocksAfterX({ schema: figureSchema, views: [...defaultViews, figure] }, `<p>a<img src="${ASSET}" alt="d">b</p>`, "ab")).toEqual([
+  const figureSchema = createSchema({ name: "fig", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition] });
+  expect(textBlocksAfterX({ schema: figureSchema, views: [...kit.views, figure] }, `<p>a<img src="${ASSET}" alt="d">b</p>`, "ab")).toEqual([
     { type: "paragraph", text: "x" }, { type: "paragraph", text: "ab" }, { type: "paragraph", text: "" },
   ]);
   expect([...handle!.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : [])).toEqual(["figure"]);

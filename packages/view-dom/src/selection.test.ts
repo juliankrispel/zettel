@@ -5,7 +5,7 @@ import { addMark, project, render } from "@zettel/test-islands/bound";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import type { OffsetMap, OffsetMapEntry } from "./render.js";
 import { figure } from "@zettel/island-figure";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 
 // Fixture A: two sibling leaf blocks, each with a single text run.
 // Ids are spaced out (peer "a", gaps of >=20) so no text run's counter range
@@ -71,7 +71,7 @@ test("the offset after an opaque figure maps to the parent block boundary, not i
     marker(pid("fig", 0), "paragraph"),
     island(pid("fig", 1), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Map" }, {}),
   );
-  const { root, map } = render(project(d), { views: [...defaultViews, figure] });
+  const { root, map } = render(project(d), { views: [...kit.views, figure] });
   const paragraph = root.querySelector("p")!;
   const figureEl = root.querySelector("figure")!;
 

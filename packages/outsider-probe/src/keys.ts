@@ -1,4 +1,5 @@
-import { keymap, markAt, setAttr, setBlockType, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { keymap, markAt, setAttr, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { setBlockType } from "@zettel/kit";
 import { calloutDef, highlightDef } from "./definitions.js";
 
 const isCallout = (block: BlockHandle | undefined): boolean => block?.type === calloutDef.name;

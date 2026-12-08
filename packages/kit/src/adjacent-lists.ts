@@ -1,6 +1,4 @@
-import { pidEquals, type Doc, type PositionId, type Schema } from "@zettel/model";
-import { project } from "./project.js";
-import type { BlockNode, ChildNode } from "./tree.js";
+import { pidEquals, project, type BlockNode, type ChildNode, type Doc, type PositionId, type Schema } from "@zettel/editor";
 
 export type ListFamily = "bullet" | "ordered" | "task";
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, attributesAt, defaultMarks } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
+import { marks as defaultMarks } from "@zettel/kit";
 import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { setMark, toggleMark } from "./commands.js";

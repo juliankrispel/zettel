@@ -18,7 +18,7 @@ import {
 } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { keymap } from "./commands.js";
 
 interface VoidCase {
@@ -102,7 +102,7 @@ const fireBrowserBackspaceTargeting = (target: HTMLElement): InputEvent => {
 test.each(cases)(
   "Backspace in an empty block after a $name deletes that block and selects the surviving void",
   ({ run, selector }) => {
-    handle = mount(root, voidThenBlock(run()), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+    handle = mount(root, voidThenBlock(run()), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
     const voidEl = root.querySelector<HTMLElement>(selector)!;
     const emptyBlock = root.querySelectorAll<HTMLElement>(":scope > p")[1]!;
     placeCaretAtStart(emptyBlock);
@@ -145,7 +145,7 @@ test.each(cases)(
 test.each(cases)(
   "Backspace at the start of a non-empty block after a $name remains an ordinary browser deletion",
   ({ run }) => {
-    handle = mount(root, voidThenBlock(run(), "keep me"), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+    handle = mount(root, voidThenBlock(run(), "keep me"), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
     const block = root.querySelectorAll<HTMLElement>(":scope > p")[1]!;
     placeCaretAtStart(block);
 
@@ -158,7 +158,7 @@ test.each(cases)(
 
 const figure = (): Run => cases[0]!.run();
 const live = (d: Doc): string[] => [...d.store.runs()].filter((r) => !r.deleted).map((r) => r.kind === "marker" ? r.markerType : r.kind);
-const withIslands = { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema };
+const withIslands = { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema };
 
 test("an empty paragraph after a details whose last paragraph ends in a figure: Backspace selects the figure, the default join after a details is not asked", () => {
   // details 0, "S" 1, paragraph 2, figure 3, empty paragraph 4.
@@ -190,7 +190,7 @@ test("Shift+Backspace in that empty paragraph selects the figure too; a paragrap
 
 test("an empty paragraph after a details whose last paragraph ends in a figure no view draws: Backspace joins it into the details, since there is no figure to select", () => {
   const D = pid("d", 0);
-  handle = mount(root, doc(marker(D, "details"), text(pid("s", 0), "S"), marker(pid("p", 0), "paragraph", {}, D), figure(), marker(pid("e", 0), "paragraph")), { views: defaultViews, schema: testSchema });
+  handle = mount(root, doc(marker(D, "details"), text(pid("s", 0), "S"), marker(pid("p", 0), "paragraph", {}, D), figure(), marker(pid("e", 0), "paragraph")), { views: kit.views, schema: testSchema });
   placeCaretAtStart(root.querySelector<HTMLElement>(":scope > p")!);
   expect(fireBackspaceKey().defaultPrevented).toBe(true);
   expect([live(handle.getDoc()), handle.selectionOffsets()]).toEqual([["details", "text", "paragraph", "island"], { from: 4, to: 4 }]);

@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { defaultSchema, ROOT } from "@zettel/model";
+import { ROOT } from "@zettel/model";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
+
+const defaultSchema = schemaOf(kit);
 
 // A FROZEN SNAPSHOT of the pre-schema tables, copied verbatim from corrections.ts before they were
 // deleted. The projection now reads its nesting from the schema; these literals are the record of

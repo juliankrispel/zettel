@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Runs each example the README shows.
 import { afterEach, expect, test } from "vitest";
-import { builtinViews, defaultMarks, fromHtml, markAt, type Editor } from "@zettel/editor";
+import { fromHtml, markAt, type Editor } from "@zettel/editor";
+import { kit, marks as defaultMarks } from "@zettel/kit";
 import { highlightDef } from "../definitions.js";
 import { callout, createCalloutEditor, highlight } from "../index.js";
 import { caret, select, shape, type } from "../harness.js";
@@ -32,7 +33,7 @@ test("start: the editor mounts its starting document, and the document reads bac
 });
 
 test("out: an editor with the callout and highlight writes them as HTML and as Markdown", () => {
-  const doc = fromHtml('<p>A <mark data-color="pink">highlight</mark>.</p><aside class="callout" data-tone="warn"><p>Careful</p></aside>', { views: [...builtinViews, callout, highlight] });
+  const doc = fromHtml('<p>A <mark data-color="pink">highlight</mark>.</p><aside class="callout" data-tone="warn"><p>Careful</p></aside>', { ...kit, views: [...kit.views, callout, highlight] });
   const editor = createCalloutEditor({ doc }).mount(box());
   editors.push(editor);
   const { html, markdown } = saveCallout(editor);

@@ -65,12 +65,12 @@
 // and `applyEdit` writes it back with its direction. The rows below name the commands, and their
 // notes are the history of the mount.ts code they replaced.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
-import { defaultBlocks, defaultMarks, doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
+import { blocks as defaultBlocks, marks as defaultMarks, setBlockType, toggleList } from "@zettel/kit";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
-import { setBlockType, toggleList } from "./default-keys.js";
 
 const baseDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
 

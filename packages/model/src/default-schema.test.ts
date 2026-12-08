@@ -1,5 +1,20 @@
 import { expect, test } from "vitest";
-import { defaultDefinitions, defaultSchema } from "./default-schema.js";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
+import { kitDefinitions as defaultDefinitions } from "@zettel/test-islands";
+
+const defaultSchema = schemaOf(kit);
+
+// What the default schema declared before it moved into the kit, which `schemaOf(kit)` now derives
+// from the kit's text block, views and view-less definitions.
+test("schemaOf(kit) declares the default schema's blocks, marks, inline objects and root", () => {
+  const { data } = defaultSchema;
+  expect(Object.keys(data.blocks).sort()).toEqual(["blockquote", "code", "details", "heading", "heading-2", "heading-3", "list", "list-item", "ordered-list", "paragraph"]);
+  expect(Object.keys(data.marks).sort()).toEqual(["bold", "code", "in-reply-to", "italic", "link", "strikethrough", "suggest-delete", "suggest-insert", "underline"]);
+  expect(Object.keys(data.inlineObjects)).toEqual(["mention"]);
+  expect([...data.root].sort()).toEqual(["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details"].sort());
+  expect(Object.keys(data.islands)).toEqual([]);
+});
 
 // The edge rule each name had in the fixed table the default schema replaced: these nine were
 // non-expanding, and every other name got the expanding default.
@@ -27,7 +42,7 @@ test("code is both a block and a mark, and they are different kinds", () => {
 });
 
 test("the schema is named, versioned, and writes text into paragraphs", () => {
-  expect([defaultSchema.name, defaultSchema.version, defaultSchema.textBlock]).toEqual(["zettel-default", 1, "paragraph"]);
+  expect([defaultSchema.name, defaultSchema.version, defaultSchema.textBlock]).toEqual(["zettel", 1, "paragraph"]);
 });
 
 test("lists hold list items rather than text; every other block holds text", () => {

@@ -4,7 +4,7 @@ import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { Doc } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { toggleList } from "./default-keys.js";
+import { toggleList } from "@zettel/kit";
 
 // Multi-item list indent/outdent: Tab/Shift+Tab on a selection spanning
 // several list-items batches indentListItem/outdentListItem (default-keys.ts)

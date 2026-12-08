@@ -334,7 +334,7 @@ const retirePromotesRunnerUpEdit = (d: Doc): Generations => {
 };
 
 // THE INPUT-RULE SHAPE. gen1 plants a paragraph whose text begins with the trigger the author
-// typed (`- x`); gen2 is the conversion `markdownTyping` (packages/editor/src/markdown-typing.ts,
+// typed (`- x`); gen2 is the conversion `markdownTyping` (packages/kit/src/markdown-typing.ts,
 // through view-dom's `intoList`) emits when Space lands after it -- ONE transaction carrying a consume SPLICE, a container
 // SPLICE and TWO MARK ops (`turnInto` + `indent`), every op built against the SAME doc and
 // anchored by position id, exactly as that function does it.

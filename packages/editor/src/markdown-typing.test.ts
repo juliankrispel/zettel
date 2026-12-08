@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
-// The markdown typing rules, typed with real beforeinput events into a `createEditor` surface:
-// the document after, the caret after, and after one undo.
+// The markdown typing rules, typed with real beforeinput events into a `createEditor(kit)` surface
+// with the island views listed: the document after, the caret after, and after one undo.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, doc, docAtPath, marker, materialize, pid, setIslandAttr, text, turnInto, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { cellKey, tableIsland } from "@zettel/island-table";
-import { figureIsland } from "@zettel/island-figure";
+import { cellKey, table, tableIsland } from "@zettel/island-table";
+import { figure, figureIsland, file } from "@zettel/island-figure";
 import { mount } from "@zettel/view-dom";
 import { carriedMarks } from "@zettel/test-islands/bound";
-import { builtinViews, createEditor, defaultKeys, editorSchema, keymap, markdownTyping, type Editor } from "./index.js";
+import { bindings, kit, markdownTyping } from "@zettel/kit";
+import { createEditor, keymap, schemaOf, type Editor, type Keymap, type Vocabulary } from "./index.js";
+
+const builtinViews = [...kit.views, table, figure, file];
+const withIslands: Vocabulary = { ...kit, views: builtinViews };
+// The kit's keys without its Markdown typing.
+const defaultKeys: readonly Keymap[] = [keymap(bindings)];
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -21,7 +27,7 @@ const ed = (): Editor => {
 };
 const start = (d?: Doc, opts: Parameters<typeof createEditor>[0] = {}): Editor => {
   editor?.destroy();
-  editor = createEditor({ peer: "me", ...(d === undefined ? {} : { doc: d }), ...opts }).mount(el);
+  editor = createEditor({ ...withIslands, peer: "me", ...(d === undefined ? {} : { doc: d }), ...opts }).mount(el);
   return editor;
 };
 
@@ -456,10 +462,10 @@ test("keys without markdownTyping do not convert typed markdown", () => {
   expect(shape()).toBe('paragraph "# "');
 });
 
-test("on createEditor's default keys a typed letter builds no state for a command; a typed space builds one", () => {
+test("on the kit's keys a typed letter builds no state for a command; a typed space builds one", () => {
   editor?.destroy();
   editor = undefined;
-  const handle = mount(el, para("ab"), { peer: "me", schema: editorSchema, views: builtinViews, keys: [markdownTyping, ...defaultKeys] });
+  const handle = mount(el, para("ab"), { peer: "me", schema: schemaOf(withIslands), views: builtinViews, keys: kit.keys });
   try {
     caret(2);
     const before = handle.states();

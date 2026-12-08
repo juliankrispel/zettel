@@ -4,7 +4,7 @@ import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, ty
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 
 // Fix round 2: the with-a-view island composition gate below needs a REAL island view
 // (a table's own rendered shell has an interior DOM textContent, unlike the view-less
@@ -737,7 +737,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const h = mount(host, d, { peer: "a", views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  const h = mount(host, d, { peer: "a", views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   try {
     // The OUTER paragraph is the first <p> in document order (the table's own cell <p> is
     // nested inside it, encountered later in a pre-order query) -- confirmed by structure,

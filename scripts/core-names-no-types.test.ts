@@ -12,15 +12,13 @@ import { ALLOWED, NOT_A_NAME_HERE } from "./core-names-allowlist.js";
 // what is left visible, file by file, and refuses any new line that names one.
 //
 // SCOPE: every `*.ts` under packages/{model,projection,editor-core,view-dom,editor}/src, except
-// `*.test.ts`, `*.fixture.ts` and `*.d.ts`. Files that ARE the default vocabulary or its
-// default behaviour (default-schema.ts, default-views.ts, default-keys.ts, default-paste.ts,
-// markdown-typing.ts, markdown-paste.ts) are counted like any other: they reach
-// zero by moving out.
+// `*.test.ts`, `*.fixture.ts` and `*.d.ts`. The vocabulary and its behaviour moved out to
+// packages/kit, which is not core and is not scanned; what is left in core is counted.
 //
 // WHAT COUNTS, per line (a line counts once however many hits it has):
 //   1. A string literal -- '...', "..." or a backtick template with NO interpolation -- whose
 //      whole content is exactly a built-in type name. The names are read from the code
-//      (`defaultDefinitions` and the island packages' views), not typed here.
+//      (the kit's `blocks`, `marks` and `inlineObjects`, and the island packages' views), not typed here.
 //   2. An identifier that IS the default vocabulary or its default behaviour (IDENTIFIERS below),
 //      and a string naming a package that is the vocabulary (PACKAGES below): an import, an
 //      export-from, a dynamic `import()`.
@@ -69,11 +67,11 @@ const isVocabularyPackage = (spec: string): boolean => PACKAGES.some((p) => spec
 
 let loaded: Promise<ReadonlySet<string>> | undefined;
 const loadNames = () => loaded ??= (async () => {
-  const { defaultDefinitions } = await import("../packages/model/src/default-schema.ts");
+  const { blocks, marks, inlineObjects } = await import("../packages/kit/src/vocabulary.ts");
   const { table } = await import("../packages/island-table/src/index.ts");
   const { figure, file } = await import("../packages/island-figure/src/index.ts");
   return new Set<string>([
-    ...defaultDefinitions.map((d) => d.name),
+    ...[blocks, marks, inlineObjects].flatMap((defs) => Object.values(defs).map((d) => d.name)),
     ...[table, figure, file].map((v) => v.definition.name),
   ]);
 })();
@@ -296,11 +294,14 @@ test("the names come from the code, and include the ones this gate is anchored o
 });
 
 test("the scan is not vacuous: it read the core and found the anchor hits", async () => {
-  const { files, hits } = await scanRepo();
+  const { files, hits, names } = await scanRepo();
   expect(files.length, "files scanned").toBeGreaterThan(60);
-  expect(files).toContain("packages/model/src/default-schema.ts");
-  expect(hits.get("packages/editor/src/editor.ts")?.some((h) => h.text.includes("defaultViews"))).toBe(true);
-  expect(hits.get("packages/model/src/default-schema.ts")?.some((h) => h.text.includes('"paragraph"'))).toBe(true);
+  expect(files).toContain("packages/editor/src/editor.ts");
+  expect(files.some((f) => f.startsWith("packages/kit/")), "the kit is not core").toBe(false);
+  expect(hits.get("packages/editor/src/editor.ts")?.some((h) => h.text.includes("defaultPaste"))).toBe(true);
+  // The scanner, run on the vocabulary itself, finds its names.
+  const vocabulary = scanSource(readFileSync(join(REPO, "packages/kit/src/vocabulary.ts"), "utf8"), names);
+  expect(vocabulary.some((h) => h.text.includes('"paragraph"'))).toBe(true);
 });
 
 test("no file names more built-in types than it is allowed, and no unlisted file names any", async () => {

@@ -1,9 +1,10 @@
-import { defaultMarks, markAt, toggleMark, type Command, type Editor, type EditorState } from "@zettel/editor";
+import { markAt, toggleMark, type Command, type Editor, type EditorState } from "@zettel/editor";
+import { marks } from "@zettel/kit";
 import { highlightDef } from "../definitions.js";
 
 // Each tool: its label, the command it runs, and whether it shows as on at a selection.
 const tools: [label: string, command: Command, on: (state: EditorState) => boolean][] = [
-  ["Bold", toggleMark(defaultMarks.bold), (s) => markAt(s, defaultMarks.bold)],
+  ["Bold", toggleMark(marks.bold), (s) => markAt(s, marks.bold)],
   ["Highlight", toggleMark(highlightDef, "yellow"), (s) => markAt(s, highlightDef) !== undefined],
 ];
 

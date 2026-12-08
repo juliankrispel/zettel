@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import {
-  apply, createAllocator, createSchema, defaultDefinitions, defineBlock, doc, docAtPath, indent, liveBlockIds, marker,
+  apply, createAllocator, createSchema, defineBlock, doc, docAtPath, indent, liveBlockIds, marker,
   materialize, pid, positionCount, requireIsland, spliceAt, text, tx, type Doc, type Op, type PositionId, type Skip,
 } from "@zettel/model";
 import { islandSlotDocs, type BlockNode, type IslandNode } from "@zettel/projection";
 import { render, type MountHandle } from "@zettel/view-dom";
 import { invert, mount, project } from "@zettel/test-islands/bound";
+import { kitDefinitions } from "@zettel/test-islands";
 import { addColumn, addRow, cellKey, removeColumn, removeRow, table, tableIsland } from "./index.js";
 
 const T = pid("t", 0);
@@ -14,7 +15,7 @@ const tZid = `${T.peer}:${T.counter}`;
 const [r0, r1] = [pid("r", 1), pid("r", 2)];
 const [c0, c1, c2] = [pid("c", 1), pid("c", 2), pid("c", 3)];
 const islands = [table];
-const tableSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
+const tableSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, table.definition] });
 const cell = (peer: string, s: string): Doc => doc(marker(pid(peer, 0), "paragraph"), text(pid(peer, 1), s));
 const seed = (rows: PositionId[] = [r0, r1], cols: PositionId[] = [c0, c1, c2], cells: Record<string, Doc> = {}): Doc =>
   doc(marker(pid("p", 0), "paragraph"), tableIsland(T, rows, cols, cells));

@@ -1,4 +1,4 @@
 { "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["node"] },
-  "references": [{ "path": "../editor" }],
+  "references": [{ "path": "../editor" }, { "path": "../kit" }],
   "include": ["src"] }

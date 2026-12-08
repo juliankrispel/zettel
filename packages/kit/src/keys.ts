@@ -1,11 +1,11 @@
-import { defaultBlocks, defaultMarks, pidEquals, ROOT, type AttrTypes, type AttrValues, type BlockDef, type Op } from "@zettel/model";
-import { adjacentCompatibleLists, type ListFamily } from "@zettel/projection";
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, insertBlock, islandAt, join, keymap, markAt, moveBlock, offsetAt, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
+import { blocks as kitBlocks, marks } from "./vocabulary.js";
 
-const bold = toggleMark(defaultMarks.bold);
-const italic = toggleMark(defaultMarks.italic);
-const underline = toggleMark(defaultMarks.underline);
-const strikethrough = toggleMark(defaultMarks.strikethrough);
+const bold = toggleMark(marks.bold);
+const italic = toggleMark(marks.italic);
+const underline = toggleMark(marks.underline);
+const strikethrough = toggleMark(marks.strikethrough);
 
 // Backspace at the start of a list item that is not the first of its list joins it onto the block
 // before, children and all; where that block cannot hold the children nothing changes. The first
@@ -46,12 +46,12 @@ export const pullIntoListItem: Command = (state) => {
 // The block at the selection's start.
 const startBlock = (s: EditorSelection): BlockHandle => (s.kind === "range" ? s.start.block : s.block);
 
-const listItem = defaultBlocks["list-item"];
-const details = defaultBlocks.details;
-const link = defaultMarks.link;
+const listItem = kitBlocks["list-item"];
+const details = kitBlocks.details;
+const link = marks.link;
 // A numbered list or not, and the kind of list `list` is.
-const listOf = (ordered: boolean): BlockDef => (ordered ? defaultBlocks["ordered-list"] : defaultBlocks.list);
-const kindOf = (list: BlockHandle): BlockDef => listOf(list.type === defaultBlocks["ordered-list"].name);
+const listOf = (ordered: boolean): BlockDef => (ordered ? kitBlocks["ordered-list"] : kitBlocks.list);
+const kindOf = (list: BlockHandle): BlockDef => listOf(list.type === kitBlocks["ordered-list"].name);
 
 // One edit of the ops of `edits`, each built against the same state, in order; null when any is.
 const all = (...edits: readonly (Edit | null)[]): Edit | null => (edits.includes(null) ? null : { ops: edits.flatMap((e) => e?.ops ?? []) });
@@ -211,7 +211,7 @@ export const splitListItem: Command = (state) => {
   if (block.type !== "list-item" || block.parent === undefined) return null;
   if (block.isEmpty) return state.selection.kind === "cursor" ? null : leave(state, block);
   return split(state, {
-    block: defaultBlocks["list-item"], parent: block.parent, takeChildren: true,
+    block: listItem, parent: block.parent, takeChildren: true,
     ...(typeof block.attrs["checked"] === "boolean" ? { attrs: { checked: false } } : {}),
   });
 };
@@ -321,9 +321,9 @@ export const promptLink = (ask: (current: string | undefined) => string | null =
   return url === null ? {} : setMark(link, url || null)(state);
 };
 
-// The keys a surface has when its host passes none. A host drops one with
-// `keymap({ ...defaultBindings, Tab: [], "Shift-Tab": [] })`.
-export const defaultBindings = {
+// The kit's keys (`kit.keys` holds them as `keymap(bindings)`, after `markdownTyping`). A host drops
+// one with `keymap({ ...bindings, Tab: [], "Shift-Tab": [] })`.
+export const bindings = {
   "Mod-b": [bold],
   "Mod-i": [italic],
   "Mod-u": [underline],
@@ -342,7 +342,6 @@ export const defaultBindings = {
   ArrowLeft: [leftOutOfListItem],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
-export const defaultKeys: readonly Keymap[] = [keymap(defaultBindings)];
 
 // What a paste makes beside a todo item is todos, each with an empty box unless it brings its own:
 // `defaultPaste({ siblingAttrs: todoSiblings })`, or `landPaste`'s last argument.

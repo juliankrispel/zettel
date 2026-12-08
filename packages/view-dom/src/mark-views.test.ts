@@ -3,11 +3,12 @@
 // by adjacent runs carrying the same value, in list order; marks that declare none nest inside,
 // one element per run, in list order. A mark with no listed view draws its text unwrapped.
 import { afterEach, expect, test } from "vitest";
-import { applyOp, createSchema, defaultDefinitions, defineMark, doc, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
+import { kitDefinitions } from "@zettel/test-islands";
+import { applyOp, createSchema, defineMark, doc, marker, pid, spliceAt, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import type { MountHandle } from "./mount.js";
 import { addMark, mount, reconcile, render, renderInert } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import type { Mark, View } from "./islands/island-view.js";
 
 const highlight: Mark = { definition: defineMark("highlight", { expands: true }), view: () => document.createElement("mark") };
@@ -19,7 +20,7 @@ const comment: Mark = {
     return el;
   },
 };
-const schema: Schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight.definition, comment.definition] });
+const schema: Schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, highlight.definition, comment.definition] });
 
 // " abc": marker@0, text over 1..4. Each mark is [from, to, name, value].
 const marked = (...marks: readonly (readonly [number, number, string, unknown])[]): Doc => {
@@ -33,39 +34,39 @@ const html = (d: Doc, views?: readonly View[]): string =>
 let handle: MountHandle | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; });
 
-test("a host mark listed after defaultViews nests inside bold, and inside code: list order, outermost first", () => {
-  const views = [...defaultViews, highlight];
+test("a host mark listed after kit.views nests inside bold, and inside code: list order, outermost first", () => {
+  const views = [...kit.views, highlight];
   expect(html(marked([1, 4, "highlight", true], [1, 4, "bold", true]), views)).toBe("<strong><mark>abc</mark></strong>");
   expect(html(marked([1, 4, "highlight", true], [1, 4, "code", true]), views)).toBe("<code><mark>abc</mark></code>");
 });
 
-test("a host mark listed before defaultViews nests outside bold", () => {
-  expect(html(marked([1, 4, "highlight", true], [1, 4, "bold", true]), [highlight, ...defaultViews])).toBe("<mark><strong>abc</strong></mark>");
+test("a host mark listed before kit.views nests outside bold", () => {
+  expect(html(marked([1, 4, "highlight", true], [1, 4, "bold", true]), [highlight, ...kit.views])).toBe("<mark><strong>abc</strong></mark>");
 });
 
 test("a mark with no listed view draws its text unwrapped, and nothing throws", () => {
-  expect(html(marked([1, 4, "highlight", true], [1, 4, "bold", true]), defaultViews)).toBe("<strong>abc</strong>");
+  expect(html(marked([1, 4, "highlight", true], [1, 4, "bold", true]), kit.views)).toBe("<strong>abc</strong>");
 });
 
 test("a valued host mark listed last still wraps outside bold", () => {
-  expect(html(marked([1, 4, "comment", "c1"], [1, 4, "bold", true]), [...defaultViews, comment])).toBe('<span data-comment="c1"><strong>abc</strong></span>');
+  expect(html(marked([1, 4, "comment", "c1"], [1, 4, "bold", true]), [...kit.views, comment])).toBe('<span data-comment="c1"><strong>abc</strong></span>');
 });
 
 // [link=A, comment=1] [link=A, comment=2] [link=A]
 const threeRuns = (): Doc => marked([1, 4, "link", "https://a"], [1, 2, "comment", "c1"], [2, 3, "comment", "c2"]);
 
 test("adjacent runs sharing a link draw one <a> holding two comment spans then bare text", () => {
-  expect(html(threeRuns(), [...defaultViews, comment]))
+  expect(html(threeRuns(), [...kit.views, comment]))
     .toBe('<a href="https://a"><span data-comment="c1">a</span><span data-comment="c2">b</span>c</a>');
 });
 
 test("listing the valued host mark before link swaps the nesting", () => {
-  expect(html(threeRuns(), [comment, ...defaultViews]))
+  expect(html(threeRuns(), [comment, ...kit.views]))
     .toBe('<span data-comment="c1"><a href="https://a">a</a></span><span data-comment="c2"><a href="https://a">b</a></span><a href="https://a">c</a>');
 });
 
 test("reconcile after typing in the middle run keeps the text node the caret is in", () => {
-  const views = [...defaultViews, comment];
+  const views = [...kit.views, comment];
   let seed = doc(marker(pid("p", 0), "paragraph"), text(pid("t", 0), "aaabbbccc"));
   for (const [i, [from, to, name, value]] of ([[1, 10, "link", "https://a"], [1, 4, "comment", "c1"], [4, 7, "comment", "c2"]] as const).entries()) {
     seed = applyOp(seed, addMark(seed, from, to, name, pid("m", i), value, undefined, schema));
@@ -83,7 +84,7 @@ test("reconcile after typing in the middle run keeps the text node the caret is 
 
 test("render and renderInert draw a host mark view with no mount", () => {
   const tree = project(marked([2, 3, "highlight", true]), undefined, { schema });
-  const views = [...defaultViews, highlight];
+  const views = [...kit.views, highlight];
   expect(render(tree, { views }).root.querySelector("p")!.innerHTML).toBe("a<mark>b</mark>c");
   expect(renderInert(tree, { views }).querySelector("p")!.innerHTML).toBe("a<mark>b</mark>c");
 });
@@ -93,7 +94,7 @@ test("a valued mark whose value is empty draws no element: an empty link is plai
 });
 
 test("mount with no views draws the default views its schema declares: a schema without underline draws no <u>, and nothing throws", () => {
-  const noUnderline = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: defaultDefinitions.filter((d) => d.name !== "underline") });
+  const noUnderline = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: kitDefinitions.filter((d) => d.name !== "underline") });
   const root = document.createElement("div");
   let d = doc(marker(pid("p", 0), "paragraph"), text(pid("t", 0), "abc"));
   d = applyOp(d, addMark(d, 1, 2, "underline", pid("m", 0), true));
@@ -106,7 +107,7 @@ test("mount refuses a listed mark the schema does not declare, and leaves the el
   const root = document.createElement("div");
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
-  expect(() => { handle = mount(root, marked(), { views: [...defaultViews, highlight] }); })
+  expect(() => { handle = mount(root, marked(), { views: [...kit.views, highlight] }); })
     .toThrow('mount: mark "highlight" is listed but the schema does not declare it: add its definition to the schema, or leave it out of views');
   expect(root.outerHTML).toBe(before);
 });
@@ -116,7 +117,7 @@ test("mount refuses a listed mark the schema declares with a different value, an
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
   const numbered: Mark = { definition: defineMark("comment", { expands: false, value: "number" }), view: comment.view };
-  expect(() => { handle = mount(root, marked(), { schema, views: [...defaultViews, numbered] }); })
+  expect(() => { handle = mount(root, marked(), { schema, views: [...kit.views, numbered] }); })
     .toThrow('mount: mark "comment" is declared differently in the schema');
   expect(root.outerHTML).toBe(before);
 });
@@ -132,9 +133,9 @@ test("a valued mark view that returns an element with content is refused", () =>
 });
 
 test("with views omitted, a schema that declares link with a different expands still draws links", () => {
-  const link = defaultDefinitions.find((d) => d.kind === "mark" && d.name === "link")!;
+  const link = kitDefinitions.find((d) => d.kind === "mark" && d.name === "link")!;
   if (link.kind !== "mark") throw new Error("link is a mark");
-  const other = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions.filter((d) => d.name !== "link"), defineMark("link", { expands: !link.expands, value: "string" })] });
+  const other = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions.filter((d) => d.name !== "link"), defineMark("link", { expands: !link.expands, value: "string" })] });
   const root = document.createElement("div");
   let d = doc(marker(pid("p", 0), "paragraph"), text(pid("t", 0), "abc"));
   d = applyOp(d, addMark(d, 1, 4, "link", pid("m", 0), "https://a", undefined, other));
@@ -145,7 +146,7 @@ test("with views omitted, a schema that declares link with a different expands s
 test("a passed list is accepted when the schema declares a mark with the same value and a different expands", () => {
   const root = document.createElement("div");
   const loose: Mark = { definition: defineMark("highlight", { expands: false }), view: highlight.view };
-  handle = mount(root, marked(), { schema, views: [...defaultViews, loose] });
+  handle = mount(root, marked(), { schema, views: [...kit.views, loose] });
   expect(root.querySelector("p")).not.toBeNull();
 });
 
@@ -153,7 +154,7 @@ test("mount refuses a mark listed twice, and leaves the element untouched", () =
   const root = document.createElement("div");
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
-  expect(() => { handle = mount(root, marked(), { schema, views: [...defaultViews, highlight, highlight] }); })
+  expect(() => { handle = mount(root, marked(), { schema, views: [...kit.views, highlight, highlight] }); })
     .toThrow('mount: mark "highlight" is listed twice');
   expect(root.outerHTML).toBe(before);
 });

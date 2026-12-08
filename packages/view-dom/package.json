@@ -10,5 +10,5 @@
     "./island-view": { "types": "./src/islands/island-view.ts", "default": "./src/islands/island-view.ts" }
   },
   "dependencies": { "@zettel/model": "workspace:*", "@zettel/projection": "workspace:*", "@zettel/editor-core": "workspace:*", "@zettel/text-diff": "workspace:*" },
-  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
+  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/editor": "workspace:*", "@zettel/kit": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
 }

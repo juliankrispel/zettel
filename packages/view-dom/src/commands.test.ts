@@ -1,22 +1,23 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  addMark, applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defaultMarks, defineBlock, defineMark, doc, docAtPath, indent, marker, materialize, offsetOf, pid, spliceAt, text, turnInto,
+  addMark, applyOp, attributesAt, createSchema, defineBlock, defineMark, doc, docAtPath, indent, marker, materialize, offsetOf, pid, spliceAt, text, turnInto,
   type Doc, type Skip,
 } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
-import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, cellKey, figureIsland, kitDefinitions, tableIsland, testSchema } from "@zettel/test-islands";
+import { bindings, blocks as defaultBlocks, kit, marks as defaultMarks, promptLink } from "@zettel/kit";
 import { declaredViews, type MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
 import { view } from "./islands/island-view.js";
 import { deleteText, insertBlock, insertText, islandAt, join, keymap, markAt, markText, moveBlock, removeBlock, retype, selectedBlocks, setBlockAttr, setMark, stay, toggleMark, type BlockHandle, type Command, type EditorState, type Keymap } from "./commands.js";
-import { defaultKeys, promptLink } from "./default-keys.js";
 import { offsetAt } from "./index.js";
 
+// The kit's keys without its Markdown typing.
+const defaultKeys: readonly Keymap[] = [keymap(bindings)];
 const highlight = view(defineMark("highlight", { expands: true }), () => document.createElement("mark"));
-const schema = createSchema({ name: "keys", version: 1, textBlock: "paragraph", use: [defaultDefinitions, highlight.definition] });
-const views = [...defaultViews, highlight];
+const schema = createSchema({ name: "keys", version: 1, textBlock: "paragraph", use: [kitDefinitions, highlight.definition] });
+const views = [...kit.views, highlight];
 const hostKeys: readonly Keymap[] = [keymap({ "Mod-Shift-h": [toggleMark(highlight.definition)] }), ...defaultKeys];
 
 const oneBlock = (s: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), s));
@@ -106,7 +107,7 @@ test("a host mark toggled at a collapsed caret marks the next typed text, and on
 // Only a paragraph: no mark at all.
 const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
 // Mounted under `s`, with the default views it declares and no keys.
-const startIn = (d: Doc, s: typeof bare): MountHandle => start(d, { schema: s, views: declaredViews(s, defaultViews), keys: [] });
+const startIn = (d: Doc, s: typeof bare): MountHandle => start(d, { schema: s, views: declaredViews(s, kit.views), keys: [] });
 
 test("toggleMark and setMark refuse a mark the schema does not declare over a range", () => {
   startIn(oneBlock("hello"), bare);
@@ -195,7 +196,7 @@ test("Mod-b with the selection in a table cell bolds in that cell", () => {
   const ISLAND = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
   const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AB"));
   handle = mount(root, doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW], [COL], { [cellKey(ROW, COL)]: cell })), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="t:0|${cellKey(ROW, COL)}"]`)!;
   select(0, 2, td);
@@ -209,7 +210,7 @@ test("Mod-b with the selection in a figure caption bolds in that caption", () =>
   const media = doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
   const caption = doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
   handle = mount(root, doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, media, caption)), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
   const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="f:0|caption"]`)!;
   select(0, 3, cap);
@@ -333,7 +334,7 @@ test("an unclaimed formatBold over a selected island is prevented and changes no
   const ISLAND = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
   const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AB"));
   handle = mount(root, doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW], [COL], { [cellKey(ROW, COL)]: cell })), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, onSkip: (s) => skips.push(s),
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, onSkip: (s) => skips.push(s),
   });
   const range = document.createRange();
   range.selectNode(root.querySelector("table[data-z-island]")!);
@@ -538,7 +539,7 @@ test("after throws when a block of the selection is no longer drawn", () => {
 
 test("after draws what the surface draws: a block it hides has no handle", () => {
   const H = pid("h", 0);
-  start(doc(marker(PARA, "paragraph"), text(pid("p", 1), "pp"), marker(H, "heading-3"), text(pid("h", 1), "h")), { schema: testSchema, views: [...defaultViews, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3" });
+  start(doc(marker(PARA, "paragraph"), text(pid("p", 1), "pp"), marker(H, "heading-3"), text(pid("h", 1), "h")), { schema: testSchema, views: [...kit.views, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3" });
   const state = stateAt(2);
   const next = state.after([turnInto(state.doc, PARA, "heading", state.id())]);
   expect([next.block(PARA)?.type, next.block(H)]).toEqual(["heading", undefined]);
@@ -557,7 +558,7 @@ test("selectedBlocks: a range from a paragraph into a list holds the list too, i
 test("selectedBlocks: a selected island is its block", () => {
   const FIG = pid("f", 0);
   handle = mount(root, doc(marker(PARA, "paragraph"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
   const state = stateAt(1, 2);
   expect([state.selection.kind, selectedBlocks(state).map((b) => b.id)]).toEqual(["island", [PARA]]);
@@ -625,7 +626,7 @@ test("a text: key typed in a table cell is applied in that cell", () => {
   const ISLAND = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
   const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "AB"));
   handle = mount(root, doc(marker(pid("p", 0), "paragraph"), tableIsland(ISLAND, [ROW], [COL], { [cellKey(ROW, COL)]: cell })), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, keys: [keymap({ "text: ": [bang] })],
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, keys: [keymap({ "text: ": [bang] })],
   });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="t:0|${cellKey(ROW, COL)}"]`)!;
   select(2, 2, td);
@@ -641,7 +642,7 @@ test("a text: key is not asked over a range covering a block the surface hides: 
     marker(pid("q", 0), "paragraph"), text(pid("q", 1), "cd"),
   );
   const run = (keys: readonly Keymap[]): string => {
-    start(d, { schema: testSchema, views: [...defaultViews, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3", keys });
+    start(d, { schema: testSchema, views: [...kit.views, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3", keys });
     h().debugWriteSelection({ lo: 2, hi: 7 });
     input("insertText", "x");
     return materialize(h().getDoc());
@@ -823,7 +824,7 @@ test("markText marks a range of a block's own text, with a value for a mark that
 test("islandAt names the island at a position of a block's text, and a selected island carries its offset", () => {
   const FIG = pid("f", 0);
   handle = mount(root, doc(marker(PARA, "paragraph"), text(pid("p", 1), "a"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
   const state = stateAt(2, 3);
   const para = state.block(PARA)!;
@@ -836,7 +837,7 @@ test("Tab on a selected island in a list item nests the item and keeps the islan
   handle = mount(root, doc(
     marker(LIST, "list"), marker(ITEM_A, "list-item", {}, LIST), text(pid("a", 1), "aa"),
     marker(ITEM_B, "list-item", {}, LIST), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph"))), text(pid("b", 1), "bb"),
-  ), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, keys: defaultKeys });
+  ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, keys: defaultKeys });
   const at = offsetOf(h().getDoc(), FIG)!;
   h().debugWriteSelection({ lo: at, hi: at + 1 });
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true }));
@@ -896,7 +897,7 @@ test("values the schema would refuse are null: an attribute of the wrong type or
 test("after: a selected island's offset follows the island", () => {
   const FIG = pid("f", 0);
   handle = mount(root, doc(marker(PARA, "paragraph"), text(pid("p", 1), "a"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
   const state = stateAt(2, 3);
   const next = state.after(insertText(state, state.block(PARA)!, 0, "xy")!.ops!);

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach } from "vitest";
-import { doc, marker, island, inlineObject, text, pid, applyOp, createSchema, defaultDefinitions, defaultSchema, defineInlineObject, defineIsland, type Doc } from "@zettel/model";
+import { doc, marker, island, inlineObject, text, pid, applyOp, createSchema, defineInlineObject, defineIsland, type Doc } from "@zettel/model";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
 import { addMark, project } from "@zettel/test-islands/bound";
 import { figure } from "@zettel/island-figure";
-import { table, testSchema } from "@zettel/test-islands";
+import { kitDefinitions, table, testSchema } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { mount, type MountHandle } from "./mount.js";
@@ -16,7 +18,7 @@ const NOTE_ID = pid("note", 0);
 const NOTE_ZID = `${NOTE_ID.peer}:${NOTE_ID.counter}`;
 const note: Island = { definition: defineIsland("x-note"), view: () => document.createElement("aside") };
 const views = [note];
-const noteSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, note.definition] });
+const noteSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, note.definition] });
 
 const noteDoc = (type = "x-note"): Doc =>
   doc(marker(pid("p", 0), "paragraph"), island(NOTE_ID, type, {}, {}));
@@ -88,7 +90,7 @@ test("mount throws when a listed island is not in the schema", () => {
   root.innerHTML = "<p>host content</p>";
   root.setAttribute("data-host", "yes");
   const before = root.outerHTML;
-  expect(() => { handle = mount(root, noteDoc(), { views: [figure], schema: defaultSchema }); })
+  expect(() => { handle = mount(root, noteDoc(), { views: [figure], schema: schemaOf(kit) }); })
     .toThrow('mount: island "figure" is listed but the schema does not declare it');
   expect(root.outerHTML).toBe(before);
 });
@@ -101,7 +103,7 @@ test("mount refuses a listed island that declares an attribute the schema does n
 });
 
 const stringWidth = defineIsland("x-note", { attrs: { width: "string" } });
-const wideNote = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, stringWidth] });
+const wideNote = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, stringWidth] });
 const wideDoc = (): Doc => doc(marker(pid("p", 0), "paragraph"), island(NOTE_ID, "x-note", { width: "wide" }, {}));
 
 test("bare render hands an island view an attribute that does not fit its entry's declaration as absent", () => {
@@ -123,7 +125,7 @@ test("bare render hands an island view the very node when every attribute it car
 
 test("mount accepts a listed island when the schema declares it with one more attribute", () => {
   const root = document.createElement("div");
-  const wider = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, defineIsland("x-note", { attrs: { width: "number" } })] });
+  const wider = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, defineIsland("x-note", { attrs: { width: "number" } })] });
   handle = mount(root, noteDoc(), { views: [note], schema: wider });
   expect(root.querySelectorAll("aside").length).toBe(1);
 });
@@ -133,7 +135,7 @@ test("mount throws when the schema declares a listed island's attribute with a d
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
   const wide: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: note.view };
-  const stringWidth = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, defineIsland("x-note", { attrs: { width: "string" } })] });
+  const stringWidth = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, defineIsland("x-note", { attrs: { width: "string" } })] });
   expect(() => { handle = mount(root, noteDoc(), { views: [wide], schema: stringWidth }); })
     .toThrow('mount: island "x-note" is declared differently in the schema');
   expect(root.outerHTML).toBe(before);

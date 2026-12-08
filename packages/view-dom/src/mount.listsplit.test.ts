@@ -3,7 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { toggleList } from "./default-keys.js";
+import { toggleList } from "@zettel/kit";
 
 // Bug-fix slice: un-listing a list-item (Shift+Tab on a top-level item, or
 // the toggleList command off) used to TELEPORT the item to the bottom, below the rest

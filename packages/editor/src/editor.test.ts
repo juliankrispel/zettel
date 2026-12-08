@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt, spliceAt, positionCount, pid, text, tx, type Transaction } from "@zettel/model";
-import { createEditor, defaultMarks, serialize, deserialize, toggleMark } from "./index.js";
+import { kit, marks as defaultMarks } from "@zettel/kit";
+import { createEditor, serialize, deserialize, toggleMark } from "./index.js";
 
 let el: HTMLElement;
 let el2: HTMLElement;
@@ -9,7 +10,7 @@ beforeEach(() => { el = document.createElement("div"); el2 = document.createElem
 afterEach(() => { el.remove(); el2.remove(); });
 
 test("Probe 1 — the thirty lines: type, bold, undo, bold, serialize, reload, content + marks intact", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.mount(el);
   e.type("hello");
   e.selectAll(); e.run(toggleMark(defaultMarks.bold));
@@ -17,7 +18,7 @@ test("Probe 1 — the thirty lines: type, bold, undo, bold, serialize, reload, c
   e.selectAll(); e.run(toggleMark(defaultMarks.bold));  // bold again
   const saved = serialize(e.doc);
 
-  const e2 = createEditor({ doc: deserialize(saved) });
+  const e2 = createEditor({ ...kit, doc: deserialize(saved) });
   e2.mount(el2);
 
   // content intact
@@ -29,7 +30,7 @@ test("Probe 1 — the thirty lines: type, bold, undo, bold, serialize, reload, c
 });
 
 test("createEditor defaults: empty paragraph, and two instances get DIFFERENT peers", () => {
-  const a = createEditor(); a.mount(el);
+  const a = createEditor(kit); a.mount(el);
   expect(el.querySelector("p")).not.toBeNull();
   expect(el.textContent).toBe("");
   const b = createEditor();

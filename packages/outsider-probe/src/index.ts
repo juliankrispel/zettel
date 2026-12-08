@@ -1,4 +1,5 @@
-import { builtinViews, createEditor, defaultKeys, markdownTyping, type Editor } from "@zettel/editor";
+import { createEditor, type Editor } from "@zettel/editor";
+import { kit } from "@zettel/kit";
 import { callout, highlight } from "./views.js";
 import { calloutKeys } from "./keys.js";
 import { calloutTypingKeys } from "./typing.js";
@@ -9,10 +10,11 @@ export { calloutMd, highlightMd } from "./markdown.js";
 export { calloutKeys, toggleCallout, unwrapEmptyCallout, toggleHighlight, flipTone } from "./keys.js";
 export { calloutTyping, calloutTypingKeys } from "./typing.js";
 
-// The editor with the callout and highlight added: the views extend the built-ins (the schema is
-// derived from them), and the keys go before the defaults, which `keys` otherwise replaces.
+// The kit's editor with the callout and highlight added: the views extend the kit's (the schema is
+// derived from them), and the keys go before the kit's, which `keys` otherwise replaces.
 export const createCalloutEditor = (opts: Parameters<typeof createEditor>[0] = {}): Editor => createEditor({
-  views: [...builtinViews, callout, highlight],
-  keys: [calloutKeys, calloutTypingKeys, markdownTyping, ...defaultKeys],
+  ...kit,
+  views: [...kit.views, callout, highlight],
+  keys: [calloutKeys, calloutTypingKeys, ...kit.keys],
   ...opts,
 });

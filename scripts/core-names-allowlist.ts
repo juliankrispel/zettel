@@ -15,17 +15,11 @@
 // They count LINES, not hits: a line naming three types counts once.
 
 export const ALLOWED: Readonly<Record<string, number>> = {
-  "packages/editor/src/editor.ts": 17,
-  "packages/editor/src/index.ts": 6,
-  "packages/editor/src/markdown-paste.ts": 16,
-  "packages/editor/src/markdown-typing.ts": 6,
-  "packages/model/src/default-schema.ts": 33,
+  "packages/editor/src/editor.ts": 3,
+  "packages/editor/src/index.ts": 1,
   "packages/model/src/ops.ts": 2,
-  "packages/projection/src/adjacent-lists.ts": 2,
-  "packages/view-dom/src/default-keys.ts": 20,
   "packages/view-dom/src/default-paste.ts": 1,
-  "packages/view-dom/src/default-views.ts": 22,
-  "packages/view-dom/src/index.ts": 3,
+  "packages/view-dom/src/index.ts": 1,
   "packages/view-dom/src/mount.ts": 2,
   "packages/view-dom/src/render.ts": 1,
 };
@@ -36,6 +30,4 @@ export const ALLOWED: Readonly<Record<string, number>> = {
 // are known not to be names. When in doubt, a hit is a name and does not belong here.
 export const NOT_A_NAME_HERE: readonly { readonly file: string; readonly count: number; readonly reason: string }[] = [
   { file: "packages/model/src/ops.ts", count: 2, reason: '`Skip["code"]`: the `code` property of a skip report, not the code block or mark' },
-  { file: "packages/view-dom/src/default-views.ts", count: 2, reason: '`createElement("details")` and `querySelector("code")`: HTML tag names' },
-  { file: "packages/editor/src/markdown-paste.ts", count: 9, reason: "the `kind` of a @zettel/markdown parse node (`case \"list\":`, `b.kind === \"heading\"`), on lines that name no schema type: the `kind` checks in `recognised`, the inline-only fallback block, the `case` labels for heading, paragraph and list, and the `Extract<MarkdownBlock, ...>` cast" },
 ];

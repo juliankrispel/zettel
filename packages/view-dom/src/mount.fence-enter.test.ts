@@ -3,9 +3,9 @@
 // means "let me out". Shape A (Task 0): a fence is one block holding its own
 // newlines, so a split here would cut one code block into two.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { attributesAt, createSchema, defaultDefinitions, defineBlock, doc, marker, text, pid, materialize, materializeRange, type BlockDef, type Doc, type Schema } from "@zettel/model";
-import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
-import { defaultViews } from "./default-views.js";
+import { attributesAt, createSchema, defineBlock, doc, marker, text, pid, materialize, materializeRange, type BlockDef, type Doc, type Schema } from "@zettel/model";
+import { builtinIslandsForTest, figureIsland, kitDefinitions, testSchema } from "@zettel/test-islands";
+import { kit } from "@zettel/kit";
 import type { ChildNode } from "@zettel/projection";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
@@ -249,7 +249,7 @@ test("Enter and Shift+Enter over a range from a fence across a block the surface
 
 const withBlock = (block: BlockDef): Schema => createSchema({
   name: "host", version: 1, textBlock: "paragraph",
-  use: [...defaultDefinitions.filter((d) => !(d.kind === "block" && d.name === block.name)), block],
+  use: [...kitDefinitions.filter((d) => !(d.kind === "block" && d.name === block.name)), block],
 });
 // Each gesture on a fresh surface over `schema`: the document, the blocks as drawn, the caret,
 // whether it was prevented, and the document after one undo.
@@ -288,7 +288,7 @@ test("a block named code that is not declared multiline splits on Enter, as a he
 test("Enter after a fence's line break with a figure after the caret adds a line: the caret is not at the end of the fence", () => {
   // code 0, "ab\n" 1..3, figure 4, paragraph 5: the caret after the "\n" is 4.
   const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "ab\n"), figureIsland(pid("f", 0), doc(marker(pid("m", 0), "paragraph")), doc(marker(pid("c", 0), "paragraph"))), marker(pid("a", 500), "paragraph"), text(pid("a", 501), "after"));
-  handle = mount(root, d, { peer: "v", schema: testSchema, views: [...defaultViews, ...builtinIslandsForTest] });
+  handle = mount(root, d, { peer: "v", schema: testSchema, views: [...kit.views, ...builtinIslandsForTest] });
   handle.debugWriteSelection({ lo: 4, hi: 4 });
   fire("insertParagraph");
   const after = handle.getDoc();

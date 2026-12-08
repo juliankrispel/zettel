@@ -7,9 +7,10 @@
 // 2026-07-24-mount-transaction-seam-design.md.
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  doc, marker, text, pid, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf, defaultMarks,
+  doc, marker, text, pid, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf,
   type Doc, type Transaction, type MarkChange,
 } from "@zettel/model";
+import { marks as defaultMarks } from "@zettel/kit";
 import type { MountHandle } from "./mount.js";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";

@@ -3,14 +3,15 @@
 // so a surface can bind Cmd/Ctrl+E to it without reaching through to the MountHandle.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt } from "@zettel/model";
-import { createEditor, defaultMarks, toggleMark } from "./index.js";
+import { kit, marks as defaultMarks } from "@zettel/kit";
+import { createEditor, toggleMark } from "./index.js";
 
 let el: HTMLElement;
 beforeEach(() => { el = document.createElement("div"); document.body.append(el); });
 afterEach(() => { el.remove(); });
 
 test("toggleMark(code) marks the selection and renders a <code>", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.mount(el);
   e.type("hello");
   e.selectAll();
@@ -21,7 +22,7 @@ test("toggleMark(code) marks the selection and renders a <code>", () => {
 });
 
 test("toggleMark(code) toggles back off, and one undo unwinds the toggle", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.mount(el);
   e.type("hello");
   e.selectAll(); e.run(toggleMark(defaultMarks.code));
@@ -32,7 +33,7 @@ test("toggleMark(code) toggles back off, and one undo unwinds the toggle", () =>
 });
 
 test("toggleMark(code) composes with bold: <strong><code>", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.mount(el);
   e.type("hello");
   e.selectAll(); e.run(toggleMark(defaultMarks.bold));

@@ -2,7 +2,7 @@
 // typechecker (`node scripts/typecheck-all.mjs`) is what fails them, each `@ts-expect-error` line
 // included.
 import { expectTypeOf, test } from "vitest";
-import { defaultMarks } from "@zettel/model";
+import { marks as defaultMarks } from "@zettel/kit";
 import { setMark, toggleMark, type Command } from "./commands.js";
 
 test("toggleMark takes a mark that declares no value; setMark a value of the type its mark declares", () => {

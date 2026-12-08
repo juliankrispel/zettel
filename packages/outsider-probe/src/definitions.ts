@@ -1,7 +1,8 @@
-import { defaultBlocks, defineBlock, defineMark } from "@zettel/editor";
+import { defineBlock, defineMark } from "@zettel/editor";
+import { blocks } from "@zettel/kit";
 
 export const calloutDef = defineBlock("callout", {
-  contains: [defaultBlocks.paragraph.name, defaultBlocks.list.name, defaultBlocks["ordered-list"].name],
+  contains: [blocks.paragraph.name, blocks.list.name, blocks["ordered-list"].name],
   attrs: { tone: ["info", "warn"] },
 });
 

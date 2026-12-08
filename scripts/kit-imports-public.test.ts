@@ -5,17 +5,16 @@ import { fileURLToPath } from "node:url";
 
 // THE KIT USES ONLY THE PUBLIC SURFACE.
 //
-// The built-in vocabulary is moving out of core into a package that may depend only on what
-// `@zettel/editor` exports, as an outside developer's package does. Until it moves, the files
-// below stay where they are, and this gate holds them to that surface: every name one of them
-// imports must be a name `packages/editor/src/index.ts` exports, or one a kit file itself exports
-// (the kit's own names, as `intoList` and `adjacentCompatibleLists`). The imported name is
-// compared, not its local alias (`text as textRun` imports `text`); the module it comes from is
-// not, since today a public name still arrives by whatever path the file used before.
+// The built-in vocabulary lives in `@zettel/kit`, a package that may depend only on what
+// `@zettel/editor` exports, as an outside developer's package does. This gate holds the kit's
+// files to that surface: every name one of them imports must be a name
+// `packages/editor/src/index.ts` exports, or one a kit file itself exports (the kit's own names,
+// as `intoList` and `adjacentCompatibleLists`). The imported name is compared, not its local alias
+// (`text as textRun` imports `text`).
 //
-// Exempt: `@zettel/markdown` and any file inside packages/markdown, which are vocabulary and move
-// with the kit. NOT listed: default-paste.ts, whose landing rules stay in core and use the model's
-// `apply`, `tx` and the input planner; its todo-box function (`todoSiblings`) is in default-keys.ts.
+// Exempt: a relative import of a file inside packages/kit/src/markdown, the kit's Markdown reader
+// and writer. NOT listed: default-paste.ts, whose landing rules stay in core and use the model's
+// `apply`, `tx` and the input planner; its todo-box function (`todoSiblings`) is in kit/src/keys.ts.
 //
 // KNOWN BLIND SPOTS (a regex, not a parser): a default or namespace import is not read, and fails
 // the shape check below; an `import()` fails outright.
@@ -23,13 +22,14 @@ import { fileURLToPath } from "node:url";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "packages/editor/src/index.ts";
 const KIT = [
-  "packages/model/src/default-schema.ts",
-  "packages/view-dom/src/default-views.ts",
-  "packages/view-dom/src/default-keys.ts",
-  "packages/editor/src/markdown-typing.ts",
-  "packages/editor/src/markdown-paste.ts",
-  "packages/projection/src/adjacent-lists.ts",
-  "packages/markdown/src/from-doc.ts",
+  "packages/kit/src/index.ts",
+  "packages/kit/src/vocabulary.ts",
+  "packages/kit/src/views.ts",
+  "packages/kit/src/keys.ts",
+  "packages/kit/src/markdown-typing.ts",
+  "packages/kit/src/markdown-paste.ts",
+  "packages/kit/src/adjacent-lists.ts",
+  "packages/kit/src/markdown/from-doc.ts",
 ] as const;
 
 const read = (file: string): string =>
@@ -51,9 +51,9 @@ const exportsOf = (src: string): Set<string> => new Set([
 const importsOf = (src: string): { names: string[]; from: string }[] =>
   [...src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)].map((m) => ({ names: names(m[1]!, "left"), from: m[2]! }));
 
-// Imported by a file in `dir`: whether `from` is vocabulary that moves with the kit.
+// Imported by a file in `dir`: whether `from` is the kit's Markdown reader and writer.
 const kitModule = (dir: string, from: string): boolean =>
-  from === "@zettel/markdown" || (from.startsWith(".") && resolve(REPO, dir, from).startsWith(join(REPO, "packages/markdown/")));
+  from.startsWith(".") && resolve(REPO, dir, from).startsWith(join(REPO, "packages/kit/src/markdown/"));
 
 /** The names `file` imports that are neither public nor the kit's own. */
 const privateImports = (file: string, src: string, allowed: ReadonlySet<string>): string[] =>
@@ -94,7 +94,8 @@ test("the reader: brace lists, aliases, type imports and multi-line imports", ()
   expect(importsOf(src)).toEqual([{ names: ["a", "B", "c"], from: "@zettel/model" }, { names: ["E", "F"], from: "./x.js" }]);
   expect([...exportsOf(src)].sort()).toEqual(["K", "L", "h", "j"]);
   expect(privateImports("packages/view-dom/src/x.ts", src, new Set(["a", "B"]))).toEqual(['c from "@zettel/model"', 'E from "./x.js"', 'F from "./x.js"']);
-  expect(privateImports("packages/markdown/src/x.ts", 'import { s } from "./serialize.js";\nimport { p } from "@zettel/markdown";', new Set())).toEqual([]);
+  expect(privateImports("packages/kit/src/markdown/x.ts", 'import { s } from "./serialize.js";', new Set())).toEqual([]);
+  expect(privateImports("packages/kit/src/x.ts", 'import { p } from "./markdown/index.js";\nimport { q } from "./keys.js";', new Set())).toEqual(['q from "./keys.js"']);
 });
 
 test("every kit file imports only names @zettel/editor exports, or the kit's own", () => {

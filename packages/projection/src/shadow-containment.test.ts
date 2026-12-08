@@ -1,7 +1,11 @@
 import { expect, test } from "vitest";
-import { apply, defaultSchema, doc, marker, pid, text, type PositionId } from "@zettel/model";
+import { apply, doc, marker, pid, text, type PositionId } from "@zettel/model";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
 import { project } from "@zettel/test-islands/bound";
 import type { ChildNode, ProjTree } from "./tree.js";
+
+const defaultSchema = schemaOf(kit);
 
 // The invariant this slice installs, stated as an executable oracle:
 //

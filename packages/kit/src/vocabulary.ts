@@ -1,11 +1,11 @@
-// The vocabulary the editor ships with, written as schema data. It reproduces the nesting and
-// mark edge behaviour that were hard-coded before, row for row; tests pin it against those tables.
-import { createSchema, defineBlock, defineInlineObject, defineMark, type Definition, type Schema } from "./schema.js";
+// The kit's vocabulary, written as schema data. It reproduces the nesting and mark edge behaviour
+// that were hard-coded before, row for row; tests pin it against those tables.
+import { defineBlock, defineInlineObject, defineMark } from "@zettel/editor";
 
 const HEADINGS = ["heading", "heading-2", "heading-3"] as const;
 
-// Each default definition by name, keeping what it declares; `code` is both a block and a mark.
-export const defaultBlocks = {
+// Each definition by name, keeping what it declares; `code` is both a block and a mark.
+export const blocks = {
   paragraph: defineBlock("paragraph"),
   heading: defineBlock("heading"),
   "heading-2": defineBlock("heading-2"),
@@ -23,7 +23,7 @@ export const defaultBlocks = {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "blockquote", "code", "details"],
   }),
 };
-export const defaultMarks = {
+export const marks = {
   bold: defineMark("bold", { expands: true }),
   italic: defineMark("italic", { expands: true }),
   underline: defineMark("underline", { expands: true }),
@@ -38,18 +38,6 @@ export const defaultMarks = {
   "suggest-insert": defineMark("suggest-insert", { expands: false }),
   "suggest-delete": defineMark("suggest-delete", { expands: false }),
 };
-export const defaultInlineObjects = {
+export const inlineObjects = {
   mention: defineInlineObject("mention", { props: { seat: "string" } }),
 };
-
-export const defaultDefinitions: readonly Definition[] = [
-  ...Object.values(defaultBlocks), ...Object.values(defaultMarks), ...Object.values(defaultInlineObjects),
-];
-
-export const defaultSchema: Schema = createSchema({
-  name: "zettel-default",
-  version: 1,
-  textBlock: "paragraph",
-  root: ["paragraph", ...HEADINGS, "list", "ordered-list", "blockquote", "code", "details"],
-  use: defaultDefinitions,
-});

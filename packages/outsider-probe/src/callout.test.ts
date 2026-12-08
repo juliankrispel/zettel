@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { defaultMarks, markAt, toggleMark, type Editor } from "@zettel/editor";
+import { markAt, toggleMark, type Editor } from "@zettel/editor";
+import { marks as defaultMarks } from "@zettel/kit";
 import { highlightDef } from "./definitions.js";
 import { doc, marker, pid, text } from "@zettel/editor/testing";
 import { createCalloutEditor, flipTone } from "./index.js";

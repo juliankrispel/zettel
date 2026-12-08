@@ -1,15 +1,22 @@
 // Zettel kitchen sink: one document in two editors that send each other their changes, a toolbar
 // for each, and the first editor's document as HTML, Markdown and an outline. Public surface only.
 import {
-  builtinViews, defaultBlocks, defaultMarks, fromHtml, landPaste, markAt, promptLink, setBlockType, todoSiblings, toggleList, toggleMark, toggleTodoList, toHtml, toMarkdown, wrapInDetails,
-  type BlockHandle, type Editor, type EditorState, type Transaction,
+  fromHtml, landPaste, markAt, toggleMark, toHtml,
+  type BlockHandle, type Editor, type EditorState, type Transaction, type Vocabulary,
 } from "@zettel/editor";
 import { doc, island, marker, outline, pid, text } from "@zettel/editor/testing";
+import {
+  blocks as defaultBlocks, kit, marks as defaultMarks, promptLink, setBlockType, todoSiblings, toggleList, toggleTodoList, toMarkdown, wrapInDetails,
+} from "@zettel/kit";
+import { table as tableView } from "@zettel/island-table";
+import { figure, file } from "@zettel/island-figure";
 import { callout, calloutMd, createCalloutEditor, highlight, highlightDef, highlightMd, toggleCallout, toggleHighlight } from "@zettel/outsider-probe";
 
+// The kit, the three islands, and the probe's callout and highlight.
 // FINDING: the probe does not export the views `createCalloutEditor` draws with, and an editor
 // does not say which views it has, so `toHtml` is handed the same list again.
-const views = [...builtinViews, callout, highlight];
+const views = [...kit.views, tableView, figure, file, callout, highlight];
+const vocabulary: Vocabulary = { ...kit, views };
 
 // --- The starting document, read as a paste of this HTML reads it.
 // FINDING: no view reads a mention from HTML, so the page has none.
@@ -28,13 +35,13 @@ const start = fromHtml([
   "<details><summary>A details block</summary><p>Hidden until opened.</p></details>",
   '<aside class="callout" data-tone="warn">Careful<p>A callout with a paragraph inside it.</p></aside>',
   "<table><tr><td>A table</td><td>of two columns</td></tr><tr><td>and two</td><td>rows</td></tr></table>",
-].join(""), { views });
+].join(""), vocabulary);
 
 // --- Two editors. Each sends its commits to the other; a side that is offline holds both what
 // it sends and what it is sent until it is back.
 const sides = (["a", "b"] as const).map((peer) => {
   const el = document.getElementById(peer)!;
-  const editor = createCalloutEditor({ peer, doc: start }).mount(el.querySelector<HTMLElement>(".editor")!);
+  const editor = createCalloutEditor({ peer, doc: start, views }).mount(el.querySelector<HTMLElement>(".editor")!);
   return { el, editor, online: true, inbox: [] as Transaction[] };
 });
 const [a, b] = sides as [typeof sides[0], typeof sides[0]];
@@ -54,7 +61,7 @@ const { ops } = landPaste(a.editor.state!, true, (alloc) => ({ marks: [], conten
 for (const side of sides) side.editor.applyExternal({ ops: ops!, meta: { origin: "seed", peer: "a" } });
 window.getSelection()!.removeAllRanges();
 
-const html = (editor: Editor) => toHtml(editor.doc, { schema: editor.schema, views });
+const html = (editor: Editor) => toHtml(editor.doc, vocabulary);
 const sync = document.getElementById("sync")!;
 const deliver = (): void => {
   if (a.online && b.online) for (const side of sides) if (side.inbox.length > 0) side.editor.applyExternal(side.inbox.splice(0));

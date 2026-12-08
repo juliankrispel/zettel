@@ -3,7 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project as proj } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { toggleList } from "./default-keys.js";
+import { toggleList } from "@zettel/kit";
 
 // CHARACTERIZATION (not a bug report): the outdent-split slice's final review
 // noted, out of scope, that outdenting a TOP-LEVEL list-item that itself OWNS a

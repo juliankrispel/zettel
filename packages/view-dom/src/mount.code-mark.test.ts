@@ -11,7 +11,8 @@
 // does not consume them for bold either. Both harnesses are copied from
 // mount.pending.test.ts rather than reinvented.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, attributesAt, defaultMarks } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
+import { marks as defaultMarks } from "@zettel/kit";
 import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";

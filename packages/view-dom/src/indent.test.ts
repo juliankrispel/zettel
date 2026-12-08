@@ -5,9 +5,9 @@ import { project } from "@zettel/projection";
 import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { keymap, type Command, type EditorState } from "./commands.js";
-import { indentListItem, outdentListItem } from "./default-keys.js";
+import { indentListItem, outdentListItem } from "@zettel/kit";
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -20,7 +20,7 @@ const h = (): MountHandle => {
 };
 const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle?.destroy();
-  handle = mount(root, d, { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, ...opts });
+  handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
 const select = (lo: number, hi = lo, backward = false): void => h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });

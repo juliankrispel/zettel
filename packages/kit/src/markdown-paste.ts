@@ -1,6 +1,6 @@
-import { marker, text, type Allocator, type PositionId, type Run, type Schema } from "@zettel/model";
-import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
-import { claimed, landPaste, richHtml, todoSiblings, type Edit, type EditorState, type PasteHandler, type PasteMark, type View } from "@zettel/view-dom";
+import { claimed, landPaste, marker, richHtml, text, type Allocator, type Edit, type EditorState, type PasteHandler, type PasteMark, type PositionId, type Run, type Schema, type View } from "@zettel/editor";
+import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "./markdown/index.js";
+import { todoSiblings } from "./keys.js";
 
 /** Pastes the clipboard's text as the blocks and marks it writes in Markdown, landing where
  *  `defaultPaste()` lands HTML; lines beside a todo item are todos. Null when the text is not

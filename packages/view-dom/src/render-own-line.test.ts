@@ -3,14 +3,15 @@
 // caret goes on that line: a block whose view names its text host with `ctx.text` keeps one; any
 // other block with children does not.
 import { expect, test } from "vitest";
-import { applyOp, createSchema, defaultDefinitions, defineBlock, doc, marker, pid, text, type Doc, type Schema } from "@zettel/model";
+import { kitDefinitions } from "@zettel/test-islands";
+import { applyOp, createSchema, defineBlock, doc, marker, pid, text, type Doc, type Schema } from "@zettel/model";
 import { addMark, project } from "@zettel/test-islands/bound";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { view, type View } from "./islands/island-view.js";
 
-const drawn = (d: Doc, views: readonly View[] = defaultViews, schema?: Schema) => render(project(d, undefined, schema === undefined ? undefined : { schema }), { views });
+const drawn = (d: Doc, views: readonly View[] = kit.views, schema?: Schema) => render(project(d, undefined, schema === undefined ? undefined : { schema }), { views });
 const P = pid("p", 0), C = pid("c", 0);
 
 test("a details with an empty summary and a child paragraph keeps a line in its summary, and the caret goes there", () => {
@@ -45,7 +46,7 @@ const host = (named: boolean): [readonly View[], Schema] => {
     if (named) ctx.text(aside);
     return aside;
   });
-  return [[callout, ...defaultViews], createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout.definition] })];
+  return [[callout, ...kit.views], createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout.definition] })];
 };
 const calloutDoc = doc(marker(C, "callout"), marker(P, "paragraph", {}, C), text(pid("p", 1), "child"));
 

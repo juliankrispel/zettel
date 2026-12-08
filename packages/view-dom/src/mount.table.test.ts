@@ -6,7 +6,7 @@ import {
 } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 
 // Task 6 (editable-table-cells slice): a beforeinput inside a `ce=true` <td>
 // cell host lifts a PATH-PREFIXED op onto the ONE outer doc, so a cell edit is
@@ -78,7 +78,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 };
 
 test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top-level offset space is unchanged; the <td> re-renders; escapes()===0", () => {
-  handle = mount(root, oneByOneTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, oneByOneTableDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   expect(td).toBeTruthy();
   expect(td.textContent).toBe("A");
@@ -110,7 +110,7 @@ test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top
 });
 
 test("per-cell incremental: editing one cell touches only its own dirty blocks, leaves the sibling cell's DOM reference-stable, and the caret survives the edited cell reconciling", () => {
-  handle = mount(root, twoCellTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, twoCellTableDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   expect(tdA.textContent).toBe("AA");
@@ -200,7 +200,7 @@ const slotText = (h: MountHandle, rowCol: string): string =>
   materialize(docAtPath(h.getDoc(), [{ islandId: ISLAND, slotId: rowCol }]));
 
 test("Mod-b over a range in a cell, dispatched at the cell host, bolds the text once", () => {
-  handle = mount(root, twoCellTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, twoCellTableDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tn = selectInCell(td, 0);
   window.getSelection()!.getRangeAt(0).setEnd(tn, 2); // "AA" selected
@@ -215,7 +215,7 @@ test("Mod-b over a range in a cell, dispatched at the cell host, bolds the text 
 });
 
 test("cross-host undo restores the caret into the OWNING host: type in cell A, outer, cell B; undo x3 unwinds B/outer/A with the caret in the right host each time", () => {
-  handle = mount(root, undoSeamDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, undoSeamDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   const outer = outerPara(root);
@@ -306,7 +306,7 @@ test("cross-host undo restores the caret into the OWNING host: type in cell A, o
 // undoStack tail this binding doesn't own. The guard forces a fresh group, so
 // the three edits are three independent undo units.
 test("burst-continue is gated on the undo tail: type B, type A, return to END of B and type contiguously, then undo x3 -- each undo reverts exactly ONE edit (B's first edit stays undoable) with the caret in the owning host", () => {
-  handle = mount(root, twoCellTableDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, twoCellTableDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   expect(tdA.textContent).toBe("AA");
@@ -423,22 +423,22 @@ const undoRedo = (op: Op, changed: number[], row: PositionId, col: PositionId): 
 };
 
 test("add row through the mounted editor: one undo unit, undo and redo redraw it, cells stay editable", () => {
-  handle = mount(root, gridDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, gridDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   undoRedo(addRow(ISLAND, pid("a", 10), ROW0), [2, 2, 2], ROW1, COL1);
 });
 
 test("add column through the mounted editor: one undo unit, undo and redo redraw it, cells stay editable", () => {
-  handle = mount(root, gridDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, gridDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   undoRedo(addColumn(ISLAND, pid("a", 10), COL0), [3, 3], ROW1, COL1);
 });
 
 test("remove column through the mounted editor: one undo unit, undo and redo redraw it, cells stay editable", () => {
-  handle = mount(root, gridDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, gridDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   undoRedo(removeColumn(ISLAND, COL0, pid("a", 10)), [1, 1], ROW1, COL1);
 });
 
 test("remove row through the mounted editor: a neighbouring row takes keystrokes while it is gone, and undo shows its text again", () => {
-  handle = mount(root, gridDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, gridDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   typeAtEnd(ROW0, COL0, "w");
   handle.dispatchRoot(removeRow(ISLAND, ROW0, pid("a", 10)));
   expect(shape()).toEqual([2]);
@@ -459,7 +459,7 @@ test("remove row through the mounted editor: a neighbouring row takes keystrokes
 });
 
 test("dispatch of a table change with the caret in a cell throws commit refused; dispatchRoot applies it", () => {
-  handle = mount(root, gridDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, gridDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   typeAtEnd(ROW0, COL0, "w");
   expect(() => handle!.dispatch(addRow(ISLAND, pid("a", 10), ROW1))).toThrow(/commit refused: island-absent/);
   expect(shape()).toEqual([2, 2]);
@@ -489,7 +489,7 @@ const blocksIn = (row: PositionId, col: PositionId): number =>
   positionCount(docAtPath(handle!.getDoc(), [{ islandId: ISLAND, slotId: cellKey(row, col) }]));
 
 test("focusing a never-written cell is not an undo step", () => {
-  handle = mount(root, halfWrittenDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, halfWrittenDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   expect(blocksIn(ROW0, COL1)).toBe(0);
   focusCell(ROW0, COL1);
   expect(blocksIn(ROW0, COL1)).toBe(1);
@@ -502,7 +502,7 @@ test("focusing a never-written cell is not an undo step", () => {
 });
 
 test("add row, focus a cell of the new row, undo: the row is gone in one undo", () => {
-  handle = mount(root, gridDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, gridDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const ROW2 = pid("a", 10);
   handle.dispatchRoot(addRow(ISLAND, ROW2, ROW1));
   expect(shape()).toEqual([2, 2, 2]);
@@ -519,7 +519,7 @@ test("add row, focus a cell of the new row, undo: the row is gone in one undo", 
 });
 
 test("typing in a seeded cell then undo removes the text and keeps the caret in the cell", () => {
-  handle = mount(root, halfWrittenDoc(), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, halfWrittenDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   focusCell(ROW0, COL1);
   caretAtStartOf(tdAt(ROW0, COL1));
   fireInsertTextOn(tdAt(ROW0, COL1), "x");
@@ -544,7 +544,7 @@ test("typing in a cell reads the rows and columns slots zero times", () => {
     return { ...d, store: { ...d.store, runs: () => { if (on) reads++; return inner(); } } };
   };
   const counting = { ...t, slots: { ...t.slots, rows: counted(t.slots["rows"]!), columns: counted(t.slots["columns"]!) } };
-  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), counting), { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema });
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), counting), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(rowIds[0]!, colIds[0]!))}"]`)!;
   selectInCell(td, 1);
   on = true;
@@ -561,7 +561,7 @@ test("a mounted table draws its rows with decorations and the mount's tree trans
     tableIsland(ISLAND, [pid("r", 1), pid("r", 2)], [COL0, COL1]),
   );
   handle = mount(root, d, {
-    views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema,
+    views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
     decorations: () => [{ block: pid("p", 0), from: 0, to: 2, className: "lit" }],
     showBlock: (type) => type !== "heading",
   });

@@ -1,4 +1,4 @@
 { "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["node"] },
-  "references": [{ "path": "../model" }, { "path": "../markdown" }, { "path": "../projection" }, { "path": "../view-dom" }],
+  "references": [{ "path": "../model" }, { "path": "../projection" }, { "path": "../view-dom" }],
   "include": ["src"] }

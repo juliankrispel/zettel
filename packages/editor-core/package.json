@@ -10,5 +10,5 @@
     ".": { "types": "./src/index.ts", "default": "./src/index.ts" }
   },
   "dependencies": { "@zettel/model": "workspace:*" },
-  "devDependencies": { "@zettel/test-islands": "workspace:*" }
+  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/editor": "workspace:*", "@zettel/kit": "workspace:*" }
 }

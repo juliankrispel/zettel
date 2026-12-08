@@ -1,7 +1,7 @@
 // Tests and fuzz only. The core takes its vocabulary as a required `schema`; these are the same
 // functions under the same names, each calling the real one, with the schema optional and the
-// built-in vocabulary (`defaultSchema`) filled in when it is left out, so a test written against
-// the default vocabulary need not name it at every call. Non-test source of a shipped package must
+// kit's vocabulary (`schemaOf(kit)`) filled in when it is left out, so a test written against
+// the kit's vocabulary need not name it at every call. Non-test source of a shipped package must
 // not import this module: rule 2 of scripts/schema-is-explicit.test.ts fails if one does.
 import * as M from "@zettel/model";
 import * as P from "@zettel/projection";
@@ -10,10 +10,13 @@ import { segment as segmentWith } from "@zettel/projection/src/segment.js";
 import { reconcile as reconcileWith } from "../../view-dom/src/reconcile.js";
 import * as C from "@zettel/editor-core";
 import * as V from "@zettel/view-dom";
-import * as D from "@zettel/markdown";
+import { schemaOf } from "@zettel/editor";
+import { adjacentCompatibleLists as adjacentWith, bindings, kit, todoSiblings, type ListFamily } from "@zettel/kit";
+// The kit's Markdown internals: its index exports `toMarkdown` with the schema already optional.
+import * as D from "../../kit/src/markdown/index.js";
 import type { Allocator, Doc, History, MarkOpId, Path, PositionId, Schema, SkipSink, Transaction } from "@zettel/model";
 
-const s = M.defaultSchema;
+const s = schemaOf(kit);
 type Arg<F extends (...a: never) => unknown, I extends number> = Parameters<F>[I];
 // An options bag with its `schema` optional; `bag` fills it.
 type Bag<O> = Omit<NonNullable<O>, "schema"> & { readonly schema?: Schema | undefined };
@@ -38,23 +41,24 @@ export const readBlockProjection = (doc: Doc, id: PositionId, opts?: Bag<Arg<typ
   P.readBlockProjection(doc, id, bag(opts));
 export const corrections = (doc: Doc, schema = s) => P.corrections(doc, schema);
 export const projector = (schema = s) => P.projector(schema);
-export const adjacentCompatibleLists = (doc: Doc, blockId: PositionId, family: P.ListFamily, schema = s) =>
-  P.adjacentCompatibleLists(doc, blockId, family, schema);
+export const adjacentCompatibleLists = (doc: Doc, blockId: PositionId, family: ListFamily, schema = s) =>
+  adjacentWith(doc, blockId, family, schema);
 export const diffReading = (doc: Doc, changes: P.ChangeSet, decorations?: Decorations, schema = s) => P.diffReading(doc, changes, decorations, schema);
 
 export const createTxnLoop = (doc: Doc, opts?: Bag<Arg<typeof C.createTxnLoop, 1>>) => C.createTxnLoop(doc, bag(opts));
 export const planEdit = (doc: Doc, alloc: Allocator, intent: V.Intent, group: string | undefined, spans: Arg<typeof V.planEdit, 4>, schema = s) =>
   V.planEdit(doc, alloc, intent, group, spans, schema);
-// The views a surface drew when it was passed none: the default views its schema declares.
+// The views a surface drew when it was passed none: the kit's views its schema declares.
 const viewsFor = <O extends { readonly schema: Schema; readonly views?: readonly V.View[] | undefined }>(o: O) =>
-  ({ ...o, views: o.views ?? V.declaredViews(o.schema, V.defaultViews) });
-// `mount` with the vocabulary it filled in when passed none: the default keys, views and todo-aware paste.
+  ({ ...o, views: o.views ?? V.declaredViews(o.schema, kit.views) });
+// `mount` with the vocabulary it filled in when passed none: the kit's bindings (no Markdown
+// typing), its views and todo-aware paste.
 export const mount = (root: Arg<typeof V.mount, 0>, doc: Doc, opts?: Bag<Arg<typeof V.mount, 2>>) =>
-  V.mount(root, doc, { keys: V.defaultKeys, paste: [V.defaultPaste({ siblingAttrs: V.todoSiblings })], ...viewsFor(bag(opts)) });
+  V.mount(root, doc, { keys: [V.keymap(bindings)], paste: [V.defaultPaste({ siblingAttrs: todoSiblings })], ...viewsFor(bag(opts)) });
 export const toHtml = (doc: Doc, opts?: Bag<Arg<typeof V.toHtml, 1>>) => V.toHtml(doc, viewsFor(bag(opts)));
-// The renderers, with the views they drew when passed none: every default view.
+// The renderers, with the views they drew when passed none: every view of the kit.
 type Views = { readonly views?: readonly V.View[] | undefined };
-const allViews = <O extends Views>(o: O | undefined) => ({ ...o, views: o?.views ?? V.defaultViews });
+const allViews = <O extends Views>(o: O | undefined) => ({ ...o, views: o?.views ?? kit.views });
 export const render = (tree: Arg<typeof V.render, 0>, opts?: Arg<typeof V.render, 1>) => V.render(tree, allViews(opts));
 export const renderInert = (tree: Arg<typeof V.renderInert, 0>, opts?: Arg<typeof V.renderInert, 1>) => V.renderInert(tree, allViews(opts));
 export const reconcile = (root: Arg<typeof reconcileWith, 0>, tree: Arg<typeof reconcileWith, 1>, prev?: Arg<typeof reconcileWith, 2>, opts?: Arg<typeof reconcileWith, 3>) =>

@@ -1,11 +1,16 @@
 // A host's own blocks and marks, written by the writers it passes to `toMarkdown`.
 import { test, expect } from "vitest";
 import {
-  addMark, applyOp, createSchema, defaultDefinitions, defaultSchema, defineBlock, defineMark, doc, island, marker, pid, text,
+  addMark, applyOp, createSchema, defineBlock, defineMark, doc, island, marker, pid, text,
   type Doc, type Skip,
 } from "@zettel/model";
+import { schemaOf } from "@zettel/editor";
+import { kitDefinitions as defaultDefinitions } from "@zettel/test-islands";
+import { kit } from "../index.js";
 import { markdownWriter, toMarkdown, type MarkdownWriter } from "./from-doc.js";
 import { parseMarkdown as parse } from "./parse.js";
+
+const defaultSchema = schemaOf(kit);
 
 const calloutDef = defineBlock("callout", { contains: ["paragraph", "list", "ordered-list"], attrs: { tone: ["info", "warn"] } });
 const highlightDef = defineMark("highlight", { expands: true, value: "string" });

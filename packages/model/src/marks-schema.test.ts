@@ -5,8 +5,11 @@ import { applyOp, spliceAt } from "./ops.js";
 import { attributesAt, removeMark, turnInto, indent } from "./marks.js";
 import { addMark } from "@zettel/test-islands/bound";
 import { createSchema, defineBlock, defineMark } from "./schema.js";
-import { defaultSchema } from "./default-schema.js";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
 import type { Doc } from "./doc.js";
+
+const defaultSchema = schemaOf(kit);
 
 // A mark's edge rule is read from the schema it is written under, once, at write time.
 

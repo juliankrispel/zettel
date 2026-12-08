@@ -1,9 +1,11 @@
 import {
   doc, marker, text, pid, materialize, positionCount,
-  docAtPath, spliceAt, tx, apply, createSchema, defaultDefinitions,
+  docAtPath, spliceAt, tx, apply,
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
-import { mount, defaultKeys, defaultPaste, defaultViews, todoSiblings } from "../src/index.js";
+import { mount, defaultPaste, keymap } from "../src/index.js";
+import { schemaOf } from "../../editor/src/index.js";
+import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
 import { tableIsland, table, cellKey } from "@zettel/island-table";
 
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
@@ -51,8 +53,9 @@ const seedDoc = (): Doc => {
 // Core view-dom is island-agnostic: list the table for mount, under a schema that declares it.
 const host = document.getElementById("table-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
-const schema = createSchema({ name: "table-demo", version: 1, textBlock: "paragraph", use: [defaultDefinitions, table.definition] });
-const handle = mount(host as HTMLElement, seedDoc(), { views: [...defaultViews, table], schema, keys: defaultKeys, paste: [defaultPaste({ siblingAttrs: todoSiblings })] });
+const views = [...kit.views, table];
+const schema = schemaOf({ ...kit, views });
+const handle = mount(host as HTMLElement, seedDoc(), { views, schema, keys: [keymap(bindings)], paste: [defaultPaste({ siblingAttrs: todoSiblings })] });
 
 // A deterministic, order-independent dump of a doc's editable content: the
 // top-level materialize plus each cell slot's materialize, cells in a fixed

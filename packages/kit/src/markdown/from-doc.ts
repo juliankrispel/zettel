@@ -5,8 +5,7 @@
 // export that dropped them silently would be lossy in the way that is hardest to notice:
 // the file looks complete. So every one of them goes out through the skip sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
-import type { AttrTypes, AttrValue, AttrValues, BlockDef, Doc, MarkDef, Schema, SkipSink } from "@zettel/model";
-import { attrFits, project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
+import { attrFits, project, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type BlockNode, type ChildNode as ProjChild, type Doc, type MarkDef, type Schema, type SkipSink } from "@zettel/editor";
 import { serialize } from "./serialize.js";
 
 // The projection's index re-exports TextNode/BlockNode/IslandNode but not the InlineNode

@@ -1,8 +1,10 @@
 import {
-  doc, marker, text, island, pid, materialize, docAtPath, createSchema, defaultDefinitions,
+  doc, marker, text, island, pid, materialize, docAtPath,
   type Doc, type SlotId,
 } from "@zettel/model";
-import { mount, defaultKeys, defaultPaste, defaultViews, todoSiblings } from "../src/index.js";
+import { mount, defaultPaste, keymap } from "../src/index.js";
+import { schemaOf } from "../../editor/src/index.js";
+import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
 import { figureIsland, figure } from "@zettel/island-figure";
 
 // Editable-figure demo page (Task 5). A SEPARATE page from table.html/playground.html
@@ -43,8 +45,9 @@ const seedDoc = (): Doc => {
 // The figure registers nothing: list it for mount, under a schema that declares it.
 const host = document.getElementById("figure-editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
-const schema = createSchema({ name: "figure-demo", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
-const handle = mount(host as HTMLElement, seedDoc(), { views: [...defaultViews, figure], schema, keys: defaultKeys, paste: [defaultPaste({ siblingAttrs: todoSiblings })] });
+const views = [...kit.views, figure];
+const schema = schemaOf({ ...kit, views });
+const handle = mount(host as HTMLElement, seedDoc(), { views, schema, keys: [keymap(bindings)], paste: [defaultPaste({ siblingAttrs: todoSiblings })] });
 
 // A deterministic dump of the doc's editable content: the top-level materialize
 // plus the caption and media slots' own materialize, each on its own line -- so

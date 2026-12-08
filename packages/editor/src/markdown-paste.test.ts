@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
-// `markdownPaste` through `createEditor`, whose paste list is `[markdownPaste, defaultPaste()]`:
+// `markdownPaste` through `createEditor` with the kit, whose paste list is `[markdownPaste, defaultPaste()]`:
 // rich HTML wins, else recognised Markdown, else plain text -- the order the base had inside
 // view-dom. The tests that pasted Markdown through bare `mount` moved here.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { apply, createSchema, defaultBlocks, defineMark, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
+import { apply, defineMark, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
 import { rootBlocks, type BlockNode } from "@zettel/projection";
 import { project } from "@zettel/test-islands/bound";
-import { fromDoc, serialize } from "@zettel/markdown";
-import { cellKey, tableIsland } from "@zettel/island-table";
-import { defaultViews, view } from "@zettel/view-dom";
+import { blocks, kit, markdownPaste, toMarkdown } from "@zettel/kit";
+import { cellKey, table, tableIsland } from "@zettel/island-table";
+import { figure, file } from "@zettel/island-figure";
+import { view } from "@zettel/view-dom";
 import { createEditor, type Editor } from "./editor.js";
-import { markdownPaste } from "./markdown-paste.js";
 
 let root: HTMLElement;
 let editor: Editor | undefined;
@@ -28,7 +28,7 @@ afterEach(() => {
 const open = (d: Doc, opts: Parameters<typeof createEditor>[0] = {}): Editor => {
   editor?.destroy();
   root.replaceChildren();
-  editor = createEditor({ ...opts, doc: d }).mount(root);
+  editor = createEditor({ ...kit, views: [...kit.views, table, figure, file], ...opts, doc: d }).mount(root);
   return editor;
 };
 
@@ -83,8 +83,8 @@ const cellDoc = (): Doc => {
   const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "cell"));
   return doc(marker(pid("p", 0), "paragraph"), tableIsland(pid("t", 0), [row], [col], { [cellKey(row, col)]: cell }));
 };
-// A schema with paragraphs and nothing else, drawn by the default views it declares.
-const paragraphsOnly = createSchema({ name: "plain", version: 1, textBlock: "paragraph", use: [defaultBlocks.paragraph] });
+// Paragraphs and nothing else, drawn by the kit's paragraph view.
+const paragraphsOnly = { textBlock: blocks.paragraph, views: kit.views.filter((v) => v.definition === blocks.paragraph) };
 
 // ---------------------------------------------------------------- the base's results, by place
 
@@ -166,7 +166,7 @@ test("a view that throws reading the HTML beside markdown text is reported once 
   const highlight = defineMark("highlight", { expands: true });
   const throws = view(highlight, () => document.createElement("mark"), { fromHtml: () => { throw new Error("view threw"); } });
   const skips: string[] = [];
-  open(paraDoc(), { views: [...defaultViews, throws], onSkip: (skip) => skips.push(skip.code) });
+  open(paraDoc(), { views: [...kit.views, throws], onSkip: (skip) => skips.push(skip.code) });
   caretIn(root.querySelector("p")!, 5);
   firePaste("**b**", "<mark>b</mark>");
   expect(skips).toEqual(["hook-threw", "hook-threw"]);
@@ -222,7 +222,7 @@ test("a Markdown image pastes as the figure the HTML paste stores with figure li
   expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
   expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
 
-  open(emptyParaDoc(), { views: defaultViews });
+  open(emptyParaDoc(), { views: kit.views });
   caretIn(root.querySelector("p")!, 0);
   firePaste(`![diagram](${ASSET})`);
   expect(shapeOf(editor!.doc)).toEqual(["paragraph diagram"]);
@@ -240,7 +240,7 @@ test("a Markdown image pasted into a list item is the same figure with figure li
   expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaa", "  list-item [figure]"]);
 
   // Slice 4c: the alt text is a block the list cannot hold, so it joins the caret's item.
-  open(listDoc(), { views: defaultViews });
+  open(listDoc(), { views: kit.views });
   caretIn(root.querySelector("li")!, 3);
   firePaste(`![diagram](${ASSET})`);
   expect(islandRuns(editor!.doc)).toEqual([]);
@@ -251,7 +251,7 @@ test("a pasted Markdown image exports back as the same Markdown line", () => {
   open(emptyParaDoc());
   caretIn(root.querySelector("p")!, 0);
   firePaste(`![diagram](${ASSET})`);
-  expect(serialize(fromDoc(editor!.doc, undefined, editor!.schema))).toBe(`![diagram](${ASSET})\n`);
+  expect(toMarkdown(editor!.doc, { schema: editor!.schema })).toBe(`![diagram](${ASSET})\n`);
 });
 
 test("unsupported Markdown tables stay literal instead of being flattened", () => {
@@ -265,7 +265,7 @@ test("unsupported Markdown tables stay literal instead of being flattened", () =
 });
 
 test("with a schema that has no heading, a pasted `# x` is a text block reading \"x\"", () => {
-  open(emptyParaDoc(), { schema: paragraphsOnly });
+  open(emptyParaDoc(), paragraphsOnly);
   caretIn(root.firstElementChild!, 0);
   firePaste("# x");
   expect([...editor!.doc.store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [r.markerType] : [])).toEqual(["paragraph"]);
@@ -273,7 +273,7 @@ test("with a schema that has no heading, a pasted `# x` is a text block reading 
 });
 
 test("KNOWN LIMIT: a markdown list under a schema without lists is an empty text block holding the items", () => {
-  open(doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x")), { schema: paragraphsOnly });
+  open(doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x")), paragraphsOnly);
   caretIn(root.firstElementChild!, 1);
   firePaste("- a\n- b");
 

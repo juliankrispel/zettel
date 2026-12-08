@@ -2,15 +2,17 @@
 // What the HTML reader makes of lists: each item's block type, its parent, its text and its marks,
 // with the ids it was given, so a change to how items are named shows here.
 import { expect, test } from "vitest";
-import { createAllocator, createSchema, defaultBlocks, defaultDefinitions, defaultSchema, defineBlock, doc, type Schema } from "@zettel/model";
+import { createAllocator, createSchema, defineBlock, doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
+import { schemaOf } from "@zettel/editor";
+import { blocks as defaultBlocks, kit } from "@zettel/kit";
+import { kitDefinitions } from "@zettel/test-islands";
 import { htmlContent } from "./clipboard-html.js";
-import { defaultViews } from "./default-views.js";
 import { view, type View } from "./islands/island-view.js";
 
 // Each run as `type#counter^parent` for a marker (parent `-` when it has none) or its text quoted;
 // then each mark as `type=value@from-to`.
-const read = (html: string, views: readonly View[] = defaultViews, schema: Schema = defaultSchema): string[] => {
+const read = (html: string, views: readonly View[] = kit.views, schema: Schema = schemaOf(kit)): string[] => {
   const out = htmlContent({ source: html, plain: "", block: true }, createAllocator("p"), 0, undefined, schema, views)!;
   return [
     ...out.content.map((r) => r.kind === "marker" ? `${r.markerType}#${r.id.counter}^${r.parent?.counter ?? "-"}` : r.kind === "text" ? JSON.stringify(r.text) : r.kind),
@@ -40,24 +42,24 @@ test("a second paragraph in an item, and paragraphs in a wrapper inside an item,
 
 // A host block that a view draws as, and reads from, `<li>`.
 const step = view(defineBlock("step"), () => document.createElement("li"), { fromHtml: (el) => el.tagName === "LI" ? {} : null });
-const stepSchema = createSchema({ name: "steps", version: 1, textBlock: "paragraph", use: [defaultDefinitions, step.definition] });
+const stepSchema = createSchema({ name: "steps", version: 1, textBlock: "paragraph", use: [kitDefinitions, step.definition] });
 
 // The same, with a list that may contain `step`.
 const stepListSchema = createSchema({
   name: "steps", version: 1, textBlock: "paragraph",
-  use: [defaultDefinitions.filter((d) => d !== defaultBlocks.list), defineBlock("list", { text: false, contains: ["list-item", "step"] }), step.definition],
+  use: [kitDefinitions.filter((d) => d !== defaultBlocks.list), defineBlock("list", { text: false, contains: ["list-item", "step"] }), step.definition],
 });
 
 test("an <li> a host view claims becomes that view's block where the list may contain it, and so do the items made from its second paragraph", () => {
-  const views = [step, ...defaultViews];
+  const views = [step, ...kit.views];
   expect(read("<ul><li>a</li><li><p>b</p><p>c</p></li></ul>", views, stepListSchema)).toEqual(["list#0^-", "step#1^0", '"a"', "step#3^0", '"b"', "step#5^0", '"c"']);
   expect(read("<ul><li><div><p>a</p><p>b</p></div></li></ul>", views, stepListSchema)).toEqual(["list#0^-", "step#1^0", '"a"', "step#3^0", '"b"']);
 });
 
 test("an <li> a host view claims, in a list that may not contain that view's block, is the list's own item, inside the list", () => {
-  const out = htmlContent({ source: "<ul><li>a</li><li>b</li></ul>", plain: "", block: true }, createAllocator("p"), 0, undefined, stepSchema, [step, ...defaultViews])!;
+  const out = htmlContent({ source: "<ul><li>a</li><li>b</li></ul>", plain: "", block: true }, createAllocator("p"), 0, undefined, stepSchema, [step, ...kit.views])!;
   const tree = project(doc(...out.content), undefined, { schema: stepSchema }).children.map((n) => [n.blockType, n.children.map((c) => c.blockType)]);
-  expect([read("<ul><li>a</li><li>b</li></ul>", [step, ...defaultViews], stepSchema), tree]).toEqual([
+  expect([read("<ul><li>a</li><li>b</li></ul>", [step, ...kit.views], stepSchema), tree]).toEqual([
     ["list#0^-", "list-item#1^0", '"a"', "list-item#3^0", '"b"'],
     [["list", ["list-item", "list-item"]]],
   ]);
@@ -66,7 +68,7 @@ test("an <li> a host view claims, in a list that may not contain that view's blo
 // A host list drawn as <ul>, holding `entry` items no view claims.
 const hostList = (contains: readonly string[]): [readonly View[], Schema] => {
   const bullets = view(defineBlock("bullets", { text: false, contains }), () => document.createElement("ul"), { fromHtml: (el) => el.tagName === "UL" ? {} : null });
-  const paragraph = defaultViews.find((v) => v.definition.name === "paragraph")!;
+  const paragraph = kit.views.find((v) => v.definition.name === "paragraph")!;
   return [[bullets, paragraph], createSchema({
     name: "host", version: 1, textBlock: "paragraph",
     use: [defaultBlocks.paragraph, bullets.definition, defineBlock("entry"), defineBlock("group", { text: false, contains: ["entry"] })],

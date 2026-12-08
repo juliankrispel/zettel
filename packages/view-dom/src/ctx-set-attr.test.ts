@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, island, pid, tx, spliceAt, docAtPath, createSchema, defaultDefinitions, defineIsland, type Doc, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
+import { doc, marker, text, island, pid, tx, spliceAt, docAtPath, createSchema, defineIsland, type Doc, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { tableIsland, cellKey, builtinIslandsForTest, testSchema, figure, table } from "@zettel/test-islands";
+import { tableIsland, cellKey, builtinIslandsForTest, kitDefinitions, testSchema, figure, table } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
 import type { Island, IslandRenderCtx, IslandView, View } from "./islands/island-view.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 
 // `ctx.setAttr(name, value)`: a view changes one declared attribute of its own island, from its
 // own handlers, after drawing. Under a mount it is one local change; elsewhere it does nothing.
@@ -68,7 +68,7 @@ test("a figure inside a table cell is resized in its cell, with the caret in the
   // The resize handle selects its figure first, so the selection cases call the figure's ctx directly.
   let ctx: IslandRenderCtx | undefined;
   const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
-  handle = mountWith(figureInCellDoc(), [...defaultViews, table, spy], testSchema);
+  handle = mountWith(figureInCellDoc(), [...kit.views, table, spy], testSchema);
   arrowRight(stub(figureEl()));
   expect(attrsOf(handle.getDoc(), F, testSchema, cellPath)["width"]).toBe(210);
 
@@ -99,7 +99,7 @@ test("a figure inside a table cell is resized in its cell, with the caret in the
 test("a figure's setAttr with the caret in its own cell leaves the caret in that cell", () => {
   let ctx: IslandRenderCtx | undefined;
   const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
-  handle = mountWith(figureInCellDoc(), [...defaultViews, table, spy], testSchema);
+  handle = mountWith(figureInCellDoc(), [...kit.views, table, spy], testSchema);
   const cellP = root.querySelector("td p")!;
   const range = document.createRange();
   range.setStart(cellP, 0);
@@ -154,7 +154,7 @@ const calloutView: IslandView = (node, ctx) => {
   return el;
 };
 const callout: Island = { definition: defineIsland("callout", { attrs: { tone: "string" } }), view: calloutView };
-const calloutSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout.definition] });
+const calloutSchema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout.definition] });
 const calloutDoc = (): Doc => doc(
   marker(pid("p", 0), "paragraph"), text(pid("a", 0), "a"),
   island(CALLOUT, "callout", { tone: "info" }, {}), island(OTHER, "callout", { tone: "info" }, {}),
@@ -253,7 +253,7 @@ test("a setAttr on a finished island's ctx from another island's render, before 
     definition: defineIsland("note", { attrs: {} }),
     view: () => { ctxOf(CALLOUT).setAttr("tone", "warn"); return document.createElement("aside"); },
   };
-  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout.definition, note.definition] });
+  const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout.definition, note.definition] });
   const d = doc(marker(pid("p", 0), "paragraph"), island(CALLOUT, "callout", { tone: "info" }, {}), island(OTHER, "note", {}, {}));
   handle = mountWith(d, [callout, note], schema);
   expect(attrsOf(handle.getDoc(), CALLOUT, schema)["tone"]).toBe("info");

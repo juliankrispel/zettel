@@ -11,16 +11,18 @@
     "@zettel/projection": "workspace:*",
     "@zettel/editor-core": "workspace:*",
     "@zettel/view-dom": "workspace:*",
-    "@zettel/markdown": "workspace:*",
+    "@zettel/editor": "workspace:*",
+    "@zettel/kit": "workspace:*",
     "@zettel/island-table": "workspace:*",
     "@zettel/island-figure": "workspace:*"
   },
   "devDependencies": {
+    "@zettel/editor": "workspace:*",
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/editor-core": "workspace:*",
     "@zettel/view-dom": "workspace:*",
-    "@zettel/markdown": "workspace:*",
+    "@zettel/kit": "workspace:*",
     "@zettel/island-table": "workspace:*",
     "@zettel/island-figure": "workspace:*"
   }

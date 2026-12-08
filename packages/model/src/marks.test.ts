@@ -41,9 +41,12 @@ test("code is non-expanding at its right edge, so typing after inline code exits
 });
 
 import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";
-import { defaultSchema } from "./default-schema.js";
+import { schemaOf } from "@zettel/editor";
+import { kit } from "@zettel/kit";
 import { marker } from "./fixtures.js";
 import { offsetOf } from "./doc.js";
+
+const defaultSchema = schemaOf(kit);
 
 test("turnInto overrides a marker's block type via a mark", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));

@@ -3,14 +3,15 @@
 // path (builders and `addMark`), written with `toMarkdown` and read with `parse`. Seeded, so every
 // run asks the same questions.
 import { test, expect } from "vitest";
-import { addMark, applyOp, attributesAt, createSchema, defaultDefinitions, defineMark, doc, marker, pid, text, type Doc } from "@zettel/model";
+import { addMark, applyOp, attributesAt, createSchema, defineMark, doc, marker, pid, text, type Doc } from "@zettel/model";
+import { kitDefinitions } from "@zettel/test-islands";
 import { fromDoc, markdownWriter, toMarkdown } from "./from-doc.js";
 import { parseMarkdown as parse } from "./parse.js";
 import type { Inline } from "./blocks.js";
 
 const kbdDef = defineMark("kbd", { expands: false });
 const tagDef = defineMark("tag", { expands: true, value: "string" });
-const schema = createSchema({ name: "marks", version: 1, textBlock: "paragraph", use: [defaultDefinitions, kbdDef, tagDef] });
+const schema = createSchema({ name: "marks", version: 1, textBlock: "paragraph", use: [kitDefinitions, kbdDef, tagDef] });
 const writers = [markdownWriter(kbdDef, () => ["<kbd>", "</kbd>"]), markdownWriter(tagDef, (v) => [`{${v}}`, "{/}"])];
 const HOST_DELIMITERS = ["<kbd>", "</kbd>", "{t}", "{/}"];
 

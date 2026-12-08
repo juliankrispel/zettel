@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-// M2.5 follow-up — the link door. Cmd/Ctrl+K is a default key (`promptLink` in
-// view-dom's default-keys.ts), so every surface that mounts an editor inherits it. That inheritance was ASSUMED here rather than shown, and
+// M2.5 follow-up — the link door. Cmd/Ctrl+K is one of the kit's keys (`promptLink` in
+// kit/src/keys.ts), so every surface that mounts an editor with the kit inherits it. That inheritance was ASSUMED here rather than shown, and
 // an assumed door is how an earlier finding happened; these walk it.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt } from "@zettel/model";
+import { kit, promptLink } from "@zettel/kit";
 import { createEditor, type Editor } from "./editor.js";
-import { defaultKeys, keymap, promptLink } from "./index.js";
+import { keymap } from "./index.js";
 
-// The default keys with Cmd+K asking `ask`.
-const asking = (ask: (current: string | undefined) => string | null) => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...defaultKeys] });
+// The kit with Cmd+K asking `ask`.
+const asking = (ask: (current: string | undefined) => string | null) => ({ ...kit, keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...kit.keys] });
 
 let el: HTMLElement;
 let editor: Editor | undefined;

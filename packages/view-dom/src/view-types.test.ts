@@ -3,8 +3,8 @@
 // typechecker (`node scripts/typecheck-all.mjs`) is what fails them, each `@ts-expect-error` line
 // included.
 import { expectTypeOf, test } from "vitest";
-import { defaultMarks, defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type MarkDef } from "@zettel/model";
-import { defaultViews } from "./default-views.js";
+import { defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type MarkDef } from "@zettel/model";
+import { kit, marks as defaultMarks } from "@zettel/kit";
 import { view, type Block, type BlockCtx, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
 
 const callout = view(defineIsland("callout", { attrs: { tone: ["info", "warn"], collapsed: "boolean", width: "number" } }), (node, ctx) => {
@@ -85,7 +85,7 @@ test("an inline object's view is handed its declared props", () => {
 });
 
 test("one list holds typed entries of every kind beside the defaults, with no cast", () => {
-  const views: readonly View[] = [...defaultViews, panel, { definition: defineBlock("plain") }, callout, comment, highlight, date];
+  const views: readonly View[] = [...kit.views, panel, { definition: defineBlock("plain") }, callout, comment, highlight, date];
   const islands: readonly Island[] = [callout];
   const marks: readonly Mark[] = [comment, highlight];
   expectTypeOf(views).toEqualTypeOf<readonly View[]>();

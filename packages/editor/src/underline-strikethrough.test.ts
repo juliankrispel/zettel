@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { attributesAt } from "@zettel/model";
-import { createEditor, defaultMarks, toggleMark } from "./index.js";
+import { kit, marks as defaultMarks } from "@zettel/kit";
+import { createEditor, toggleMark } from "./index.js";
 
 let root: HTMLElement;
 
@@ -13,7 +14,7 @@ beforeEach(() => {
 afterEach(() => root.remove());
 
 test("toggleMark(underline) marks the selection and renders <u>", () => {
-  const editor = createEditor().mount(root);
+  const editor = createEditor(kit).mount(root);
   editor.type("under");
   editor.selectAll();
   editor.run(toggleMark(defaultMarks.underline));
@@ -23,7 +24,7 @@ test("toggleMark(underline) marks the selection and renders <u>", () => {
 });
 
 test("toggleMark(strikethrough) marks the selection and renders semantic <s>, not deletion <del>", () => {
-  const editor = createEditor().mount(root);
+  const editor = createEditor(kit).mount(root);
   editor.type("gone");
   editor.selectAll();
   editor.run(toggleMark(defaultMarks.strikethrough));

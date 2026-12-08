@@ -3,17 +3,17 @@
 // attributes. The oracle is the round trip: the HTML pasted into an empty surface of the same
 // schema and views reads as the same outline, and draws as the same HTML.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { addMark, apply, createSchema, defaultDefinitions, defineBlock, doc, inlineObject, island, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, createSchema, defineBlock, doc, inlineObject, island, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
-import { cellKey, figure, file, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, figure, file, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { toHtml } from "@zettel/test-islands/bound";
 import { renderInert } from "./render.js";
 import { view, type View } from "./islands/island-view.js";
 
-const schema = createSchema({ name: "to-html", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition, file.definition, table.definition] });
-const views: readonly View[] = [...defaultViews, figure, file, table];
+const schema = createSchema({ name: "to-html", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition, file.definition, table.definition] });
+const views: readonly View[] = [...kit.views, figure, file, table];
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -221,8 +221,8 @@ test("a figure with no caption text draws no figcaption", () => {
 
 test("what a host block view draws beside its text stays; a control it draws only in an editor does not", () => {
   const card = defineBlock("card");
-  const s = createSchema({ name: "card", version: 1, textBlock: "paragraph", use: [defaultDefinitions, card] });
-  const v = [...defaultViews, view(card, (_attrs, ctx) => {
+  const s = createSchema({ name: "card", version: 1, textBlock: "paragraph", use: [kitDefinitions, card] });
+  const v = [...kit.views, view(card, (_attrs, ctx) => {
     const el = document.createElement("div");
     el.className = "card";
     const image = document.createElement("img");

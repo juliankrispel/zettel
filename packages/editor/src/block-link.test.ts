@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { materialize } from "@zettel/model";
+import { kit } from "@zettel/kit";
 import { createEditor } from "./index.js";
 
 // Probe 3 (userland): a block handle (blockHandleAt/resolveBlockHandle) minted
@@ -53,7 +54,7 @@ const fireBeforeInput = (root: HTMLElement, inputType: string): void => {
 };
 
 test("Probe 3 -- blockHandleAt/resolveBlockHandle: handle survives an edit elsewhere, dies (exact:false) on a real merge; head-of-doc offset has no handle", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.mount(el);
 
   // Head-block null case FIRST, before any edit: offset 0 is the very first

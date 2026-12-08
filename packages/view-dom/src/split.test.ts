@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, createSchema, defaultBlocks, defaultDefinitions, defineBlock, doc, docAtPath, island, marker, pid, readingOf, setIslandAttr, text, type Doc, type Run, type Schema } from "@zettel/model";
+import { applyOp, attributesAt, createSchema, defineBlock, doc, docAtPath, island, marker, pid, readingOf, setIslandAttr, text, type Doc, type Run, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, cellKey, kitDefinitions, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
-import { defaultViews } from "./default-views.js";
-import { keymap, split, type Command, type Edit, type EditorSelection, type EditorState } from "./commands.js";
-import { defaultKeys, leaveContainer, splitListItem } from "./default-keys.js";
+import { bindings, blocks as defaultBlocks, kit, leaveContainer, splitListItem } from "@zettel/kit";
+import { keymap, split, type Command, type Edit, type EditorSelection, type EditorState, type Keymap } from "./commands.js";
+
+// The kit's keys without its Markdown typing.
+const defaultKeys: readonly Keymap[] = [keymap(bindings)];
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -20,7 +22,7 @@ const h = (): MountHandle => {
 };
 const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle?.destroy();
-  handle = mount(root, d, { views: [...defaultViews, ...builtinIslandsForTest], schema: testSchema, ...opts });
+  handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
 const select = (lo: number, hi = lo): void => h().debugWriteSelection({ lo, hi });
@@ -187,7 +189,7 @@ test("a quote inside a details, with a keymap that builds no structure: the plai
   start(doc(
     marker(D, "details"), text(pid("d", 1), "Why"),
     marker(pid("q", 0), "blockquote", {}, D), text(pid("q", 1), "quoted"),
-  ), { keys: [keymap({ ...defaultKeys[0]!.bindings, Enter: [splitListItem, leaveContainer] })] });
+  ), { keys: [keymap({ ...bindings, Enter: [splitListItem, leaveContainer] })] });
   select(11);
   enter();
   const made = newBlock();
@@ -219,7 +221,7 @@ test("split deletes a range first", () => {
 
 test("split sets the new block's type, parent and attributes from a definition", () => {
   const callout = defineBlock("callout", { contains: ["paragraph", "callout"], attrs: { tone: ["info", "warn"] } });
-  const schema = createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout] });
+  const schema = createSchema({ name: "host", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout] });
   // @ts-expect-error a tone the definition does not declare
   const typed = (s: EditorState) => split(s, { block: callout, attrs: { tone: "loud" } });
   const splitCallout: Command = (s) => {
@@ -230,7 +232,7 @@ test("split sets the new block's type, parent and attributes from a definition",
   start(doc(
     marker(O, "callout"), text(pid("o", 1), "out"),
     marker(I, "callout", {}, O), text(pid("i", 1), "ab"),
-  ), { schema, views: defaultViews, keys: [keymap({ Enter: [splitCallout] }), ...defaultKeys] });
+  ), { schema, views: kit.views, keys: [keymap({ Enter: [splitCallout] }), ...defaultKeys] });
   const drawn = (): string => shape(h().getDoc(), schema);
   const before = drawn();
   select(6);
@@ -633,8 +635,8 @@ test("Enter on an empty last paragraph of a list item that is not the last item 
 });
 
 test("Enter in an empty top-level list item makes the schema's text block", () => {
-  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", root: ["line", "list"], use: [defaultDefinitions, defineBlock("line")] });
-  start(doc(marker(L, "list"), marker(A, "list-item", {}, L)), { schema: lines, views: defaultViews });
+  const lines = createSchema({ name: "lines", version: 1, textBlock: "line", root: ["line", "list"], use: [kitDefinitions, defineBlock("line")] });
+  start(doc(marker(L, "list"), marker(A, "list-item", {}, L)), { schema: lines, views: kit.views });
   select(2);
   enter();
   expect(newBlock()).toEqual({ type: "line", parent: "root" });

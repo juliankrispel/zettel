@@ -2,7 +2,8 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
 import { addMark, removeMark } from "@zettel/test-islands/bound";
-import { createEditor, defaultMarks, toggleMark } from "./index.js";
+import { kit, marks as defaultMarks } from "@zettel/kit";
+import { createEditor, toggleMark } from "./index.js";
 import { walkBlocks, type TokenRange } from "./editor.js";
 
 let el: HTMLElement;
@@ -22,7 +23,7 @@ const tokenizeFn = (text: string): TokenRange[] => {
 };
 
 test("a) decorated keyword renders as a <span class>", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.decorate("paragraph", tokenizeFn);
   e.mount(el);
   e.type("fn foo");
@@ -33,7 +34,7 @@ test("a) decorated keyword renders as a <span class>", () => {
 });
 
 test("b) retokenized() rises by exactly 1 per edited block", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.decorate("paragraph", tokenizeFn);
   e.mount(el); // the seed's one empty paragraph is itself tokenized once here
   const before = e.retokenized();
@@ -45,7 +46,7 @@ test("b) retokenized() rises by exactly 1 per edited block", () => {
 });
 
 test("c) a caret inside a decorated run resolves correctly: typing lands the char, caret stays, escapes()===0", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.decorate("paragraph", tokenizeFn);
   e.mount(el);
   e.type("fn");
@@ -55,7 +56,7 @@ test("c) a caret inside a decorated run resolves correctly: typing lands the cha
 });
 
 test("d) a block whose type has no registered tokenizer is never tokenized", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.decorate("heading", tokenizeFn); // registered for "heading" -- the seed block is "paragraph"
   e.mount(el);
   const before = e.retokenized();
@@ -64,7 +65,7 @@ test("d) a block whose type has no registered tokenizer is never tokenized", () 
 });
 
 test("e) a re-project that doesn't change a decorated block's text reuses the memo (no retokenize)", () => {
-  const e = createEditor();
+  const e = createEditor(kit);
   e.decorate("paragraph", tokenizeFn);
   e.mount(el);
   e.type("fn foo");

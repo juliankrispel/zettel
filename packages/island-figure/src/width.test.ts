@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
 import {
-  apply, commit, createAllocator, createSchema, defaultDefinitions, defineIsland, doc, emptyHistory, island, marker,
+  apply, commit, createAllocator, createSchema, defineIsland, doc, emptyHistory, island, marker,
   pid, redo, serialize, setIslandAttr, tx, undo, type Doc,
 } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
+import { kitDefinitions } from "@zettel/test-islands";
 import { figure } from "./index.js";
 
-const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, figure.definition] });
+const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition] });
 const ID = pid("image", 1);
 const seed: Doc = doc(marker(pid("image", 0), "paragraph"), island(ID, "figure", {}, {}));
 const attrs = (d: Doc) => {

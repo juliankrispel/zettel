@@ -3,7 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { toggleList } from "./default-keys.js";
+import { toggleList } from "@zettel/kit";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text,
 // nested -- exactly the "equal projected forest" the spec's Shift+Tab-parity

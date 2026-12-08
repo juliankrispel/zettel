@@ -1,4 +1,4 @@
 { "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["node"] },
-  "references": [{ "path": "../editor" }, { "path": "../outsider-probe" }],
+  "references": [{ "path": "../editor" }, { "path": "../kit" }, { "path": "../island-table" }, { "path": "../island-figure" }, { "path": "../outsider-probe" }],
   "include": ["src"] }

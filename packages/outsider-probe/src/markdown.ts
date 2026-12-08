@@ -1,4 +1,4 @@
-import { markdownWriter } from "@zettel/editor";
+import { markdownWriter } from "@zettel/kit";
 import { calloutDef, highlightDef } from "./definitions.js";
 
 // A callout as a GitHub-style alert; a highlight between `==`.

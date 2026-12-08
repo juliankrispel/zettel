@@ -2,10 +2,11 @@
 // Inline objects are drawn by the listed views: core makes the element non-editable, counts it as
 // one position and never reads its interior as the block's own text.
 import { afterEach, expect, test } from "vitest";
-import { createSchema, defaultDefinitions, defineInlineObject, doc, inlineObject, marker, pid, positionCount, spliceAt, text, type AttrType, type Doc, type Schema } from "@zettel/model";
+import { kitDefinitions } from "@zettel/test-islands";
+import { createSchema, defineInlineObject, doc, inlineObject, marker, pid, positionCount, spliceAt, text, type AttrType, type Doc, type Schema } from "@zettel/model";
 import { mount, project, render } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 import { view, type InlineObject } from "./islands/island-view.js";
 
@@ -27,8 +28,8 @@ const card: InlineObject = {
     return el;
   },
 };
-const schema: Schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions, date.definition, card.definition] });
-const views = [...defaultViews, date, card];
+const schema: Schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, date.definition, card.definition] });
+const views = [...kit.views, date, card];
 
 // " ab<object>cd": marker@0, a@1, b@2, object@3, c@4, d@5.
 const around = (type: string, props: Record<string, unknown> = {}): Doc =>
@@ -137,15 +138,15 @@ test("mount hands an inline-object view only the declared props whose values fit
 
 // The default vocabulary, but its mention declares one more prop, or declares `seat` as a number.
 const mentionAs = (props: Readonly<Record<string, AttrType>>): Schema =>
-  createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [defaultDefinitions.filter((d) => d.name !== "mention"), defineInlineObject("mention", { props })] });
+  createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions.filter((d) => d.name !== "mention"), defineInlineObject("mention", { props })] });
 
 test("a schema that declares mention with one more prop, and no views, still draws the default mention view", () => {
   const p = mounted(around("mention", { seat: "nik", colour: "red" }), { schema: mentionAs({ seat: "string", colour: "string" }) });
   expect(p.querySelector(".mention")!.textContent).toBe("@nik");
 });
 
-test("defaultViews passed with a schema that declares mention with one more prop is accepted", () => {
-  const p = mounted(around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "string", colour: "string" }), views: [...defaultViews] });
+test("kit.views passed with a schema that declares mention with one more prop is accepted", () => {
+  const p = mounted(around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "string", colour: "string" }), views: [...kit.views] });
   expect(p.querySelector(".mention")!.textContent).toBe("@nik");
 });
 
@@ -153,7 +154,7 @@ test("mount refuses a listed inline object whose prop the schema declares with a
   root = document.createElement("div");
   root.innerHTML = "<p>host content</p>";
   const before = root.outerHTML;
-  expect(() => { handle = mount(root, around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "number" }), views: [...defaultViews] }); })
+  expect(() => { handle = mount(root, around("mention", { seat: "nik" }), { schema: mentionAs({ seat: "number" }), views: [...kit.views] }); })
     .toThrow('mount: inline-object "mention" is declared differently in the schema');
   expect(root.outerHTML).toBe(before);
 });

@@ -5,10 +5,11 @@
 // caret, the block a typed "|" lands in; what was written, each live marker with the type of the
 // parent it was written under; and, when any is drawn, the bold.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { apply, createSchema, defaultDefinitions, defineBlock, doc, marker, pid, setIslandAttr, text, tx, type Doc } from "@zettel/model";
+import { kitDefinitions } from "@zettel/test-islands";
+import { apply, createSchema, defineBlock, doc, marker, pid, setIslandAttr, text, tx, type Doc } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
-import { defaultViews } from "./default-views.js";
+import { kit } from "@zettel/kit";
 import { view } from "./islands/island-view.js";
 
 let root: HTMLElement;
@@ -123,7 +124,7 @@ const paraDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1
 const callout = defineBlock("callout", { contains: ["paragraph"], attrs: { tone: "string" } });
 const steps = defineBlock("steps", { text: false, contains: ["step"] });
 const step = defineBlock("step", {});
-const hostSchema = createSchema({ name: "landing-pins", version: 1, textBlock: "paragraph", use: [defaultDefinitions, callout, steps, step] });
+const hostSchema = createSchema({ name: "landing-pins", version: 1, textBlock: "paragraph", use: [kitDefinitions, callout, steps, step] });
 const drawCallout = ({ tone }: { readonly tone?: string }): HTMLElement => {
   const el = document.createElement("aside");
   el.className = "callout";
@@ -131,7 +132,7 @@ const drawCallout = ({ tone }: { readonly tone?: string }): HTMLElement => {
   return el;
 };
 const calloutView = view(callout, drawCallout, { fromHtml: (el) => el.matches("aside.callout") ? { tone: el.dataset["tone"] } : null });
-const host = { schema: hostSchema, views: [...defaultViews, calloutView] };
+const host = { schema: hostSchema, views: [...kit.views, calloutView] };
 const calloutDoc = (): Doc => doc(marker(pid("c", 0), "callout"), text(pid("c", 1), "cccc"));
 const calloutParaDoc = (): Doc => doc(
   marker(pid("c", 0), "callout"), text(pid("c", 1), "cccc"),

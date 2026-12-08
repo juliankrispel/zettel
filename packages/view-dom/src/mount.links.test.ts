@@ -4,13 +4,13 @@ import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { keymap } from "./commands.js";
-import { defaultKeys, promptLink } from "./default-keys.js";
+import { bindings, promptLink } from "@zettel/kit";
 
 // Task 2: Ctrl/Cmd+K prompt to add/edit/remove a link over a selected range,
 // with value-exact undo. Mirrors mount.marks.test.ts's mount + real-event
 // harness, injecting the prompt through a keymap with `promptLink` instead of stubbing
 // window.prompt.
-const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), ...defaultKeys] });
+const asking = (ask: (current: string | undefined) => string | null): Parameters<typeof mount>[2] => ({ keys: [keymap({ "Mod-k": [promptLink(ask)] }), keymap(bindings)] });
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
 
 let root: HTMLElement;

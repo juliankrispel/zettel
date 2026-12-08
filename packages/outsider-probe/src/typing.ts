@@ -1,4 +1,5 @@
-import { deleteText, keymap, setBlockType, type Command, type Keymap } from "@zettel/editor";
+import { deleteText, keymap, type Command, type Keymap } from "@zettel/editor";
+import { setBlockType } from "@zettel/kit";
 import { calloutDef } from "./definitions.js";
 
 const TRIGGER = "!!!";

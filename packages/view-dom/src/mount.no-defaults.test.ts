@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { applyOp, attributesAt, defaultSchema, doc, marker, offsetOf, pid, setIslandAttr, text, type Doc } from "@zettel/model";
+import { applyOp, attributesAt, doc, marker, offsetOf, pid, setIslandAttr, text, type Doc } from "@zettel/model";
+import { schemaOf } from "@zettel/editor";
+import { kit, todoSiblings } from "@zettel/kit";
 import { mount, type MountHandle } from "./mount.js";
 import { defaultPaste } from "./default-paste.js";
-import { todoSiblings } from "./default-keys.js";
+
+const defaultSchema = schemaOf(kit);
 
 // A mount given only a schema takes no vocabulary of its own: no keys, no views, and a paste that
 // knows nothing of a todo item's box.

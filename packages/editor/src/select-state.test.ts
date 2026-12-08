@@ -2,8 +2,15 @@
 // `editor.select` puts the selection where a command's returned `selection` would, and
 // `editor.state` is what a command is handed there.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { createEditor, defaultMarks, fromHtml, serialize, toggleMark, toHtml, type Editor, type EditorState, type PositionId } from "./index.js";
+import { table } from "@zettel/island-table";
+import { kit, marks as defaultMarks } from "@zettel/kit";
+import { createEditor, fromHtml as coreFromHtml, serialize, toggleMark, toHtml as coreToHtml, type Doc, type Editor, type EditorState, type PositionId, type Vocabulary } from "./index.js";
 import { outline, pid } from "./testing.js";
+
+// The kit, and the table view the cell test draws.
+const vocabulary: Vocabulary = { ...kit, views: [...kit.views, table] };
+const fromHtml = (html: string): Doc => coreFromHtml(html, vocabulary);
+const toHtml = (d: Doc): string => coreToHtml(d, vocabulary);
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -12,7 +19,7 @@ afterEach(() => { editor?.destroy(); editor = undefined; el.remove(); window.get
 
 // Two blocks, "hello" and "world" unless `opts.doc` says otherwise.
 const open = (opts: Parameters<typeof createEditor>[0] = {}): Editor => {
-  editor = createEditor({ peer: "me", doc: fromHtml("<p>hello</p><p>world</p>"), ...opts }).mount(el);
+  editor = createEditor({ ...vocabulary, peer: "me", doc: fromHtml("<p>hello</p><p>world</p>"), ...opts }).mount(el);
   window.getSelection()!.removeAllRanges();
   return editor;
 };
@@ -104,7 +111,7 @@ test("reading state changes nothing: no commit, no notification, no id", () => {
   for (let i = 0; i < 3; i++) expect(e.state).toBeDefined();
   expect([commits, notes]).toEqual([0, 0]);
   e.type("!");
-  const twin = createEditor({ peer: "me", doc: fromHtml("<p>hello</p><p>world</p>") }).mount(document.body.appendChild(document.createElement("div")));
+  const twin = createEditor({ ...vocabulary, peer: "me", doc: fromHtml("<p>hello</p><p>world</p>") }).mount(document.body.appendChild(document.createElement("div")));
   twin.select({ anchor: { block: HELLO, offset: 5 } });
   twin.type("!");
   expect(serialize(e.doc)).toBe(serialize(twin.doc));

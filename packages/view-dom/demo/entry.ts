@@ -1,5 +1,9 @@
-import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, defaultSchema, type Doc } from "@zettel/model";
-import { declaredViews, defaultKeys, defaultPaste, defaultViews, keymap, mount, promptLink, todoSiblings } from "../src/index.js";
+import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
+import { defaultPaste, keymap, mount } from "../src/index.js";
+import { schemaOf } from "../../editor/src/index.js";
+import { bindings, kit, promptLink, todoSiblings } from "../../kit/src/index.js";
+
+const defaultSchema = schemaOf(kit);
 
 // Demo/tracer harness: mounts the model-authoritative contenteditable loop on
 // a real DOM element and exposes instrumentation on `window` for the
@@ -64,14 +68,14 @@ const host = document.getElementById("editor")!;
 // (it would hang the test), so the e2e stages an answer on
 // window.__nextPromptResult before dispatching the gesture; `undefined`
 // (nothing staged) reads back as `null`, matching promptLink's own
-// "null = cancel" contract (see default-keys.ts).
+// "null = cancel" contract (see kit/src/keys.ts).
 const handle = mount(host as HTMLElement, start, {
   schema: defaultSchema,
   keys: [keymap({ "Mod-k": [promptLink(() => {
     const v = (window as any).__nextPromptResult;
     return v === undefined ? null : v;
-  })] }), ...defaultKeys],
-  views: declaredViews(defaultSchema, defaultViews),
+  })] }), keymap(bindings)],
+  views: kit.views,
   paste: [defaultPaste({ siblingAttrs: todoSiblings })],
 });
 

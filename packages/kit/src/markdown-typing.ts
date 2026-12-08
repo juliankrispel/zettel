@@ -1,11 +1,12 @@
-import { defaultBlocks, defaultMarks, ROOT, type BlockDef } from "@zettel/model";
-import type { ListFamily } from "@zettel/projection";
-import { deleteText, insertText, intoList, keymap, markText, retype, setBlockAttr, type BlockHandle, type Command, type Edit, type EditorState, type Keymap } from "@zettel/view-dom";
+import { deleteText, insertText, keymap, markText, retype, ROOT, setBlockAttr, type BlockDef, type BlockHandle, type Command, type Edit, type EditorState, type Keymap } from "@zettel/editor";
+import type { ListFamily } from "./adjacent-lists.js";
+import { intoList } from "./keys.js";
+import { blocks, marks } from "./vocabulary.js";
 
-const { code, "list-item": listItem, list, "ordered-list": orderedList } = defaultBlocks;
+const { code, "list-item": listItem, list, "ordered-list": orderedList } = blocks;
 const FENCE = "```";
 // A trigger that is the whole of the text before the caret, and the block it makes in place.
-const TYPES = new Map([["#", defaultBlocks.heading], ["##", defaultBlocks["heading-2"]], ["###", defaultBlocks["heading-3"]], [">", defaultBlocks.blockquote]]);
+const TYPES = new Map([["#", blocks.heading], ["##", blocks["heading-2"]], ["###", blocks["heading-3"]], [">", blocks.blockquote]]);
 const BULLETS = ["-", "*", "+"];
 const CHECKED = new Map([["[ ]", false], ["[x]", true], ["[X]", true]]);
 
@@ -40,7 +41,7 @@ const fence: Command = (state) => {
 const inlineCode: Command = (state) => {
   const at = typing(state);
   // A fence is never inline code, even where the fence itself is refused.
-  if (at === null || at.before.startsWith(FENCE) || state.schema.mark(defaultMarks.code.name) === undefined) return null;
+  if (at === null || at.before.startsWith(FENCE) || state.schema.mark(marks.code.name) === undefined) return null;
   const t = at.before, close = t.length - 1, open = t.lastIndexOf("`", close - 1);
   if (close < 2 || t[close] !== "`" || t[close - 1] === "`" || open < 0 || t[open + 1] === "`") return null;
   if (t[open - 1] === "\\" || t[close - 1] === "\\" || t.slice(open + 1, close).includes("\n")) return null;
@@ -48,7 +49,7 @@ const inlineCode: Command = (state) => {
     deleteText(state, at.block, close, close + 1),
     deleteText(state, at.block, open, open + 1),
     insertText(state, at.block, close + 1, " "),
-    markText(state, at.block, open + 1, close, defaultMarks.code));
+    markText(state, at.block, open + 1, close, marks.code));
 };
 
 // A whole-block trigger then a space: "#", "##", "###" and ">" turn the block; "-", "*", "+",
@@ -77,6 +78,6 @@ const blockTrigger: Command = (state) => {
 };
 
 // Markdown typed at the start of a block, or a fence and Enter, converts it; one undo gives the
-// typed characters back, without the space. Inside code nothing converts. `createEditor` lists
-// it before `defaultKeys` when no `keys` are passed.
+// typed characters back, without the space. Inside code nothing converts. `kit.keys` lists it
+// before the kit's bindings.
 export const markdownTyping: Keymap = keymap({ "text: ": [fence, inlineCode, blockTrigger], Enter: [fence] });

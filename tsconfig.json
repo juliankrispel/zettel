@@ -26,8 +26,8 @@
     { "path": "packages/view-dom" },
     { "path": "packages/island-table" },
     { "path": "packages/island-figure" },
-    { "path": "packages/markdown" },
     { "path": "packages/editor" },
+    { "path": "packages/kit" },
     { "path": "packages/outsider-probe" },
     { "path": "packages/kitchen-sink" }
   ]
