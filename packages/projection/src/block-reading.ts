@@ -8,7 +8,7 @@ import type { BlockNode } from "./tree.js";
 // A block fold uses the same segmentation as a whole projection. Only its input is narrowed:
 // stable claims are selected once per structural/mark version, then clipped into this block's
 // live coordinate space. No incrementally maintained mark index or second rendering rule lives here.
-// `opts` reaches `segment` unchanged, so a DIFF READING of one block is the same reading the
+// `opts` reaches `segment` unchanged, so a `showDeleted` reading of one block is the same reading the
 // whole-document path gives: `blockContent` already carries this block's tombstones in its runs
 // (model/src/block-reading.ts pushes a deleted run before skipping it), and a tombstone advances
 // no live offset, so `width` and every offset below are unchanged by showing one.

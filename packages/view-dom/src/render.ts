@@ -174,11 +174,11 @@ const classOf = (attrs: Attrs): string | undefined => {
   return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
-// A diff reading's <del> or <ins> around `inner`, naming the peer in `attr` when one is known: the
-// raw name, which setAttribute stores as is (the serializer escapes it). Core gives it no colour.
-const changed = (tag: "del" | "ins", inner: Node, attr: string, peer: unknown): HTMLElement => {
-  const el = document.createElement(tag);
-  if (typeof peer === "string" && peer.length > 0) el.setAttribute(attr, peer);
+// A deleted text's <del> around `inner`, naming its deleter in `data-deleted-by` when one is known:
+// the raw name, which setAttribute stores as is (the serializer escapes it). Core gives it no colour.
+const deleted = (inner: Node, peer: unknown): HTMLElement => {
+  const el = document.createElement("del");
+  if (typeof peer === "string" && peer.length > 0) el.setAttribute("data-deleted-by", peer);
   el.appendChild(inner);
   return el;
 };
@@ -405,14 +405,7 @@ export const captureInline = (
     // marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner` here is the bare text
     // node — the <del> is its sole wrapper. Live nodes never enter this branch, so the live
     // editor's DOM has no <del>.
-    if (inl.kind === "text" && inl.attrs["deleted"] === true) inner = changed("del", inner, "data-deleted-by", inl.attrs["deletedBy"]);
-    // THE OTHER HALF OF A DIFF READING (2026-09-23): text a NAMED WRITE added, in a reading
-    // scoped to a set of writes. <ins> is <del>'s semantic pair; `data-written-by` names the peer
-    // that added it. Absent from the live editor's DOM for the same reason <del> is: nothing sets
-    // `inserted` unless a change set was asked for, and a change set never reaches a `mount()` --
-    // a tombstone occupies no live offset, so the DOM and the model would disagree over it
-    // (block-text.ts's binding note).
-    if (inl.kind === "text" && inl.attrs["inserted"] === true) inner = changed("ins", inner, "data-written-by", inl.attrs["insertedBy"]);
+    if (inl.kind === "text" && inl.attrs["deleted"] === true) inner = deleted(inner, inl.attrs["deletedBy"]);
     // The coalescing wrappers, closed then opened OUTERMOST-FIRST. The first level whose value
     // differs from the open one closes, and every level inside it closes with it; a change at an
     // inner level alone reopens inside the SAME still-open outer elements. A placeholder carries
@@ -487,11 +480,6 @@ export const renderBlock = (
 ): HTMLElement => {
   const el = blockElement(b.blockType, b.attrs, b.id, byType);
   setBlockIdentity(el, b.id);
-  // A PASSAGE A NAMED WRITE REMOVED, named on the element so a surface can show it as gone rather
-  // than inferring it from "every word in here is struck" -- which is also true of a paragraph
-  // somebody rewrote from scratch. Absent from the live editor's DOM: only a diff reading marks
-  // a block this way.
-  if (b.removed === true) el.setAttribute("data-z-removed", "true");
   const inlines = captureInline(hostOf(el), b, byType);
   for (const child of b.children) el.appendChild(renderBlock(child, map, byType, nodeMap));
   const entry = { markerId: b.id, inlines };

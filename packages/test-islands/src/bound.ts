@@ -45,7 +45,6 @@ export const corrections = (doc: Doc, schema = s) => P.corrections(doc, schema);
 export const projector = (schema = s) => P.projector(schema);
 export const adjacentCompatibleLists = (doc: Doc, blockId: PositionId, family: ListFamily, schema = s) =>
   adjacentWith(doc, blockId, family, schema);
-export const diffReading = (doc: Doc, changes: P.ChangeSet, decorations?: Decorations, schema = s) => P.diffReading(doc, changes, decorations, schema);
 
 export const createTxnLoop = (doc: Doc, opts?: Bag<Arg<typeof C.createTxnLoop, 1>>) => C.createTxnLoop(doc, bag(opts));
 export const planEdit = (doc: Doc, alloc: Allocator, intent: V.Intent, group: string | undefined, spans: Arg<typeof V.planEdit, 4>, schema = s) =>

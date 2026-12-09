@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, pid, text } from "@zettel/model";
-import { diffReading, project, projector } from "@zettel/test-islands/bound";
-import type { ChangeSet } from "./change-set.js";
+import { project, projector } from "@zettel/test-islands/bound";
 import type { ProjTree } from "./tree.js";
 
 // A schema in which a quote may NOT hold a list (the default allows it).
@@ -34,14 +33,6 @@ test("a projector is bound to its schema", () => {
   expect(topLevelTypes(a.project(d))).toEqual(["blockquote"]);
   expect(topLevelTypes(b.project(d))).toEqual(["blockquote", "list"]);
   expect(topLevelTypes(a.project(d))).toEqual(["blockquote"]);
-});
-
-test("diffReading does not hand one schema's tree to another", () => {
-  const changes: ChangeSet = { writes: [] };
-  const one = diffReading(d, changes), two = diffReading(d, changes, undefined, strict);
-  expect(topLevelTypes(one)).toEqual(["blockquote"]);
-  expect(topLevelTypes(two)).toEqual(["blockquote", "list"]);
-  expect(topLevelTypes(diffReading(d, changes))).toEqual(["blockquote"]);
 });
 
 test("a block typed like a prototype key is an ordinary unknown block", () => {

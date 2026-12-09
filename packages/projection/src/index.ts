@@ -16,11 +16,3 @@ export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js
 export { debugSetFallbackSinkForTest } from "./projector.js";
 export type { ProjPhaseTimings } from "./projector.js";
 export { readBlockProjection } from "./block-reading.js";
-// A DIFF READING -- what a named set of writes did (docs/superpowers/specs/2026-09-23-diff-reading-design.md).
-// Read-only by construction: it backs a `render()`, never a `mount()` (view-dom/src/block-text.ts:98-121).
-export { diffReading } from "./diff-reading.js";
-export type { ChangeSet, WriteRange } from "./change-set.js";
-export { membershipOf, serializeChangeSet } from "./change-set.js";
-export { diffPieces } from "./change-regions.js";
-export type { DiffPiece, ChangeRegion } from "./change-regions.js";
-export { wordAlignedTree } from "./change-regions.js";

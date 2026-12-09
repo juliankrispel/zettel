@@ -34,7 +34,7 @@ const mention = view(inlineObjects.mention, ({ seat }) => {
 });
 
 // <ins>/<del> are the semantic pair for "proposed to add / proposed to remove"; the class keeps
-// them apart from a diff reading's <ins>/<del>.
+// them apart from a showDeleted reading's <del>.
 const proposal = (tag: "ins" | "del") => (handle: string): HTMLElement => {
   const el = document.createElement(tag);
   el.className = "zsuggest";

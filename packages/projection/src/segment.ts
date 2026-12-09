@@ -4,7 +4,6 @@ import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
 import { buildMarkIndex } from "./mark-index.js";
 import { islandNode } from "./island-slot-docs.js";
-import { membershipOf, type ChangeSet } from "./change-set.js";
 
 export type { RawBlock };
 
@@ -70,17 +69,13 @@ export const resolveDecorations = (doc: Doc, decorations: readonly Decoration[])
   return out;
 };
 
-/** How `project` reads a document: against `schema`, and as the live text unless `showDeleted` or
- *  `changes` asks for deleted or changed text too. A host passes `{ schema: editor.schema }` to
- *  read the document as the editor draws it. */
+/** How `project` reads a document: against `schema`, and as the live text unless `showDeleted`
+ *  asks for deleted text too. A host passes `{ schema: editor.schema }` to read the document as
+ *  the editor draws it. */
 export interface ProjectOpts {
   /** Deleted text too, at its place, as text nodes whose attrs carry `deleted: true` and
    *  `deletedBy`, the peer that deleted it. */
   readonly showDeleted?: boolean;
-  /** The text these writes deleted, at its place, marked as `showDeleted` marks it, and the live
-   *  text they wrote, with `inserted: true` and `insertedBy` in its attrs. An empty set reads as
-   *  the live document. */
-  readonly changes?: ChangeSet;
   /** The blocks, marks and nesting rules to read by. Islands' slots are read with it too. */
   readonly schema: Schema;
 }
@@ -162,8 +157,6 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
   // pays those resolutions ONCE per doc, which is the same trick `projector.ts`'s main-doc
   // text path already uses via `foldAttrsAt`. Pinned by segment-scaling.test.ts.
   const marks = buildMarkIndex(doc);
-  // Built ONCE per segmentation, never per run: change-set.ts's header states the cost argument.
-  const inSet = opts?.changes === undefined ? () => false : membershipOf(opts.changes);
   const { schema } = opts;
   const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, { schema });
   let offset = 0;
@@ -175,40 +168,10 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
       // peer (the deleter) — never a live-space mark fold, since a
       // tombstone has no live offset (its marks are a named deferral). Deleted
       // markers/islands/inline-objects stay fully skipped (v1 = text).
-      // A DIFF READING shows a tombstone when a change set names the write that REMOVED it --
-      // `livenessId` is the deleter, and "did these writes remove this text" is a
-      // question about the deleter, never about the author who first typed it.
-      //
-      // BORN AND BURIED inside the same set: the reader never saw this text live, so neither arm
-      // claims it -- showing it struck through would report a keystroke, not a change. Tested on
-      // the run's FIRST character, which is what identifies a wholly-deleted run here; a splice
-      // addresses characters, so the store has already split any run that straddles the boundary.
-      // BORN AND BURIED, for a whole passage as much as for its words: a block somebody added and
-      // somebody else removed, both inside this set, was never live for the reader. Emitted, it is
-      // an empty passage -- a bullet with nothing beside it, counted as a change and walked to
-      // (owner, on screen, 2026-09-24). A marker takes the same rule its text already takes.
-      const bornHere = inSet(r.kind === "text" ? r.startId : r.id);
-      const named = opts?.changes !== undefined && r.livenessId !== undefined
-        && inSet(r.livenessId) && !bornHere;
-      if ((opts?.showDeleted === true || named) && r.kind === "text") {
+      if (opts?.showDeleted === true && r.kind === "text") {
         for (const ch of r.text) {
           items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.peer } } });
         }
-      }
-      // A WHOLE BLOCK SOMEBODY REMOVED KEEPS ITS OWN BOUNDARY (owner's ruling, 2026-09-24).
-      // Deleting a paragraph deletes its marker, and the marker is what separates one block from
-      // the next; skipped, its words flow into the paragraph above and read as though they had
-      // always been part of it (seen on a real record the same day). A diff reading emits the dead
-      // marker as the boundary it was, opening a block that holds only tombstones -- which is
-      // exactly how a passage that is gone should read.
-      //
-      // ONLY FOR A NAMED DELETION, and never under `showDeleted`: that reading's contract is
-      // "text, and markers stay skipped" (v1), and every other reading treats a dead marker as
-      // absent. The block type and parent come from the RUN, not from a mark fold: a fold reads
-      // the live offset, which here is the NEXT block's, and would file this one under its
-      // neighbour's parent.
-      if (named && r.kind === "marker") {
-        items.push({ kind: "marker", block: { id: r.id, blockType: r.markerType, parent: r.parent, removed: true } });
       }
       continue; // a tombstone advances NO live offset (offset only counts live positions)
     }
@@ -243,17 +206,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
       const base = marks.attrsAt(off);
       const cls = classAt(off);
       const a = cls === undefined ? base : { ...base, class: cls };
-      // A DIFF READING flags the characters a named write minted. PER CHARACTER, because
-      // `apply()` coalesces adjacent runs: one TextRun's characters can belong to two batches,
-      // so a per-run test would be right on an op-built document and wrong on the same record
-      // after a serialize/load round trip. `mergeInline` folds the equal-attrs neighbours back
-      // into one node afterwards, so this costs nothing and the split lands exactly where the
-      // write stopped.
-      const flagged = opts?.changes !== undefined
-        && inSet({ peer: r.startId.peer, counter: r.startId.counter + i })
-        ? { ...a, inserted: true, insertedBy: r.startId.peer }
-        : a;
-      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: flagged } });
+      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });
     }
   }
   return { items };
@@ -287,8 +240,6 @@ export interface AssembledBlock {
   readonly blockType: string;
   readonly parent: PositionId | undefined;
   readonly attrs?: Readonly<Record<string, unknown>>;
-  /** The passage a named write removed; carried to the node so a surface can show it as gone. */
-  readonly removed?: true;
   readonly inline: readonly InlineNode[];
 }
 
@@ -313,9 +264,8 @@ export const buildForestFromCorrectedParents = (
 ): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => {
-    const withRemoved = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
-    const removed = b.removed === true ? { ...withRemoved, removed: true as const } : withRemoved;
-    const base = isUnknownBlock(b, schema) ? { ...removed, unknown: true as const } : removed;
+    const core = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const base = isUnknownBlock(b, schema) ? { ...core, unknown: true as const } : core;
     const n = b.attrs === undefined ? base : { ...base, attrs: b.attrs };
     nodeOf.set(key(b.id), n);
     return n;
@@ -333,8 +283,7 @@ export const buildForestFromCorrectedParents = (
   // freeze _children into children
   const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
     const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
-    const removed = n.removed === true ? { ...core, removed: true as const } : core;
-    const base = n.unknown === true ? { ...removed, unknown: true as const } : removed;
+    const base = n.unknown === true ? { ...core, unknown: true as const } : core;
     return n.attrs === undefined ? base : { ...base, attrs: n.attrs };
   };
   return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf, schema) };
@@ -425,7 +374,7 @@ export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
 // IMPLICIT block of the schema's text block type when there's no leading marker), seam-merge
 // each block's inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeResolver | undefined, schema: Schema): ProjTree => {
-  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; attrs?: Readonly<Record<string, unknown>>; removed?: true; inline: InlineNode[] };
+  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; attrs?: Readonly<Record<string, unknown>>; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
     if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: schema.textBlock, parent: undefined, inline: [] });
@@ -438,7 +387,6 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeRe
         markerType: item.block.blockType,
         parent: item.block.parent,
         ...(item.block.attrs === undefined ? {} : { attrs: item.block.attrs }),
-        ...(item.block.removed === true ? { removed: true as const } : {}),
         inline: [],
       });
       continue;
@@ -452,7 +400,6 @@ export const assembleForest = (items: readonly SegItem[], deadTypeOf: DeadTypeRe
     blockType: r.markerType,
     parent: r.parent,
     ...(r.attrs === undefined ? {} : { attrs: r.attrs }),
-    ...(r.removed === true ? { removed: true as const } : {}),
     inline: mergeInline(r.inline),
   })), deadTypeOf, schema);
 };

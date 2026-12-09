@@ -381,52 +381,6 @@ test("a well-formed list renders with no shadow element", () => {
   expect(root.children[0]!.getAttribute("data-z")).toBe("a:0");
 });
 
-// THE OTHER HALF OF A DIFF READING. A tombstone renders inside <del> (above); text a named write
-// ADDED renders inside <ins>, naming its writer in data-written-by -- so a read-only surface
-// showing what changed can show BOTH halves, in place, and colour them itself. Core writes no
-// class. Live text outside a change set carries neither attribute and is untouched.
-const changedTree = (): ProjTree => ({
-  kind: "root",
-  children: [
-    {
-      kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
-      inline: [
-        { kind: "text", text: "kept ", attrs: {} },
-        { kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "alex" } },
-        { kind: "text", text: "new", attrs: { inserted: true, insertedBy: "nik" } },
-      ],
-    },
-  ],
-});
-
-test("an inserted TextNode renders inside a classless <ins> naming its writer in data-written-by", () => {
-  const { root } = render(changedTree());
-
-  const ins = root.querySelector("ins")!;
-  expect(ins.getAttribute("data-written-by")).toBe("nik");
-  expect(ins.textContent).toBe("new");
-  expect(ins.hasAttribute("class")).toBe(false);
-  // The removal keeps its own attribute, and the untouched text gets neither.
-  const del = root.querySelector("del")!;
-  expect(del.getAttribute("data-deleted-by")).toBe("alex");
-  expect(del.textContent).toBe("gone");
-  expect(del.hasAttribute("class")).toBe(false);
-  expect(root.querySelectorAll("ins").length).toBe(1);
-});
-
-test("an inserted node with no author renders a bare <ins>", () => {
-  const { root } = render({
-    kind: "root",
-    children: [{
-      kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
-      inline: [{ kind: "text", text: "new", attrs: { inserted: true } }],
-    }],
-  });
-  const ins = root.querySelector("ins")!;
-  expect(ins.attributes).toHaveLength(0);
-  expect(ins.textContent).toBe("new");
-});
-
 // The raw peer name, whatever it holds: setAttribute stores the string as is, and the HTML
 // serializer escapes `&`, `"` and non-breaking space in an attribute value, so a name cannot
 // break out of it. An empty name is no name.
@@ -456,30 +410,15 @@ test("a peer name with a quote and an ampersand is escaped in the drawn HTML and
     kind: "root",
     children: [{
       kind: "block", id: pid("m", 0), blockType: "paragraph", children: [],
-      inline: [{ kind: "text", text: "new", attrs: { inserted: true, insertedBy: 'x" onclick="y&' } }],
+      inline: [{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: 'x" onclick="y&' } }],
     }],
   });
-  const html = root.querySelector("ins")!.outerHTML;
-  expect(html).toBe('<ins data-written-by="x&quot; onclick=&quot;y&amp;">new</ins>');
+  const html = root.querySelector("del")!.outerHTML;
+  expect(html).toBe('<del data-deleted-by="x&quot; onclick=&quot;y&amp;">gone</del>');
   const back = document.createElement("div");
   back.innerHTML = html;
-  expect(back.querySelector("ins")!.getAttribute("data-written-by")).toBe('x" onclick="y&');
-  expect(back.querySelector("ins")!.hasAttribute("onclick")).toBe(false);
-});
-
-test("a removed block is named on the element, so a surface can show it as gone", () => {
-  const { root } = render({
-    kind: "root",
-    children: [
-      { kind: "block", id: pid("m", 0), blockType: "paragraph", children: [], inline: [{ kind: "text", text: "here", attrs: {} }] },
-      { kind: "block", id: pid("m", 1), blockType: "paragraph", children: [], removed: true,
-        inline: [{ kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "nik" } }] },
-    ],
-  });
-
-  const removed = root.querySelectorAll("[data-z-removed]");
-  expect(removed).toHaveLength(1);
-  expect(removed[0]!.textContent).toBe("gone");
+  expect(back.querySelector("del")!.getAttribute("data-deleted-by")).toBe('x" onclick="y&');
+  expect(back.querySelector("del")!.hasAttribute("onclick")).toBe(false);
 });
 
 test("a list item with leftover question attributes renders as an ordinary list item", () => {

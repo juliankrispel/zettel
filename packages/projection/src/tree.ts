@@ -6,7 +6,7 @@ export interface TextNode {
   /** The text. */
   readonly text: string;
   /** Its marks by name, each with its value (`true` for a mark without one), `class` where a
-   *  decoration paints it, and the flags `ProjectOpts.showDeleted` and `changes` add. */
+   *  decoration paints it, and the flags `ProjectOpts.showDeleted` adds. */
   readonly attrs: Attrs;
 }
 /** An inline object in a block's text. */
@@ -56,11 +56,6 @@ export interface BlockNode {
    * always absent on a block whose type the schema does not know.
    */
   readonly attrs?: Readonly<Record<string, unknown>>;
-  /**
-   * A block one of `ProjectOpts.changes`' writes removed, shown where it was. Absent in every
-   * other reading, `showDeleted` included.
-   */
-  readonly removed?: true;
   /**
    * The schema of this reading does not know `blockType`. Such a block keeps its place and its
    * children; a surface decides how to show it. Absent on every block the schema knows.

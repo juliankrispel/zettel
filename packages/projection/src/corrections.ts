@@ -6,8 +6,6 @@ export interface RawBlock {
   readonly parent: PositionId | undefined;
   /** The attributes this block's type declares that are set on its marker; absent when none is. */
   readonly attrs?: Readonly<Record<string, unknown>>;
-  /** This whole block is gone: a DIFF READING is showing the passage a named write removed. */
-  readonly removed?: true;
 }
 
 // Which block types may contain which is the schema's answer (`schema.canContain`). Nesting
