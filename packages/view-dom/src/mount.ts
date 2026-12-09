@@ -1448,8 +1448,11 @@ export const mount = (
       // exist -- and no amount of care in writeSelection can recover it (Pin 1, Pin 2).
       return r.backward === true ? { lo, hi, backward: true } : { lo, hi };
     };
+    // A selection offset is never 0, which is before the first block's marker: an anchor whose
+    // characters were all at the document's start resolves there, so it lands just after that marker.
     const resolveAnchors = (snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel => {
-      const resolved = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+      const at = (a: Anchor): number => Math.max(resolveAnchor(doc, a), Math.min(1, positionCount(doc)));
+      const resolved = { lo: at(snap.lo), hi: at(snap.hi) };
       return snap.backward === true ? { ...resolved, backward: true } : resolved;
     };
 

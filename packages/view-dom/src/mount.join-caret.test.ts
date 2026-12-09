@@ -65,6 +65,32 @@ test("a list item joined into the item before it: the caret lands where its text
   expect(caret()).toBe("a:0@4");
 });
 
+test("a list item outside any list joined into the paragraph before it: the caret lands where its text went", () => {
+  handle = mount(root, doc(
+    marker(A, "paragraph"), text(pid("a", 1), "abc"),
+    marker(B, "list-item"), text(pid("b", 1), "defg"),
+    marker(C, "paragraph"), text(pid("c", 1), "hi"),
+  ));
+  at(B, 1);
+  expect(handle.run(joinOf(B))).toBe(true);
+  expect(caret()).toBe("a:0@4");
+});
+
+test("when an empty first block holding the caret is removed, the caret lands in the new first block", () => {
+  handle = mount(root, doc(marker(L, "paragraph"), marker(A, "paragraph"), text(pid("a", 1), "abc")));
+  at(L, 0);
+  const removeFirst: Command = (state) => ({ ops: [spliceAt(state.doc, 0, 1, [], undefined, undefined, state.id())] });
+  expect(handle.run(removeFirst)).toBe(true);
+  expect(caret()).toBe("a:0@0");
+});
+
+test("when a remote edit removes an empty first block holding the caret, the caret lands in the new first block", () => {
+  handle = mount(root, doc(marker(L, "paragraph"), marker(A, "paragraph"), text(pid("a", 1), "abc")));
+  at(L, 0);
+  handle.applyExternal(tx({ origin: "remote", peer: "r" }, spliceAt(handle.getDoc(), 0, 1, [], undefined, undefined, pid("r", 1))));
+  expect(caret()).toBe("a:0@0");
+});
+
 test("a paragraph joined into the list item before it: the caret lands where its text went", () => {
   handle = mount(root, list());
   at(C, 1);
