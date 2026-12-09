@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, turnInto, type Doc, type PositionId } from "@zettel/model";
-import { addMark, project, projector, readBlockProjection } from "@zettel/test-islands/bound";
+import { addMark, project, projector } from "@zettel/test-islands/bound";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 
 // A block's declared attributes are read from marks over its marker and land on the node as
@@ -105,12 +105,6 @@ test("a decorated reading keeps attrs, on both kinds of decoration", () => {
     expect(findBlock(warm, I).attrs).toEqual({ checked: true });
     expect(findBlock(warm, C).attrs).toEqual({ lang: "ts" });
   }
-});
-
-test("a block read alone carries its attrs", () => {
-  const d = fixture();
-  expect(readBlockProjection(d, O)!.block.attrs).toEqual({ start: 4 });
-  expect("attrs" in readBlockProjection(d, P)!.block).toBe(false);
 });
 
 test("one projector, across an edit: a changed attribute reaches the reused tree", () => {

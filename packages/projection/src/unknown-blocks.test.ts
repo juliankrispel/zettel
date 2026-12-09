@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { apply, createSchema, defineBlock, doc, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
-import { project, projector, readBlockProjection } from "@zettel/test-islands/bound";
+import { project, projector } from "@zettel/test-islands/bound";
 import type { Decoration } from "./segment.js";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 
@@ -146,12 +146,6 @@ test("a decorated reading keeps the flag, on both kinds of decoration", () => {
     expect(aside.inline.some((n) => n.kind === "text" && n.attrs.class === "kw")).toBe(true); // the decoration landed
     expect("unknown" in findBlock(warm, B)).toBe(false);
   }
-});
-
-test("a block can be read alone, and keeps the flag", () => {
-  const d = fixtures.knownInUnknown!;
-  expect(readBlockProjection(d, A)!.block.unknown).toBe(true);
-  expect("unknown" in readBlockProjection(d, B)!.block).toBe(false);
 });
 
 test("one projector, across an edit: a parent that becomes unknown takes its children in, and gives them back", () => {

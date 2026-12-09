@@ -5,7 +5,6 @@ permanent injection proof for `scripts/whole-record-fence.test.ts`: the offender
 caught, the non-offender file must not be. Deleting them turns the fence into a gate that has
 never been observed failing.
 
-The non-offender lines are verbatim from a comments module's source — they are the
-exact `markOps` CONSTRUCTION sites an earlier looser scan wrongly counted as reads (this slice's
-15-vs-13 correction). They are writes. If the scanner ever counts them, it is over-reporting, the
-allowlist inflates, and a moved write site silently steals migration credit.
+The non-offender's construction line is verbatim from a comments module's source: the exact
+`markOps` CONSTRUCTION site an earlier looser scan wrongly counted as a read. It is a write. If the
+scanner ever counts it, it is over-reporting, and the fence refuses code that reads nothing.

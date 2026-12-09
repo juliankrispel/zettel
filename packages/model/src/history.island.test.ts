@@ -20,7 +20,7 @@ import { addMark } from "@zettel/test-islands/bound";
 import { tableIsland, removeRow, probeIsland, setFlag, testSchema } from "@zettel/test-islands";
 import type { IslandRun } from "./runs.js";
 import type { PositionId } from "./ids.js";
-import { liveBlockIds } from "./whole-record.js";
+import { liveBlockIds } from "./doc.js";
 
 const findTable = (d: Doc): IslandRun => {
   const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table");

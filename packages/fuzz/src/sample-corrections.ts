@@ -15,7 +15,8 @@ import {
 } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
 import type { Doc, PositionId } from "@zettel/model";
-import { addMark, corrections, project } from "@zettel/test-islands/bound";
+import { addMark, project } from "@zettel/test-islands/bound";
+import { corrections } from "./repairs.js";
 import type { BlockNode, ChildNode, ProjTree } from "@zettel/projection";
 
 const idStr = (p: PositionId): string => `${p.peer}:${p.counter}`;

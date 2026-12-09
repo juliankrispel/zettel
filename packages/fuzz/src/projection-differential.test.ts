@@ -12,7 +12,8 @@ import {
   positionCount, applyOp, offsetOf,
   type Doc, type MarkerRun, type Op, type PositionId, type Run,
 } from "@zettel/model";
-import { addMark, corrections, project, projector, removeMark } from "@zettel/test-islands/bound";
+import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
+import { corrections } from "./repairs.js";
 import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
 // One step in the corpus: either a plain splice (reuses conformance.ts's SpliceSpec

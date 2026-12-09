@@ -5,8 +5,6 @@ export { islandSlotDocs } from "./island-slot-docs.js";
 export { shadowTypeFor } from "./corrections.js";
 export type { Decoration, ProjectOpts } from "./segment.js";
 export { attrFits } from "./segment.js";
-export { corrections } from "./repairs.js";
-export type { Repair } from "./repairs.js";
 export { projector } from "./projector.js";
 export type { Projector } from "./projector.js";
 export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js";
@@ -15,4 +13,3 @@ export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js
 // the shared op corpus and this layer's other call-count gate (keypress-scaling.test.ts).
 export { debugSetFallbackSinkForTest } from "./projector.js";
 export type { ProjPhaseTimings } from "./projector.js";
-export { readBlockProjection } from "./block-reading.js";

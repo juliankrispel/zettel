@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { pid, marker, text, doc, apply } from "@zettel/model";
-import { tableIsland, cellKey } from "@zettel/test-islands";
-import { corrections, project } from "@zettel/test-islands/bound";
+import { tableIsland, cellKey, figureIsland } from "@zettel/test-islands";
+import { project } from "@zettel/test-islands/bound";
+import { corrections } from "./repairs.js";
 
 test("corrections reports a repair for an orphaned parent", () => {
   const d = doc(marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "x"));
@@ -80,4 +81,19 @@ test("corrections recurses into island slot docs", () => {
   // the in-slot invalid-nesting is gone after the repair is applied.
   const repaired = apply(d, inSlot!.tx);
   expect(corrections(repaired).some((r) => r.reason === "invalid-nesting")).toBe(false);
+});
+
+test("repairs reach a figure's stored slots", () => {
+  const FIG = pid("f", 0);
+  const media = doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
+  const bad = doc(
+    marker(pid("s", 0), "list-item"),
+    marker(pid("s", 1), "blockquote", {}, pid("s", 0)),
+    text(pid("s", 2), "x"),
+  );
+  const d = doc(figureIsland(FIG, media, bad));
+  const rep = corrections(d).find((r) => r.reason === "invalid-nesting");
+  expect(rep).toBeDefined();
+  expect(rep!.tx.ops[0]!.path).toEqual([{ islandId: FIG, slotId: "caption" }]);
+  expect(corrections(apply(d, rep!.tx)).some((r) => r.reason === "invalid-nesting")).toBe(false);
 });

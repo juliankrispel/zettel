@@ -83,7 +83,7 @@ export const resolveParentDetailed = (
 };
 
 // Resolve a block's corrected parent id (or undefined = root). Pure oracle, unchanged
-// behavior — `assembleForest`/`buildForest` (segment.ts) and `corrections` (repairs.ts)
-// both still call this exact function.
+// behavior — `assembleForest`/`buildForest` (segment.ts) and the fuzz's `corrections`
+// (packages/fuzz/src/repairs.ts) both still call this exact function.
 export const resolveParent = (block: RawBlock, byId: ReadonlyMap<string, RawBlock>, schema: Schema): PositionId | undefined =>
   resolveParentDetailed(block, byId, schema).parent;

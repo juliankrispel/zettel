@@ -90,7 +90,7 @@ export const blockTextOf = (entry: OffsetMapEntry): string => {
 //
 // COST CLASS: O(block) -- arrives via `doc.store.runsFrom`, never scans the record (never
 // `doc.store.runs()`, which is one of the banned whole-record names inside this fenced
-// directory -- scripts/whole-record-allowlist.ts). Also never calls `materialize(doc)`: that
+// directory -- scripts/whole-record-scan.ts). Also never calls `materialize(doc)`: that
 // is an O(record) read, and the composition-boundary caller (Task 5's `onCompositionEnd`)
 // runs this once per IME composition end, not once per keystroke, but still pays only for the
 // one block being diffed, not the whole document.

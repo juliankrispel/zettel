@@ -1,12 +1,11 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, island, doc } from "./fixtures.js";
-import { materialize } from "./doc.js";
+import { liveBlockIds, materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
 import type { Doc } from "./doc.js";
 import type { IslandRun } from "./runs.js";
-import { allRuns, liveBlockIds } from "./whole-record.js";
 import { serialize } from "./serialize.js";
 import { tableIsland, addRow, removeRow, removeColumn, cellKey } from "@zettel/test-islands";
 import { tx, apply } from "./transaction.js";
@@ -67,7 +66,7 @@ test("edits in DIFFERENT slots converge and don't interfere", () => {
 });
 
 const axisOf = (d: Doc, slotId: string): string[] =>
-  liveBlockIds((allRuns(d)[0] as IslandRun).slots[slotId]!).map((p) => `${p.peer}${p.counter}`);
+  liveBlockIds(([...d.store.runs()][0] as IslandRun).slots[slotId]!).map((p) => `${p.peer}${p.counter}`);
 
 test("concurrent add-row + delete-column converge (acid test)", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {

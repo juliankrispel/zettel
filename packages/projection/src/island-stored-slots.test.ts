@@ -3,7 +3,6 @@ import { pid, marker, text, doc, apply, tx, setIslandAttr, island } from "@zette
 import { figureIsland, testSchema } from "@zettel/test-islands";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
-import { corrections } from "@zettel/test-islands/bound";
 import { rootBlocks, type IslandNode, type ProjTree } from "./tree.js";
 import type { TextNode } from "./tree.js";
 
@@ -35,17 +34,4 @@ describe.each(readers)("%s reads every island by its stored slots", (_name, read
     const bare = doc(marker(pid("p", 0), "paragraph"), island(FIG, "figure", { asset: "x" }, {}));
     expect(figureOf(read(bare)).slots).toEqual({});
   });
-});
-
-test("repairs reach a figure's stored slots", () => {
-  const bad = doc(
-    marker(pid("s", 0), "list-item"),
-    marker(pid("s", 1), "blockquote", {}, pid("s", 0)),
-    text(pid("s", 2), "x"),
-  );
-  const d = doc(figureIsland(FIG, media, bad));
-  const rep = corrections(d).find((r) => r.reason === "invalid-nesting");
-  expect(rep).toBeDefined();
-  expect(rep!.tx.ops[0]!.path).toEqual([{ islandId: FIG, slotId: "caption" }]);
-  expect(corrections(apply(d, rep!.tx)).some((r) => r.reason === "invalid-nesting")).toBe(false);
 });

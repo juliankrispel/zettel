@@ -5,7 +5,7 @@ import { serializePositionId, type PositionId } from "./ids.js";
 // Scopes describe dependencies, never another representation of the record. Applying an op
 // carries surviving memo VALUES to the new immutable Doc; it retains neither a predecessor
 // Doc nor a transaction chain. A cold read always runs the same fold as a cache miss.
-export type ReadingScope = "sequence" | "structure" | "marks" | "island-membership" | `block:${string}`;
+export type ReadingScope = "structure" | "marks" | "island-membership" | `block:${string}`;
 interface Memo { readonly scopes: readonly ReadingScope[]; readonly value: unknown }
 const memos = new WeakMap<Doc, Map<string, Memo>>();
 
@@ -39,7 +39,6 @@ export const touchedReadingScopes = (before: Doc, after: Doc, op: Op): ReadonlyS
   } else if (op.op === "mark") {
     touched.add("marks");
   } else {
-    touched.add("sequence");
     for (const id of [...op.deleteIds, ...(op.reviveIds ?? [])]) {
       block(before, id);
       block(after, id);

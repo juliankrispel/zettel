@@ -1,11 +1,16 @@
 import { indent, tx, pid, type Doc, type Op, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
-import { resolveParent, type RawBlock } from "./corrections.js";
-import { segment } from "./segment.js";
+import { resolveParent, type RawBlock } from "@zettel/projection/src/corrections.js";
+import { segment } from "@zettel/projection/src/segment.js";
+import { kitSchema } from "@zettel/test-islands/bound";
 
+// The transactions that would rewrite a document's stored structure to the one `project` reads:
+// one per block whose stored parent the projection corrects, and per such block inside an island's
+// slots. The fuzz and its tests use it to name what the projection corrected; core never repairs
+// a document, it only reads it.
 export interface Repair { readonly reason: string; readonly markerId: PositionId; readonly tx: Transaction }
 const key = (p: PositionId) => `${p.peer}:${p.counter}`;
 
-export const corrections = (doc: Doc, schema: Schema): Repair[] => {
+export const corrections = (doc: Doc, schema: Schema = kitSchema): Repair[] => {
   // marker items from the shared segmentation pass, in document order, with effective type/parent already resolved
   const raws: RawBlock[] = segment(doc, [], { schema }).items.filter((i) => i.kind === "marker").map((i) => i.block);
   const byId = new Map(raws.map((b) => [key(b.id), b]));

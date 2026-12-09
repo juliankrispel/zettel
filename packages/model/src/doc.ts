@@ -34,6 +34,11 @@ export const materialize = (doc: Doc): string =>
     .map((r) => (r.kind === "text" ? r.text : r.kind === "marker" ? " " : "￼"))
     .join("");
 
+/** The ids of the document's live block markers, in document order. O(document): the renderer
+ *  calls it only for a slot document that changed. */
+export const liveBlockIds = (doc: Doc): PositionId[] =>
+  [...doc.store.runs()].flatMap((r) => (r.kind === "marker" && r.deleted !== true ? [r.id] : []));
+
 // The same live materialization as above, bounded to a requested range. Anchored readers must
 // not materialize unrelated prose merely to quote a passage whose two endpoints they know.
 export const materializeRange = (doc: Doc, from: number, to: number): string => {

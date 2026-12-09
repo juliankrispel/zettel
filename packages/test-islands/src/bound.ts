@@ -39,9 +39,6 @@ export const diffMarks = (before: Doc, after: Doc, ops: Arg<typeof M.diffMarks, 
 
 export const project = (doc: Doc, decorations?: Decorations, opts?: Bag<Arg<typeof P.project, 2>>) => P.project(doc, decorations, bag(opts));
 export const segment = (doc: Doc, decorations?: Decorations, opts?: Bag<Arg<typeof segmentWith, 2>>) => segmentWith(doc, decorations, bag(opts));
-export const readBlockProjection = (doc: Doc, id: PositionId, opts?: Bag<Arg<typeof P.readBlockProjection, 2>>) =>
-  P.readBlockProjection(doc, id, bag(opts));
-export const corrections = (doc: Doc, schema = s) => P.corrections(doc, schema);
 export const projector = (schema = s) => P.projector(schema);
 export const adjacentCompatibleLists = (doc: Doc, blockId: PositionId, family: ListFamily, schema = s) =>
   adjacentWith(doc, blockId, family, schema);
