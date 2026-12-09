@@ -176,8 +176,8 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   return el;
 };
 
-/** The figure a host lists in `views` and its schema declares. Its one attribute, `width`, is a
- *  mark on its position, written with `setIslandAttr`. It claims a pasted `<img>`, or a
+/** The figure a host lists in `views` and its schema declares. Its one attribute, `width` (in
+ *  pixels), is set by dragging the view's resize handle or with its arrow keys. It claims a pasted `<img>`, or a
  *  `<figure>` holding one, whose source is an asset; the `<figcaption>` becomes its caption. */
 export const figure = view(definition, renderFigure, {
   fromHtml: (el) => {

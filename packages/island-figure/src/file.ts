@@ -9,7 +9,7 @@ export interface FileProps {
   readonly asset: string;
   /** The name it downloads as: 1–255 characters, no control characters or slashes. */
   readonly name: string;
-  /** Its size in bytes. */
+  /** Its size in bytes: a whole number, 0 or more. */
   readonly bytes: number;
 }
 /** Whether `value` is a valid `FileProps`, every rule its fields' docs give checked. */

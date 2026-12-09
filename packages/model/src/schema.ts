@@ -35,7 +35,8 @@ export interface BlockDef<A extends AttrTypes = AttrTypes> {
   readonly contains: readonly string[];
   /** The attributes it declares, and their types. */
   readonly attrs: A;
-  /** The block it belongs inside: one found elsewhere is wrapped in one when read. */
+  /** The block it belongs inside: one standing at the top level, where it may not, is read inside
+   *  a container of this type. */
   readonly defaultContainer?: string;
 }
 /** A mark, as `defineMark` makes it. `MarkDef` alone holds any mark. */
@@ -44,7 +45,7 @@ export interface MarkDef<V extends "string" | "number" | "boolean" | undefined =
   readonly kind: "mark";
   /** The mark's name, as documents store it. */
   readonly name: string;
-  /** Whether text typed at its end gets it too (bold does; a link does not). */
+  /** Whether text typed at either edge of marked text gets it too (bold does; a link does not). */
   readonly expands: boolean;
   /** The type of its value; a mark without one is on or off. */
   readonly value?: V;
@@ -201,7 +202,8 @@ const sameType = (a: AttrType, b: AttrType): boolean =>
 const record = <V>(): Record<string, V> => Object.create(null) as Record<string, V>;
 
 /** A schema named `name` at `version`, declaring the definitions in `use`, with `textBlock` as its
- *  text block. Throws for two definitions of one name, a reserved name, a `contains` or `root`
+ *  text block. Throws for something in `use` that is not a definition, two definitions of one
+ *  kind with one name (a block and a mark may share one), a reserved name, a `contains` or `root`
  *  naming no block or group, a text block that holds no text or may not stand at the top level,
  *  a default container that cannot hold its block, and an attribute that is also a mark or is
  *  declared with two types. A host with a vocabulary calls `schemaOf` instead. */
