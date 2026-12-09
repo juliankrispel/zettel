@@ -9,8 +9,9 @@ import { toMarkdown as markdownOf, type MarkdownWriter } from "./markdown/index.
 import { views } from "./views.js";
 import { blocks } from "./vocabulary.js";
 
-/** Frozen, and its lists with it: every host shares this one value, and the schema derived from it
- *  below is read once. */
+/** The kit's vocabulary: paragraphs, headings, lists, quotes, code, details, the inline marks and
+ *  links, with their keys, Markdown typing and paste. Pass it to `createEditor(kit)`, or spread it
+ *  into a vocabulary of your own to add or drop parts; it is frozen. */
 export const kit = Object.freeze({
   textBlock: blocks.paragraph,
   views: Object.freeze([...views]),

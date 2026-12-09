@@ -67,21 +67,18 @@ export const resolveDecorations = (doc: Doc, decorations: readonly Decoration[])
   return out;
 };
 
-/** showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
- *  deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
- *  WITHOUT advancing the live offset. Absent / false ⇒ byte-identical to the live projection. */
+/** How `project` reads a document: against `schema`, and as the live text unless `showDeleted` or
+ *  `changes` asks for deleted or changed text too. A host passes `{ schema: editor.schema }` to
+ *  read the document as the editor draws it. */
 export interface ProjectOpts {
+  /** Deleted text too, at its place, as text nodes whose attrs carry `deleted: true` and
+   *  `deletedBy`, the peer that deleted it. */
   readonly showDeleted?: boolean;
-  /**
-   * A DIFF READING: emit only the tombstones whose DELETER falls inside these writes, and flag
-   * the live text those writes minted. `showDeleted` is the unscoped special case and is
-   * unaffected by this; an empty change set reads byte-identically to the live projection.
-   */
+  /** The text these writes deleted, at its place, marked as `showDeleted` marks it, and the live
+   *  text they wrote, with `inserted: true` and `insertedBy` in its attrs. An empty set reads as
+   *  the live document. */
   readonly changes?: ChangeSet;
-  /**
-   * The nesting rules the reading corrects against. Slot docs inside islands are read with the
-   * same schema as the doc that holds them.
-   */
+  /** The blocks, marks and nesting rules to read by. Islands' slots are read with it too. */
   readonly schema: Schema;
 }
 

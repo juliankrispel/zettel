@@ -20,15 +20,12 @@ import { carveDeleteSpans, type Span } from "./hidden-span.js";
 import { createTxnLoop, type TxnLoop, type CommitOrigin } from "@zettel/editor-core";
 export type { CommitOrigin } from "@zettel/editor-core";
 
-/** A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
- *  selection. This is the ONLY place a caret lives: view-side, never on the
- *  model (Doc-purity, pin 2 -- see the DOC-PURITY test in mount.undo.test.ts).
- *
- *  `backward` names DIRECTION -- which end the user's focus is on -- and is meaningful only when
- *  hi > lo. ABSENCE MEANS FORWARD, which makes every programmatically-computed Sel correct by
- *  construction: an edit applies to an interval and has no opinion about which end you started
- *  from. Only selections that originated in a human gesture ever carry it. See the spec's Pin 1
- *  for the enumerated list of sites that rebuild a Sel and must preserve this field. */
+// The caret lives here, view-side, never on the document. `backward` absent means forward, so a
+// computed Sel is right by construction; only a selection a person made carries it, and every
+// site that rebuilds a Sel must keep it.
+/** A selection as document offsets, from `lo` to `hi`: a caret when they are equal, and
+ *  `backward` when it was made from its end. A host passes one as `dispatch`'s `select` to say
+ *  where the selection goes after an op. */
 export interface Sel {
   lo: number;
   hi: number;
@@ -60,11 +57,9 @@ interface UndoUnit {
 // `CommitOrigin` -- who "caused" a committed transaction -- now lives in txn-loop.ts
 // (re-exported above) alongside the loop it's threaded through.
 
-/** A selection resolved in the offset space of the editing host that owns it. Root prose uses
- *  an empty path; an island slot (for example a table cell) carries the path needed to resolve
- *  its local Doc with `docAtPath`. Keep this separate from `selectionOffsets()`: comments and
- *  presence deliberately speak in outer-document offsets and must continue to decline nested
- *  selections rather than accidentally filing a cell-local number against the root Doc. */
+/** The selection as offsets in the document that holds it: the outer document, with an empty
+ *  `path`, or an island's slot (a table cell, say), whose document `path` names. Read it where a
+ *  selection inside a slot counts; `selectionOffsets()` answers null there instead. */
 export interface ActiveSelection {
   readonly from: number;
   readonly to: number;

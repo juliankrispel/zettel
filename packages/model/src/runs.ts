@@ -7,10 +7,8 @@ import type { Doc } from "./doc.js";
  *  from `startId`, all carrying `attrs`. */
 export interface TextRun {
   readonly kind: "text"; readonly startId: PositionId; readonly text: string; readonly attrs: Attrs; readonly deleted?: boolean;
-  /** `livenessId` is the LWW register identity for a run's liveness (deleted-or-not):
-   *  the stamp of the highest-ranked delete/revive op (stampCompare: clock, then name) that
-   *  last set this span's liveness. Absent ⇒ never contested ⇒ −∞ priority (so any delete/revive overrides it).
-   *  Freshly-INSERTED atoms carry no livenessId (creation is not a liveness assertion). */
+  /** The stamp of the delete or revive that last set whether this text is deleted; absent when
+   *  none has. A run a host builds leaves it out. */
   readonly livenessId?: Stamp;
 }
 export interface MarkerRun { readonly kind: "marker"; readonly id: PositionId; readonly markerType: string; readonly attrs: Attrs; readonly parent?: PositionId; readonly deleted?: boolean; readonly livenessId?: Stamp }

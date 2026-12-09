@@ -102,8 +102,8 @@ const outdent = (state: EditorState, item: BlockHandle): Edit | null => {
 
 /** Makes `block` an item of the list of `family` just before it, else of a new list where it
  *  stands, inside `as.parent` (the top level when undefined) and with `as.attrs`; and folds the
- *  lists of that family just after it into the same list. The edit names no selection.
- *  Null where a helper is. */
+ *  lists of that family just after it into the same list. The edit names no selection. Null where
+ *  the schema does not allow a step, or a block it names is gone. */
 export const intoList = (state: EditorState, block: BlockHandle, family: ListFamily, as?: {
   readonly parent?: BlockHandle | undefined;
   readonly attrs?: AttrValues<AttrTypes> | undefined;

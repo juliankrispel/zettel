@@ -40,9 +40,11 @@ export type MarkdownWriter = BlockWriter | MarkWriter;
 
 // The mark overload goes first: a writer with no inferred parameters is typed by the first
 // overload it is tried against, and a block's `string` return would make `["==", "=="]` a `string[]`.
-/** A writer for `definition`, its `write` typed by what the definition declares, as `view()` types
- *  a view. */
+/** A writer for the mark `definition`, for `toMarkdown`'s `writers`: `write` gets the mark's
+ *  value, typed by the definition, and returns the delimiters around the marked text. */
 export function markdownWriter<V extends MarkDef["value"]>(definition: MarkDef<V>, write: MarkWriter<V>["write"]): MarkWriter<V>;
+/** A writer for the block `definition`, for `toMarkdown`'s `writers`: `write` gets the block's
+ *  attributes, typed by the definition, and its body, and returns the block's Markdown. */
 export function markdownWriter<A extends AttrTypes>(definition: BlockDef<A>, write: BlockWriter<A>["write"]): BlockWriter<A>;
 export function markdownWriter(definition: MarkdownWriter["definition"], write: MarkdownWriter["write"]): MarkdownWriter {
   return { definition, write } as MarkdownWriter;

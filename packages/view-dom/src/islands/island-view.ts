@@ -117,11 +117,16 @@ export interface Block<A extends AttrTypes = AttrTypes> {
 /** One entry of the `views` list, told apart by `definition.kind`. */
 export type View = Block | Mark | InlineObject | Island;
 
-/** An entry whose view's parameters are inferred from its definition: `view(definition, draw)`,
- *  and for a block, mark or island `view(definition, draw, { fromHtml })`. */
+/** A block's entry for `views`: `draw` gets the attributes `definition` declares, typed by it, and
+ *  `more.fromHtml` reads the block back from pasted HTML. */
 export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs: AttrValues<A>, ctx: BlockCtx<A>) => HTMLElement, more?: Pick<Block<A>, "fromHtml">): Block<A>;
+/** A mark's entry for `views`: `draw` gets the mark's value, typed by `definition` (`true` for a
+ *  mark that declares none), and `more.fromHtml` reads the mark back from pasted HTML. */
 export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"], more?: Pick<Mark<V>, "fromHtml">): Mark<V>;
+/** An inline object's entry for `views`: `draw` gets the props `definition` declares, typed by it. */
 export function view<P extends AttrTypes>(definition: InlineObjectDef<P>, draw: InlineObject<P>["view"]): InlineObject<P>;
+/** An island's entry for `views`: `draw` gets the island, its attributes typed by `definition`,
+ *  and `more.fromHtml` builds the island from pasted HTML. */
 export function view<A extends AttrTypes>(definition: IslandDef<A>, draw: Island<A>["view"], more?: Pick<Island<A>, "fromHtml">): Island<A>;
 export function view(definition: View["definition"], draw: NonNullable<View["view"]>, more?: object): View {
   return { definition, view: draw, ...more } as View;

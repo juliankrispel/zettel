@@ -54,6 +54,6 @@ export interface Skip {
   readonly detail: string;
 }
 
-/** Where a skip goes. Injectable everywhere it is accepted, exactly as `loadDoc`'s `onQuarantine`
- *  already is — the shape this generalizes. */
+/** Where skips go: a function a host passes as `onSkip` to hear what was left out, and why,
+ *  instead of having it dropped in silence. */
 export type SkipSink = (skip: Skip) => void;

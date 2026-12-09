@@ -3,9 +3,10 @@ import type { PositionId } from "./ids.js";
 import type { MarkOp } from "./marks.js";
 import type { RunStore } from "./store.js";
 
-/** Doc talks only to its store — never a raw run array. This makes Doc
- *  store-agnostic (rider 3): today `store` is an ArrayStore, but any
- *  RunStore-conformant backend (e.g. a future SumTree) is a drop-in. */
+// Doc talks only to its store, never a raw run array, so any RunStore backend is a drop-in.
+/** A document: its blocks, text and islands, deleted ones included, and the marks on them. A host
+ *  gets one from `editor.doc`, `deserialize` or `docFrom` and reads it with `project`, `serialize`
+ *  or `toMarkdown`; a document never changes, and each edit makes a new one. */
 export interface Doc {
   readonly store: RunStore;
   readonly markOps: readonly MarkOp[];

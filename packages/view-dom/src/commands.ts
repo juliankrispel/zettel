@@ -326,11 +326,14 @@ const declares = (state: EditorState, mark: MarkDef, value: unknown): boolean =>
   return declared !== undefined && (declared.value === undefined ? value === true : attrFits(value, declared.value));
 };
 
-/** Marks positions `from` to `to` of `block`'s own text with `mark`, with `value` when the mark
- *  declares one. Null unless `from` and `to` are whole positions of the block with `from` before
- *  `to`, for a mark the schema does not declare or a value of another type than it declares, and
- *  for a block the document has deleted. */
+/** Marks positions `from` to `to` of `block`'s own text with `mark`, a mark that declares no
+ *  value. Null unless `from` and `to` are whole positions of the block with `from` before `to`,
+ *  for a mark the schema does not declare, and for a block the document has deleted. */
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<undefined>): Edit | null;
+/** Marks positions `from` to `to` of `block`'s own text with `mark` at `value`. Null unless `from`
+ *  and `to` are whole positions of the block with `from` before `to`, for a mark the schema does
+ *  not declare or a value of another type than it declares, and for a block the document has
+ *  deleted. */
 export function markText<V extends "string" | "number" | "boolean">(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef<V>, value: AttrValue<V>): Edit | null;
 export function markText(state: EditorState, block: BlockHandle, from: number, to: number, mark: MarkDef, value: unknown = true): Edit | null {
   const off = liveAt(state.doc, block.id);
@@ -371,9 +374,11 @@ const typedAt = (state: EditorState, cursor: Point): Readonly<Record<string, unk
   return attributesAt(applyOp(state.doc, spliceAt(state.doc, at, 0, [textRun(state.id(), "x")])), at);
 };
 
-/** The mark as the selection carries it. A range: the one value every position has (a plain mark:
- *  whether every position has it). A cursor: what the next typed text gets. */
+/** Whether the selection carries `mark`, a mark that declares no value: over a range, whether
+ *  every position has it; at a cursor, whether the next typed text gets it. */
 export function markAt(state: EditorState, mark: MarkDef<undefined>): boolean;
+/** The value of `mark` the selection carries: over a range, the one value every position has; at
+ *  a cursor, the value the next typed text gets. Undefined when there is none. */
 export function markAt<V extends "string" | "number" | "boolean">(state: EditorState, mark: MarkDef<V>): AttrValue<V> | undefined;
 export function markAt(state: EditorState, mark: MarkDef): unknown {
   const value = carried(state, mark);
@@ -401,11 +406,13 @@ const extentAt = (state: EditorState, s: EditorSelection & { kind: "cursor" }, m
   return lo < hi ? [lo, hi] : undefined;
 };
 
-/** A plain mark, over a range: removed when every position has it, else added over all of it; at a
- *  cursor: toggled in the marks the next typed text gets. A mark with a value, over a range:
- *  removed when all of it carries `value`, else set to it. Null for a mark the schema does not
- *  declare, or declares with another value type. */
+/** Toggles `mark`, a mark that declares no value: over a range, removed when every position has
+ *  it, else added over all of it; at a cursor, toggled in the marks the next typed text gets. Null
+ *  for a mark the schema does not declare, or declares with a value. */
 export function toggleMark(mark: MarkDef<undefined>): Command;
+/** Toggles `mark` at `value` over a range: removed when all of it carries `value`, else set to it.
+ *  Null at a cursor, and for a mark the schema does not declare or declares with another value
+ *  type. */
 export function toggleMark<V extends "string" | "number" | "boolean">(mark: MarkDef<V>, value: AttrValue<V>): Command;
 export function toggleMark(mark: MarkDef, value?: unknown): Command {
   return (state) => {

@@ -29,8 +29,9 @@ export interface MarkChange {
   readonly markOp: MarkOp;
   readonly path?: Path;
 }
-/** The two kinds of change. A peer on another version can send a kind not listed here: `apply`
- *  skips it as `unknown-op` (see `applyOpUncached`), so code past that check may assume this union. */
+/** One change to a document: a splice of positions or a mark change. A host passes ops to
+ *  `dispatch` or returns them in a command's edit; a kind from a newer version is skipped as
+ *  `unknown-op`. */
 export type Op = Splice | MarkChange;
 
 
