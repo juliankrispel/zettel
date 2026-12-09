@@ -3,7 +3,7 @@ export { createEditor, textBlock, schemaOf, toHtml, fromHtml, docFrom, type Edit
 
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "@zettel/view-dom";
 export {
-  keymap, toggleMark, setMark, markAt, setAttr, deleteText, insertText, insertBlock, moveBlock, removeBlock, retype, setBlockAttr, markText, islandAt, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, combine, defaultPaste, landPaste, richHtml, claimed,
+  keymap, toggleMark, setMark, markAt, attrsOf, setAttr, deleteText, insertText, insertBlock, moveBlock, removeBlock, retype, setBlockAttr, markText, islandAt, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, selectedBlocks, stay, combine, defaultPaste, landPaste, richHtml, claimed,
   type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler, type PasteMark,
   type Sel, type CommitOrigin, type ActiveSelection,
 } from "@zettel/view-dom";

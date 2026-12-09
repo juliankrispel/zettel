@@ -1,4 +1,4 @@
-import { attrFits } from "@zettel/projection";
+import { attrFits, type BlockNode } from "@zettel/projection";
 import { addMark, applyOp, attributesAt, findIsland, indent, isDeleted, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
 
@@ -49,6 +49,20 @@ export interface BlockHandle {
   /** The blocks drawn inside it, in order. */
   readonly children: readonly BlockHandle[];
 }
+/** The attributes `def` declares that `node` carries with a value that fits, typed by `def`;
+ *  undefined when `node` is not a `def`. A host reads a block's attributes with it, off a node of
+ *  `project`'s tree or a block of `editor.state`. A stored value of another type is left out, never
+ *  converted. */
+export const attrsOf = <A extends AttrTypes>(node: BlockNode | BlockHandle, def: BlockDef<A>): AttrValues<A> | undefined => {
+  if (("blockType" in node ? node.blockType : node.type) !== def.name) return undefined;
+  const out: Record<string, string | number | boolean> = {};
+  for (const [name, type] of Object.entries(def.attrs)) {
+    const value = node.attrs !== undefined && Object.hasOwn(node.attrs, name) ? node.attrs[name] : undefined;
+    if (attrFits(value, type)) out[name] = value;
+  }
+  return out as AttrValues<A>;
+};
+
 export interface Point { readonly block: BlockHandle; readonly offset: number }
 /** `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
  *  user selected them, which is what a command passes back to keep the direction. A selected

@@ -1,7 +1,7 @@
 // Zettel kitchen sink: one document in two editors kept in step through a relay, a toolbar
 // for each, and the first editor's document as HTML, Markdown and an outline. Public surface only.
 import {
-  fromHtml, landPaste, markAt, toggleMark, toHtml,
+  attrsOf, fromHtml, landPaste, markAt, toggleMark, toHtml,
   type BlockHandle, type Editor, type EditorState, type Vocabulary,
 } from "@zettel/editor";
 import { connect } from "@zettel/sync";
@@ -100,8 +100,8 @@ const tools: [label: string, act: (editor: Editor) => unknown, on?: (s: EditorSt
   ["text", (e) => e.run(setBlockType(defaultBlocks.paragraph)), is("paragraph")],
   ["H1", (e) => e.run(setBlockType(defaultBlocks.heading)), is("heading")],
   ["H2", (e) => e.run(setBlockType(defaultBlocks["heading-2"])), is("heading-2")],
-  ["list", (e) => e.run(toggleList), (s) => is("list-item")(s) && startBlock(s).attrs["checked"] === undefined],
-  ["todo", (e) => e.run(toggleTodoList), (s) => startBlock(s).attrs["checked"] !== undefined],
+  ["list", (e) => e.run(toggleList), (s) => is("list-item")(s) && attrsOf(startBlock(s), defaultBlocks["list-item"])?.checked === undefined],
+  ["todo", (e) => e.run(toggleTodoList), (s) => attrsOf(startBlock(s), defaultBlocks["list-item"])?.checked !== undefined],
   ["details", (e) => e.run(wrapInDetails), within("details")],
   ["callout", (e) => e.run(toggleCallout), within("callout")],
   ["undo", (e) => e.undo()],

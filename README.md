@@ -95,11 +95,11 @@ export const highlight = view(highlightDef, (color) => {
 
 ### Bind keys
 
-A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. `retype` does not check nesting: a list item it turns into a block a list cannot hold, such as a heading, is drawn after its list, below the items that followed it, and a list it was alone in is left empty; `setBlockType` takes the item out of its list. In `keys.ts`:
+A command is a function of the editor's state. It returns an `Edit`, the operations to apply as one undo step and where the selection goes after them, to claim the key, or null to pass the key to the next command. `keymap` binds key names to lists of commands; `Mod` is Cmd or Ctrl, either one on every platform. `state.selection` is a cursor, a range or a selected island, and its blocks carry their `type`, `attrs`, `text`, `parent` and `children`; `attrsOf(block, def)` reads a block's attributes typed by its definition, and works on `project`'s nodes too. `setAttr`, `toggleMark` and `setMark` make commands, as does the kit's `setBlockType`, and `markAt` reads a mark at the selection. `retype` does not check nesting: a list item it turns into a block a list cannot hold, such as a heading, is drawn after its list, below the items that followed it, and a list it was alone in is left empty; `setBlockType` takes the item out of its list. In `keys.ts`:
 
 <!-- source: packages/outsider-probe/src/keys.ts -->
 ```ts
-import { keymap, markAt, setAttr, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { attrsOf, keymap, markAt, setAttr, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
 import { setBlockType } from "@zettel/kit";
 import { calloutDef, highlightDef } from "./definitions.js";
 
@@ -131,7 +131,8 @@ export const toggleHighlight = (color = "yellow"): Command => (state) =>
 export const flipTone: Command = (state) => {
   const start = startBlock(state);
   const callout = isCallout(start) ? start : start.parent;
-  return setAttr(calloutDef, "tone", callout?.attrs["tone"] === "warn" ? "info" : "warn")(state);
+  const tone = callout === undefined ? undefined : attrsOf(callout, calloutDef)?.tone;
+  return setAttr(calloutDef, "tone", tone === "warn" ? "info" : "warn")(state);
 };
 
 export const calloutKeys: Keymap = keymap({

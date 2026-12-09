@@ -1,4 +1,4 @@
-import { keymap, markAt, setAttr, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
+import { attrsOf, keymap, markAt, setAttr, setMark, toggleMark, atBlockStart, type BlockHandle, type Command, type EditorState, type Keymap } from "@zettel/editor";
 import { setBlockType } from "@zettel/kit";
 import { calloutDef, highlightDef } from "./definitions.js";
 
@@ -30,7 +30,8 @@ export const toggleHighlight = (color = "yellow"): Command => (state) =>
 export const flipTone: Command = (state) => {
   const start = startBlock(state);
   const callout = isCallout(start) ? start : start.parent;
-  return setAttr(calloutDef, "tone", callout?.attrs["tone"] === "warn" ? "info" : "warn")(state);
+  const tone = callout === undefined ? undefined : attrsOf(callout, calloutDef)?.tone;
+  return setAttr(calloutDef, "tone", tone === "warn" ? "info" : "warn")(state);
 };
 
 export const calloutKeys: Keymap = keymap({
