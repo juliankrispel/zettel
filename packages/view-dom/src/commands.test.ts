@@ -530,14 +530,6 @@ test("after throws when a block of the selection is no longer drawn", () => {
   expect(() => state.after([spliceAt(state.doc, offsetOf(state.doc, ITEM_B)!, 1, [], undefined, undefined, state.id())])).toThrow("after: the selection's block b:0 is no longer drawn");
 });
 
-test("after draws what the surface draws: a block it hides has no handle", () => {
-  const H = pid("h", 0);
-  start(doc(marker(PARA, "paragraph"), text(pid("p", 1), "pp"), marker(H, "heading-3"), text(pid("h", 1), "h")), { schema: testSchema, views: [...kit.views, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3" });
-  const state = stateAt(2);
-  const next = state.after([turnInto(state.doc, PARA, "heading", state.id())]);
-  expect([next.block(PARA)?.type, next.block(H)]).toEqual(["heading", undefined]);
-});
-
 test("selectedBlocks: a cursor, and a range inside one block", () => {
   start(paragraphThenList());
   expect([selectedBlocks(stateAt(6)).map((b) => b.id), selectedBlocks(stateAt(5, 7)).map((b) => b.id)]).toEqual([[ITEM_A], [ITEM_A]]);
@@ -625,24 +617,6 @@ test("a text: key typed in a table cell is applied in that cell", () => {
   select(2, 2, td);
   expect(input("insertText", " ", td).defaultPrevented).toBe(true);
   expect(materialize(docAtPath(h().getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW, COL) }]))).toBe(" AB!");
-});
-
-test("a text: key is not asked over a range covering a block the surface hides: the text is typed as before", () => {
-  let asked = 0;
-  const d = doc(
-    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"),
-    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"),
-    marker(pid("q", 0), "paragraph"), text(pid("q", 1), "cd"),
-  );
-  const run = (keys: readonly Keymap[]): string => {
-    start(d, { schema: testSchema, views: [...kit.views, ...builtinIslandsForTest], showBlock: (t) => t !== "heading-3", keys });
-    h().debugWriteSelection({ lo: 2, hi: 7 });
-    input("insertText", "x");
-    return materialize(h().getDoc());
-  };
-  const typed = run([]);
-  expect(typed).toContain("x");
-  expect([run([keymap({ "text:x": [() => { asked++; return {}; }] })]), asked]).toEqual([typed, 0]);
 });
 
 test("the character typed straight after a claimed text: key is typed, at the caret the claim left", () => {

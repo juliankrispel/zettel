@@ -209,7 +209,7 @@ const plain = (state: EditorState, source: string, siblingAttrs: AttrValues<Attr
   const alloc = allocatorOf(state);
   const sibling = mode === "inside" ? { type: state.schema.textBlock, parent: first.id } : { type: first.type, parent: first.parent!.id };
   const text = mode === "siblings" ? lines.map((line, i) => i > 0 ? line.trimStart() : line).join("\n") : lines.join("\n");
-  const plan = planEdit(state.doc, alloc, { kind: "paste", lo, hi, text, sibling }, undefined, undefined, state.schema);
+  const plan = planEdit(state.doc, alloc, { kind: "paste", lo, hi, text, sibling }, undefined, state.schema);
   if (plan === null) return null;
   const content = plan.txn.ops.flatMap((op) => op.op === "splice" ? op.insert?.content ?? [] : []);
   // Each pasted line among siblings is a sibling, as Enter there makes one, and gets their attributes.

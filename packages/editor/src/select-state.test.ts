@@ -5,7 +5,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { table } from "@zettel/island-table";
 import { kit, marks as defaultMarks } from "@zettel/kit";
 import { createEditor, fromHtml as coreFromHtml, serialize, toggleMark, toHtml as coreToHtml, type Doc, type Editor, type EditorState, type PositionId, type Vocabulary } from "./index.js";
-import { outline, pid } from "./testing.js";
+import { pid } from "./testing.js";
 
 // The kit, and the table view the cell test draws.
 const vocabulary: Vocabulary = { ...kit, views: [...kit.views, table] };
@@ -90,15 +90,6 @@ test("a block the document does not hold changes nothing, as when a command retu
   expect(caretOf(e.state)).toEqual(["hello", 2]);
   expect(e.run(() => ({ selection: { anchor: { block: pid("nobody", 1), offset: 0 } } }))).toBe(true);
   expect(caretOf(e.state)).toEqual(["hello", 2]);
-});
-
-test("a block the editor does not draw (showBlock) throws, as when a command returns it", () => {
-  const e = open({ doc: fromHtml("<p>hello</p><h1>hidden</h1>"), showBlock: (type) => type !== "heading" });
-  const hidden = { anchor: { block: WORLD, offset: 0 } };
-  expect(outline(e)).toBe('paragraph "hello"\nheading "hidden"');
-  expect(() => e.select(hidden)).toThrow();
-  e.select({ anchor: { block: HELLO, offset: 0 } });
-  expect(() => e.run(() => ({ selection: hidden }))).toThrow();
 });
 
 test("reading state changes nothing: no commit, no notification, no id", () => {

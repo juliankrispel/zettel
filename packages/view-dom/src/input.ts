@@ -1,5 +1,4 @@
-import { spliceAt, text, marker, tx, positionCount, attributesAt, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op, type Schema } from "@zettel/model";
-import type { Span } from "./hidden-span.js";
+import { spliceAt, text, marker, tx, positionCount, attributesAt, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Schema } from "@zettel/model";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -37,7 +36,6 @@ export const planEdit = (
   alloc: Allocator,
   intent: Intent,
   group: string | undefined,
-  spans: readonly Span[] | undefined,
   schema: Schema,
 ): { txn: Transaction; caretAfter: number } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
@@ -48,44 +46,10 @@ export const planEdit = (
   // livenessId required iff deleting.
   const lid = del > 0 ? alloc.alloc(1)[0]! : undefined;
 
-  // THE CARVE (hidden-span.ts). `spans` arrives ONLY from a view that hides whole top-level
-  // blocks (mount's `showBlock`) AND has found one lying inside this edit's range. Every other
-  // caller passes nothing and takes the identical path it always took, down to allocation order
-  // -- which is why each case below keeps its original single-splice line untouched rather than
-  // routing everything through the carved builder.
-  const carved = spans !== undefined;
-  // One splice per surviving range, all resolved against the SAME unshifted `doc`: spliceAt
-  // reads every deleteId and insert anchor off the doc ARGUMENT, so neither construction order
-  // nor application order lets one range shift another's offsets. That is the same property
-  // invert.ts relies on for its multi-hunk output, and it is what makes a carved edit a single
-  // transaction -- and therefore a single undo unit -- rather than a burst of them.
-  //
-  // `content` lands at `lo`: where the reader's selection began, which is always a position
-  // this view paints. When the leading piece was carved away entirely (the selection started at
-  // the hidden region's own boundary) no surviving range begins at `lo`, so the content gets its
-  // own zero-delete splice there instead of being folded into one.
-  const carvedOps = (content?: Run[]): Op[] => {
-    const ops: Op[] = [];
-    let pending = lid; // the pre-allocated id goes to the first deleting splice; the rest mint their own
-    let placed = content === undefined;
-    for (const r of spans!) {
-      const takesContent = !placed && r.lo === lo;
-      ops.push(spliceAt(doc, r.lo, r.hi - r.lo, takesContent ? content : undefined, undefined, undefined, pending ?? alloc.alloc(1)[0]!));
-      if (takesContent) placed = true;
-      pending = undefined;
-    }
-    if (!placed) ops.unshift(spliceAt(doc, lo, 0, content));
-    return ops;
-  };
-
   switch (intent.kind) {
     case "replace": {
       if (intent.text.length === 0 && del === 0) return null;
       const content = intent.text.length ? [text(alloc.alloc(intent.text.length)[0]!, intent.text)] : undefined;
-      if (carved) {
-        const ops = carvedOps(content);
-        return ops.length === 0 ? null : { txn: tx(meta, ...ops), caretAfter: lo + intent.text.length };
-      }
       return { txn: tx(meta, spliceAt(doc, lo, del, content, undefined, undefined, lid)), caretAfter: lo + intent.text.length };
     }
     case "paste": {
@@ -122,32 +86,16 @@ export const planEdit = (
       // is no edit to make, and spliceAt with neither content nor deletes would be
       // an empty op.
       if (content.length === 0 && del === 0) return null;
-      if (carved) {
-        const ops = carvedOps(content.length ? content : undefined);
-        return ops.length === 0 ? null : { txn: tx(meta, ...ops), caretAfter: lo + inserted };
-      }
       return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)), caretAfter: lo + inserted };
     }
     case "delete": {
       if (del === 0) return null; // nothing selected and no implied range -> no-op
-      if (carved) {
-        // Every position the reader could SEE inside their selection is gone; the hidden region
-        // between them is untouched. An empty carve means the whole span was hidden, which is
-        // not an edit at all -- returning null there refuses the gesture rather than committing
-        // an empty transaction (mount's `!plan` arm still preventDefault()s, so the browser
-        // cannot write behind the model's back either).
-        const ops = carvedOps();
-        return ops.length === 0 ? null : { txn: tx(meta, ...ops), caretAfter: lo };
-      }
       return { txn: tx(meta, spliceAt(doc, lo, del, undefined, undefined, undefined, lid)), caretAfter: lo };
     }
     case "split": {
       // The plain split: the new block is the schema's text block, at the top level.
       const newMarker = marker(alloc.alloc(1)[0]!, schema.textBlock);
-      const ops = carved
-        ? carvedOps([newMarker])
-        : [spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)];
-      return { txn: tx(meta, ...ops), caretAfter: lo + 1 };
+      return { txn: tx(meta, spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)), caretAfter: lo + 1 };
     }
   }
 };

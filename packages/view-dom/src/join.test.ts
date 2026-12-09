@@ -48,21 +48,6 @@ const shape = (d: Doc = h().getDoc(), schema: Schema = testSchema): string => {
 // The kit's Backspace and Delete (joining list items, after a details, pulling the next item up) are
 // in packages/kit/src/join.test.ts.
 
-test("join onto a hidden block returns null", () => {
-  const Q = pid("q", 0);
-  const d = doc(
-    marker(pid("t", 0), "paragraph"), text(pid("t", 1), "Top"),
-    marker(pid("h", 0), "details"), text(pid("h", 1), "H"),
-    marker(Q, "blockquote"), text(pid("q", 1), "q"),
-    marker(pid("k", 0), "paragraph", {}, Q), text(pid("k", 1), "kid"),
-  );
-  let edit: Edit | null | undefined;
-  start(d, { showBlock: (type) => type !== "details", keys: [keymap({ "Mod-j": [(s) => (edit = s.selection.kind === "cursor" ? join(s, s.selection.block) : null)] })] });
-  caretAt(7);
-  root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
-  expect([edit, h().getDoc()]).toEqual([null, d]);
-});
-
 // The state a command sees at model offset `at`, read through a bound key.
 const stateAt = (at: number): EditorState => {
   let seen: EditorState | undefined;
@@ -112,13 +97,6 @@ test("a block handle's parent and children are where the block is drawn", () => 
   const shadowed = stateAt(1);
   expect(project(h().getDoc(), undefined, { schema: testSchema }).children.map((n) => n.kind)).toEqual(["shadow", "block"]);
   expect(ids([cursorBlock(shadowed).parent])).toEqual([undefined]);
-
-  // A block the surface does not draw: no handle.
-  let hidden: BlockHandle | undefined | null = null;
-  start(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"), marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h")), { showBlock: (type) => type !== "heading-3", keys: [keymap({ "Mod-j": [(s) => { hidden = s.block(pid("h", 0)); return null; }] })] });
-  caretAt(1);
-  root.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true, bubbles: true }));
-  expect(hidden).toBe(undefined);
 });
 
 test("blockBefore and blockAfter return a container when it is the neighbour", () => {

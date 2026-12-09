@@ -65,42 +65,6 @@ test("Backspace in an empty block after a details that ends in a table", () => {
   expect(h().selectionOffsets()).toEqual({ from: 8, to: 9 });
 });
 
-// Errors a listener throws while `run` dispatches, which jsdom reports on the window.
-const errorsDuring = (run: () => void): string[] => {
-  const seen: string[] = [];
-  const onError = (e: ErrorEvent): void => { seen.push(e.message); e.preventDefault(); };
-  window.addEventListener("error", onError);
-  try { run(); } finally { window.removeEventListener("error", onError); }
-  return seen;
-};
-
-test("Backspace at a list item after a hidden block changes nothing and throws nothing", () => {
-  const d = doc(
-    marker(pid("t", 0), "paragraph"), text(pid("t", 1), "Top"),
-    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "H"),
-    marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "a"),
-  );
-  start(d, { showBlock: (type) => type !== "heading-3" });
-  caretAt(7);
-  let prevented: boolean | undefined;
-  expect(errorsDuring(() => { prevented = key("Backspace").defaultPrevented; })).toEqual([]);
-  expect([prevented, h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([true, d, { from: 7, to: 7 }, 1]);
-});
-
-test("Backspace after a details, with a hidden block between, leaves the block it cannot see alone", () => {
-  const details = pid("d", 0);
-  const after = doc(
-    marker(details, "details"), text(pid("d", 1), "Why"),
-    marker(pid("p", 0), "paragraph", {}, details), text(pid("p", 1), "One"),
-    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "H"),
-    marker(pid("e", 0), "paragraph"), text(pid("e", 1), "After"),
-  );
-  start(after, { showBlock: (type) => type !== "heading-3" });
-  caretAt(11);
-  expect(key("Backspace").defaultPrevented).toBe(false);
-  expect(h().getDoc()).toBe(after);
-});
-
 // list [ "a", "b" ]: "b" starts at 4.
 const twoItems = (p = "i"): Doc => doc(
   marker(pid(p, 0), "list"),
@@ -200,22 +164,6 @@ test("Delete at the end of a list item before a nested list changes nothing and 
     expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
   }
 });
-
-for (const hidden of ["paragraph", "blockquote"]) {
-  test(`Delete at the end of a list item before a hidden ${hidden}`, () => {
-    const d = doc(
-      marker(pid("l", 0), "list"),
-      marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),
-      marker(pid("h", 0), hidden), text(pid("h", 1), "h"),
-    );
-    start(d, { showBlock: (type) => type !== hidden });
-    caretAt(3);
-    let prevented: (boolean | undefined)[] = [];
-    const errors = errorsDuring(() => { prevented = [key("Delete").defaultPrevented, deleteForward().defaultPrevented]; });
-    // No command claims it; the generic delete refuses it. Nothing changes.
-    expect([errors, prevented, h().getDoc(), h().selectionOffsets()]).toEqual([[], [false, true], d, { from: 3, to: 3 }]);
-  });
-}
 
 // list [ "a😀", "b" ]: the emoji is two positions, so "a😀" ends at 5 and "b" starts at 6.
 const emojiItems = (): Doc => doc(

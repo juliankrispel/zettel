@@ -25,7 +25,7 @@ export interface EditorState {
   readonly views: readonly View[];
   /** The selection, by drawn block and offset. */
   readonly selection: EditorSelection;
-  /** A handle for a block the surface draws; undefined for any other id, a hidden block's included. */
+  /** A handle for a block the surface draws; undefined for any other id. */
   block(id: PositionId): BlockHandle | undefined;
   /** Set only after marks were armed at this cursor: the WHOLE set of value-less marks the next
    *  typed text gets. A value-less mark it does not name comes off that text. */

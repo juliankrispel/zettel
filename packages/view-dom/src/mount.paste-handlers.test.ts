@@ -309,48 +309,6 @@ test("KNOWN LIMIT: when a view throws reading the HTML, lines pasted in a quote 
   expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
 });
 
-test("KNOWN LIMIT: plain lines pasted over a range covering a hidden block, from a quote or a todo item, are core's lines", () => {
-  const hidden = { showBlock: (type: string) => type !== "heading" };
-  const after = [marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"), marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world")];
-  const across = (from: Element, to: Element): void => {
-    const range = document.createRange();
-    range.setStart(document.createTreeWalker(from, NodeFilter.SHOW_TEXT).nextNode()!, 2);
-    range.setEnd(document.createTreeWalker(to, NodeFilter.SHOW_TEXT).nextNode()!, 3);
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-  };
-  handle = mount(root, doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"), ...after), hidden);
-  across(root.querySelector("blockquote")!, root.querySelector("p")!);
-  firePaste("x\ny");
-  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "qux"\n  paragraph "y"\n  heading "hidden"\n  paragraph "ld"');
-  handle.destroy();
-
-  const todo = doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "aaa"), ...after);
-  handle = mount(root, apply(todo, tx({ origin: "seed", peer: "s" }, setIslandAttr(pid("a", 1), "checked", false, pid("s", 0)))), hidden);
-  across(root.querySelector("li")!, root.querySelector("p")!);
-  firePaste("x\ny");
-  expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "aax"\n    list-item "y"\n  heading "hidden"\n  paragraph "ld"');
-  expect(root.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
-});
-
-test("a paste over a range covering a hidden block asks no handler", () => {
-  const asked: string[] = [];
-  handle = mount(root, doc(
-    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
-    marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
-    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
-  ), { showBlock: (type) => type !== "heading", paste: [(c) => { asked.push(c.text); return null; }] });
-  const ps = root.querySelectorAll("p");
-  const range = document.createRange();
-  range.setStart(ps[0]!.firstChild!, 2);
-  range.setEnd(ps[1]!.firstChild!, 3);
-  window.getSelection()!.removeAllRanges();
-  window.getSelection()!.addRange(range);
-  firePaste("X");
-  expect(asked).toEqual([]);
-  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "heX"\n  heading "hidden"\n  paragraph "ld"');
-});
-
 test("a block paste mid-text leaves the caret at the end of the last pasted block, before the text that followed", () => {
   handle = mount(root, paraDoc());
   caretIn(root.querySelector("p")!, 2);

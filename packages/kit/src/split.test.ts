@@ -105,21 +105,6 @@ test("Enter in a todo item with a sub-list", () => {
   expect([attributesAt(h().getDoc(), 1)["checked"], attributesAt(h().getDoc(), 3)["checked"]]).toEqual([true, false]);
 });
 
-test("Enter over a range from a list item across a hidden block", () => {
-  // list [ "ab" ], a hidden heading-3 "h", list [ "cd" ]: "ab" is 2..3, the heading 4..5, "cd" 8..9.
-  const L2 = pid("l", 10);
-  start(doc(
-    marker(L, "list"),
-    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"),
-    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"),
-    marker(L2, "list"),
-    marker(B, "list-item", {}, L2), text(pid("b", 1), "cd"),
-  ), { showBlock: (t) => t !== "heading-3" });
-  select(3, 9);
-  expect(enter().defaultPrevented).toBe(true);
-  expect([shape(), newBlock()]).toEqual(['list\n  list-item "a"\nparagraph\nheading-3 "h"\nlist "d"', { type: "paragraph", parent: "root" }]);
-});
-
 test("Enter in a list item drawn in a made-up list", () => {
   start(doc(marker(A, "list-item", {}, pid("z", 9)), text(pid("a", 1), "ab")));
   select(2);

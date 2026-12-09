@@ -149,7 +149,7 @@ test("Gate 2 -- cross-block type-over: replaces blocks 2-4's span with 'X', care
 
   const { lo, hi } = spanFor();
   const alloc = createAllocator("edit", 1000);
-  const plan = planEdit(doc1, alloc, { kind: "replace", lo, hi, text: "X" }, undefined, undefined);
+  const plan = planEdit(doc1, alloc, { kind: "replace", lo, hi, text: "X" }, undefined);
   expect(plan).not.toBeNull();
   expect(plan!.caretAfter).toBe(lo + 1);
 
@@ -217,7 +217,7 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
   // shape, exactly what a real type-over-a-selection gesture produces.
   let h = emptyHistory("user");
   const editAlloc = createAllocator("user", UNDO_BLOCK_COUNT * LEAF); // above every id in doc0
-  const plan = planEdit(doc1, editAlloc, { kind: "replace", lo: a, hi: b, text: "X" }, undefined, undefined);
+  const plan = planEdit(doc1, editAlloc, { kind: "replace", lo: a, hi: b, text: "X" }, undefined);
   expect(plan).not.toBeNull();
   const preEditDoc = doc1;
   const doc2 = apply(doc1, plan!.txn);

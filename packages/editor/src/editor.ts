@@ -130,7 +130,7 @@ const landed = (vocabulary: Vocabulary | undefined, command: Command, text: stri
     block: (id) => pidEquals(id, block.id) ? block : undefined,
     id: (count) => alloc.alloc(count ?? 1)[0]!,
     after: () => { throw new Error("@zettel/editor: a paste read without an editor cannot look ahead"); },
-  })?.ops ?? planEdit(empty, alloc, { kind: "paste", lo: 1, hi: 1, text, sibling: { type: schema.textBlock } }, undefined, undefined, schema)?.txn.ops ?? [];
+  })?.ops ?? planEdit(empty, alloc, { kind: "paste", lo: 1, hi: 1, text, sibling: { type: schema.textBlock } }, undefined, schema)?.txn.ops ?? [];
   return ops.length === 0 ? empty : apply(empty, tx({ origin: "user", peer: "seed", clock: highClock(empty) + 1 }, ...ops));
 };
 
@@ -148,9 +148,6 @@ export interface EditorOptions extends Vocabulary {
   readonly onSkip?: SkipSink | undefined;
   /** Classes painted over ranges of the document, asked at each redraw; none when omitted. */
   readonly decorations?: ((doc: Doc) => readonly Decoration[]) | undefined;
-  /** Which top-level blocks are drawn, by type; every block when omitted. A block not drawn has no
-   *  caret and is not changed. */
-  readonly showBlock?: ((blockType: string) => boolean) | undefined;
   /** The handlers a paste asks, in order; `[defaultPaste()]` when omitted: HTML as the views read
    *  it, else plain text. */
   readonly paste?: readonly PasteHandler[] | undefined;
@@ -183,7 +180,6 @@ export const createEditor = (opts?: EditorOptions): Editor => {
         peer: string;
         decorations?: (doc: Doc) => readonly Decoration[];
         alloc?: Allocator;
-        showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
         paste: readonly PasteHandler[];
         schema: Schema;
@@ -192,7 +188,6 @@ export const createEditor = (opts?: EditorOptions): Editor => {
       } = { peer, schema, views, keys: opts?.keys ?? [], paste: opts?.paste ?? [defaultPaste()] };
       mountOpts.alloc = alloc;
       if (opts?.decorations !== undefined) mountOpts.decorations = opts.decorations;
-      if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       handle = mount(el, seed, mountOpts);
       rootEl = el;

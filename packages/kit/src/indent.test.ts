@@ -115,8 +115,8 @@ test("Enter at a cursor in an empty nested list item outdents it one level", () 
   expect(shape()).toBe('list\n  list-item "aa"\n  list-item\n    list\n      list-item "cc"');
 });
 
-test("Enter at a cursor in an empty list item on a surface hiding a block outdents it", () => {
-  start(doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(L, "list"), ...item(A, "aa"), ...item(B, ""), ...item(C, "cc")), { showBlock: (t) => t !== "heading-3" });
+test("Enter at a cursor in an empty list item after a heading outdents it", () => {
+  start(doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(L, "list"), ...item(A, "aa"), ...item(B, ""), ...item(C, "cc")));
   select(7);
   expect(enter().defaultPrevented).toBe(true);
   expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"');
@@ -145,31 +145,30 @@ test("Enter at a cursor in an empty list item stored with no parent", () => {
   expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', { from: 4, to: 4 }]);
 });
 
-// A heading-3 the surface hides, then `rest`: "h" is 1..2, so `rest` starts at 2.
-const hiding = (...rest: Parameters<typeof doc>): Doc => doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), ...rest);
-const hide = { showBlock: (t: string) => t !== "heading-3" };
+// A heading-3, then `rest`: "h" is 1..2, so `rest` starts at 2.
+const afterHeading = (...rest: Parameters<typeof doc>): Doc => doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), ...rest);
 
-test("Enter at a cursor in a list item on a surface hiding a block makes another item", () => {
+test("Enter at a cursor in a list item after a heading makes another item", () => {
   // aa 4..6.
-  start(hiding(marker(L, "list"), ...item(A, "aa")), hide);
+  start(afterHeading(marker(L, "list"), ...item(A, "aa")));
   select(5);
   expect(enter().defaultPrevented).toBe(true);
   expect(shape()).toBe('heading-3 "h"\nlist\n  list-item "a"\n  list-item "a"');
 });
 
-test("Enter at a cursor in a quoted paragraph on a surface hiding a block makes another line of the quote", () => {
+test("Enter at a cursor in a quoted paragraph after a heading makes another line of the quote", () => {
   const Q = pid("q", 0);
   // qq 4..6.
-  start(hiding(marker(Q, "blockquote"), marker(P, "paragraph", {}, Q), text(pid("p", 1), "qq")), hide);
+  start(afterHeading(marker(Q, "blockquote"), marker(P, "paragraph", {}, Q), text(pid("p", 1), "qq")));
   select(5);
   expect(enter().defaultPrevented).toBe(true);
   expect(shape()).toBe('heading-3 "h"\nblockquote\n  paragraph "q"\n  paragraph "q"');
 });
 
-test("Enter at a cursor in a details on a surface hiding a block makes another paragraph in it", () => {
+test("Enter at a cursor in a details after a heading makes another paragraph in it", () => {
   const S = pid("s", 0);
   // "sum" 3..6, dd 7..9.
-  start(hiding(marker(S, "details"), text(pid("s", 1), "sum"), marker(P, "paragraph", {}, S), text(pid("p", 1), "dd")), hide);
+  start(afterHeading(marker(S, "details"), text(pid("s", 1), "sum"), marker(P, "paragraph", {}, S), text(pid("p", 1), "dd")));
   select(8);
   expect(enter().defaultPrevented).toBe(true);
   expect(shape()).toBe('heading-3 "h"\ndetails "sum"\n  paragraph "d"\n  paragraph "d"');
@@ -273,24 +272,6 @@ test("Backspace at the start of a made-up list's first item", () => {
   expect([prevented, shape(), h().selectionOffsets(), h().bailed()]).toEqual([true, 'paragraph "xaa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
 });
 
-test("Tab over a range across a list the surface hides moves only the drawn items", () => {
-  const O = pid("o", 0), L3 = pid("l", 20), E = pid("e", 0), F = pid("f", 0);
-  start(doc(
-    marker(L, "list"), ...item(A, "aa"), ...item(B, "bb"),
-    marker(O, "ordered-list"), ...item(C, "cc", O), ...item(D, "dd", O),
-    marker(L3, "list"), ...item(E, "ee", L3), ...item(F, "ff", L3),
-  ), { showBlock: (t) => t !== "ordered-list" });
-  // aa 2..4, bb 5..7, cc 9..11, dd 12..14, ee 16..18, ff 19..21.
-  select(6, 20);
-  expect(errorsDuring(() => tab())).toEqual([]);
-  // At cbd82bf, by its code (selectedRootItems took every list-item marker in the range, drawn or
-  // not), "dd" went under "cc" too.
-  expect([shape(), h().selectionOffsets()]).toEqual([
-    'list\n  list-item "aa"\n    list\n      list-item "bb"\nordered-list\n  list-item "cc"\n  list-item "dd"\nlist\n  list-item "ee"\n    list\n      list-item "ff"',
-    { from: 7, to: 22 },
-  ]);
-});
-
 test("Shift-Tab on an item of a list in a blockquote makes it a paragraph in the quote", () => {
   const Q = pid("q", 0);
   start(doc(marker(Q, "blockquote"), marker(L, "list", {}, Q), ...item(A, "aa"), ...item(B, "bb")));
@@ -300,8 +281,8 @@ test("Shift-Tab on an item of a list in a blockquote makes it a paragraph in the
   expect([shape(), h().selectionOffsets()]).toEqual(['blockquote\n  list\n    list-item "aa"\n  paragraph "bb"', { from: 7, to: 7 }]);
 });
 
-test("Tab and Shift-Tab beside a hidden block", () => {
-  start(doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(L, "list"), ...item(A, "aa"), ...item(B, "bb"), marker(pid("h", 2), "heading-3"), text(pid("h", 3), "j")), { showBlock: (t) => t !== "heading-3" });
+test("Tab and Shift-Tab beside headings", () => {
+  start(doc(marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(L, "list"), ...item(A, "aa"), ...item(B, "bb"), marker(pid("h", 2), "heading-3"), text(pid("h", 3), "j")));
   // h 1..2, aa 4..6, bb 7..9.
   select(8);
   expect(errorsDuring(() => tab())).toEqual([]);

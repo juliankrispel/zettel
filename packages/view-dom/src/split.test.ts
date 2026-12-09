@@ -257,18 +257,6 @@ test("a bound Enter does not run on keydown", () => {
   expect(c.calls).toBe(1);
 });
 
-test("Enter over a range that covers a hidden region does not ask the keymaps", () => {
-  const c = counting();
-  start(doc(
-    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"),
-    marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"),
-    marker(pid("q", 0), "paragraph"), text(pid("q", 1), "cd"),
-  ), { showBlock: (t) => t !== "heading-3", keys: [keymap({ Enter: [c.command] })] });
-  select(2, 7);
-  expect(enter().defaultPrevented).toBe(true);
-  expect([c.calls, shape()]).toEqual([0, 'paragraph "a"\nparagraph\nheading-3 "h"\nparagraph "d"']);
-});
-
 test("an insertLineBreak that follows a plain Enter keydown asks the Enter commands", () => {
   const c = counting();
   start(twoItems(), { keys: [keymap({ Enter: [c.command] })] });

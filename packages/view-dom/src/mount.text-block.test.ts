@@ -29,7 +29,7 @@ afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
 test("a plain split makes a block of the schema's text block", () => {
   const d = doc(marker(pid("a", 0), "line"), text(pid("a", 1), "abcd"));
-  const plan = planEdit(d, createAllocator("user", 5), { kind: "split", lo: 3, hi: 3 }, undefined, undefined, lines);
+  const plan = planEdit(d, createAllocator("user", 5), { kind: "split", lo: 3, hi: 3 }, undefined, lines);
   expect(liveMarkerTypes(apply(d, plan!.txn))).toEqual(["line", "line"]);
 });
 

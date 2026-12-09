@@ -135,27 +135,6 @@ test("PIN: lines pasted in a code block become text blocks", () => {
   expect(forestShape(handle.getDoc())).toBe('root\n  code "x"\n  paragraph "one"\n  paragraph "two"');
 });
 
-// ---------------------------------------------------------------- a range over a hidden block
-
-// Flipped by slice 4b: the handlers are not asked over a hidden block, so the plain text lands,
-// carved around it. On the base the paste landed rich, with a stray empty paragraph.
-test("a rich paste over a range covering a hidden block lands as its plain text, the hidden block untouched", () => {
-  handle = mount(root, doc(
-    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"),
-    marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
-    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
-  ), { showBlock: (type) => type !== "heading" });
-  const ps = root.querySelectorAll("p");
-  const range = document.createRange();
-  range.setStart(ps[0]!.firstChild!, 2);
-  range.setEnd(ps[1]!.firstChild!, 3);
-  window.getSelection()!.removeAllRanges();
-  window.getSelection()!.addRange(range);
-  firePaste("X", "<p><b>X</b></p>");
-  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "heX"\n  heading "hidden"\n  paragraph "ld"');
-  expect(drawn()).toBe("<p>heX</p><p>ld</p>");
-});
-
 // ---------------------------------------------------------------- markdown through bare mount
 
 // Flipped by slice 4b: bare `mount` reads no Markdown, so these land as their literal text. The

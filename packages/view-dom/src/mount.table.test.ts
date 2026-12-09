@@ -554,19 +554,17 @@ test("typing in a cell reads the rows and columns slots zero times", () => {
   expect(reads).toBe(0);
 });
 
-test("a mounted table draws its rows with decorations and the mount's tree transforms on", () => {
+test("a mounted table draws its rows with decorations on", () => {
   const d = doc(
-    marker(pid("h", 0), "heading"), text(pid("h", 1), "hidden"),
+    marker(pid("h", 0), "heading"), text(pid("h", 1), "title"),
     marker(pid("p", 0), "paragraph"), text(pid("p", 1), "seen"),
     tableIsland(ISLAND, [pid("r", 1), pid("r", 2)], [COL0, COL1]),
   );
   handle = mount(root, d, {
     views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
     decorations: () => [{ block: pid("p", 0), from: 0, to: 2, className: "lit" }],
-    showBlock: (type) => type !== "heading",
   });
   expect(root.querySelector(".lit")).not.toBeNull();
-  expect(root.textContent).not.toContain("hidden");
   const widths = (): number[] => [...root.querySelectorAll("tr")].map((tr) => tr.querySelectorAll("td").length);
   expect(widths()).toEqual([2, 2]);
   handle.dispatch(addRow(ISLAND, pid("a", 10), pid("r", 2)));

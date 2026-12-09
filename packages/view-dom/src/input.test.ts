@@ -24,7 +24,7 @@ const wordsDoc = () => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "
 test("replace over a collapsed range ([lo,hi) with lo===hi) inserts text and advances the caret", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
-  const plan = planEdit(d, alloc, { kind: "replace", lo: 2, hi: 2, text: "x" }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "replace", lo: 2, hi: 2, text: "x" }, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(3);
@@ -43,7 +43,7 @@ test("replace over a real (non-collapsed) range deletes the span and inserts the
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
   // select "ab" (offsets [1,3)) and type "X"
-  const plan = planEdit(d, alloc, { kind: "replace", lo: 1, hi: 3, text: "X" }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "replace", lo: 1, hi: 3, text: "X" }, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(2);
@@ -54,7 +54,7 @@ test("delete over [caret-1,caret) deletes the character before the caret (collap
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
   // range [2,3) = 'b' (the char immediately before old caret 3, before block2's marker)
-  const plan = planEdit(d, alloc, { kind: "delete", lo: 2, hi: 3 }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "delete", lo: 2, hi: 3 }, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(2);
@@ -65,7 +65,7 @@ test("delete a range crossing a block marker merges the two blocks", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
   // range [1,4) = 'a','b', and block2's marker -- lo inside block1, hi at block2's content start
-  const plan = planEdit(d, alloc, { kind: "delete", lo: 1, hi: 4 }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "delete", lo: 1, hi: 4 }, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(1);
@@ -80,7 +80,7 @@ test("split over a collapsed range inserts a paragraph marker at lo and advances
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
   // caret at offset 3 = right after "ab" (before block2's marker)
-  const plan = planEdit(d, alloc, { kind: "split", lo: 3, hi: 3 }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "split", lo: 3, hi: 3 }, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(4);
@@ -99,7 +99,7 @@ test("split over a collapsed range inserts a paragraph marker at lo and advances
 test("each delete's transaction op carries a livenessId, so apply/spliceAt never throws", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
-  const plan = planEdit(d, alloc, { kind: "delete", lo: 1, hi: 2 }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "delete", lo: 1, hi: 2 }, undefined);
   const op = plan!.txn.ops[0]!;
   expect(op.op).toBe("splice");
   expect((op as { livenessId?: unknown }).livenessId).toBeDefined();
@@ -108,21 +108,21 @@ test("each delete's transaction op carries a livenessId, so apply/spliceAt never
 test("delete over an empty range (lo === hi, nothing selected) returns null", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
-  const plan = planEdit(d, alloc, { kind: "delete", lo: 0, hi: 0 }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "delete", lo: 0, hi: 0 }, undefined);
   expect(plan).toBeNull();
 });
 
 test("replace with empty text and an empty range returns null (true no-op)", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
-  const plan = planEdit(d, alloc, { kind: "replace", lo: 1, hi: 1, text: "" }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "replace", lo: 1, hi: 1, text: "" }, undefined);
   expect(plan).toBeNull();
 });
 
 test("replace with empty text but a non-empty range is a pure deletion", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
-  const plan = planEdit(d, alloc, { kind: "replace", lo: 1, hi: 3, text: "" }, undefined, undefined);
+  const plan = planEdit(d, alloc, { kind: "replace", lo: 1, hi: 3, text: "" }, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(1);
@@ -132,9 +132,9 @@ test("replace with empty text but a non-empty range is a pure deletion", () => {
 test("planEdit returns null for an out-of-range or inverted span rather than throwing", () => {
   const d = twoBlockDoc();
   const alloc = createAllocator("user", 1000);
-  expect(planEdit(d, alloc, { kind: "replace", lo: 999, hi: 999, text: "x" }, undefined, undefined)).toBeNull();
-  expect(planEdit(d, alloc, { kind: "replace", lo: -1, hi: -1, text: "x" }, undefined, undefined)).toBeNull();
-  expect(planEdit(d, alloc, { kind: "delete", lo: 3, hi: 1 }, undefined, undefined)).toBeNull(); // hi < lo
+  expect(planEdit(d, alloc, { kind: "replace", lo: 999, hi: 999, text: "x" }, undefined)).toBeNull();
+  expect(planEdit(d, alloc, { kind: "replace", lo: -1, hi: -1, text: "x" }, undefined)).toBeNull();
+  expect(planEdit(d, alloc, { kind: "delete", lo: 3, hi: 1 }, undefined)).toBeNull(); // hi < lo
 });
 
 test("intentOf maps beforeinput inputTypes to range-based Intents, and unhandled types to null", () => {
@@ -183,7 +183,7 @@ test("WITNESS 1: deleteWordBackward over a whole word mid-text deletes the word"
   const hi = 8;
   const intent = intentOf("deleteWordBackward", null, lo, hi, false);
   expect(intent).toEqual({ kind: "delete", lo: 5, hi: 8 });
-  const plan = planEdit(d, alloc, intent!, undefined, undefined);
+  const plan = planEdit(d, alloc, intent!, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(5);
@@ -204,7 +204,7 @@ test("WITNESS 2: deleteWordBackward at a block start, with a range crossing the 
   const hi = 4;
   const intent = intentOf("deleteWordBackward", null, lo, hi, false);
   expect(intent).toEqual({ kind: "delete", lo: 1, hi: 4 });
-  const plan = planEdit(d, alloc, intent!, undefined, undefined);
+  const plan = planEdit(d, alloc, intent!, undefined);
   expect(plan).not.toBeNull();
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(1);
@@ -223,7 +223,7 @@ test("insertText over a non-collapsed range replaces the selection", () => {
   const hi = 3; // "ab" selected
   const intent = intentOf("insertText", "X", lo, hi, false);
   expect(intent).toEqual({ kind: "replace", lo: 1, hi: 3, text: "X" });
-  const plan = planEdit(d, alloc, intent!, undefined, undefined);
+  const plan = planEdit(d, alloc, intent!, undefined);
   const after = apply(d, plan!.txn);
   expect(materialize(after)).toBe(" X cd");
 });
@@ -235,7 +235,7 @@ test("insertParagraph over a non-collapsed range deletes the selection and inser
   const hi = 3; // "ab" selected, Enter pressed
   const intent = intentOf("insertParagraph", null, lo, hi, false);
   expect(intent).toEqual({ kind: "split", lo: 1, hi: 3 });
-  const plan = planEdit(d, alloc, intent!, undefined, undefined);
+  const plan = planEdit(d, alloc, intent!, undefined);
   const after = apply(d, plan!.txn);
   const tree = project(after);
   // "ab" is gone; a new (empty) marker takes its place, then block2's

@@ -5,9 +5,8 @@ import { createTxnLoop } from "@zettel/test-islands/bound";
 const base = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
 
 // GUARD THE FAILURE CLASS, NOT THE CORPSE. Row 29's original trigger — a doc-end caret resolving
-// into a region showBlock hides — is FIXED (ed121e2, nearestRenderedOffset). Reproducing it would
-// prove nothing about the class. An injected throw is the honest instrument: ANY presentation
-// hook that throws must not take the repaint with it.
+// into a region the view did not draw — went with the option that hid regions. An injected throw is
+// the honest instrument: ANY presentation hook that throws must not take the repaint with it.
 const throwing = () => { throw new Error("caret restore blew up"); };
 
 test("a throwing restoreCaret does not abort applyExternal, and IS reported", () => {

@@ -1,7 +1,7 @@
 import { apply, canonicalJson, ROOT, materializeRange, positionCount, positionIdAt, attributesAt, addMark, removeMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
-import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
+import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
@@ -12,7 +12,6 @@ import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import type { View } from "./islands/island-view.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
-import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop: mount.ts calls INTO
 // txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
 // is re-exported here (index.ts's existing surface) so nothing outside this package needs
@@ -408,21 +407,6 @@ export const mount = (
     // `apply()` call, a peer transaction's model-level skips (unknown-op/
     // island-absent/unaddressable-offset) -- one sink for everything this surface could not do.
     onSkip?: SkipSink;
-    // Which TOP-LEVEL blocks this host renders, by effective blockType. Omitted (the default)
-    // -> every block, byte-identical to prior behavior. Supplied -> a block the predicate
-    // rejects is dropped from the projected tree before reconcile, so it has no DOM, no
-    // OffsetMap entry, and no caret.
-    //
-    // This is a VIEW filter, never a model one: the block, its runs and its ids stay in the
-    // doc untouched, and every offset the editor writes through is unaffected, because a
-    // block's model offset is read from its OWN marker id (`offsetOf`, see selection.ts's
-    // blockStartOffset) and never accumulated from tree order. Hiding a block therefore cannot
-    // shift another block's offsets -- which is the property that makes this safe at all.
-    //
-    // mount stays type-agnostic: it names no blockType, exactly as it names no islandType.
-    // The consumer supplies the rule (for example, a predicate that
-    // keeps body-text blocks and leaves out a side region).
-    showBlock?: (blockType: string) => boolean;
     // The vocabulary this surface reads and edits against. Reading (the projector and every
     // island slot's reading), the rendering of structure, split, repair, plain paste and mark
     // edge rules follow this schema; a gesture `keys` does not claim writes no other type than it
@@ -445,18 +429,16 @@ export const mount = (
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
     // `Enter` runs on the input that splits a block, never on keydown, with the range that split
-    // covers, outside a composition (an Enter that ends one splits as before, unasked); not over
-    // a range covering a block `showBlock` hides. A Tab no command claims is not prevented, so the browser moves focus.
+    // covers, outside a composition (an Enter that ends one splits as before, unasked). A Tab no
+    // command claims is not prevented, so the browser moves focus.
     // In a code block Enter adds a line, so a command sees only Enter on its empty last line, as
     // a range over that newline.
     // `text:` and some text runs when that text is about to be typed, outside a composition, with
     // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
-    // Like Enter, it is not asked over a range covering a block `showBlock` hides.
     keys?: readonly Keymap[];
     // What a paste does: each handler in order, as a key's commands are, with the clipboard and
     // the selection the paste replaces; the first to return an edit wins, and that edit is one
-    // undo step. Not asked over a range covering a block `showBlock` hides, nor for an empty
-    // clipboard. Unclaimed, the plain text lands: each further line a block of the schema's text
+    // undo step. Not asked for an empty clipboard. Unclaimed, the plain text lands: each further line a block of the schema's text
     // block under the caret block's parent when that parent (or the top level) can hold it, else
     // of the caret block's own type there. Omitted -> `[defaultPaste()]`, which reads no Markdown
     // (`@zettel/editor`'s `markdownPaste`, listed before it, does) and gives pasted siblings no
@@ -508,75 +490,6 @@ export const mount = (
   // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
   // project() call site below, never memoized here.
   const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(loop.getDoc()) : undefined;
-  // `opts.showBlock` applied to a freshly projected tree (see the option's doc comment). Returns
-  // the SAME tree object when nothing is hidden -- both with no predicate at all and with one
-  // that keeps every block -- so the incremental projector's whole point (BlockNode reference
-  // identity across projections, which reconcile reads) survives untouched. When something IS
-  // hidden only the root's `children` array is rebuilt; every surviving BlockNode is passed
-  // through by reference.
-  //
-  // It is also where the HOLES are learned. This filter is the one place that sees both trees at
-  // once, so it is the only place that can say what the view is leaving out WITHOUT a second walk
-  // of the record. A dropped block still occupies its model positions, and an edit range that
-  // crosses one must not splice through it (hidden-span.ts carries the full argument, and the
-  // incident that paid for it). `hiddenSpans` is that set, refreshed on every projection and read
-  // by onInput below. With no predicate installed it stays empty and costs nothing.
-  let hiddenSpans: readonly Span[] = [];
-  // The offsets at which a TOP-LEVEL block opens, for the same generation. A hole runs from its
-  // own block's marker to the next top-level marker, so a delete piece that begins right after a
-  // hole always begins at one of these -- which is exactly the marker `carveDeleteSpans` must
-  // preserve. Deriving both from one walk keeps the answer consistent by construction.
-  let topLevelStarts: ReadonlySet<number> = new Set();
-  // A top-level child's own model offset: its marker's, or -- for a `shadow` container, which
-  // corresponds to no run and so has no id of its own -- its first real descendant's.
-  const childOffset = (c: ChildNode, d: Doc): number | null => {
-    if (c.kind === "block") return offsetOf(d, c.id);
-    for (const child of c.children) {
-      const off = offsetOf(d, child.id);
-      if (off !== null) return off;
-    }
-    return null;
-  };
-  const visibleTree = (t: ProjTree, d: Doc): ProjTree => {
-    const show = opts?.showBlock;
-    if (show === undefined) return t;
-    const kept = t.children.filter((b) => show(b.blockType));
-    if (kept.length === t.children.length) {
-      hiddenSpans = [];
-      topLevelStarts = new Set();
-      return t;
-    }
-    const offsets = t.children.map((c) => childOffset(c, d));
-    const starts = new Set<number>();
-    for (const off of offsets) if (off !== null) starts.add(off);
-    const holes: Span[] = [];
-    for (const [i, c] of t.children.entries()) {
-      if (show(c.blockType)) continue;
-      // `undefined` alongside `null` is `noUncheckedIndexedAccess`, not a second meaning: `offsets`
-      // is `t.children.map(...)` so index `i` is always in range. Both are spelled out because a
-      // `!== null` alone does not narrow the index type, and this loop shipped in 0.23.0 with
-      // `tsc -b` red for exactly that reason.
-      const from = offsets[i];
-      if (from === null || from === undefined) continue; // a shadow with no live descendant occupies nothing to protect
-      // The block's whole footprint, nested children and all: up to wherever the NEXT top-level
-      // block begins, or the document's end for the last one.
-      let to = positionCount(d);
-      for (let j = i + 1; j < offsets.length; j++) {
-        const next = offsets[j];
-        if (next !== null && next !== undefined) { to = next; break; }
-      }
-      if (to > from) holes.push({ lo: from, hi: to });
-    }
-    hiddenSpans = holes;
-    topLevelStarts = starts;
-    return { kind: "root", children: kept };
-  };
-  // `d` as the root host would draw it, for a document no host draws (a command's `after`).
-  const drawnRoot = (d: Doc): ProjTree => {
-    const t = project(d, undefined, { schema });
-    const show = opts?.showBlock;
-    return show === undefined ? t : { kind: "root", children: t.children.filter((b) => show(b.blockType)) };
-  };
   // One session projector() per mount() call: it caches per-chunk projection
   // state across every project(doc) call in this loop (initial mount +
   // every onInput edit below), preserving BlockNode reference identity for
@@ -907,11 +820,10 @@ export const mount = (
     let lastRemoved = gen.removed;
 
     // Does this host actually PAINT the given model offset? `offsetToDomPoint` answers by
-    // consulting the live OffsetMap and throws when no rendered block covers the offset --
-    // which, since `showBlock` (see mount's opts) may leave a block out of the tree entirely,
-    // is now a reachable answer rather than an internal invariant. Used by the delete
-    // SYNTHESIS below, the one place that invents a model span instead of reading one from
-    // the DOM. Read-only and allocation-free apart from the returned point.
+    // consulting the live OffsetMap and throws when no rendered block covers the offset (offset
+    // 0, before the first marker, is one). Used by the delete SYNTHESIS below, the one place that
+    // invents a model span instead of reading one from the DOM. Read-only and allocation-free
+    // apart from the returned point.
     const renders = (d: Doc, offset: number): boolean => {
       try {
         offsetToDomPoint(d, map, offset);
@@ -919,33 +831,6 @@ export const mount = (
       } catch {
         return false;
       }
-    };
-
-    // THE ONE DOOR EVERY SPLICING EDIT GOES THROUGH (hidden-span.ts). An edit range read from
-    // the DOM is contiguous in MODEL space, and under `showBlock` that space contains regions
-    // this view does not paint -- so a selection whose two ends are both perfectly visible can
-    // still cover a comment region nobody can see. Left unguarded, the splice tombstones it;
-    // measured on a real record, that turned five live conversations into "[retracted by
-    // julian]" over an ordinary prose delete.
-    //
-    // Returns `undefined` -- meaning "take the path you always took, unchanged" -- whenever
-    // nothing is hidden or nothing hidden lies inside this range, which is every edit on the
-    // document surface and almost every edit on the conversation one. Only a range that
-    // genuinely crosses a hole is carved, so the guard cannot quietly alter ordinary editing.
-    const carveFor = (lo: number, hi: number): readonly Span[] | undefined => {
-      // ROOT BINDING ONLY, and this is a correctness gate rather than an optimisation.
-      // `hiddenSpans` is measured in the ROOT doc's offset space, because `visibleTree` -- the
-      // only thing that fills it -- runs solely in the root binding's `project` (a nested host
-      // projects its own SLOT doc through the pure `project`, where the consumer's body-text
-      // rule has no meaning). Handing root offsets to a cell binding's slot-space range would
-      // carve at numerically-equal offsets that refer to entirely different runs: a
-      // wrong-referent bug of exactly the kind an id-shaped API exists to prevent. A slot has no
-      // hidden top-level blocks of its own, so the honest answer for a nested host is "no holes".
-      if (ctx.pathPrefix.length > 0) return undefined;
-      if (hiddenSpans.length === 0) return undefined;
-      const pieces = carveDeleteSpans(lo, hi, hiddenSpans, (off) => topLevelStarts.has(off));
-      const untouched = pieces.length === 1 && pieces[0]!.lo === lo && pieces[0]!.hi === hi;
-      return untouched ? undefined : pieces;
     };
 
     // --- Coalescing burst state (§C.1): a coalesced typing burst is contiguous
@@ -1469,47 +1354,14 @@ export const mount = (
     // resolves against) and writes the result as the live selection. Returns
     // the resolved Sel so a caller (or a test) can inspect it without a second
     // DOM selection round-trip.
-    //
-    // Under `showBlock` (see mount's opts) the resolved offsets can land in a region the
-    // view deliberately does not render, and then offsetToDomPoint would throw -- taking
-    // the whole applyExternal call with it, including the `notify()` that fires AFTER it
-    // (mount.ts's applyExternalNow -> txn-loop's applyExternal), so a cosmetic concern
-    // (where the caret sits) would silently kill a correctness one (the surface repaints
-    // when a peer's write lands). A conversation-style host reaches this on its
-    // most ordinary shape: a caret at the end of the body text IS the doc end, `anchorAt`
-    // snapshots it as the `doc-end` ref, and the peer's write appends a comment thread --
-    // a block `showBlock: isBodyBlock` hides -- so `doc-end` re-resolves INTO the hidden
-    // region. `nearestRenderedOffset` gives that offset its correct answer instead: the
-    // nearest offset this view can address, which for the doc-end case is the end of the
-    // last visible block -- exactly where the caret already was on screen. Nothing is
-    // dropped and nothing is guessed; the caret simply does not follow the model into a
-    // region that has no DOM.
-    //
-    // With NO filter installed every model offset is renderable by construction, so the
-    // raw resolve is used verbatim and offsetToDomPoint keeps its strictness: an
-    // unaddressable offset there is a genuine defect and must still be loud.
     const restoreCaretFromAnchor = (
       snap: { lo: Anchor; hi: Anchor; backward?: boolean },
       doc: Doc,
     ): Sel => {
       const sel = resolveAnchors(snap, doc);
-      if (opts?.showBlock === undefined) {
-        writeSelection(sel);
-        keepArmedAt(sel);
-        return sel;
-      }
-      const lo = nearestRenderedOffset(doc, map, sel.lo);
-      const hi = nearestRenderedOffset(doc, map, sel.hi);
-      // This host renders no block at all (an empty projection): there is no position a
-      // caret could occupy, so leave the live Selection untouched and report the offsets
-      // the anchors named -- the alternative, writing a caret, has nowhere to write it.
-      if (lo === null || hi === null) return sel;
-      // Pin 1's table names this line: the showBlock clamp REBUILDS the Sel, and a rebuild
-      // that forgets `backward` is exactly how an optional field dies silently.
-      const clamped: Sel = snap.backward === true ? { lo, hi, backward: true } : { lo, hi };
-      writeSelection(clamped);
-      keepArmedAt(clamped);
-      return clamped;
+      writeSelection(sel);
+      keepArmedAt(sel);
+      return sel;
     };
 
     // THIS binding's caret-restoration identity, stamped onto every UndoUnit it
@@ -1715,7 +1567,7 @@ export const mount = (
         doc, schema, views, selection, block: handles.block, ...(pendingMarks === null ? {} : { nextMarks: pendingMarks }), id: (count) => alloc.alloc(count ?? 1)[0]!,
         after: (ops) => {
           const next = advanceProbe(doc, ops);
-          return stateOf(next, ctx.pathPrefix.length > 0 ? project(next, undefined, { schema }) : drawnRoot(next), ({ block }) => {
+          return stateOf(next, project(next, undefined, { schema }), ({ block }) => {
             const kept = (p: Point): Point => {
               const moved = block(p.block.id);
               if (moved === undefined) throw new Error(`after: the selection's block ${p.block.id.peer}:${p.block.id.counter} is no longer drawn`);
@@ -1921,7 +1773,7 @@ export const mount = (
     const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
       const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
-      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi), schema); // no group: commitOps mints its own
+      const plan = planEdit(doc, alloc, intent, undefined, schema); // no group: commitOps mints its own
       if (!plan) return false;
       return commitOps(plan.txn.ops, plan.caretAfter, range);
     };
@@ -1935,7 +1787,7 @@ export const mount = (
     const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi), schema);
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, schema);
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -1972,34 +1824,10 @@ export const mount = (
       resetBurst();
     };
 
-    // The no-selection fallback, split by what the caller is about to do with it.
-    //
-    // A CARET may be clamped: it is ephemeral UI state that self-corrects on the next keystroke,
-    // and `nearestRenderedOffset` lands it on the pixel it already occupied. CONTENT may not: an
-    // insert becomes a permanent, attributed fact in an append-only record, where a misplaced
-    // sentence cannot be edited away — only annotated. The covenant is that what I said is what
-    // the record holds, and that includes WHERE. So a view filter plus no resolvable selection is
-    // a refusal on the content path, with a message naming the condition and the remedy, rather
-    // than an `offset N maps to no block` thrown from inside offsetToDomPoint.
-    //
-    // With no filter installed every model offset is renderable by construction, so the original
-    // doc-end fallback stands unchanged — gated, so this cannot silently become a regression.
-    const contentFallback = (d: Doc): { lo: number; hi: number } => {
-      if (opts?.showBlock !== undefined)
-        throw new Error(
-          "insertText: no resolvable selection, and this view renders a filtered subset of the document (showBlock) — set a selection before inserting",
-        );
+    // The no-selection fallback: the doc's live end, which every block drawn reaches.
+    const docEnd = (d: Doc): { lo: number; hi: number } => {
       const end = positionCount(d);
       return { lo: end, hi: end };
-    };
-
-    // The caret counterpart: clamp to the nearest offset this view can actually address. Falls
-    // back to the raw end only when the map holds no blocks at all (an empty projection), where
-    // there is no addressable offset to clamp to and nothing will be written anyway.
-    const caretFallback = (d: Doc): { lo: number; hi: number } => {
-      const end = positionCount(d);
-      const near = nearestRenderedOffset(d, map, end) ?? end;
-      return { lo: near, hi: near };
     };
 
     // Programmatic model-authoritative insert (the DX façade's `type` delegates
@@ -2010,7 +1838,7 @@ export const mount = (
     const insertText = (str: string): void => {
       const doc = ctx.getDoc();
       if (str.length === 0) return;
-      const r = resolveRange() ?? contentFallback(doc);
+      const r = resolveRange() ?? docEnd(doc);
       commitInsertAt(r, str);
     };
 
@@ -2041,10 +1869,10 @@ export const mount = (
       const doc = ctx.getDoc();
       // A genuinely empty nested slot is projected with an implicit text block purely so it
       // has a visible host. Its synthetic marker is intentionally absent from the Doc, so
-      // neither selection resolution nor caretFallback can address it. A handle dispatch
-      // still lands here when the selection sits in such a slot and no focus seeded it;
-      // its pre-selection is the empty range [0,0).
-      const before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : resolveRange() ?? caretFallback(doc);
+      // selection resolution cannot address it. A handle dispatch still lands here when the
+      // selection sits in such a slot and no focus seeded it; its pre-selection is the empty
+      // range [0,0).
+      const before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : resolveRange() ?? docEnd(doc);
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
       const txn = tx(meta, ...ops);
@@ -2301,23 +2129,12 @@ export const mount = (
         } else if (isForwardDelete) {
           hi = hi + 1;
         }
-        // ...but NEVER onto a position this host does not render. The synthesized span is pure
-        // model arithmetic (±1 in offset space), and it is the one place in the input path that
-        // assumes "adjacent in the model" means "adjacent on screen". `showBlock` breaks that
-        // assumption by design: the comment region sits immediately after the last body block in
-        // offset space while having no DOM at all, so a Delete at the end of the visible document
-        // would synthesize a span reaching straight into it — merging the region's marker away and
-        // spilling its thread island into the writer's own paragraph, [OBJ] box and all, with
-        // nothing on screen to explain what was hit. A real browser cannot do this (its own
-        // getTargetRanges() span is derived from the DOM, where that position does not exist,
-        // which is the "target" arm above and is gated in a host's e2e suite);
-        // this arm, which invents the span instead of reading it, could.
-        //
-        // The rule is the honest one and needs no knowledge of WHY a block is missing: a
-        // synthesized endpoint must be addressable in this host's own OffsetMap. Every ordinary
-        // cross-block merge stays untouched -- a visible neighbour's boundary offset IS
-        // addressable (it lies at the end of the preceding block's span) -- and an unaddressable
-        // one degrades to the same genuine no-op the doc boundary already degrades to.
+        // ...but NEVER onto a position this host does not draw. The synthesized span is pure
+        // model arithmetic (±1 in offset space), so a Backspace at the start of the first block
+        // would reach offset 0, before the first marker, and delete that marker. A synthesized
+        // endpoint must be addressable in this host's own OffsetMap; every ordinary cross-block
+        // merge stays untouched (a neighbour's boundary offset lies at the end of the preceding
+        // block's span), and an unaddressable one degrades to a genuine no-op.
         if (lo !== hi && !(renders(doc, lo) && renders(doc, hi))) { lo = caret; hi = caret; }
       }
 
@@ -2357,13 +2174,11 @@ export const mount = (
       // true only for a non-collapsed live Selection, and the fallback arm synthesizes only
       // from a collapsed one.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
-      const carve = carveFor(lo, hi);
 
-      // A paste asks the `paste` handlers, as Enter asks its commands: not for an empty clipboard,
-      // and not over a range covering a region this surface hides, which the plain edit carves.
+      // A paste asks the `paste` handlers, as Enter asks its commands: not for an empty clipboard.
       if (pasting) {
         const clipboard = { text: payload ?? "", html: htmlPayload ?? "" };
-        const handlers = (clipboard.text === "" && clipboard.html === "") || (carve !== undefined && lo !== hi)
+        const handlers = clipboard.text === "" && clipboard.html === ""
           ? [] : paste.map((handler): Command => (state) => handler(clipboard, state));
         if (handlers.length > 0 && claim(e, selBefore, handlers, "paste", selBefore, false)) return;
       }
@@ -2406,10 +2221,9 @@ export const mount = (
       }
 
       // Enter and typed text ask their keymaps outside a composition (the DOM is then ahead of the
-      // model), and not over a range covering a region this surface hides: the plain edit carves
-      // it. No second signal follows a beforeinput, so a claim leaves the next keystroke alone.
+      // model). No second signal follows a beforeinput, so a claim leaves the next keystroke alone.
       const asked = intent.kind === "split" ? "Enter" : asksText && e.inputType === "insertText" && e.data ? `text:${e.data}` : undefined;
-      const commands = asked === undefined || e.isComposing || gate.composing() || (carve !== undefined && lo !== hi) ? [] : boundTo(asked);
+      const commands = asked === undefined || e.isComposing || gate.composing() ? [] : boundTo(asked);
       if (asked !== undefined && commands.length > 0 && claim(e, selBefore, commands, asked, intent.kind === "split" ? { ...selBefore, lo: intent.lo, hi: intent.hi } : selBefore, false)) return;
 
       // A paste no handler claimed lands as its plain text, a newline making a block: of the
@@ -2472,7 +2286,7 @@ export const mount = (
         bailed++;
         return;
       }
-      const plan = planEdit(doc, alloc, intent, group, carve, schema);
+      const plan = planEdit(doc, alloc, intent, group, schema);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
@@ -3137,7 +2951,7 @@ export const mount = (
     // The ROOT tree only: a nested host (a table cell) projects its own slot doc, where the
     // consumer's body-text rule has no meaning -- `makeHostBinding` below deliberately keeps
     // the pure `project`.
-    project: (d) => visibleTree(p.project(d, currentDecorations()), d),
+    project: (d) => p.project(d, currentDecorations()),
     pathPrefix: [],
     commit: applyTxn,
     applyHistory: applyHistoryShared,

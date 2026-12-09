@@ -296,36 +296,6 @@ test("setBlockType(heading) over a blockquote holding a paragraph", () => {
   expect([shape(), h().selectionOffsets()]).toEqual(['heading "qq"\nparagraph "pp"', { from: 2, to: 5 }]);
 });
 
-test("setBlockType to a type the surface hides, a limit carried over: the edit commits, then writing the caret throws", () => {
-  const skips: string[] = [];
-  const hide = { showBlock: (t: string) => t !== "heading-3", onSkip: (s: { code: string }) => { skips.push(s.code); } };
-  // A block, or a block and the first list item, need no later document, so the command does not
-  // throw: the change is committed, and then writing the caret into a block the surface now hides
-  // throws out of the handle. The old method did the same: its caret write followed its commit.
-  start(mixed(), hide);
-  select(2);
-  expect(() => h().run(setBlockType(defaultBlocks["heading-3"]))).toThrow("offset 2 maps to no block");
-  const one = shape();
-  start(mixed(), hide);
-  select(2, 6);
-  expect(() => h().run(setBlockType(defaultBlocks["heading-3"]))).toThrow("offset 2 maps to no block");
-  expect([one, shape(), skips]).toEqual([
-    'heading-3 "pp"\nlist\n  list-item "aa"\n  list-item "bb"\nheading "hh"',
-    'heading-3 "pp"\nheading-3 "aa"\nlist\n  list-item "bb"\nheading "hh"',
-    [],
-  ]);
-});
-
-test("setBlockType to a type the surface hides over two list items is skipped and reported", () => {
-  const skips: string[] = [];
-  const d = mixed();
-  start(d, { showBlock: (t: string) => t !== "heading-3", onSkip: (s: { code: string }) => { skips.push(s.code); } });
-  select(6, 9);
-  // The second item is built on the document the first left, which no longer draws the first.
-  h().run(setBlockType(defaultBlocks["heading-3"]));
-  expect([h().getDoc() === d, skips, h().bailed()]).toEqual([true, ["hook-threw"], 0]);
-});
-
 test("setBlockType on a schema without the block changes nothing and does not bail", () => {
   const bare = createSchema({ name: "bare", version: 1, textBlock: "paragraph", use: [defineBlock("paragraph")] });
   const d = doc(...para(P, "pp"));

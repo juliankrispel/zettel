@@ -47,8 +47,8 @@ export const adjacentCompatibleLists = (doc: Doc, blockId: PositionId, family: L
   adjacentWith(doc, blockId, family, schema);
 
 export const createTxnLoop = (doc: Doc, opts?: Bag<Arg<typeof C.createTxnLoop, 1>>) => C.createTxnLoop(doc, bag(opts));
-export const planEdit = (doc: Doc, alloc: Allocator, intent: V.Intent, group: string | undefined, spans: Arg<typeof V.planEdit, 4>, schema = s) =>
-  V.planEdit(doc, alloc, intent, group, spans, schema);
+export const planEdit = (doc: Doc, alloc: Allocator, intent: V.Intent, group: string | undefined, schema = s) =>
+  V.planEdit(doc, alloc, intent, group, schema);
 // The views a surface drew when it was passed none: the kit's views its schema declares.
 const viewsFor = <O extends { readonly schema: Schema; readonly views?: readonly V.View[] | undefined }>(o: O) =>
   ({ ...o, views: o.views ?? V.declaredViews(o.schema, kit.views) });

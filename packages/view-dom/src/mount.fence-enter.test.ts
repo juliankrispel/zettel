@@ -231,20 +231,6 @@ test("Enter and Shift+Enter in a fence during a composition add a newline; on th
   expect(during(fenceDoc("ab", "after"), 2, "insertLineBreak")).toEqual([" a\nb after", ["code", "paragraph"], true]);
 });
 
-test("Enter and Shift+Enter over a range from a fence across a block the surface hides: the visible text becomes a newline, the hidden block stays", () => {
-  // code "ab" 0..2, heading-3 "h" (hidden) 3..4, paragraph "cd" 5..7.
-  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "ab"), marker(pid("h", 0), "heading-3"), text(pid("h", 1), "h"), marker(pid("p", 0), "paragraph"), text(pid("p", 1), "cd"));
-  const over = (inputType: string): unknown[] => {
-    handle?.destroy();
-    handle = mount(root, d, { peer: "v", showBlock: (t) => t !== "heading-3" });
-    handle.debugWriteSelection({ lo: 2, hi: 7 });
-    const e = fire(inputType);
-    return [materialize(handle.getDoc()), shape(handle.getDoc()), e.defaultPrevented];
-  };
-  expect(over("insertParagraph")).toEqual([" a\n h d", ["code", "heading-3", "paragraph"], true]);
-  expect(over("insertLineBreak")).toEqual([" a\n h d", ["code", "heading-3", "paragraph"], true]);
-});
-
 // ── What Enter means comes from the block's definition (`multiline`), not from its name ──
 
 const withBlock = (block: BlockDef): Schema => createSchema({
