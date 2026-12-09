@@ -65,9 +65,10 @@ export interface EditPoint { readonly block: PositionId; readonly offset: number
 /** What a command asks for. Ops are one undo step, and `selection` is where the selection goes
  *  after them, a caret when `focus` is omitted. With `selection` omitted, each end of the
  *  selection stays at its offset in its block, held inside that block's text, while the block is
- *  live; when an end's block is gone after the ops (removed, or joined into another), or
- *  `selection` names a block the document no longer holds, both ends keep their document
- *  offsets instead, which an insert before them shifts. Without ops, `selection` only moves the
+ *  live; when an end's block is gone after the ops (removed, or joined into another), both ends
+ *  follow the characters they were beside, so a caret in a joined block lands where its text went.
+ *  When `selection` names a block the document no longer holds, both ends keep their document
+ *  offsets, which an insert before them shifts. Without ops, `selection` only moves the
  *  selection. With neither,
  *  `nextMarks` arms, at the caret, the WHOLE set of value-less marks the next typed text carries:
  *  each it names is put on that text, and each value-less mark it does not name comes off it, even

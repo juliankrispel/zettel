@@ -1443,13 +1443,19 @@ export const mount = (
     // guaranteeing a caret can never come back as a spurious range.
     const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor; backward?: boolean } | null => {
       const r = resolveRange();
-      if (r === null) return null;
+      return r === null ? null : anchorsOf(r);
+    };
+    const anchorsOf = (r: Sel): { lo: Anchor; hi: Anchor; backward?: boolean } => {
       const d = ctx.getDoc();
       const lo = anchorAt(d, r.lo, "before");
       const hi = r.hi === r.lo ? lo : anchorAt(d, r.hi, "after");
       // Direction rides the snapshot. Without this the flag dies HERE -- before the anchors
       // exist -- and no amount of care in writeSelection can recover it (Pin 1, Pin 2).
       return r.backward === true ? { lo, hi, backward: true } : { lo, hi };
+    };
+    const resolveAnchors = (snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel => {
+      const resolved = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+      return snap.backward === true ? { ...resolved, backward: true } : resolved;
     };
 
     // Re-resolves a snapshot taken by `snapshotCaretAsAnchor` against `doc` (the
@@ -1481,8 +1487,7 @@ export const mount = (
       snap: { lo: Anchor; hi: Anchor; backward?: boolean },
       doc: Doc,
     ): Sel => {
-      const resolved = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
-      const sel: Sel = snap.backward === true ? { ...resolved, backward: true } : resolved;
+      const sel = resolveAnchors(snap, doc);
       if (opts?.showBlock === undefined) {
         writeSelection(sel);
         keepArmedAt(sel);
@@ -1785,18 +1790,20 @@ export const mount = (
     // Applies a command's edit to the selection `before` it was computed for. Ops are their OWN
     // undo unit: a fresh group, never joined to a typing burst, and `resetBurst()` after so a
     // later keystroke cannot continue into it. Undo restores `before`, direction included.
-    // An edit with ops that names no selection keeps `before` by block and offset, and as
-    // document offsets when one of its blocks is gone.
+    // An edit with ops that names no selection keeps `before` by block and offset; when one of its
+    // blocks is gone (joined into another, or removed), by the characters at its ends, as
+    // `applyExternal` keeps the caret, so a caret in a joined block lands where its text went.
     // `nextMarks` alone arms the schema's plain marks it names for the next typed text, at `before`'s caret.
     // An edit that asks for nothing counts as a bail.
     const applyEdit = (before: Sel, edit: Edit): void => {
       if (edit.ops !== undefined && edit.ops.length > 0) {
         if (pendingMarks !== null) clearPending();
         const kept = edit.selection ?? pointsOf(before);
+        const anchors = edit.selection === undefined ? anchorsOf(before) : undefined;
         const group = `group-${groupSeq++}`;
         ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
         syncDom();
-        const selAfter = clampSel(selOf(kept) ?? before);
+        const selAfter = clampSel(selOf(kept) ?? (anchors === undefined ? before : resolveAnchors(anchors, ctx.getDoc())));
         writeSelection(selAfter);
         pushUndo({ group, selBefore: before, selAfter });
         redoStack = [];

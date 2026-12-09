@@ -35,11 +35,11 @@ test("a range across two blocks keeps both ends when a block is inserted before 
   expect(where(e)).toBe("a:1-b:2");
 });
 
-test("when the edit removes the caret's block, the caret keeps its document offset", () => {
+test("when the edit removes the caret's block, the caret stays beside the same characters", () => {
   const e = start();
   e.select({ anchor: { block: two, offset: 1 } });
   expect(e.run((state) => removeBlock(state, state.block(two)!))).toBe(true);
   expect(outline(e)).toBe('para "abcdef"');
-  // "d|ef" was document offset 6; with one marker gone, offset 6 is "abcde|f".
-  expect(where(e)).toBe("a:5");
+  // "d|ef" is now "abcd|ef". (By document offset it was "abcde|f": one marker fewer before it.)
+  expect(where(e)).toBe("a:4");
 });
