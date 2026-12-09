@@ -287,18 +287,16 @@ test("Enter in a list item holding only an inline-object continues the list -- i
   expect(readingOf(d).blockSpan(ITEM)?.text, "BlockSpan grew a way to see non-text content -- revisit isBlockEmpty").toBe("");
 });
 
-// `onEmptyLastLine` MOVED TO `blockSpanAt`, AND ITS SECOND HALF HAD NO GATE.
+// LEAVING A FENCE ASKS TWO THINGS, AND THE SECOND NEEDS ITS OWN GATE.
 //
-// The migrated body is `within > 0 && within === span.text.length && span.text.endsWith("\n")`.
-// The old body asked two things -- "the char before the caret is a newline" AND "nothing but the
-// block's own end follows" -- and the two conjuncts above are how those read off a BlockSpan.
-// Measured: DELETING the `within === span.text.length` conjunct left the entire
-// view-dom suite green (433/433), including mount.fence-enter.test.ts, whose four cases all place
-// the caret in a fence whose text does NOT end in a newline -- so the block-level `endsWith` alone
-// happened to answer correctly for every one of them. That is a gate-shaped hole, not a passing
-// grade, and this is the case that fills it: a caret in the MIDDLE of a fence whose LAST line is
-// empty. Without the length conjunct the fence's own trailing newline is read as though the caret
-// stood on it, and an Enter two characters in exits the fence.
+// The kit's leaveMultiline (which the bound mount's keys carry) leaves a fence only when "the
+// position before the caret is a newline" AND "the caret is at the block's end". Deleting the
+// end check once left the entire view-dom suite green, because the fence-enter cases all place
+// the caret in a fence whose text does NOT end in a newline -- so the block-level "ends with a
+// newline" alone answered correctly for every one of them. That is a gate-shaped hole, not a
+// passing grade, and this is the case that fills it: a caret in the MIDDLE of a fence whose LAST
+// line is empty. Without the end check the fence's own trailing newline is read as though the
+// caret stood on it, and an Enter two characters in exits the fence.
 test("Enter mid-fence does not exit it just because the fence's LAST line is empty", () => {
   handle = mount(root, doc(
     marker(pid("a", 0), "code"),

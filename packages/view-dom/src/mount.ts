@@ -1,4 +1,4 @@
-import { apply, canonicalJson, ROOT, materializeRange, positionCount, positionIdAt, attributesAt, addMark, removeMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
+import { apply, canonicalJson, ROOT, positionCount, positionIdAt, attributesAt, addMark, removeMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
 import { reconcileWith, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
@@ -420,11 +420,10 @@ export const mount = (
     // before asking any keymap, or an `input:` type other than `format…`, throws.
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
-    // `Enter` runs on the input that splits a block, never on keydown, with the range that split
-    // covers, outside a composition (an Enter that ends one splits as before, unasked). A Tab no
-    // command claims is not prevented, so the browser moves focus.
-    // In a code block Enter adds a line, so a command sees only Enter on its empty last line, as
-    // a range over that newline.
+    // `Enter` runs on the input Enter makes, never on keydown, with the selection it replaces,
+    // during a composition too. In a block declared multiline, where an unclaimed Enter or
+    // Shift+Enter adds a newline, that input asks `Enter` or `Shift-Enter`. A Tab no command
+    // claims is not prevented, so the browser moves focus.
     // `text:` and some text runs when that text is about to be typed, outside a composition, with
     // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
     keys?: readonly Keymap[];
@@ -1183,22 +1182,6 @@ export const mount = (
     // `blockAt` lookup, so no reachable gesture observes the difference.
     const hasChildBlocks = (parentId: PositionId): boolean =>
       readingFor(ctx.getDoc()).hasChildren(parentId);
-
-    // True iff `caret` stands on the EMPTY LAST LINE of its block: the position
-    // immediately before it is a literal "\n", and nothing but the block's own end
-    // follows. That is the one Enter inside a fence that means "let me out" rather
-    // than "give me another line" — the fence equivalent of an empty list-item's
-    // Enter exiting the list (default-keys.ts's leaveEmptyListItem answers that one).
-    //
-    // Both read POSITIONS, not the block's characters: an island or inline object occupies a
-    // position and contributes no character, so a block that holds one (any block declared
-    // multiline may) would otherwise look ended before its end. The position before the caret is
-    // a "\n" character, and the position at it is the next block's marker or the document's end.
-    const onEmptyLastLine = (caret: number): boolean => {
-      const doc = ctx.getDoc();
-      if (caret <= 0 || materializeRange(doc, caret - 1, caret) !== "\n") return false;
-      return caret === positionCount(doc) || doc.store.runsFrom(positionIdAt(doc, caret))[Symbol.iterator]().next().value?.kind === "marker";
-    };
 
     // The live selection's collapsed caret offset, or -1 for "no resolvable
     // selection" OR "a real (non-collapsed) range" -- either way, not a single
@@ -2058,6 +2041,21 @@ export const mount = (
         bailed++;
         return;
       }
+      // A PLAIN Enter is a paragraph break whatever inputType the engine chose for it. Chromium
+      // reports Enter in an empty todo item -- caret beside the item's non-editable checkbox -- as
+      // `insertLineBreak` (measured), which this surface refuses as Shift+Enter; the
+      // Enter did nothing and the todo list could not be left. The keydown just before says which
+      // key it really was.
+      const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
+      plainEnterPending = false;
+      // An Enter while a composition is open, with commands to ask: the DOM is ahead of the model,
+      // so the composed text is committed first and the composition ends, and everything below
+      // reads the document after it. Declined, the model is still behind and the composition
+      // stays open: no command is asked. Unasked (no commands, or core alone) nothing is
+      // flushed, as before.
+      const enterKey = inputType === "insertParagraph" ? "Enter" : inputType === "insertLineBreak" ? "Shift-Enter" : undefined;
+      const flushed = enterKey !== undefined && gate.composing() && boundTo(enterKey).length > 0 && flushComposition();
+      if (flushed) endComposition();
       const doc = ctx.getDoc();
       // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
       // source -- it's the browser's own account of what DOM span this edit
@@ -2067,8 +2065,10 @@ export const mount = (
       // value), so jsdom-driven tests always fall through to the getSelection
       // fallback below -- that's expected, not a gap: the real getTargetRanges
       // plumbing is proven against a real browser in the e2e suite.
+      // After a flush the target ranges name DOM the flush's reconcile may have replaced, so
+      // the live selection (which the flush wrote) is the span.
       const targetRanges: readonly StaticRangeLike[] =
-        typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
+        !flushed && typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
       const selRange = readSelectionRange();
       const { range, source } = chooseRange(targetRanges, selRange);
       if (source === "fallback") fallbacks++;
@@ -2143,13 +2143,6 @@ export const mount = (
       // sits under; with no resolvable block there is nothing to hold a line break.
       const caretBlock = blockInfo(lo);
       const multiline = caretBlock !== null && schema.block(caretBlock.type)?.multiline === true;
-      // A PLAIN Enter is a paragraph break whatever inputType the engine chose for it. Chromium
-      // reports Enter in an empty todo item -- caret beside the item's non-editable checkbox -- as
-      // `insertLineBreak` (measured), which this surface refuses as Shift+Enter; the
-      // Enter did nothing and the todo list could not be left. The keydown just before says which
-      // key it really was.
-      const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
-      plainEnterPending = false;
       let intent = intentOf(inputType, payload, lo, hi, multiline);
       const pasting = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation";
 
@@ -2196,21 +2189,20 @@ export const mount = (
         return;
       }
 
-      // intentOf has already turned Enter-inside-a-fence into a newline (it is in the matrix,
-      // where the whole truth about an inputType belongs); what it cannot see is
-      // WHERE in the fence the caret is. On the empty last line the gesture means
-      // "leave", and a split over exactly that newline IS the exit: the split
-      // deletes [lo,hi) and puts a marker in its place, so the empty line
-      // becomes the new block's boundary. No new Intent vocabulary is needed for it.
-      if (multiline && intent.kind === "replace" && intent.text === "\n" && lo === hi && onEmptyLastLine(lo)) {
-        intent = { kind: "split", lo: lo - 1, hi: lo };
-      }
-
-      // Enter and typed text ask their keymaps outside a composition (the DOM is then ahead of the
-      // model). No second signal follows a beforeinput, so a claim leaves the next keystroke alone.
-      const asked = intent.kind === "split" ? "Enter" : asksText && e.inputType === "insertText" && e.data ? `text:${e.data}` : undefined;
-      const commands = asked === undefined || e.isComposing || gate.composing() ? [] : boundTo(asked);
-      if (asked !== undefined && commands.length > 0 && claim(e, selBefore, commands, asked, intent.kind === "split" ? { ...selBefore, lo: intent.lo, hi: intent.hi } : selBefore, false)) return;
+      // Enter asks its keymaps: as `Enter` where it splits, and in a block declared multiline,
+      // where intentOf made it a newline, as `Enter` or (insertLineBreak) `Shift-Enter`. What an
+      // Enter there means beyond a newline (leaving the block, say) is a command's to decide;
+      // unclaimed, the newline lands. Enter asks during a composition too, once the flush above
+      // has brought the model level with the DOM and ended it; while it is still open (the flush
+      // declined) nothing asks. Typed text asks its `text:` keymap only outside a composition
+      // (the DOM is then ahead of the model). No second signal follows a beforeinput, so a claim
+      // leaves the next keystroke alone.
+      const line = multiline && intent.kind === "replace" && intent.text === "\n" ? enterKey : undefined;
+      const typed = asksText && e.inputType === "insertText" && e.data ? `text:${e.data}` : undefined;
+      const asked = intent.kind === "split" ? "Enter" : line ?? typed;
+      const shut = gate.composing() || (asked === typed && e.isComposing);
+      const commands = asked === undefined || shut ? [] : boundTo(asked);
+      if (asked !== undefined && commands.length > 0 && claim(e, selBefore, commands, asked, selBefore, false)) return;
 
       // A paste no handler claimed lands as its plain text, a newline making a block: of the
       // schema's text block under the caret block's parent when that parent (or the top level)
@@ -2618,6 +2610,16 @@ export const mount = (
     };
     const onCompositionEnd = (event: CompositionEvent): void => {
       if (isViewOwnedEvent(event.target)) return;
+      flushComposition();
+      endComposition();
+    };
+    // Commits the composed text, for compositionend and for an Enter that asks its commands while
+    // a composition is open (onInput), so they read a model that holds it. True when the model
+    // and the DOM now agree (committed, or nothing to commit); false when it declined, and the
+    // model is still behind the DOM. It never ends the composition: compositionend always does,
+    // the Enter only on true, so a declined Enter leaves the composition, and the evidence
+    // gathered for it, to compositionend.
+    const flushComposition = (): boolean => {
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
       // so any composition mutation still pending when our commit reconciles would be wiped
@@ -2679,8 +2681,7 @@ export const mount = (
         // model -- the same harmless decline behaviour every other guard in this function
         // uses, not a partial commit.
         crossBlockDeclines++;
-        endComposition();
-        return;
+        return false;
       }
 
       const sel = readSelectionRange();
@@ -2689,7 +2690,7 @@ export const mount = (
       // reaches for by accident. `bailed++` here: "no resolvable
       // selection at compositionend" is exactly as much an unobserved decline as every other
       // `bailed++` site in this file -- it should not read as a silently-handled zero.
-      if (sel === null) { bailed++; endComposition(); return; }
+      if (sel === null) { bailed++; return false; }
 
       // Resolve the composing block via `findBlock` (selection.ts) -- the SAME DOM-node ->
       // block-element walk `domPointToOffset`/`targetRangeToModel` already use internally, not
@@ -2714,8 +2715,7 @@ export const mount = (
       }
       if (resolved === null) {
         crossBlockDeclines++;
-        endComposition();
-        return;
+        return false;
       }
       const { el, entry } = resolved;
 
@@ -2736,8 +2736,7 @@ export const mount = (
       // invariant `dataZKeyOf` reads (every block-child element carries it).
       if (dirtiedDuringComposition.size === 1 && !dirtiedDuringComposition.has(el.getAttribute("data-z") ?? "")) {
         crossBlockDeclines++;
-        endComposition();
-        return;
+        return false;
       }
 
       // STALE-MAP GUARD (a data-loss regression without it). See mapIsStaleFor's
@@ -2750,8 +2749,7 @@ export const mount = (
       // composed text from the DOM too, on top of losing it from the model.
       if (mapIsStaleFor(el, entry)) {
         staleMapDeclines++;
-        endComposition();
-        return;
+        return false;
       }
 
       // THE CARET COMES FROM domPointToOffset (selection.ts), never a second walker. It sums
@@ -2768,8 +2766,7 @@ export const mount = (
         caretOffset = domPointToOffset(ctx.getDoc(), map, sel.startContainer, sel.startOffset);
       } catch {
         bailed++;
-        endComposition();
-        return;
+        return false;
       }
 
       const domText = blockTextOf(entry);
@@ -2784,19 +2781,18 @@ export const mount = (
         // No resolvable block content -- refuse rather than guess. A guessed offset is the
         // caret-teleport failure.
         bailed++;
-      } else {
-        const ops = invertBlockText(ctx.getDoc(), alloc, span.contentStart, modelText, domText);
-        if (ops !== null) {
-          // ONE transaction for the whole net effect, however many hunks: one undo unit, one
-          // authorship stamp. Once the model text equals the DOM text, the DOM caret's offset
-          // within the block IS a model offset -- no hunk arithmetic needed at this point.
-          loop.runExclusive(() => { commitOps(ops, caretOffset); });
-        }
-        // ops === null means modelText === domText already -- composition was a net no-op
-        // (e.g. cancelled), nothing to commit.
+        return false;
       }
-
-      endComposition();
+      const ops = invertBlockText(ctx.getDoc(), alloc, span.contentStart, modelText, domText);
+      if (ops !== null) {
+        // ONE transaction for the whole net effect, however many hunks: one undo unit, one
+        // authorship stamp. Once the model text equals the DOM text, the DOM caret's offset
+        // within the block IS a model offset -- no hunk arithmetic needed at this point.
+        loop.runExclusive(() => { commitOps(ops, caretOffset); });
+      }
+      // ops === null means modelText === domText already -- composition was a net no-op
+      // (e.g. cancelled), nothing to commit.
+      return true;
     };
     hostEl.addEventListener("compositionstart", onCompositionStart);
     hostEl.addEventListener("compositionend", onCompositionEnd);

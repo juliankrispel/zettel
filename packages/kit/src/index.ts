@@ -23,7 +23,7 @@ const kitSchema = schemaOf(kit);
 export { blocks, marks } from "./vocabulary.js";
 export { safeHref } from "./views.js";
 export {
-  bindings, indentListItem, outdentListItem, outdentFirstListItem, leaveEmptyListItem, leftOutOfListItem, joinListItem, joinAfterDetails,
+  bindings, indentListItem, outdentListItem, outdentFirstListItem, leaveMultiline, leaveEmptyListItem, leftOutOfListItem, joinListItem, joinAfterDetails,
   pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink,
   intoList, todoSiblings,
 } from "./keys.js";

@@ -1,4 +1,4 @@
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, combine, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { atBlockEnd, atBlockStart, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
 import { blocks as kitBlocks, marks } from "./vocabulary.js";
 
@@ -201,10 +201,27 @@ export const leftOutOfListItem: Command = (state) => {
   return before === undefined ? null : { selection: { anchor: { block: before.id, offset: before.length } } };
 };
 
-/** Enter at a cursor in an empty list item moves it one level out. */
+// Whether the selection starts in a block declared multiline, where Enter is a line.
+const inLines = (state: EditorState): boolean => state.schema.block(startBlock(state.selection).type)?.multiline === true;
+
+/** Enter or Shift-Enter at a cursor on the empty last line of a block declared multiline (its last
+ *  position a newline, the cursor after it) deletes that newline and makes the schema's text block
+ *  after the block: inside the block's parent when that can hold one, else at the top level. The
+ *  cursor goes to its start. Anywhere else null, so the editor adds the newline. */
+export const leaveMultiline: Command = (state) => {
+  const s = state.selection;
+  if (s.kind !== "cursor" || !inLines(state) || !atBlockEnd(s) || s.block.text.at(-1) !== "\n") return null;
+  const t = state.schema.block(state.schema.textBlock);
+  if (t === undefined) return null;
+  const parent = holdsText(state, s.block.parent) ? s.block.parent : undefined;
+  return combine(deleteText(state, s.block, s.offset - 1, s.offset), split(state, { block: t, parent }));
+};
+
+/** Enter at a cursor in an empty list item moves it one level out. Null in a block declared
+ *  multiline, as for each Enter command below: there Enter is a line. */
 export const leaveEmptyListItem: Command = (state) => {
   const s = state.selection;
-  return s.kind === "cursor" && s.block.type === "list-item" && s.block.isEmpty ? kept(state, outdent(state, s.block)) : null;
+  return s.kind === "cursor" && !inLines(state) && s.block.type === "list-item" && s.block.isEmpty ? kept(state, outdent(state, s.block)) : null;
 };
 
 /** Enter in a list item makes another item of its list, unchecked in a todo list, and the item's
@@ -212,7 +229,7 @@ export const leaveEmptyListItem: Command = (state) => {
  *  any list is left to the plain split. */
 export const splitListItem: Command = (state) => {
   const block = startBlock(state.selection);
-  if (block.type !== "list-item" || block.parent === undefined) return null;
+  if (inLines(state) || block.type !== "list-item" || block.parent === undefined) return null;
   if (block.isEmpty) return state.selection.kind === "cursor" ? null : leave(state, block);
   return split(state, {
     block: listItem, parent: block.parent, takeChildren: true,
@@ -227,7 +244,7 @@ export const splitListItem: Command = (state) => {
  *  climbs out of on the way is the last in its parent; otherwise null. */
 export const leaveContainer: Command = (state) => {
   const s = state.selection;
-  if (s.kind !== "cursor" || !s.block.isEmpty || s.block.children.length > 0) return null;
+  if (s.kind !== "cursor" || inLines(state) || !s.block.isEmpty || s.block.children.length > 0) return null;
   const block = s.block, parent = block.parent;
   if (holdsText(state, block)) return leave(state, block, undefined, holdsText(state, parent) ? parent : undefined);
   if (parent === undefined || !holdsText(state, parent)) return null;
@@ -247,7 +264,7 @@ export const leaveContainer: Command = (state) => {
 export const splitInContainer: Command = (state) => {
   const s = state.selection, block = startBlock(s), t = state.schema.block(state.schema.textBlock);
   const parent = holdsText(state, block) ? block : block.parent;
-  if (t === undefined || parent === undefined || !holdsText(state, parent)) return null;
+  if (t === undefined || inLines(state) || parent === undefined || !holdsText(state, parent)) return null;
   const edit = split(state, { block: t, parent });
   const atStart = parent === block && !block.isEmpty && (s.kind === "range" ? s.start.offset : s.kind === "cursor" ? s.offset : 1) === 0;
   return atStart && edit !== null ? combine(insertBlock(state, { block, offset: 0 }, t, { parent: block }), edit) : edit;
@@ -346,7 +363,8 @@ export const bindings = {
   "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
-  Enter: [leaveEmptyListItem, splitListItem, leaveContainer, splitInContainer],
+  Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, splitInContainer],
+  "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftOutOfListItem],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;

@@ -5,6 +5,7 @@ import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
+import { keymap } from "./commands.js";
 
 // The with-a-view island composition gate below needs a REAL island view
 // (a table's own rendered shell has an interior DOM textContent, unlike the view-less
@@ -324,6 +325,25 @@ test("a composition that dirtied exactly ONE block, but NOT the caret's resolved
   expect(materialize(handle.getDoc())).toBe(before);
   expect(handle.crossBlockDeclines()).toBe(1);
   expect(handle.composedMutations()).toBe(1);
+});
+
+// An Enter with commands bound commits the composed text before asking them. When that commit
+// declines (here the companion guard: the dirtied block is not the caret's), the model is still
+// behind the DOM, so no command is asked, and the composition stays open with its evidence for
+// compositionend: a second Enter asks nothing either.
+test("an Enter whose composition flush declines asks no command and leaves the composition open, for a second Enter too", () => {
+  let calls = 0;
+  handle = mount(root, twoParas(), { peer: "v", keys: [keymap({ Enter: [() => { calls++; return {}; }] })] });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p1.firstChild!.textContent = "twoX";
+  putCaret(p0.firstChild!, 3);
+  const enter = (): void => { p0.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true })); };
+  enter();
+  const first = [calls, handle.compositionState?.composing()];
+  enter();
+  expect([first, [calls, handle.compositionState?.composing()]]).toEqual([[0, true], [0, true]]);
 });
 
 // A DUPLICATE compositionstart mid-composition must not wipe the cross-block accumulator. Some IMEs fire compositionstart TWICE inside one composition

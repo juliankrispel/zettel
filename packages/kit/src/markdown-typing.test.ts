@@ -407,33 +407,42 @@ test("a fence whose language ends a composition with Enter (keydown isComposing,
   expect(shape()).toBe('paragraph "```ts"');
 });
 
-// While a composition is open the DOM is ahead of the model, so no keymap is asked for Enter.
-test("an insertParagraph while the composition is still open does not convert the fence, and the composed text survives", () => {
-  composeThenEnter(para("```"), 3, "ts");
+// While a composition is open the DOM is ahead of the model. An Enter with commands to ask ends
+// the composition first, committing the composed text as compositionend does, and then asks them
+// against the model that holds it. The later compositionend changes nothing, and one undo takes
+// back only the Enter's edit. (Asked without that, splitListItem threw "offset 4 out of range",
+// and the fence converted without the composed text.)
+test("an insertParagraph while the composition is still open commits the composed text, then converts the fence with it", () => {
+  const skips: string[] = [];
+  composeThenEnter(para("```"), 3, "ts", { onSkip: (s) => skips.push(s.detail ?? s.code) });
+  const e = input("insertParagraph");
+  const during = shape();
+  compositionEnd("ts");
+  const after = shape();
+  ed().undo();
+  expect([e.defaultPrevented, during, after, shape(), skips]).toEqual([true, "code lang=ts", "code lang=ts", 'paragraph "```ts"', []]);
+});
+
+test("'```abc' composing 'ts' after the backticks, then insertParagraph while it is open: the composed text is committed and the fence converts with it", () => {
+  const skips: string[] = [];
+  composeThenEnter(para("```abc"), 3, "ts", { onSkip: (s) => skips.push(s.detail ?? s.code) });
   input("insertParagraph");
   const during = shape();
   compositionEnd("ts");
-  expect([during, shape()]).toEqual(['paragraph "```"', 'paragraph "```ts"']);
+  const after = shape();
+  ed().undo();
+  expect([during, after, shape(), skips]).toEqual(['code lang=ts "abc"', 'code lang=ts "abc"', 'paragraph "```tsabc"', []]);
 });
 
-// Older than this slice, with any keys: core's own split reads the model at the DOM's offset,
-// which the composition has moved, and the composed text is lost.
-test("LIMIT (core, older than this slice): '```abc' composing 'ts' after the backticks, then insertParagraph while it is open: nothing converts, but core splits at the stale offset and the composed text is lost", () => {
-  composeThenEnter(para("```abc"), 3, "ts");
-  input("insertParagraph");
-  compositionEnd("ts");
-  expect(shape()).toBe('paragraph "```ab"\nparagraph "c"');
-});
-
-// Before fix round 1, splitListItem was asked here at the stale offset and threw ("offset 4 out of
-// range"), skipped and reported.
-test("Enter with a composition open in a list item asks no keymap: prevented, nothing reported, the composed text kept", () => {
+test("Enter with a composition open in a list item commits the composed text, then makes another item", () => {
   const skips: string[] = [];
   composeThenEnter(doc(marker(L, "list"), ...block(I, "list-item", "ab", L)), 2, "c", { onSkip: (s) => skips.push(s.detail ?? s.code) });
   const e = input("insertParagraph");
   const during = shape();
   compositionEnd("c");
-  expect([e.defaultPrevented, during, shape(), skips]).toEqual([true, 'list\n  list-item "ab"', 'list\n  list-item "abc"', []]);
+  const after = shape();
+  ed().undo();
+  expect([e.defaultPrevented, during, after, shape(), skips]).toEqual([true, 'list\n  list-item "abc"\n  list-item', 'list\n  list-item "abc"\n  list-item', 'list\n  list-item "abc"', []]);
 });
 
 test("a host passing keys: defaultKeys gets no conversion: the space is typed", () => {

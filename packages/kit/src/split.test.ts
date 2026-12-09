@@ -394,6 +394,40 @@ test("Enter in an empty top-level list item makes the schema's text block", () =
   expect(newBlock()).toEqual({ type: "line", parent: "root" });
 });
 
+// A block declared multiline takes Enter as a line: no list or container command splits it, so a
+// code block inside a list item or a details gets a newline (a quote cannot hold one). Only leaveMultiline, on its empty
+// last line, leaves it.
+for (const [where, d, at, before, after] of [
+  ["a list item", doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(P("k"), "code", {}, A), text(P("k", 1), "xy"),
+  ), 5, 'list\n  list-item "a"\n    code "xy"', 'list\n  list-item "a"\n    code "x\ny"'],
+  ["a details", doc(
+    marker(D, "details"), text(P("d", 1), "W"),
+    marker(P("k"), "code", {}, D), text(P("k", 1), "xy"),
+  ), 4, 'details "W"\n  code "xy"', 'details "W"\n  code "x\ny"'],
+] as const) {
+  test(`Enter mid-line in a code block inside ${where} adds a newline`, () => {
+    start(d);
+    expect(shape()).toBe(before);
+    select(at);
+    expect(enter().defaultPrevented).toBe(true);
+    expect([shape(), h().selectionOffsets()]).toEqual([after, { from: at + 1, to: at + 1 }]);
+  });
+}
+
+test("Enter in an empty code block inside a list item adds a newline", () => {
+  start(doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(P("a", 1), "a"),
+    marker(P("k"), "code", {}, A),
+  ));
+  select(4);
+  expect(enter().defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "a"\n    code "\n"', { from: 5, to: 5 }]);
+});
+
 test("Enter in a details summary opens the details", async () => {
   start(doc(marker(D, "details"), text(P("d", 1), "Why"), marker(P("x"), "paragraph", {}, D), text(P("x", 1), "x")));
   select(4);

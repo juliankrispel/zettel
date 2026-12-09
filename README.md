@@ -226,7 +226,7 @@ export const save = (editor: Editor): { html: string; markdown: string } => ({
 });
 ```
 
-The kit's Enter and Backspace already act in a block of yours. Enter at the end of a block that may hold paragraphs, like the callout, puts an empty paragraph inside it, and Enter in its middle moves the rest of its text into a paragraph inside it; in a block that holds no blocks, that paragraph goes after it. Backspace at the start of a block joins its text onto the block before. To do otherwise, bind your own commands before `kit.keys`. `packages/kit/src/host-block-keys.test.ts` shows each case.
+The kit's Enter and Backspace already act in a block of yours. Enter at the end of a block that may hold paragraphs, like the callout, puts an empty paragraph inside it, and Enter in its middle moves the rest of its text into a paragraph inside it; in a block that holds no blocks, that paragraph goes after it. In a block declared `multiline`, Enter and Shift-Enter add a line, and on its empty last line `leaveMultiline` deletes that line and puts a paragraph after the block; without the kit's keys they only add a line. Backspace at the start of a block joins its text onto the block before. To do otherwise, bind your own commands before `kit.keys`. `packages/kit/src/host-block-keys.test.ts` shows each case.
 
 What the kit's blocks may contain, as `schemaOf(kit)` reads it; `packages/kit/src/readme-contains.test.ts` keeps this table true. No kit block lists a block of yours by name, so with the kit's blocks yours sit at the top level, or inside one of your own; a block of yours whose `group` is a kit block's name also goes wherever that block may:
 

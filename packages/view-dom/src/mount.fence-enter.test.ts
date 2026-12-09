@@ -282,6 +282,27 @@ test("Enter after a fence's line break with a figure after the caret adds a line
     .toEqual(["ab\n\n", ["code", "paragraph"], { from: 5, to: 5 }]);
 });
 
+test("Shift+Enter on the empty last line of a fence leaves it, alone or as a keydown then its beforeinput, once", () => {
+  expect(gesture(fenceDoc("a\n", "after"), 3, 3, "insertLineBreak")).toEqual([" a  after", ["code", "paragraph", "paragraph"], { from: 3, to: 3 }, " a\n after", { from: 3, to: 3 }]);
+  handle?.destroy();
+  handle = mount(root, fenceDoc("a\n", "after"), { peer: "v" });
+  handle.debugWriteSelection({ lo: 3, hi: 3 });
+  const down = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(down);
+  const e = fire("insertLineBreak");
+  expect([materialize(handle.getDoc()), shape(handle.getDoc()), down.defaultPrevented, e.defaultPrevented]).toEqual([" a  after", ["code", "paragraph", "paragraph"], true, true]);
+});
+
+// Core knows no "empty last line": leaving a block declared multiline is a command's (the kit's
+// leaveMultiline). With no keys, Enter there is a newline like any other in the block.
+test("with no keys, Enter on the empty last line of a fence adds a newline and the fence stays one block", () => {
+  handle = mount(root, fenceDoc("a\n", "after"), { peer: "v", keys: [] });
+  handle.debugWriteSelection({ lo: 3, hi: 3 });
+  const e = fire("insertParagraph");
+  expect([materialize(handle.getDoc()), shape(handle.getDoc()), handle.selectionOffsets(), e.defaultPrevented])
+    .toEqual([" a\n\n after", ["code", "paragraph"], { from: 4, to: 4 }, true]);
+});
+
 test("Shift+Enter in a paragraph is still refused, as it always was", () => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab")), { peer: "v" });
   caretAt(2);
