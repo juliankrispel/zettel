@@ -7,7 +7,7 @@ import {
   sumTree, pid, text, marker, turnInto, spliceAt, applyOp,
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
-import { setProjPhases, resetProjPhases, projPhaseTimings, type ProjPhaseTimings } from "@zettel/projection";
+import { setProjPhases, resetProjPhases, projPhaseTimings, type ProjPhaseTimings } from "@zettel/projection/testing";
 import { addMark, projector, removeMark } from "@zettel/test-islands/bound";
 
 const mulberry32 = (seed: number): (() => number) => {

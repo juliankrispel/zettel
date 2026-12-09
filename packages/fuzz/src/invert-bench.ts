@@ -25,9 +25,9 @@
 // Run: `pnpm -w exec tsx packages/fuzz/src/invert-bench.ts`
 import {
   pid, sumTree, text, marker, tx, createAllocator,
-  debugBuildTreeCount, debugResetBuildTreeCount,
   type Doc, type Op, type Transaction,
 } from "@zettel/model";
+import { debugBuildTreeCount, debugResetBuildTreeCount } from "@zettel/model/testing";
 import { addMark, invert, removeMark } from "@zettel/test-islands/bound";
 
 // ── deterministic PRNG (mulberry32) — same convention as the other bench scripts ────

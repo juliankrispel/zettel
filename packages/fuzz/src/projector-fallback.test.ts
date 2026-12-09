@@ -20,10 +20,11 @@
 // 1 to n recomputes never enters a fallback at all.
 import { expect, test } from "vitest";
 import {
-  apply, fallbackCollector, indent, marker, pid, spliceAt, sumTree, text, tx,
+  apply, indent, marker, pid, spliceAt, sumTree, text, tx,
   type Chunk, type Doc, type Fallback, type Run, type RunStore,
 } from "@zettel/model";
-import { debugSetFallbackSinkForTest } from "@zettel/projection";
+import { fallbackCollector } from "@zettel/model/testing";
+import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
 import { projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";

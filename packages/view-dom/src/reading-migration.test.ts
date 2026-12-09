@@ -81,9 +81,10 @@
 // certifying less than its own header claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import {
-  doc, pid, text, marker, inlineObject, sumTree, materialize, readingOf, debugSetReadingFallbackSinkForTest,
+  doc, pid, text, marker, inlineObject, sumTree, materialize, readingOf,
   type Doc, type Run, type RunStore, type PositionId, type Chunk,
 } from "@zettel/model";
+import { debugSetReadingFallbackSinkForTest } from "@zettel/model/testing";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 

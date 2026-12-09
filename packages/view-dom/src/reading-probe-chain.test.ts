@@ -19,7 +19,8 @@
 // only be satisfied by the chain actually being folded, because an unhinted batch's misses grow
 // one-for-one with the roots it moves.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, readingOf, debugSetReadingFallbackSinkForTest, fallbackCollector } from "@zettel/model";
+import { doc, marker, text, pid, materialize, readingOf } from "@zettel/model";
+import { debugSetReadingFallbackSinkForTest, fallbackCollector } from "@zettel/model/testing";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { toggleList } from "@zettel/kit";

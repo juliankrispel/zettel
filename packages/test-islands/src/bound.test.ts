@@ -1,11 +1,11 @@
 // bound.ts reaches the real functions through package specifiers resolved from this package; a
 // test imports them by relative path. Both must be ONE module instance, or a test and the bound
 // call would each hold their own copy of a package: asserted by reference, a function of each
-// package bound.ts imports, the deep segment import and the kit's markdown by `.ts` spelling included.
+// package bound.ts imports, segment through projection's testing subpath and the kit's markdown by `.ts` spelling included.
 import { expect, test } from "vitest";
 import * as M from "@zettel/model";
 import * as P from "@zettel/projection";
-import { segment } from "@zettel/projection/src/segment.js";
+import { segment } from "@zettel/projection/testing";
 import * as C from "@zettel/editor-core";
 import * as V from "@zettel/view-dom";
 import * as E from "@zettel/editor";

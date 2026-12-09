@@ -4,19 +4,27 @@ export * from "./props.js";
 export * from "./runs.js";
 export * from "./store.js";
 export * from "./array-store.js";
-export * from "./sumtree.js";
-export * from "./id-hamt.js";
+// sumtree, id-hamt, ops, reading and fallback also export counters and sinks for tests: those
+// leave through ./testing.ts, so these four are listed by name.
+export { sumTree, type Summary, type Built } from "./sumtree.js";
+export { emptyIdMap, idMapFromEntries, type IdMap } from "./id-hamt.js";
 export * from "./doc.js";
-export * from "./reading.js";
+export {
+  islandReadingOf, recordHint, readingOf,
+  type BlockSpan, type BlockInfo, type TopLevelIsland, type IslandReading, type Reading, type HintLink,
+} from "./reading.js";
 export * from "./reading-index.js";
 export * from "./islands.js";
 export * from "./resolve-island.js";
 export * from "./fixtures.js";
 export * from "./anchor.js";
 export * from "./marks.js";
-export * from "./ops.js";
+export {
+  applyOp, livenessKeys, spliceRunsWith, spliceRuns, spliceAt, revive,
+  type InsertRef, type Splice, type MarkChange, type Op, type LivenessKeys,
+} from "./ops.js";
 export * from "./skip.js";
-export * from "./fallback.js";
+export type { Fallback, FallbackSink } from "./fallback.js";
 export * from "./transaction.js";
 export { highClock, propsIds } from "./high-clock.js";
 export * from "./mark-invert.js";

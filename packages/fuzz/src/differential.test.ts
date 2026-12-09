@@ -4,10 +4,10 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
-  arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength, hashKeyForTest,
-  debugLiveIslandLeafVisits, debugResetLiveIslandLeafVisits, deserialize, serialize,
+  arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength, deserialize, serialize,
   type Doc, type IslandRun, type PositionId, type Run, type RunStore, type IdMap,
 } from "@zettel/model";
+import { debugLiveIslandLeafVisits, debugResetLiveIslandLeafVisits, hashKeyForTest } from "@zettel/model/testing";
 import { project } from "@zettel/test-islands/bound";
 import { differential, makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 import { buildAgedRecord } from "./aged-record.js";

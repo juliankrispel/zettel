@@ -24,12 +24,11 @@
 // sumtree.test.ts:481's fixture-then-edit sequence relies on. Audit note 10's two named gaps (an
 // ordinary typing burst; a range-delete-with-insert at a chunk seam) are closed below by name.
 import { expect, test } from "vitest";
+import { arrayStore, marker, pid, sumTree, text, type Doc, type Fallback, type PositionId, type Run, type RunStore } from "@zettel/model";
 import {
-  arrayStore, debugBuildTreeCount, debugLivenessKeyCount, debugResetBuildTreeCount,
-  debugResetLivenessKeyCount, debugSetFallbackSinkForTest,
-  fallbackCollector, marker, pid, sumTree, text,
-  type Doc, type Fallback, type PositionId, type Run, type RunStore,
-} from "@zettel/model";
+  debugBuildTreeCount, debugLivenessKeyCount, debugResetBuildTreeCount, debugResetLivenessKeyCount,
+  debugSetFallbackSinkForTest, fallbackCollector,
+} from "@zettel/model/testing";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 

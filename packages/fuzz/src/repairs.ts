@@ -1,6 +1,5 @@
 import { indent, tx, pid, type Doc, type Op, type Path, type PositionId, type Schema, type Transaction } from "@zettel/model";
-import { resolveParent, type RawBlock } from "@zettel/projection/src/corrections.js";
-import { segment } from "@zettel/projection/src/segment.js";
+import { resolveParent, segment, type RawBlock } from "@zettel/projection/testing";
 import { kitSchema } from "@zettel/test-islands/bound";
 
 // The transactions that would rewrite a document's stored structure to the one `project` reads:

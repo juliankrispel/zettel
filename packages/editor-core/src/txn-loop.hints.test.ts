@@ -9,9 +9,9 @@
 // chain was folded, and a non-empty one names which path was taken instead.
 import { expect, test } from "vitest";
 import {
-  doc, marker, text, pid, tx, spliceAt, turnInto, readingOf, fallbackCollector,
-  debugSetReadingFallbackSinkForTest, debugMemoStateForTest, recomputeIndex, type Doc,
+  doc, marker, text, pid, tx, spliceAt, turnInto, readingOf, recomputeIndex, type Doc,
 } from "@zettel/model";
+import { debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector } from "@zettel/model/testing";
 import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const base = (): Doc => doc(

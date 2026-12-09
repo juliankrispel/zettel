@@ -5,7 +5,7 @@
 // not import this module: rule 2 of scripts/schema-is-explicit.test.ts fails if one does.
 import * as M from "@zettel/model";
 import * as P from "@zettel/projection";
-import { segment as segmentWith } from "@zettel/projection/src/segment.js";
+import { segment as segmentWith } from "@zettel/projection/testing";
 // Not exported by the package (its `exports` field names the index and `./island-view` only).
 import { reconcile as reconcileWith } from "../../view-dom/src/reconcile.js";
 import * as C from "@zettel/editor-core";

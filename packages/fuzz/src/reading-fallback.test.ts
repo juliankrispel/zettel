@@ -17,10 +17,10 @@
 // of `packages/fuzz`.
 import { test, expect } from "vitest";
 import {
-  readingOf, recordHint, debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector,
-  recomputeIndex, pid, text, marker, spliceAt, apply, tx, turnInto,
+  readingOf, recordHint, recomputeIndex, pid, text, marker, spliceAt, apply, tx, turnInto,
   type Doc, type HintLink,
 } from "@zettel/model";
+import { debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector } from "@zettel/model/testing";
 import { createTxnLoop } from "@zettel/test-islands/bound";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
