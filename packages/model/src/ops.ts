@@ -7,7 +7,7 @@ import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
 import type { Skip, SkipSink } from "./skip.js";
-import { carryReadings } from "./scoped-reading.js";
+import { carryIndex } from "./index-carry.js";
 import { idOfPositionInRun, outOfOrder } from "./insert-order.js";
 import { findIsland } from "./resolve-island.js";
 import { ownSlot } from "./own-slot.js";
@@ -52,14 +52,14 @@ export type Op = Splice | MarkChange;
 // its `livenessId` so the liveness register compares clock first, name second.
 export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc => {
   const placed = op.op === "splice" && !op.path?.length ? placeSplice(doc, op, onSkip) : op;
-  return placed === undefined ? doc : carryReadings(doc, applyOpUncached(doc, placed, onSkip, clock), placed);
+  return placed === undefined ? doc : carryIndex(doc, applyOpUncached(doc, placed, onSkip, clock), placed);
 };
 
 const at = (id: PositionId): string => `${id.peer}@${id.counter}`;
 
 // The splice as it will apply, or undefined when it is refused. Placement is resolved here,
 // not in the store, so a sibling longer than one store leaf is stepped over whole, and
-// `carryReadings` sees the anchor actually used.
+// `carryIndex` sees the anchor actually used.
 const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefined => {
   const report = (code: Skip["code"], detail: string): void => onSkip?.({ code, detail });
   const content = op.insert?.content ?? [];

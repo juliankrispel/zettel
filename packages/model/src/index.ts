@@ -31,6 +31,5 @@ export * from "./mark-invert.js";
 export * from "./history.js";
 export * from "./canonical-json.js";
 export * from "./serialize.js";
-export * from "./scoped-reading.js";
 export * from "./block-reading.js";
 export * from "./schema.js";

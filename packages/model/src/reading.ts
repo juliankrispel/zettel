@@ -1,5 +1,5 @@
 import { blockContent } from "./block-reading.js";
-import { scopedReading } from "./scoped-reading.js";
+import { carriedIndex, keepIndex } from "./index-carry.js";
 // THE READING API. Keypress-reachable layers receive a `Reading`, not a `Doc`.
 //
 // `Reading` structurally lacks runs(), chunks() and markOps, and there is no path from a Reading
@@ -170,7 +170,7 @@ export interface Reading extends IslandReading {
   hasChildren(parentId: PositionId): boolean;
 }
 
-const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => scopedReading(doc, "model:islands", ["island-membership"], () => Object.freeze(
+const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => Object.freeze(
   [...doc.store.liveIslands()].map((run) => Object.freeze({
     // Clone as well as freeze: a plain PositionId is mutable at runtime despite its readonly
     // TypeScript fields. Returning the run's own object would let a cast mutate store content
@@ -178,7 +178,7 @@ const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => scopedReading
     id: Object.freeze({ ...run.id }),
     islandType: run.islandType,
   })),
-));
+);
 
 // The island query needs the SumTree's structural summary, not Reading's marker/mark index.
 // Keeping this constructor narrow prevents an island-free mount from eagerly recomputing that
@@ -478,9 +478,10 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 // the failure mode it guards -- landing on the milestone's own headline. Until a counter watches
 // it, this comment and the migration gate's exception paragraph are the whole of the disclosure.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
-  const state = scopedReading(doc, "model:marker-index", ["structure", "marks"], () => indexForUncached(doc, hint));
-  // Keep the existing hint seam anchored on the state readers actually consumed, including
-  // versions whose only change was text and whose structural fold therefore survived.
+  const state = carriedIndex(doc) ?? indexForUncached(doc, hint);
+  keepIndex(doc, state);
+  // Keep the hint seam anchored on the state readers actually consumed, including
+  // versions whose only change was text and whose index was therefore carried.
   memo.set(doc.store, { markOps: doc.markOps, state });
   return state;
 };
