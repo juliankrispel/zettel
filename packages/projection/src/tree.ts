@@ -16,10 +16,8 @@ export interface BlockNode {
    */
   readonly attrs?: Readonly<Record<string, unknown>>;
   /**
-   * The passage a named write REMOVED, shown by a diff reading at the boundary it used to hold.
-   *
-   * Absent everywhere else: the live reading has no such block, and neither does `showDeleted`,
-   * whose contract is text with markers skipped.
+   * A block one of `ProjectOpts.changes`' writes removed, shown where it was. Absent in every
+   * other reading, `showDeleted` included.
    */
   readonly removed?: true;
   /**

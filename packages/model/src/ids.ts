@@ -61,10 +61,8 @@ export interface Allocator {
   readonly peer: PeerId;
   /** `n` new ids of `peer`. */
   alloc(n: number): PositionId[];
-  /** `observe`: bump this allocator's high-water mark past `id`'s counter WITHOUT minting anything,
-   *  whatever peer `id` belongs to. Every id `alloc(n)` mints after this call has counter >
-   *  `id.counter`, so it outranks `id` by `rankCompare` (the insert order) and, for a same-peer id,
-   *  by `pidCompare` when clocks tie. */
+  /** Moves this allocator past `id`, of any peer, minting nothing: every id `alloc` makes after
+   *  it has a higher counter. A host calls it with the ids it receives from other peers. */
   observe(id: PositionId): void;
 }
 

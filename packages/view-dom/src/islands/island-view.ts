@@ -20,10 +20,9 @@ import type { IslandNode } from "@zettel/projection";
 // Each entry's view is typed by what its definition declares (`A`, `P`, `V`); the default type
 // arguments hold any entry of the kind, so one `View[]` holds them all.
 
-/** What a view's `render` needs to build its DOM shell WITHOUT importing a render.ts
- *  internal (Pin 1 — the reference module never escapes its package): the `data-z` key
- *  format, `slot`, through which core paints a slot's blocks, `blocks`, and `setAttr`, handed in
- *  by render.ts (the sole caller). */
+/** What an island's view is handed beside the island: `slot` to paint a slot's blocks into an
+ *  element, `blocks` to read a slot's block ids, `setAttr` to change the island's attributes from
+ *  the view's own handlers, and whether it is drawn for an editor. */
 export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
   readonly zid: (id: PositionId) => string; // the `data-z` key format (peer:counter)
   /** Paints slot `key` into `el`, replacing its children. By default `el` also becomes the slot's
