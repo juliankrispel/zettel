@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-// Transactions IN (the mount transaction seam, Task 4): `MountHandle.applyExternal`
+// Transactions IN (the mount transaction seam): `MountHandle.applyExternal`
 // integrates a peer's transaction(s) into the local doc -- apply, re-render ONCE, preserve
-// the local caret (via Task 3's anchor snapshot/restore), advance the id clock (Pin 1), and
+// the local caret (via the anchor snapshot/restore), advance the id clock (clock dominance), and
 // add NO History entry (no undo unit, `onCommit` does NOT fire -- no echo). `subscribe`'s bare
-// change-ping DOES fire (the UI must repaint). See docs/superpowers/specs/
-// 2026-07-24-mount-transaction-seam-design.md.
+// change-ping DOES fire (the UI must repaint).
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   doc, marker, text, pid, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf,
@@ -128,7 +127,7 @@ test("bulk: applyExternal([t1..tN]) integrates all N in order with exactly ONE r
 
 test("Pin 1: applyExternal advances the clock so a later local undo's counter-op dominates a same-peer remote op it overlaps", () => {
   // Both the local mount AND the "remote" transaction below use peer "user" -- the
-  // realistic same-user, multiple-device/session scenario Pin 1 protects: absent
+  // realistic same-user, multiple-device/session scenario clock dominance protects: absent
   // clock-advance, the two allocators' counters collide/underrank each other, and
   // the cross-peer LWW asymmetry doesn't apply (same peer -> pure counter compare).
   handle = mount(root, oneBlockDoc("hello"), { peer: "user" });
@@ -160,7 +159,7 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
   const undoMarkOps = undoTxn!.ops.filter((op): op is MarkChange => op.op === "mark" && op.markOp.type === "bold");
   expect(undoMarkOps.length).toBeGreaterThan(0);
   // The undo's fresh counter-op(s) must OUTRANK (pidCompare > 0) the remote op they
-  // neutralize -- this is the LWW-dominance guarantee Pin 1 exists to preserve. (localMarkId
+  // neutralize -- this is the LWW-dominance guarantee the clock advance exists to preserve. (localMarkId
   // is asserted too, as a sanity check that the undo really is inverting THIS edit.)
   expect(localMarkId).toEqual(pid("user", 1));
   for (const op of undoMarkOps) expect(pidCompare(op.markOp.id, remoteMarkId)).toBeGreaterThan(0);
@@ -177,7 +176,7 @@ test("Pin 1 (island attribute ids): applyExternal observes the id of an attribut
   // local allocator: peer "user", starts at 1
   handle = mount(root, baseDoc, { peer: "user", views: builtinIslandsForTest, schema: testSchema });
 
-  // A same-peer remote op (another session of the SAME user, mirroring the Pin 1 test
+  // A same-peer remote op (another session of the SAME user, mirroring the clock-dominance test
   // above) whose setFlag MINTS a fresh id at a counter far ahead of the local
   // allocator's high-water (1). The island's own id (ISLAND, peer "t") never touches the
   // "user" allocator -- only the mark's id does.

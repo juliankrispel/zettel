@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Defect A: selection DIRECTION. The DOM's Selection carries anchor/focus; a Range is
+// Selection DIRECTION. The DOM's Selection carries anchor/focus; a Range is
 // normalized start<=end by spec. Reading through getRangeAt(0) destroys direction before
 // anything downstream can see it. jsdom 25 models this faithfully:
 //   s.setBaseAndExtent(t,5,t,2) -> anchorOffset=5 focusOffset=2, range start=2 end=5
@@ -51,14 +51,10 @@ test("a COLLAPSED caret is never backward", () => {
   expect(handle.selectionOffsets()).toEqual({ from: 5, to: 5 });
 });
 
-// Task 4: the WRITE seam. `writeSelection` is the one function that puts a `Sel` back into the
+// The WRITE seam. `writeSelection` is the one function that puts a `Sel` back into the
 // DOM; these two drive it DIRECTLY via `debugWriteSelection`, not through the anchor round-trip
-// (`debugSnapshotCaretAsAnchor`/`debugRestoreCaretFromAnchor`) the brief originally sketched.
-// That round-trip still rebuilds a flag-less `Sel` -- `restoreCaretFromAnchor`'s `resolveAnchor`
-// pair carries no `backward` field yet, that's Task 5's job (Pin 2) -- so routing through it
-// would make this test unable to pass until Task 5 lands, for a reason that has nothing to do
-// with whether writeSelection itself preserves direction. Driving writeSelection directly
-// isolates exactly the seam Task 4 owns.
+// (`debugSnapshotCaretAsAnchor`/`debugRestoreCaretFromAnchor`), which is tested separately
+// below. Driving writeSelection directly isolates whether it alone preserves direction.
 test("a BACKWARD Sel round-trips through writeSelection backward", () => {
   handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
@@ -80,15 +76,15 @@ test("a Sel with NO flag writes forward", () => {
   expect(s.anchorOffset).toBeLessThan(s.focusOffset);
 });
 
-// Task 5 (Pin 2): the ANCHOR ROUND-TRIP. `snapshotCaretAsAnchor` names a selection by anchor
+// The ANCHOR ROUND-TRIP. `snapshotCaretAsAnchor` names a selection by anchor
 // (position id + bias), not by offset, so it can re-resolve to the same logical characters
 // after an edit shifts everything around it -- that's the whole reason this primitive exists
 // (see mount.caret-anchor.test.ts's three-row gate). Direction has to survive that same
 // journey: a snapshot taken while backward must restore backward even after an intervening
 // edit, not just in a same-doc round-trip that wouldn't exercise the anchor machinery at all.
 //
-// The brief for this task sketched `handle.insertText(1, "XY")` to produce the intervening
-// edit, but `MountHandle.insertText` takes only a string and inserts at the LIVE selection --
+// `handle.insertText(1, "XY")` cannot produce the intervening
+// edit: `MountHandle.insertText` takes only a string and inserts at the LIVE selection --
 // there is no offset-taking overload. Producing an edit at a specific offset without disturbing
 // the selection this test is about to snapshot means going through `dispatch(spliceAt(...))`,
 // the same primitive mount.caret-anchor.test.ts uses for its three-row gate.

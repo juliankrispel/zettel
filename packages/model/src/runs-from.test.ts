@@ -20,7 +20,7 @@ for (const [name, make] of backends) {
     const got = [...s.runsFrom(pid("a", 5))];
     expect(got.map((r) => r.kind)).toEqual(["marker", "text"]);
     // `Run` is a union and TextRun carries no `.id` (only `.startId`), so `got[0]!.id` doesn't
-    // type-check as written in the brief -- narrow on `kind` first (already asserted above).
+    // type-check -- narrow on `kind` first (already asserted above).
     const first = got[0]!;
     if (first.kind === "text") throw new Error("unreachable: kind asserted marker above");
     expect(first.id).toEqual(pid("a", 5));
@@ -40,12 +40,12 @@ for (const [name, make] of backends) {
 }
 
 // Boundedness: the entire reason runsFrom exists (see store.ts's doc comment) is that arriving
-// at a far-away run costs O(log n)/leaf-local work, not O(record). A content-only equality check
+// at a far-away run costs O(log n)/leaf-local work, not O(document). A content-only equality check
 // (the fuzz differential's runsFrom self-consistency check) cannot prove this: a regression that
 // scans every leaf from 0 before arriving at `id`'s leaf is OUTPUT-identical to arriving directly
 // (the generator's own `started` skip-guard discards every run before the true one either way),
 // so only a leaf-visit COUNT can catch it. See sumtree.ts's `debugRunsFromLeafVisits` doc comment
-// for the full argument, and the task report for the measured proof (the brief's literal mutation
+// for the full argument. Measured: the mutation
 // — yield from leaf 0 instead of `from` — passes the content differential unchanged, 0/27 red,
 // and only THIS test catches it).
 test("sumTree: runsFrom arrives at a far leaf in O(1) leaf visits, not O(leaves)", () => {

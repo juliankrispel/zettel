@@ -8,7 +8,7 @@ import { mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 import { kit } from "@zettel/kit";
 
-// Task 6 (editable-table-cells slice): a beforeinput inside a `ce=true` <td>
+// A beforeinput inside a `ce=true` <td>
 // cell host lifts a PATH-PREFIXED op onto the ONE outer doc, so a cell edit is
 // a splice in the cell's slot (docAtPath), the top-level offset space still
 // counts the whole table as one opaque position, the cell's <td> interior
@@ -295,7 +295,7 @@ test("cross-host undo restores the caret into the OWNING host: type in cell A, o
   expect(handle.escapes()).toBe(0);
 });
 
-// Cross-cell burst-continue guard (final-review blocker): the per-binding
+// Cross-cell burst-continue guard: the per-binding
 // burst trackers (`lastGroup`/`lastBlock`/`lastCaretAfter`) are NOT reset when
 // focus leaves a binding, so cell B can still believe it is mid-burst even
 // after cell A committed in between. WITHOUT the `tailOwnedByMe` guard, coming

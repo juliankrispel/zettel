@@ -6,12 +6,12 @@
 // `txn-loop.purity.test.ts`'s grep gate, which enforces the arrow points one way).
 //
 // Owns: the authoritative `Doc`, the `History`, the session `Allocator`, `commit(txn,
-// origin)` (apply + clock-advance via `alloc.observe` -- Pin 1, symmetric with
+// origin)` (apply + clock-advance via `alloc.observe` -- clock dominance, symmetric with
 // `applyExternal` below, load-bearing for `dispatch`'s caller-built ops -- + history + the
 // queued onCommit notify), whole-editor `undoRedo`, the `onCommit` listener set + its
 // drain, the re-entrancy queue (`runExclusive`), and `applyExternal`'s semantics (apply
 // every txn's ops in order onto the ONE doc, advance the allocator's clock past every id
-// the ops carry via `alloc.observe` -- Pin 1 -- and add NO History entry).
+// the ops carry via `alloc.observe` -- clock dominance -- and add NO History entry).
 //
 // What does NOT live here, on purpose: rendering (syncDom/reconcile), the caret/text-
 // cursor snapshot (reading the platform's live text cursor is a DOM concern), and the
@@ -53,7 +53,7 @@ import {
 export type CommitOrigin = "edit" | "dispatch" | "undo" | "redo";
 
 // The caret/selection snapshot `applyExternal` preserves across a batch of integrated
-// transactions (amendment 3): an ANCHOR pair, not raw offsets -- `Anchor` (from
+// transactions: an ANCHOR pair, not raw offsets -- `Anchor` (from
 // `@zettel/model`) re-resolves to the same logical character after an edit shifts
 // offsets around it. Reading/writing the live text cursor to produce/consume one of
 // these stays in mount.ts; this module only ever carries the anchor value through.
@@ -62,8 +62,7 @@ export interface CaretAnchorSpan {
   hi: Anchor;
 }
 
-// The DOM layer's hooks into `applyExternal` (mount-transaction-seam design doc,
-// "Grounding to confirm in the plan (amendment 3)"): all three are optional so a
+// The DOM layer's hooks into `applyExternal`: all three are optional so a
 // DOM-free caller (a future headless host, or a test exercising the loop directly) can
 // omit caret handling and rendering entirely. `snapshotCaret` reads the live text cursor
 // as an anchor BEFORE any integration; `afterApply` re-renders every live host against
@@ -98,7 +97,7 @@ export interface TxnLoop {
   // `history.ts` just appended for `onCommit`, tagged with this call's own origin.
   undoRedo(kind: "undo" | "redo"): boolean;
   // The Lamport clock the next local transaction is stamped with: one past the current doc's
-  // high-water mark (`highClock`), so a local write outranks every stamp this seat has seen --
+  // high-water mark (`highClock`), so a local write outranks every stamp this peer has seen --
   // capped at `MAX_CLOCK`, where a local write ties on clock and the name decides.
   // `commit` and `undoRedo` stamp with it; a view that trial-applies a not-yet-committed
   // transaction to learn offsets stamps the trial with it too, so the trial and the commit agree.
@@ -121,13 +120,13 @@ export interface TxnLoop {
   // `() => void`; this module never inspects what it does, so wrapping a DOM-touching
   // mount-level call costs nothing here.
   runExclusive(fn: () => void): void;
-  // Transactions IN (Task 4): integrate a peer's transaction(s) into the local
+  // Transactions IN: integrate a peer's transaction(s) into the local
   // doc. Applies every txn's ops, IN THE ORDER GIVEN (the caller's causal contract), to
   // the ONE authoritative doc, accumulating all of them before the single `afterApply`
   // hook at the end (a client catching up on hundreds of queued txns after reconnect must
   // not pay hundreds of renders). Adds NO History entry -- per-user undo (the
   // collaborative-undo policy) undoes only the local user's own edits, never a peer's.
-  // But bypassing History must NOT bypass the id clock (Pin 1, load-bearing): every op id
+  // But bypassing History must NOT bypass the id clock (load-bearing): every op id
   // integrated here is fed to the allocator's `observe`, so the next id it mints outranks
   // it -- see `idsInOp`'s doc comment below for why this must
   // include ids nested inside an inserted island's opaque props and slots, not just an op's
@@ -138,7 +137,7 @@ export interface TxnLoop {
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
   // THE READING HINT CHAIN, drained. Every txn this loop has APPLIED since the last drain, in
   // apply order -- hand it to `readingOf(loop.getDoc(), loop.takeHints())` and a Reading miss is
-  // repaired by folding those txns instead of re-walking the record. `undefined` means "no usable
+  // repaired by folding those txns instead of re-walking the doc. `undefined` means "no usable
   // chain": nothing was applied, or the chain outgrew its 64-link bound and was dropped.
   //
   // Draining is DESTRUCTIVE. A chain nobody consumed is dropped rather than retained: it is a
@@ -151,7 +150,7 @@ export interface TxnLoop {
   observeIds(txn: Transaction | readonly Transaction[]): void;
 }
 
-// Pin 1 support (clock-advance): every PositionId an `Op` directly carries -- a
+// Clock advance: every PositionId an `Op` directly carries -- a
 // splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's own id --
 // plus the islandId of every step in the op's own `path` (an already-allocated id, cheap to
 // include). Used ONLY to feed `alloc.observe`, from BOTH `commit` (every local commit,
@@ -204,7 +203,7 @@ const idsInOp = (op: Op): PositionId[] => {
 // It needs no doc: every id is found in the transaction itself (an inserted island's props by
 // the structural scan, not by resolving its type in some doc).
 // UNDER-REPORTING IS NOT SAFE HERE: the allocator never re-walks the doc, so a miss is a
-// duplicate PositionId in an append-only record, with a latency fuse.
+// duplicate PositionId in an append-only doc, with a latency fuse.
 const observeOpIds = (alloc: Allocator, t: Transaction): void => {
   for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
 };
@@ -235,7 +234,7 @@ export const createTxnLoop = (
   // long-standing contract; unchanged for every existing consumer). INJECTED (`opts.alloc`): the
   // caller hands in its own Allocator instead -- the seam a consumer needs when the editor's peer
   // is NOT distinct from the seed doc's own authoring peer (e.g. `@zettel/editor` mounting a
-  // region of a record authored by that SAME peer). Either way the allocator observes the seed
+  // region of a doc authored by that SAME peer). Either way the allocator observes the seed
   // doc, so this loop's ids outrank every id in it and its inserts sort as causally later.
   const alloc = opts?.alloc ?? createAllocator(opts?.peer ?? "user", 1);
   observeDoc(alloc, initialDoc);
@@ -252,7 +251,7 @@ export const createTxnLoop = (
   const commitListeners = new Set<CommitListener>();
   const pendingCommits: { txn: Transaction; origin: CommitOrigin }[] = [];
 
-  // ── THE READING HINT CHAIN (Task 9) ─────────────────────────────────────────────────────────
+  // ── THE READING HINT CHAIN ──────────────────────────────────────────────────────────────────
   //
   // Recorded at each of the three sites that actually call `apply` on the authoritative doc --
   // `commit`, `undoRedo` and `applyExternal` -- at the moment they apply, which is the only
@@ -291,23 +290,23 @@ export const createTxnLoop = (
   // The ONE authoritative doc+history mutation seam, shared by EVERY commit path (a plain
   // edit, dispatch, or -- through path-prefixing the caller does BEFORE calling this -- a
   // nested-host edit). Applies the transaction to the doc and records it in history.
-  // ── THE EMPTY-DOC INVARIANT (2026-08-07) ───────────────────────────────────────────────
+  // ── THE EMPTY-DOC INVARIANT ────────────────────────────────────────────────────────────
   //
-  // Reported as DATA LOSS: backspace at offset 0 of an empty doc deletes the only block
+  // The failure guarded is DATA LOSS: backspace at offset 0 of an empty doc deletes the only block
   // marker, the doc reaches zero blocks, and the browser then accepts typing straight into
   // the contenteditable host as raw text nodes THE MODEL NEVER SEES. Everything downstream reads
-  // the model, so the author's text is gone at save time while still on screen. Reproduced on the
-  // main editor as well as the composer, which is why the repair lives here and not in a surface.
+  // the model, so the author's text is gone at save time while still on screen. Every surface can
+  // reach it, which is why the repair lives here and not in a surface.
   //
   // Raw DOM text the model never sees is a SECOND SOURCE OF DOCUMENT TRUTH -- exactly what the rule
   // "the editor derives from the model" exists to forbid.
   //
   // THE INVARIANT IS VIEW-SIDE, deliberately. "a doc never has zero blocks" would be wrong
   // under collaboration: a peer can legitimately tombstone the last block in an append-only
-  // record, and the model must be able to represent that. What must hold is that a projection
+  // doc, and the model must be able to represent that. What must hold is that a projection
   // with zero body blocks RENDERS AS ONE EMPTY TEXT BLOCK BACKED BY A MINTED BLOCK, so there is
   // never a DOM position a keystroke can land in that the model does not own. Stated that way
-  // round, the multi-seat case comes for free.
+  // round, the multi-peer case comes for free.
   //
   // IT LIVES IN THIS LOOP because the repair must MINT, and this is where the session allocator
   // is. Repairing from @zettel/editor was tried and reverted: MountHandle exposes no allocator
@@ -416,7 +415,7 @@ export const createTxnLoop = (
     if (errors.length > 0) throw errors[0];
   };
 
-  // Transactions IN (Task 4): integrate a peer's transaction(s) -- see the
+  // Transactions IN: integrate a peer's transaction(s) -- see the
   // `TxnLoop.applyExternal` doc comment above for the full contract. Deliberately does NOT
   // go through `commit` (no History.commit, no pendingCommits push -- this is exactly what
   // "bypasses History, never fires onCommit" means) -- it drives the doc mutation and
@@ -426,8 +425,8 @@ export const createTxnLoop = (
     const txns = Array.isArray(txn) ? txn : [txn as Transaction];
     if (txns.length === 0) return false;
     // Snapshot the local caret/selection as an anchor BEFORE any integration -- anchors
-    // re-resolve to the same logical character regardless of what the integrated ops do
-    // (amendment 3), so this is taken once, against the pre-integration doc.
+    // re-resolve to the same logical character regardless of what the integrated ops do,
+    // so this is taken once, against the pre-integration doc.
     const snap = hooks.snapshotCaret ? hooks.snapshotCaret() : null;
     for (const t of txns) {
       // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
@@ -436,7 +435,7 @@ export const createTxnLoop = (
       const beforeThis = doc;
       doc = apply(doc, t, opts?.onSkip);
       recordApplied(beforeThis, t, doc);
-      // Pin 1: the next local id outranks every id this txn carries, from any peer.
+      // The next local id outranks every id this txn carries, from any peer.
       observeOpIds(alloc, t);
     }
     // CONTAINMENT. These two hooks are PRESENTATION: they repaint and they move
@@ -459,7 +458,7 @@ export const createTxnLoop = (
     runHook("afterApply", () => hooks.afterApply?.());
     // Restore the caret against the POST-integration doc -- resolveAnchor is pure over
     // (doc, anchor), so this lands on the same logical character(s) the snapshot named,
-    // wherever the integrated ops left them (amendment 3's three-row gate).
+    // wherever the integrated ops left them.
     if (snap && hooks.restoreCaret) runHook("restoreCaret", () => hooks.restoreCaret!(snap, doc));
     return true;
   };
@@ -474,8 +473,8 @@ export const createTxnLoop = (
   };
 
   // At CONSTRUCTION too, not only after commits: a seed can arrive blockless. A peer tombstoned
-  // the last block, a record was authored that way, or -- the reported case -- a previous session
-  // left one behind. The surface must never mount onto a doc with nowhere to type.
+  // the last block, a doc was authored that way, or a previous session left one behind.
+  // The surface must never mount onto a doc with nowhere to type.
   // Warm the clock memo first (see `nextClock`): one walk of the seed, after which every doc this
   // loop applies its way to carries its high-water mark forward without a walk.
   highClock(doc);

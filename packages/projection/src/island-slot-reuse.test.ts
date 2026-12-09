@@ -2,10 +2,10 @@
 //
 // The incremental projector's whole contract stops at the island boundary: `projector.ts`
 // projects each island's slots with the NON-incremental `projectPure`, so any chunk that goes dirty
-// re-projects every island in it from scratch. On a long-lived record that is pure
-// waste — setting one island's attribute changes nothing in any body, while all 30 island
-// body slot docs stay REFERENCE-IDENTICAL (measured 2026-08-13). The
-// re-projection of those untouched bodies cost 124-886 ms per click.
+// re-projects every island in it from scratch. On a long-lived document that is pure
+// waste — setting one island's attribute changes nothing in any slot, while all 30 island
+// slot docs stay REFERENCE-IDENTICAL. The re-projection of those untouched slots cost
+// 124-886 ms per click.
 //
 // Slot docs are immutable values, so reference identity is a sound reuse key: same Doc object
 // in, same projected subtree out.

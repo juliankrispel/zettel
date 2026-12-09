@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// Transactions OUT (the mount transaction seam, Task 2): `MountHandle.onCommit`
+// Transactions OUT (the mount transaction seam): `MountHandle.onCommit`
 // fires once per LOCAL commit with the exact committed Transaction + its origin (edit /
 // dispatch / undo / redo). Distinct from `subscribe()`'s bare change-ping.
-// `applyExternal` (Task 4) deliberately does NOT fire this
-// channel (no echo); that's out of scope here, only designed for.
+// `applyExternal` deliberately does NOT fire this
+// channel (no echo); that's out of scope here.
 //
-// Re-entrancy (amendment 1): a listener may synchronously call `dispatch` (a bot
+// Re-entrancy: a listener may synchronously call `dispatch` (a bot
 // auto-responder, a lint-on-commit). That listener-initiated commit must run AFTER the
 // current commit -> history -> render loop completes, never nested inside it -- asserted
 // below by checking the DOC each firing observes, which would show the reentrant edit

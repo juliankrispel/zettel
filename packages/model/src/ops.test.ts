@@ -64,10 +64,10 @@ test("insert after a deleted anchor lands exactly at the tombstone", () => {
   expect(materialize(applyOp(deleted, op))).toBe("YA"); // Y goes where B was, before A
 });
 
-// M2 pre-task: the path rebuild site in applyOp reconstructed the outer store via
+// The path rebuild site in applyOp once reconstructed the outer store via
 // arrayStore([...doc.store.runs()]), which (without an explicit version) defaults to 0. That
 // reset a version that had already advanced past 0 via ordinary splices, so a later op could
-// collide with a prior real version under M2's (chunkId, version) memo cache and serve a stale
+// collide with a prior real version under the (chunkId, version) memo cache and serve a stale
 // segment. Version must be strictly monotonic across every op kind, not just splices.
 test("path-scoped op keeps the OUTER store version monotonic (no reset to 0)", () => {
   const inner = doc(text(pid("s", 0), "abc"));
@@ -82,7 +82,7 @@ test("path-scoped op keeps the OUTER store version monotonic (no reset to 0)", (
   expect(v1).toBeGreaterThan(v0); // currently resets to 0 -> FAIL
 });
 
-// Task 6 (M2 verdict §5): applyOp's path/island branches rebuild the outer store via
+// applyOp's path/island branches once rebuilt the outer store via
 // arrayStore([...runs]), which flattens a genuinely multi-chunk sumTree-backed outer doc
 // down to a single arrayStore chunk. An in-slot edit — the common keystroke-in-a-table-cell
 // case — must NOT collapse the outer document's chunking: it should touch only the island's

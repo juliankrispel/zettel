@@ -27,12 +27,12 @@ export type SkipCode =
   // truth) and makes the gap a visible no-op. `detail` names the inputType, which is what a
   // consumer needs to decide whether to implement it.
   | "unsupported-input"
-  // A mark or block type the markdown vocabulary cannot express (M2.5). The prose is
+  // A mark or block type the markdown vocabulary cannot express. The prose is
   // exported; the formatting is not, and saying so is what stops the export being
   // lossy in silence.
   | "no-markdown-spelling"
   // An island run met while exporting prose — an island is not prose. It stays
-  // in the record; it does not appear in the file.
+  // in the document; it does not appear in the file.
   | "island-not-exportable"
   // A splice whose inserted ids do not ascend by `rankCompare`. A concurrent insert at the same
   // anchor could land inside it, so the whole op is refused.

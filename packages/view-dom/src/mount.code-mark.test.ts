@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// M2.5 Task 8, core half — the `code` mark becomes toggleable through the same
-// MountHandle seam bold and italic use. Task 3 added the mark to the render and
-// containment vocabulary and deliberately left the toggle alone, naming it this
-// task's scope; this is that scope.
+// The `code` mark is toggleable through the same MountHandle seam bold and
+// italic use.
 //
 // Harness note, learned the hard way: selection must walk TEXT NODES (a marked
 // range's text lives inside its wrapper element, so `p.firstChild` is the <code>,

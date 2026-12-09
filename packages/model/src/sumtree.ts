@@ -12,7 +12,7 @@ import type { FallbackSink } from "./fallback.js";
 // version bumped when the leaf's runs change. Internal nodes carry a Summary fold
 // over their children. A secondary ID index maps every position id to its leaf so
 // offsetOf/isDeleted are O(1)+O(leaf). Reads (liveLength/fullLength O(1);
-// positionIdAt/blockAt summary-guided O(log n)) are the M1 headline.
+// positionIdAt/blockAt summary-guided O(log n)) are the point of the structure.
 //
 // applySplice is PATH-COPY for the single-leaf case (descend to the edited leaf,
 // copy only the root→leaf path, share every sibling subtree by reference, local seam
@@ -47,8 +47,8 @@ export interface Summary {
 }
 
 // A leaf IS a Chunk (id + version + runs) plus a summary — but NOT `liveLength`
-// itself: that's derived O(1) from `summary.liveLen` only at the chunks() seam
-// (Piece D.1), so leaf construction sites don't need to thread it through.
+// itself: that's derived O(1) from `summary.liveLen` only at the chunks() seam,
+// so leaf construction sites don't need to thread it through.
 // Reached through leafRuns() so a leaf could later become a lazy handle
 // (hydration stubbed).
 interface Leaf extends Omit<Chunk, "liveLength"> {
@@ -167,7 +167,7 @@ const runsEqual = (a: readonly Run[], b: readonly Run[]): boolean =>
 export interface Built {
   readonly root: Node;
   readonly leaves: readonly Leaf[];
-  readonly idIndex: IdMap<Leaf>; // persistent HAMT (M2 Task 3) — path-copied, updated incrementally per edit
+  readonly idIndex: IdMap<Leaf>; // persistent HAMT — path-copied, updated incrementally per edit
   readonly leafStart: readonly number[]; // leaf position → LIVE start offset (parallel to `leaves`)
   readonly leafFullStart: readonly number[]; // leaf position → FULL (incl. tombstones) start offset (parallel to `leaves`)
   readonly leafIndex: ReadonlyMap<ChunkId, number>; // leaf id → position in `leaves` (left→right order) — the bridge from id to array index
@@ -175,8 +175,7 @@ export interface Built {
 }
 
 // Flat leaf-maps (leafStart/leafFullStart/leafIndex) rebuilt over the FULL new
-// leaf set every edit — O(leaves), B-lite, deliberately NOT persistent (see task
-// brief: only the tree nodes and the idIndex HAMT need genuine path-copy sharing).
+// leaf set every edit — O(leaves), B-lite, deliberately NOT persistent (only the tree nodes and the idIndex HAMT need genuine path-copy sharing).
 // leafStart/leafFullStart are plain number arrays indexed by leaf POSITION (not
 // ChunkId) — ~10x cheaper per entry than a string-keyed Map, which matters since
 // these are rebuilt from scratch every edit; leafIndex (ChunkId → position) is the
@@ -234,7 +233,7 @@ export const debugResetBuildTreeCount = (): void => {
 // Test-only instrumentation: counts LEAVES ENTERED by `runsFrom`'s generator body (below), so a
 // test can assert arrival is bounded — the entire reason this primitive exists (see the header's
 // "Reads" paragraph and store.ts's runsFrom doc comment: "a caller reading ONE block pays block
-// length, not record length"). A content-only equality check (the differential harness's
+// length, not document length"). A content-only equality check (the differential harness's
 // runsFrom self-consistency check) cannot catch a regression that scans every leaf from 0 before
 // arriving at `id`'s leaf: the loop's own `started` skip-guard makes that shape OUTPUT-identical
 // to arriving directly at the target leaf, since every run before it fails the containment check
@@ -256,7 +255,7 @@ export const debugResetLiveIslandLeafVisits = (): void => {
   liveIslandLeafVisits = 0;
 };
 
-// Incremental idIndex update (M2 Task 3, Step B — the win): start from the
+// Incremental idIndex update: start from the
 // PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
 // (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
 // split pieces, re-tombstoned range-delete leaves, or the one replaceRun leaf) to
@@ -402,7 +401,7 @@ const blockAt = (root: Node, offset: number): PositionId | null => {
 // Every LIVE top-level island in document order. Output-sensitive via islandCount: a zero root
 // returns without entering a leaf; otherwise only positive branches are descended. A positive
 // leaf may contain neighbouring non-island runs, bounded by LEAF_TARGET, so work is proportional
-// to the island-bearing tree frontier rather than the surrounding record.
+// to the island-bearing tree frontier rather than the surrounding document.
 const liveIslands = function* (node: Node): Generator<IslandRun> {
   if (node.summary.islandCount === 0) return;
   if (node.kind === "leaf") {
@@ -498,7 +497,7 @@ const splitAtomsAt = (runs: readonly Run[], n: number): [Run[], Run[]] => {
 
 const atomCount = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLength(r), 0);
 
-// ── Leaf split (Task 3) ──────────────────────────────────────────────────────
+// ── Leaf split ───────────────────────────────────────────────────────────────
 //
 // Split an oversized run list into BALANCED pieces (~target atoms each, none
 // exceeding `target`) — NOT lopsided ("target keeps everything, overflow spills
@@ -528,14 +527,13 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 //
 // A layer with a
 // recompute-from-scratch path must not only NAME the known clients of that path, it must COUNT its
-// invocations through a sink a test can observe. The audit
-// (docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md, row 11) scored this layer's
-// NAMING as the reference case; this is the counter that makes the naming falsifiable.
+// invocations through a sink a test can observe. This is the counter that makes the naming
+// below falsifiable.
 //
 // ONE fallback site (`applySplice`'s rebuild-first path), so ONE report per applySplice — never
 // two. Unlike `projector.ts`, whose three passes hold three INDEPENDENT fast paths and therefore
 // pay up to three separate costs per project(), the two fast paths here are ALTERNATIVES guarding
-// a single O(record) body: `tryFastSplice ?? tryFastRangeDelete`. Reporting twice would claim two
+// a single O(document) body: `tryFastSplice ?? tryFastRangeDelete`. Reporting twice would claim two
 // costs where one was paid.
 //
 // But one report must still carry BOTH declines, because the fallback is only reached when both
@@ -557,7 +555,7 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 // | `unknown-id+unknown-id`                    | a delete/revive naming a position this store has never seen — corrupted or cross-document input |
 // | `multi-leaf-span+scattered-revive`         | a revive whose ids resolve to a NON-CONTIGUOUS leaf set. Undo of a contiguous delete does NOT reach here (that is the bounded window `tryFastRangeDelete` fast-paths); a selective/partial undo, or a revive assembled from several old deletes, does |
 // | `multi-leaf-span+doc-start-outside-range`  | the same shape with `after = "doc-start"`: an insert at absolute position 0 combined with a delete range that does not start in leaf 0 |
-// | `degenerate-empty-leaf+no-liveness-range`  | the FIRST insert into an EMPTY document. `chunkRuns` emits one zero-run leaf for an empty run list (:138), and that is the only way a zero-run leaf can exist — `spliceRuns` tombstones in place and never removes an atom, so no edit can empty a populated leaf. Cheap here by construction (the "whole record" being rebuilt is nothing), but real: a brand-new record's first keystroke takes it |
+// | `degenerate-empty-leaf+no-liveness-range`  | the FIRST insert into an EMPTY document. `chunkRuns` emits one zero-run leaf for an empty run list (:138), and that is the only way a zero-run leaf can exist — `spliceRuns` tombstones in place and never removes an atom, so no edit can empty a populated leaf. Cheap here by construction (the "whole document" being rebuilt is nothing), but real: a brand-new document's first keystroke takes it |
 // | `empty-edit+no-liveness-range`             | a splice with no ids and no content — a genuine no-op, which currently pays a full rebuild to produce an identical tree. No op generator in this repo emits one (`spliceAt` always carries ids or content); recorded because it is reachable through the public `RunStore.applySplice`, not because anything calls it |
 //
 // One tag below has NO client and is kept as a defensive guard, declared rather than assumed
@@ -683,7 +681,7 @@ const rebuildAndSplit = (
 
 // Path-copy the single-leaf case: locate the target leaf (id index, O(1)), apply
 // the run edit + local seam re-canonicalization, SPLIT the target leaf if the edit
-// overflowed it (Task 3), path-copy the affected leaves (+ the new right leaf(s) on
+// overflowed it, path-copy the affected leaves (+ the new right leaf(s) on
 // split), and rebuild only their ancestor nodes (splitting those too on FANOUT
 // overflow — see rebuildAndSplit). Returns null (→ rebuild-first fallback) only for
 // what isn't a clean single-leaf edit at all: multi-leaf spans, unknown ids, and
@@ -775,7 +773,7 @@ const tryFastSplice = (
   return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
 };
 
-// ── Multi-leaf LIVENESS RANGE path-copy (Task 4 + revive fast path) ─────────
+// ── Multi-leaf LIVENESS RANGE path-copy (+ revive fast path) ────────────────
 //
 // A delete only ever TOMBSTONES and a revive only ever resurrects tombstones
 // (with the LWW liveness register): spliceRuns flips `deleted` on matching
@@ -789,7 +787,7 @@ const tryFastSplice = (
 // that also receives inserted content (`insert.after`'s own leaf, if any) — if the
 // insert pushes IT past LEAF_TARGET, that one leaf still splits, reusing
 // `splitBalanced`/`buildLeafReplacement` exactly like the single-leaf path
-// (Task 3). No neighbor's boundary run is pulled into a window here (unlike the
+// does. No neighbor's boundary run is pulled into a window here (unlike the
 // single-leaf path's seam re-canonicalization): a pure liveness flip can never
 // need one — it doesn't change any atom's id or attrs, so whatever was or wasn't
 // mergeable across a leaf boundary before the edit is unchanged by it, and
@@ -890,7 +888,7 @@ const tryFastRangeDelete = (
   const hiIdx = Math.max(...indices);
   // Only leaves that own an explicit liveness id need splicing. Live-contiguous
   // text can be far apart in full space because old tombstones sit between it;
-  // walking that untouched gap made an ordinary revise scale with record history.
+  // walking that untouched gap made an ordinary revise scale with document history.
   const livenessLeaves = indices.map((i) => leaves[i]!);
   // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`, :138),
   // and then it owns no position id for `deleteIds`/`reviveIds` to resolve to. Kept as a defensive
@@ -964,7 +962,7 @@ const tryFastRangeDelete = (
   return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
 };
 
-// ── replaceRun (Task 5) ──────────────────────────────────────────────────────
+// ── replaceRun ───────────────────────────────────────────────────────────────
 //
 // IN-PLACE content replacement of the single-position (atom) run identified by
 // `id` — same position, same id, NOT an insert/delete (see RunStore.replaceRun's
@@ -1015,8 +1013,8 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // never actually splits (no atom-count change), but stay consistent with the other path-copy call sites
   const newLeaves = [...iterLeaves(newRoot)];
   // changedChunks: the single path-copied leaf holding `id` (version-bumped). Note this is
-  // the CHUNK (leaf) id — `newLeaf.id` — NOT the position id `id`; the brief's inline `[id]`
-  // sketch conflates the two, but changedChunks is typed `ChunkId[]` and the projector keys
+  // the CHUNK (leaf) id — `newLeaf.id` — NOT the position id `id`; an inline `[id]`
+  // would conflate the two, but changedChunks is typed `ChunkId[]` and the projector keys
   // its cache by chunk id, so the leaf id is the correct (and only type-correct) value.
   return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, [newLeaf], newLeaves), nextCounter }, changed: [newLeaf.id] };
 };

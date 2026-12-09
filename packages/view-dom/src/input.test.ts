@@ -161,11 +161,11 @@ test("isComposition recognizes composition-related inputTypes only", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Step 3: the characterization matrix.
+// The characterization matrix.
 //
 // Each case is (inputType, [lo,hi)) -> the effect the resulting splice has on
 // materialize (or the projected tree, for structural changes). The two
-// witnesses below are the whole point of this task: they show a splice whose
+// witnesses below are the whole point: they show a splice whose
 // *width* comes from the DOM-reported range, not from any caret-adjacent
 // inference the view could make on its own.
 // ---------------------------------------------------------------------------
@@ -251,10 +251,10 @@ test("unknown inputType (formatBold) -> intentOf returns null regardless of rang
   expect(intentOf("formatBold", null, 2, 2, false)).toBeNull();
 });
 
-// --- M2.5 Task 9: Enter means different things in different blocks ---
+// --- Enter means different things in different blocks ---
 
 test("insertParagraph inside a multiline block inserts a newline instead of splitting", () => {
-  // Shape A (Task 0): a fence is ONE block holding its own newlines, so Enter
+  // A fence is ONE block holding its own newlines, so Enter
   // inside it must add a line to that block, not manufacture a second block.
   expect(intentOf("insertParagraph", null, 5, 5, true)).toEqual({ kind: "replace", lo: 5, hi: 5, text: "\n" });
 });

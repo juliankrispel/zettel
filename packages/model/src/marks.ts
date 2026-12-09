@@ -70,7 +70,7 @@ interface ResolvedClaim { readonly op: MarkOp; readonly start: number; readonly 
 // ONE RESOLUTION PER DOC, NOT ONE PER CALL. `attributesAt` used to re-resolve every mark in the
 // document on every call, and its callers ask it once per block: a per-block reader
 // reads a block's effective parent that way, so reading a
-// 157-block record carrying 209 marks cost ~65,600 `resolveAnchor` calls -- two nested loops with
+// 157-block document carrying 209 marks cost ~65,600 `resolveAnchor` calls -- two nested loops with
 // the position lookup on the inside, O(blocks x marks), degrading as a document gains comments.
 // Measured: 72ms of a 120ms keystroke, and 70.8ms -> 1.4ms once hoisted, answers
 // byte-identical.

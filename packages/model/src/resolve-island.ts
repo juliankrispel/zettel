@@ -4,10 +4,10 @@ import type { IslandRun } from "./runs.js";
 import type { Path } from "./islands.js";
 import { ownSlot } from "./own-slot.js";
 
-// THE resolution seam (spec §2). Every "find the island this op names" in the repo goes through
+// THE resolution seam. Every "find the island this op names" in the repo goes through
 // here. Contract: absence REFUSES — findIsland may return undefined, but no caller may convert
-// that into a substitute value (an empty doc, a dropped op). Named outcomes only: a skip with a
-// receipt, a thrown IslandAbsentError, or a documented nothing-to-do.
+// that into a substitute value (an empty doc, a dropped op). Named outcomes only: a reported
+// skip, a thrown IslandAbsentError, or a documented nothing-to-do.
 export interface IslandHit { readonly island: IslandRun }
 
 export const findIsland = (doc: Doc, id: PositionId): IslandHit | undefined => {

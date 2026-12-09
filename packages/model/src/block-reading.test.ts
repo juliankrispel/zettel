@@ -3,15 +3,14 @@ import { doc, marker, pid, serialize, text } from "./index.js";
 import { deserialize } from "./serialize.js";
 import { blockContent } from "./block-reading.js";
 
-// THE SHAPE THAT BROKE THE SHELF. `runsFrom(id)` starts at the run CONTAINING `id`, which after a
+// THE ROUND-TRIPPED SHAPE. `runsFrom(id)` starts at the run CONTAINING `id`, which after a
 // serialize/load round trip is not always the run that begins at `id`: coalescing differs from an
 // incrementally built document, so a block's own marker can arrive behind the tail of the block
-// before it. Reading that as "no marker here" dropped the block — `bodyReadings` returned one row
-// for a two-block document, taking out the arrangement's groups with no error anywhere.
+// before it. Reading that as "no marker here" dropped the block — a two-block document read as
+// one block, with no error anywhere.
 //
 // Built through `serialize`/`deserialize` deliberately: an in-memory `doc(...)` has the runs the
-// old code assumed, so the bug is invisible to a fixture that never round-trips. This repo has
-// been bitten by that divergence before (docs: apply() run-coalescing provenance gap).
+// old code assumed, so the bug is invisible to a fixture that never round-trips.
 const roundTripped = () => deserialize(serialize(doc(
   marker(pid("julian", 0), "heading"), text(pid("julian", 1), "A heading"),
   marker(pid("julian", 2), "paragraph"), text(pid("julian", 3), "A paragraph."),

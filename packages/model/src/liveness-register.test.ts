@@ -7,7 +7,7 @@ import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
 import type { Run } from "./runs.js";
 
-// ── Task 6: liveness is a convergent LWW register ────────────────────────────
+// ── Liveness is a convergent LWW register ────────────────────────────────────
 //
 // Per position, liveness is a last-writer-wins register keyed by the op's
 // `livenessId` stamp under `stampCompare` (the transaction's clock first, then peer, then
@@ -38,8 +38,7 @@ const resolve = (ops: Op[]): { dead: boolean; read: string } => {
     // op's index as `onSkip` otherwise (see the note in transaction.ts's `apply`).
     // GATED BY TYPECHECK, not by a test in this file: reverting this line to bare
     // `ops.reduce(applyOp, base)` doesn't fail any assertion below (the ops here never take a
-    // skip path), but it DOES fail `pnpm typecheck` (TS2769 on this line, TS2345 on the next) —
-    // confirmed by reverting and running typecheck (2026-07-31, task 1 fix round).
+    // skip path), but it DOES fail the typecheck (TS2769 on this line, TS2345 on the next).
     const out = ops.reduce((d, op) => applyOp(d, op), base);
     return { dead: isDeleted(out, p), read: materialize(out) };
   });
@@ -89,7 +88,7 @@ test("cross-peer MIRROR: causally-later delete LOSES when its peer is outranked 
   expect(reverse).toEqual(forward);
 });
 
-// ── Task 6 (pin d): no-growth ────────────────────────────────────────────────
+// ── No-growth ────────────────────────────────────────────────────────────────
 //
 // Deletion tombstones (never removes), and revive flips those tombstones back live
 // WITHOUT re-minting ids. So delete-then-revive of the same ids restores the live

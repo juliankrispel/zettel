@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The `paste` list (slice 4b): handlers asked in order as a key's commands are, `defaultPaste()`
+// The `paste` list: handlers asked in order as a key's commands are, `defaultPaste()`
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { addMark, apply, createSchema, defineBlock, defineIsland, defineMark, doc, highClock, island, marker, offsetOf, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
@@ -352,7 +352,7 @@ test("a rich paste over cell text that was deleted and undone places its mark on
   expect(drawn(td())).toBe("<p>cl</p>");
   handle.undo();
   expect(drawn(td())).toBe("<p>cell</p>");
-  // The clock the commit will carry: the loop's, read off the whole record.
+  // The clock the commit will carry: the loop's, read off the whole document.
   const clock = highClock(handle.getDoc()) + 1;
   expect(clock).toBeGreaterThan(2);
 

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 //
-// THE FIRST WHOLE-RECORD RATCHET TURN. `enumerateHostBindings` used to discover an empty island
-// set by draining `store.runs()` after every commit. This gate wraps successor stores too -- the
-// blind spot explicitly disclosed by reading-migration.test.ts -- then drives a real keystroke.
+// NO WHOLE-DOCUMENT ISLAND SCAN PER COMMIT. `enumerateHostBindings` used to discover an empty
+// island set by draining `store.runs()` after every commit. This gate wraps successor stores too --
+// the blind spot explicitly disclosed by reading-migration.test.ts -- then drives a real keystroke.
 // The initial mount and Reading cold-start happen before the counter reset. What remains is the
-// commit/render half whose unconditional walk this slice removes.
+// commit/render half, which must not walk the document.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
   doc, marker, pid, readingOf, text,
@@ -87,8 +87,8 @@ test("an island-free keystroke does not open the whole-record runs door to refre
   }));
 
   expect(root.querySelector("p")?.textContent).toBe("hello!");
-  // One separate whole-record read still opens runs() on this gesture: txn-loop.hasNoBlocks,
-  // outside the whole-record fence's current directory set. This slice's claim is narrower and
+  // One separate whole-document read still opens runs() on this gesture: txn-loop.hasNoBlocks,
+  // outside the whole-record fence's current directory set. This test's claim is narrower and
   // directly observed: no stack may lead through enumerateHostBindings. Restoring that one old
   // loop makes this fail even while the unrelated count remains stable.
   expect(

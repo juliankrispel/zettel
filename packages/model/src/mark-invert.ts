@@ -33,7 +33,7 @@ const mergeRanges = (ranges: readonly [number, number][]): [number, number][] =>
 };
 
 // Domain over which a (slot, type) is diffed. "full" = the whole slot (the DEFINITION). "restricted"
-// (Task 3) = the union of this type's mark-op spans in D ∪ revived segments.
+// = the union of this type's mark-op spans in D ∪ revived segments.
 const diffDomainFor = (
   DSlot: Doc, type: string, slotOps: readonly MarkChange[], revived: readonly [number, number][],
   mode: "full" | "restricted",

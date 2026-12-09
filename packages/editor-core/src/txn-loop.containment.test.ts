@@ -4,7 +4,7 @@ import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const base = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
 
-// GUARD THE FAILURE CLASS, NOT THE CORPSE. Row 29's original trigger — a doc-end caret resolving
+// GUARD THE FAILURE CLASS, NOT THE CORPSE. The original trigger — a doc-end caret resolving
 // into a region the view did not draw — went with the option that hid regions. An injected throw is
 // the honest instrument: ANY presentation hook that throws must not take the repaint with it.
 const throwing = () => { throw new Error("caret restore blew up"); };

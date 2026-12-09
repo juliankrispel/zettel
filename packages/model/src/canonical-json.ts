@@ -1,5 +1,5 @@
 // Strict canonical JSON. Sorted object keys (UTF-16 code-unit = JS default sort), arrays preserve order,
-// finite numbers via ECMAScript Number->String, and a THROW on any non-JSON-plain value so a lossy record
+// finite numbers via ECMAScript Number->String, and a THROW on any non-JSON-plain value so a lossy encoding
 // is impossible by construction. This is the format's engine — DOM-free, no deps.
 export const canonicalJson = (value: unknown): string => {
   const out: string[] = [];

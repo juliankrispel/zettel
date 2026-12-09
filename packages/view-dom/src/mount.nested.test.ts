@@ -4,16 +4,15 @@ import { doc, marker, text, pid, materialize, sumTree, type Doc } from "@zettel/
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
-// Task 2 of the m3.1c-nested-selection slice: proves the LIVE loop through
+// Proves the LIVE loop through
 // mount() for a nested block (list > list-item), not just domPointToOffset /
-// offsetToDomPoint in isolation (selection.test.ts already covers those).
-// Task 1 (commit 4e01329) closed the container-addressed child-descent gap;
-// this file mounts a real nested fixture, dispatches real beforeinput events,
+// offsetToDomPoint in isolation (selection.test.ts already covers those,
+// including container-addressed child descent); this file mounts a real nested fixture, dispatches real beforeinput events,
 // and checks the caret survives + reconcile stays bounded -- mirroring
 // mount.marks.test.ts / mount.input.test.ts's real-dispatched-event harness
 // and incremental-gate.test.ts's reference-stability style.
 //
-// FINDING (recorded, not a bug -- see the report): `doc()` (packages/model's
+// FINDING (not a bug): `doc()` (packages/model's
 // fixtures helper) backs onto arrayStore, whose `changedChunks` HINT always
 // reports its single "root" chunk changed (array-store.ts) -- exactly the
 // non-vacuity behavior incremental-gate.test.ts's Gate 2 documents for FLAT
@@ -132,8 +131,8 @@ test("reconcile bounded: the insert reaches every block's BlockNode (arrayStore'
   // The real, verified number for this arrayStore-backed fixture: all 4
   // blocks (<ul> + 3 <li>s) get re-patched, per Gate 2's documented
   // non-vacuity behavior for arrayStore -- NOT the sumTree-backed touched===1
-  // this slice's brief predicted for a locality-aware store. Recorded here
-  // rather than papered over (see the report).
+  // one would predict for a locality-aware store. Recorded here
+  // rather than papered over.
   expect(handle.touched()).toBe(4);
   expect(handle.removed()).toBe(0); // no element structurally left the tree
 
@@ -191,8 +190,7 @@ test("backspace within an item stays within the item: only that item's text shor
   // No merge across the list boundary happened -- still 3 items, siblings'
   // elements untouched by reference (mid-item backspace never approaches the
   // block boundary where a merge/outdent gesture would even be considered;
-  // that boundary case is explicitly deferred input per the brief, not
-  // asserted here).
+  // that boundary case is not asserted here).
   expect(ul.children).toHaveLength(3);
   expect(ul.children[0]).toBe(item0Before);
   expect(ul.children[2]).toBe(item2Before);
@@ -207,13 +205,13 @@ test("backspace within an item stays within the item: only that item's text shor
   expect(handle.escapes()).toBe(0);
 });
 
-// MEASUREMENT (follow-up to Task 2, recommended by review): the tests above use
+// MEASUREMENT: the tests above use
 // `doc()` (arrayStore-backed), whose `changedChunks` HINT always reports its
 // single root chunk changed -- so touched()===4 there proves NOTHING about
-// nested-store locality, only arrayStore's known non-vacuity (Gate 2). This
-// SINCE GATE 1d (2026-09-25) THE TWO HALVES AGREE: recording a fresh subtree's descendants in
-// nodeMap made the first edit after mount as cheap as the second. The cold/warm contrast this
-// was built to expose is now an equality, and that equality is what it guards.
+// nested-store locality, only arrayStore's known non-vacuity (Gate 2).
+// THE TWO HALVES AGREE: recording a fresh subtree's descendants in
+// nodeMap makes the first edit after mount as cheap as the second. The cold/warm contrast this
+// was built to expose is an equality, and that equality is what it guards. This
 // test swaps in a sumTree-backed fixture, built leaf-by-leaf exactly like
 // incremental-gate.test.ts's flatRuns recipe, to measure the REAL number for a
 // CONTAINER-CHILD edit on a locality-aware store.
@@ -311,8 +309,8 @@ test("MEASUREMENT -- nested sumTree locality: touched()/removed() for two sequen
   expect(ulAfter1.children).toHaveLength(3);
   expect(ulAfter1.children[1]!.textContent).toBe("BBBb" + "b".repeat(58)); // one char deleted
 
-  // COLD CACHE NOW COSTS WHAT WARM DOES. This read 4 -- container plus all 3 items -- until Gate 1d
-  // (2026-09-25): a freshly rendered subtree recorded only its ROOT in nodeMap, so on the first
+  // COLD CACHE NOW COSTS WHAT WARM DOES. This once read 4 -- container plus all 3 items --
+  // because a freshly rendered subtree recorded only its ROOT in nodeMap, so on the first
   // edit after mount every item missed the reference-skip and was revisited. `renderBlock` now
   // records descendants as it builds them, so item 0 and item 2 are skipped on this edit exactly as
   // they are on the next one. The cold/warm gap this test was written to measure has closed; both

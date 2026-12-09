@@ -5,7 +5,7 @@
 // THEIR CURSOR -- far more often than a remote edit does, and precisely while the local
 // user is typing.
 //
-// `applyExternal` protects the local caret with Task 3's anchor snapshot/restore
+// `applyExternal` protects the local caret with the anchor snapshot/restore
 // (mount.applyExternal.test.ts). `refresh()` reconciles the SAME DOM: when a decoration's
 // range changes, the block's inline shape changes, and reconcileBlockInto removes and
 // re-appends the stale inline nodes -- which collapses any live Range anchored inside

@@ -55,10 +55,10 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
   return Object.freeze({ attrsAt, overlap });
 };
 
-// ---- Position-indexed mark structure (Task 8 / design spec Piece 4) -------------
+// ---- Position-indexed mark structure ----------------------------------------------
 //
 // The projector's production mark index. It supersedes an earlier "incremental"
-// index (Task 9 / Mechanism 2, since removed) that re-resolved every cached
+// index (since removed) that re-resolved every cached
 // boundary >= a splice's lower bound on EVERY sync — O(marks-past-the-edit),
 // unbounded for an edit near the front of a large, mark-dense doc. This structure
 // instead indexes marks by their start/end anchor's DOCUMENT-ORDER position rather
@@ -77,7 +77,7 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 //   - byStart's PREFIX up to the first start-key > hi bounds "start could be < hi".
 //   - byEnd's SUFFIX from the first end-key >= lo bounds "end could be > lo".
 // The true overlap set is the intersection of those two candidate sets. This
-// index is an AUGMENTED INTERVAL TREE (Task 2): a `max`-of-`endRank`
+// index is an AUGMENTED INTERVAL TREE: a `max`-of-`endRank`
 // segment tree over `byStart` order (each mark's `endRank` = its index in
 // `byEnd`, i.e. its full-space end position). `overlap` upper-bounds `hiRank` on
 // `byStart` and lower-bounds `loEndRank` on `byEnd` (two O(log marks) `offsetOf`
@@ -180,7 +180,7 @@ const upperBoundIdx = (doc: Doc, arr: readonly MarkEntry[], keyOf: (op: MarkOp) 
 // offset — THAT reuse is the actual O(log marks + overlap)-per-CHUNK win (see
 // projector.ts's `buildChunkItems`), not merely the binary search itself.
 // CALLER CONTRACT: `marks` must be in doc.markOps order — this is what makes
-// the tie-break match the oracle (Task 9's lesson: folding in a re-sorted order
+// the tie-break match the oracle (folding in a re-sorted order
 // can pick a different winner on an id tie). `overlap()` below guarantees this
 // by construction (it sorts its result by `seq` before returning), so any
 // caller that passes it straight through gets the contract for free.
@@ -266,7 +266,7 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   };
   indexOps(doc.markOps); // seed from whatever the doc already carries (mirrors buildMarkIndex's from-scratch build)
 
-  // Correctness spine — SPACE DISCIPLINE (pinned in the spec): ranks compare
+  // Correctness spine — SPACE DISCIPLINE: ranks compare
   // FULL-SPACE (document order, strict — the segment tree / endRank test below),
   // boundaries resolve LIVE-SPACE (the query window — the exact `[s,e)` filter),
   // and boundary ties RESOLVE TOWARD INCLUSION — a superset is safe because the

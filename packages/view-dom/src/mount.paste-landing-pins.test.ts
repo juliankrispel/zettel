@@ -441,7 +441,7 @@ test("PIN: blockquote holding its own text, Q (blockquote + pre HTML)", () => {
   );
 });
 
-// ---------------------------------------------------------------- slice 4c: what fitting must keep
+// ---------------------------------------------------------------- what fitting must keep
 
 test("a bold word in the second item of a pasted list, pasted into a list item, is bold on its own characters", () => {
   const got = pin(itemDoc(), "li", 2, () => firePaste("one\nt two", "<ul><li><i>one</i></li><li>t <b>two</b></li></ul>"));

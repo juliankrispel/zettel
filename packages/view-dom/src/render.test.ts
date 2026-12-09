@@ -336,7 +336,7 @@ test("a file card is projected with no slots and drawn by its view with nothing 
 // --- Shadow containers ----------------------------------------------------------------
 //
 // A shadow is the reading's containment repair: a real element (so the ol/ul CSS applies
-// and the list reads as a list) that corresponds to NO run in the record. The properties
+// and the list reads as a list) that corresponds to NO run in the document. The properties
 // below are what make wrong-referent use impossible rather than merely discouraged — a
 // shadow has no `data-z`, and contributes nothing to the OffsetMap, which is the map every
 // selection/caret/write path resolves through.
@@ -359,7 +359,7 @@ test("a tombstoned list container renders as a real ordered list around its stra
   expect(Array.from(ol.children).map((c) => c.tagName)).toEqual(["LI", "LI"]);
   expect(ol.textContent).toBe("firstsecond");
 
-  // It carries no record identity...
+  // It carries no document identity...
   expect(ol.hasAttribute("data-z")).toBe(false);
   expect(ol.getAttribute("data-z-shadow")).toBe("$shadow:a:1");
 
@@ -422,7 +422,7 @@ test("a peer name with a quote and an ampersand is escaped in the drawn HTML and
 });
 
 test("a list item with leftover question attributes renders as an ordinary list item", () => {
-  // `kind`/`status`/`recommended`/`chosen` are ordinary marks in a record; core view-dom gives
+  // `kind`/`status`/`recommended`/`chosen` are ordinary marks in a document; core view-dom gives
   // them no meaning. Shape: list > item > nested list > two items.
   // Markers on peer "s"; each text run on its own peer, so no text id collides with a marker.
   const item = pid("s", 1), first = pid("s", 3), second = pid("s", 4);

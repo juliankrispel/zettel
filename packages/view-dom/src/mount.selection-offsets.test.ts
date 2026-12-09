@@ -6,12 +6,9 @@ import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { blocks as defaultBlocks, kit, setBlockType } from "@zettel/kit";
 
-// The production "current selection as model offsets" accessor (the seam gap the
-// mount-transaction-seam slice surfaced -- see the verdict's
-// "A production selection->model-offset seam on `Editor`" deferral). Unblocks comment
-// CREATION in the collab prototype's seam-demo page: buildComment needs the live DOM
-// selection's [from, to) as MODEL offsets, and until now the only DOM->offset accessor
-// (debugResolveDomPoint) was TEST/DEBUG ONLY. selectionOffsets() runs the SAME
+// The production "current selection as model offsets" accessor. A host that anchors
+// something to the live DOM selection needs its [from, to) as MODEL offsets, and the
+// other DOM->offset accessor (debugResolveDomPoint) is TEST/DEBUG ONLY. selectionOffsets() runs the SAME
 // resolveRange path onInput/dispatch already use, promoted to a real API entry.
 
 const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));

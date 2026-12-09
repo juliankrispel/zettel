@@ -25,19 +25,19 @@
 //   a fallback is observable IN CI, for the shapes `packages/fuzz/src/op-corpus.ts` carries.
 //   At RUNTIME it is exactly as invisible as it was before this work.
 //
-// That is WITHIN the spec's stated mechanism — the deliverable was gates that fail for the right
-// reason, not a production telemetry surface — and it is NOT a defect to go fix. It is the limit
+// That is the intended mechanism — gates that fail for the right reason, not a production
+// telemetry surface — and it is NOT a defect to go fix. It is the limit
 // on what any claim about this seam may say. In particular: "a recompute-from-scratch path cannot
 // be silent" is true of the test suite and false of the browser. Anyone wiring a production sink
 // later should thread it the way `SkipSink` is threaded rather than adding a second global.
 
 export interface Fallback {
-  /** The derived layer that fell back: "threads", "projector", "sumtree". */
+  /** The derived layer that fell back: "reading", "projector", "sumtree". */
   readonly layer: string;
   /**
-   * Why the fast path declined. Examples are drawn from reasons that ACTUALLY SHIP: a
-   * host's thread-reading layer emits "cold-start" / "mark-log-changed" / "foreign-lineage" /
-   * "unlisted-shape" / "unpatchable-anchor"; `projector.ts` emits "unverified-successor",
+   * Why the fast path declined. Examples are drawn from reasons that ACTUALLY SHIP:
+   * `reading.ts` emits "cold-start" / "mark-log-changed" / "foreign-lineage" /
+   * "hint-rejected"; `projector.ts` emits "unverified-successor",
    * "new-chunk-id", "cycle-broken" and six more; `sumtree.ts` emits the positional composite of
    * its two fast paths' declines, e.g. "multi-leaf-span+scattered-revive".
    *

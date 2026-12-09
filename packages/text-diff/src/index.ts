@@ -1,7 +1,7 @@
-// @zettel/text-diff -- ONE algorithm, shared across editing and proposals.
+// @zettel/text-diff -- ONE algorithm, shared by every caller that diffs text.
 //
 // LCS diff after trimming common token edges, emitting minimal hunks. Direct edits and
-// composition retain character granularity; proposals opt into whole words for readable marks.
+// composition retain character granularity; a caller may opt into whole words.
 //
 // WHAT DOES NOT BELONG HERE: this is NOT a home for string utilities in general. It holds
 // this diff and its result type. A second unrelated helper landing here is how a small
@@ -10,9 +10,8 @@
 // it. If you need somewhere to put a string helper, that somewhere is not this file.
 //
 // Multi-hunk output is load-bearing, not incidental: emitting separate hunks leaves an
-// unchanged middle span untouched, so its characters keep their original authorship. Pinned
-// by a host's revise test ("separate hunks so unchanged middle spans keep
-// authorship") and relied on by the composition inverter for the same reason -- an autocorrect
+// unchanged middle span untouched, so its characters keep their original authorship. The
+// composition inverter relies on it for that reason -- an autocorrect
 // swap of "helo" -> "hello" must not re-ink the characters it did not change.
 
 export interface TextHunk {
@@ -22,9 +21,8 @@ export interface TextHunk {
 }
 
 // Character-level LCS diff, after trimming common edges. This is deliberately local and
-// dependency-free: `replaceBlockText` is a core write primitive, so the CLI can get stable block
-// revisions without teaching every caller how to build safe splices.
-// Suggestions opt into word/whitespace/punctuation tokens; ordinary edits keep character
+// dependency-free, so a caller can revise a block's text without building safe splices itself.
+// Callers may opt into word/whitespace/punctuation tokens; ordinary edits keep character
 // granularity for authorship. Both modes return UTF-16 offsets into the original strings.
 export const textDiffHunks = (oldText: string, newText: string, granularity: "character" | "word" = "character"): TextHunk[] => {
   if (oldText === newText) return [];

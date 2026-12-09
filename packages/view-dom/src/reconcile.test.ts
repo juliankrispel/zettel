@@ -144,7 +144,7 @@ test("reconciling marked inline content: a block with own inline text AND a chil
   // sub-list), but this one asserts the actual DOM-mutation MECHANISM, not just that the
   // element reference survives -- `.remove()` followed by re-`insertBefore` leaves the SAME
   // object reference (`===` still passes) but is a detach+reattach cycle that collapses any
-  // live Selection/Range anchored inside the child (see 018c4b3's MINIMAL-MOVE guarantee).
+  // live Selection/Range anchored inside the child (see reconcile.ts's MINIMAL-MOVE guarantee).
   // Spying on the nested list element's own `remove` method catches that cycle directly,
   // which a bare `===` identity check on the element cannot.
   const d1base = doc(
@@ -450,7 +450,7 @@ test("a container block's blockType change preserves descendant block element id
   // which is exactly what this test is here to check.
   const shadowEl = root.children[0]!;
   expect(shadowEl.tagName).toBe("UL");
-  expect(shadowEl.hasAttribute("data-z")).toBe(false); // a shadow carries no record identity
+  expect(shadowEl.hasAttribute("data-z")).toBe(false); // a shadow carries no document identity
   const newContainerEl = shadowEl.children[0]!;
   expect(newContainerEl.tagName).toBe("LI");
   // The container's own tag changed, so its identity loss is legitimate.
@@ -569,7 +569,7 @@ test("reconciling identical trees is a no-op that preserves all node identities"
   expect(block2El.childNodes[0]!).toBe(text2Node);
 });
 
-// Regression test (M3.1c reconcile fix). `reconcile` rebuilds a FRESH `map.blocks` every call
+// Regression test. `reconcile` rebuilds a FRESH `map.blocks` every call
 // (see the file-level comment on `reconcile`). The reference-skip FAST PATH in
 // `reconcileChildren` (`if (cached) { el = cached.el; map.blocks.set(el, cached.entry); ... }`)
 // used to copy ONLY the reference-skipped block's OWN entry into that fresh map -- never its
@@ -640,7 +640,7 @@ test("reference-skipped CONTAINER re-records its children into the fresh OffsetM
   const itemB1El = listBElAfter.children[1]!;
   expect(itemB1El).toBe(itemB1ElBefore); // item B1's element also survives by reference
 
-  // domPointToOffset for a caret addressed AT item B1 itself (the reviewer's repro: an
+  // domPointToOffset for a caret addressed AT item B1 itself (the repro: an
   // element-addressed collapsed selection landing at the block, e.g. `(li, 0)`) must resolve
   // to item B1's OWN content-start -- not list B's start (the pre-fix collapse).
   const itemB1Start = offsetOf(doc2, pid("b", 100))! + 1; // item B1's marker position + 1

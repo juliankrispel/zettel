@@ -49,7 +49,7 @@ test("attrsAt matches attributesAt when two mark ops share the same id (LWW tie 
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
 
-// --- the position-indexed structure (Task 8 / design spec Piece 4) — same
+// --- the position-indexed structure — same
 // oracle-equivalence checks as buildMarkIndex above, but driven through
 // createPositionIndexedMarkIndex's `addOps`-then-query lifecycle instead of a
 // one-shot build, since that's how the projector actually drives it. ---
@@ -200,7 +200,7 @@ const arbIncBaseRuns: fc.Arbitrary<Run[]> = fc
     return runs;
   });
 
-// --- property (Task 8 gate): the POSITION-INDEXED structure, driven through
+// --- property: the POSITION-INDEXED structure, driven through
 // the SAME random splice/mark sequences the shared arbitraries generate, stays
 // attrsAt == attributesAt(currentDoc, o) at every offset after EACH step —
 // INCLUDING steps that delete/tombstone a mark's startId or endId (deletes are
@@ -249,8 +249,8 @@ test("property: position-indexed mark index attrsAt == attributesAt after every 
 });
 
 // Same-id ties again, but random and interleaved with a splice (not just the
-// one hand-picked static doc above) — the coincident-id case the brief calls
-// out specifically: a property test built from per-step-unique ids (like the
+// one hand-picked static doc above) — the coincident-id case that matters
+// specifically: a property test built from per-step-unique ids (like the
 // two suites above) essentially never produces a genuine duplicate id by
 // chance, so it can't catch a fold-order bug on its own. This forces a real
 // collision: two `addMark` ops sharing ONE id, random spans/values/types,
@@ -312,7 +312,7 @@ test("property: position-indexed attrsAt matches attributesAt with a genuine dup
 // search that assumes byStart is sorted by *resolved* start therefore probes the
 // larger (after) value, moves left, and drops the valid smaller-start (before)
 // mark sitting at a higher index — an OMISSION. Inclusion-rounded, orderKey-based
-// bounds (Step 6) fix it: a whole resolved-tie group lands on one side of the
+// bounds fix it: a whole resolved-tie group lands on one side of the
 // query, so the step-4 exact filter — not a mis-sorted binary search — decides
 // membership. (Dead refs resolve to offsetOf with bias IGNORED, so a pure
 // tombstone-collapse can only make two ends EQUAL, never inverted; the inversion

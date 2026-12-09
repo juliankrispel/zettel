@@ -6,9 +6,9 @@ import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
 
-// Fix round 2: the with-a-view island composition gate below needs a REAL island view
+// The with-a-view island composition gate below needs a REAL island view
 // (a table's own rendered shell has an interior DOM textContent, unlike the view-less
-// island Step 4b's gate uses -- see that gate's own comment).
+// island the crossed gate uses -- see that gate's own comment).
 
 const twoParas = () =>
   doc(
@@ -28,10 +28,7 @@ let handle: MountHandle | undefined;
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
-// Places a collapsed caret at `at` within `node`. G-A2/G-A3 below each used to duplicate
-// this closure locally; hoisted here rather than adding a fourth/fifth copy for Task 5's
-// new cases (this file's "reuse what's here" convention -- see the file's own helper
-// comments elsewhere).
+// Places a collapsed caret at `at` within `node`, shared by the cases below.
 const putCaret = (node: Node, at: number): void => {
   const r = document.createRange();
   r.setStart(node, at);
@@ -41,10 +38,9 @@ const putCaret = (node: Node, at: number): void => {
   s.addRange(r);
 };
 
-// Task 5 fixture: a fresh single-paragraph mount, own host/peer -- distinct from the
+// A fresh single-paragraph mount, own host/peer -- distinct from the
 // module-level `root`/`handle` (peer "v") so the authorship test below can tell "this
-// mount's peer" apart from a composition-specific stand-in. No such helper existed
-// before Task 5; named to match the scenario the brief itself describes.
+// mount's peer" apart from a composition-specific stand-in.
 const mountOneParaWith = (str: string): { host: HTMLElement; handle: MountHandle } => {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -55,7 +51,7 @@ const mountOneParaWith = (str: string): { host: HTMLElement; handle: MountHandle
 // Sanity: composing() is false by default.
 test("mount exposes composition state, initially not composing", () => {
   handle = mount(root, twoParas(), { peer: "v" });
-  // MountHandle.compositionState is test-only surface added in Task 2.
+  // MountHandle.compositionState is test-only surface.
   expect(handle.compositionState?.composing()).toBe(false);
 });
 
@@ -216,7 +212,7 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
   }
 });
 
-// Task 4: composedMutations counts the composing window's own DOM traffic
+// composedMutations counts the composing window's own DOM traffic
 // separately from escapes -- the window is deliberately un-intercepted, so a
 // mutation inside it is expected, not an anomaly. If composedMutations were
 // never incremented, or if escapes were still incremented for a mutation made
@@ -236,15 +232,15 @@ test("composition-window mutations are counted separately from escapes", () => {
 });
 
 // ============================================================================
-// Fix round 3: crossBlockDeclines did not detect what its name and Spec §6 claim. It only
+// crossBlockDeclines once did not detect what its name claims. It only
 // ever fired when block RESOLUTION THREW (the caret's own node belonged to no block at
 // all) -- never when the composing window's mutations genuinely spanned more than one
 // block. A real cross-block composition resolved the caret's block fine, committed THAT
 // block's diff, and let syncDom silently stomp the OTHER block's DOM edit back to whatever
 // the model still said. Uncounted, unlogged, invisible.
 //
-// STEP 2 MEASUREMENT (run against the pre-detection code before this fix; verbatim, from
-// the throwaway probe this test replaces):
+// MEASUREMENT against the pre-detection code (verbatim, from the throwaway probe this test
+// replaces):
 //   materialize:          " onea two"   (block1 committed correctly; block2's MODEL never touched)
 //   p0.textContent:       "onea"        (correct, matches the model)
 //   p1.textContent:       "two"         (block2's DOM "twoX" SILENTLY STOMPED back to "two" by syncDom)
@@ -259,16 +255,15 @@ test("composition-window mutations are counted separately from escapes", () => {
 // So this was NOT already safely caught under a misleading counter -- it was a genuine,
 // fully uncaught silent-corruption path.
 // ============================================================================
-// FIX ROUND 4 re-pointing: the original version of this gate drove BOTH blocks' mutations
-// synchronously, in one task, before compositionend. That is the shape a JS-driven test
+// WHY THE MICROTASK CHECKPOINT: driving BOTH blocks' mutations synchronously, in one task,
+// before compositionend is not enough. That is the shape a JS-driven test
 // (or a paste) produces, but NOT the shape a real keyboard produces: separate DOM mutations
 // dispatched across separate tasks, with microtask checkpoints (where MutationObserver
 // callbacks actually run) in between -- see packages/view-dom/e2e/gboard-composition.e2e.ts's
 // own banner. `await Promise.resolve()` between the two blocks' mutations forces exactly
 // that checkpoint: the observer callback for block1's mutation fires (and, pre-fix, drains
-// itself out of existence) BEFORE block2 is ever touched. Confirmed RED against the
-// pre-fix-round-4 code before implementing the fix (see task-5-report.md's "Fix round 4" --
-// same byte-identical stomp signature fix round 3's own measurement recorded).
+// itself out of existence) BEFORE block2 is ever touched. Red against a detector that only
+// drains at compositionend, with the same byte-identical stomp signature measured above.
 test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoint, is declined -- nothing committed, crossBlockDeclines() counts it, the other block's DOM is left for the next reconcile rather than stomped by this commit", async () => {
   handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
@@ -279,8 +274,8 @@ test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoi
   // The "real" composition: block1's own text node mutated in place.
   p0.firstChild!.textContent = "onea";
   // A microtask checkpoint BETWEEN the two blocks' mutations -- the shape a real keyboard's
-  // separate-task event dispatch produces, and the one the pre-fix-round-4 detector (a
-  // single observer.takeRecords() drain at compositionend) was blind to: the observer
+  // separate-task event dispatch produces, and the one a detector built on a
+  // single observer.takeRecords() drain at compositionend is blind to: the observer
   // callback for block1's mutation has already fired and drained itself by the time
   // execution resumes here.
   await Promise.resolve();
@@ -302,7 +297,7 @@ test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoi
   expect(handle.composedMutations()).toBe(2);
 });
 
-// FIX ROUND 4, Important: the companion silent outcome the SAME code path can still produce.
+// The companion silent outcome the SAME code path can still produce.
 // EXACTLY ONE block was dirtied (the >1 check above never fires), but it is NOT the block the
 // CARET resolved to -- the composing window mutated block2 while the caret sits in block1
 // (unmutated). Without the guard: onCompositionEnd resolves the caret's block (block1),
@@ -331,14 +326,13 @@ test("a composition that dirtied exactly ONE block, but NOT the caret's resolved
   expect(handle.composedMutations()).toBe(1);
 });
 
-// FIX ROUND 5 (R1, load-bearing): a DUPLICATE compositionstart mid-composition wiped the
-// cross-block accumulator. Some IMEs fire compositionstart TWICE inside one composition
+// A DUPLICATE compositionstart mid-composition must not wipe the cross-block accumulator. Some IMEs fire compositionstart TWICE inside one composition
 // (composition.test.ts's own "nested start() is idempotent" gate already documents and
 // tests this for the gate itself). `onCompositionStart` used to clear
 // `dirtiedDuringComposition` unconditionally on EVERY compositionstart -- including a
 // second one arriving mid-composition, after the first block's mutation had already been
-// accumulated -- throwing away exactly the evidence fix round 4's Critical fix exists to
-// preserve, reached through a narrower door than the original microtask-checkpoint bug.
+// accumulated -- throwing away exactly the evidence the running accumulator exists to
+// preserve, reached through a narrower door than the microtask-checkpoint bug.
 test("a DUPLICATE compositionstart mid-composition does not wipe the cross-block accumulator", async () => {
   handle = mount(root, twoParas(), { peer: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
@@ -356,12 +350,12 @@ test("a DUPLICATE compositionstart mid-composition does not wipe the cross-block
   p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
 
   // Declined: nothing committed at all -- not "block1's edit committed, block2 dropped",
-  // the exact stomp signature fix round 4 fixed, reproduced through the duplicate-start door.
+  // the exact stomp signature the accumulator prevents, reproduced through the duplicate-start door.
   expect(materialize(handle.getDoc())).toBe(before);
   expect(handle.crossBlockDeclines()).toBe(1);
 });
 
-// FIX ROUND 5 (R1, cosmetic): a stray compositionend must not read STALE leftover
+// A stray compositionend must not read STALE leftover
 // accumulator state from an EARLIER, already-finished session and declare a false
 // cross-block decline "with nothing at stake" (no fresh mutation, nothing to lose).
 //
@@ -399,14 +393,14 @@ test("a stray compositionend does not re-decline on an earlier session's stale l
   expect(handle.crossBlockDeclines()).toBe(1); // NOT 2 -- no false re-decline on stale state
 });
 
-// FIX ROUND 5 (R2): no committed gate pinned the ACCUMULATOR specifically. Both existing
+// A gate for the ACCUMULATOR specifically. Both other
 // cross-block gates ("...ACROSS a microtask checkpoint..." and the companion test) mutate
 // the CARET's block LAST or ONLY the other block -- in both shapes, the FINAL
 // `observer.takeRecords()` drain alone already contains enough evidence (either the >1
 // case's own records, or the companion guard's `size===1 && !has(caret)` mismatch) for the
 // COMPANION guard or the size>1 check built from the final drain to decline correctly, even
-// with the accumulator deleted entirely. That means removing the accumulator (fix round 4's
-// actual Critical fix) and leaving ONLY the companion guard leaves every existing gate green
+// with the accumulator deleted entirely. That means removing the accumulator and leaving
+// ONLY the companion guard would leave those gates green
 // -- a gate passing for a reason other than the one it names.
 //
 // This gate closes that: mutate the OTHER block FIRST, then the CARET's block LAST, across
@@ -439,17 +433,17 @@ test("the RUNNING ACCUMULATOR specifically (not the companion guard, not the fin
 });
 
 // ============================================================================
-// Task 5: onCompositionEnd inverts the composition's NET effect instead of
-// trusting e.data. The shipped path (pre-Task-5) assumed a composition was a
-// pure insertion at the caret (lo = caret - data.length) -- correct for
-// desktop IME, corrupted on Gboard whenever the composition SPANS text the
-// model already holds. §2b's corruption class, reproduced here.
+// onCompositionEnd inverts the composition's NET effect instead of
+// trusting e.data. Assuming a composition is a pure insertion at the caret
+// (lo = caret - data.length) is correct for desktop IME, and corrupts on Gboard
+// whenever the composition SPANS text the model already holds. That
+// corruption class, reproduced here.
 // ============================================================================
 
 test("a composition that REPLACES existing text does not duplicate it", () => {
   // Model holds "helo"; Gboard recomposes the whole word and autocorrects to "hello",
-  // so compositionend's data is the WHOLE word, not the delta. The shipped path inserts
-  // it at caret-minus-data.length and duplicates ("Say helohello").
+  // so compositionend's data is the WHOLE word, not the delta. Inserting
+  // it at caret-minus-data.length duplicates ("Say helohello").
   const { host, handle: h } = mountOneParaWith("Say helo");
   try {
     const p = host.querySelectorAll("p")[0]!;
@@ -466,7 +460,7 @@ test("a composition that REPLACES existing text does not duplicate it", () => {
   }
 });
 
-// FIX ROUND 1, CRITICAL (reviewer-found data-loss regression): blockTextOf(entry) reads the
+// DATA-LOSS REGRESSION: blockTextOf(entry) reads the
 // node REFERENCES render.ts recorded at the LAST render/reconcile. Gboard routinely SPLITS a
 // text node mid-composition -- the original recorded node shrinks in place ("Say helo" ->
 // "Say ") and a NEW sibling text node ("hello") is inserted next to it, a mutation our
@@ -476,10 +470,10 @@ test("a composition that REPLACES existing text does not duplicate it", () => {
 // holds "Say helo" (8 chars) -- the inverter reads the gap as a DELETION, and commits it.
 // syncDom() then reconciles the DOM against the now-truncated model, which wipes the new
 // "hello" node too: the composed word is destroyed, not merely mis-placed, and -- unlike
-// every other case this task guards -- there is no counter, no throw, no trace of it having
-// happened. Worse than the bug this task fixes: the OLD e.data-trusting path BAILED harmlessly
-// on this exact input (no resolvable single-node offset), so this task turned a silent DECLINE
-// into a silent DELETION for node-splitting compositions specifically.
+// every other case this file guards -- there is no counter, no throw, no trace of it having
+// happened. Worse than trusting e.data: an e.data-trusting path BAILS harmlessly
+// on this exact input (no resolvable single-node offset), so getting this wrong turns a silent
+// DECLINE into a silent DELETION for node-splitting compositions specifically.
 test("a composition that SPLITS the block's recorded text node does not destroy the composed text (data-loss regression, fix round 1)", () => {
   const { host, handle: h } = mountOneParaWith("Say helo");
   try {
@@ -509,18 +503,17 @@ test("a composition that SPLITS the block's recorded text node does not destroy 
   }
 });
 
-// Task 6, the stale-map interaction (brief item 5; corrected fix round 1). A stale OffsetMap
+// The stale-map interaction. A stale OffsetMap
 // makes `blockTextOf` read back the OLD (short) recorded node, not the block's true live
 // text -- so diffing it straight against the model would report a SPURIOUS, WRONG "Say " vs.
 // "Say helo" divergence for the exact scenario below, which is really a bookkeeping
 // staleness, not (necessarily) a genuine model/DOM disagreement.
 //
-// The FIRST version of this fix skipped such a block from the result -- but that made
-// `divergence() === []` ambiguous between "checked, agrees" and "never checked", and the
-// stale-map window is NOT instantaneous (the composed text sits uncommitted in the DOM until
-// the next reconcile -- see onCompositionEnd's STALE-MAP GUARD comment), so a reader taking
-// `[]` at face value during that window would wrongly conclude nothing was wrong. Corrected:
-// the block is reported as `{ kind: "unchecked", blockId, modelText }` -- present in the
+// Skipping such a block from the result would make `divergence() === []` ambiguous between
+// "checked, agrees" and "never checked", and the stale-map window is NOT instantaneous (the
+// composed text sits uncommitted in the DOM until the next reconcile -- see onCompositionEnd's
+// STALE-MAP GUARD comment), so a reader taking `[]` at face value during that window would
+// wrongly conclude nothing was wrong. So the block is reported as `{ kind: "unchecked", blockId, modelText }` -- present in the
 // array, distinguishable from a `"diverged"` entry, carrying only the side (`modelText`)
 // this function can honestly compute.
 test("divergence() reports a stale-map block as UNCHECKED, not diverged and not silently dropped (fix round 1)", () => {
@@ -548,12 +541,11 @@ test("divergence() reports a stale-map block as UNCHECKED, not diverged and not 
   }
 });
 
-// Fix round 1's own review requirement: prove this WITHOUT also polling staleMapDeclines(),
-// which is cumulative history ("has this happened N times since mount"), not a live gauge of
-// "is this block stale right now" -- polling it alongside divergence() cannot rescue an
-// ambiguous [], and a test that checks both together (as this file's earlier version did)
-// doesn't actually prove the array itself is self-explanatory. The device runsheet (Task 9)
-// reads divergence() alone, off a phone, with no debugger -- so this test does too.
+// Prove this WITHOUT also polling staleMapDeclines(), which is cumulative history ("has this
+// happened N times since mount"), not a live gauge of "is this block stale right now" --
+// polling it alongside divergence() cannot rescue an ambiguous [], and a test that checks both
+// together doesn't actually prove the array itself is self-explanatory. A device test reads
+// divergence() alone, off a phone, with no debugger -- so this test does too.
 test("divergence() ALONE, with no staleMapDeclines() poll, still reports the unchecked entry -- [] never stands in for 'not checked' (fix round 1)", () => {
   const { host, handle: h } = mountOneParaWith("Say helo");
   try {
@@ -577,7 +569,7 @@ test("divergence() ALONE, with no staleMapDeclines() poll, still reports the unc
   }
 });
 
-// FIX ROUND 1, IMPORTANT 2: selBefore must be DERIVED (caretAfter walked back by the commit's
+// selBefore must be DERIVED (caretAfter walked back by the commit's
 // own net position delta), not merely CLAMPED into range -- a mid-block composition is where
 // the two diverge. Every other undo fixture in this file composes at the END of a block, where
 // the delta happens to vanish (there is no text after the edit for the caret to be "off" past),
@@ -623,14 +615,12 @@ test("the composed edit is ONE transaction, ONE undo unit, authored by this moun
   }
 });
 
-// Pin 2 of the spec requires all THREE properties asserted, not just undo depth.
+// All THREE properties are asserted, not just undo depth.
 // Authorship is the one that silently rots: a composed edit stamped with the wrong
 // peer still reads correctly and still undoes in one step.
 //
-// `lastTransactionOf`/`countTransactionsSince` (as sketched in the task brief) do not
-// exist anywhere in this codebase. `MountHandle.onCommit` (mount.oncommit.test.ts) is
-// the existing route into committed-transaction history -- reused here rather than
-// adding a second one.
+// `MountHandle.onCommit` (mount.oncommit.test.ts) is the route into committed-transaction
+// history -- reused here rather than adding a second one.
 test("the composed edit is stamped with this mount's peer, not a composition-specific one", () => {
   const { host, handle: h } = mountOneParaWith("Say helo"); // fixture mounts with peer "a"
   try {
@@ -654,7 +644,7 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
   }
 });
 
-// Step 4b -- the crossed gate: islands and composition are two features flowing through
+// The crossed gate: islands and composition are two features flowing through
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
 // isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
 // (no view). "unregistered-widget"
@@ -664,10 +654,10 @@ test("the composed edit is stamped with this mount's peer, not a composition-spe
 // (block-text.test.ts) models at the Doc level. See islands-integration.test.ts for how a
 // island-with-a-view (table/figure) mount is set up; this gate deliberately does not need one.
 // Deliberately a REPLACING composition, not a trailing append: appending after the
-// island is a pure insertion at the caret, which the OLD (pre-Task-5) caret-minus-
-// length code gets right by accident -- exactly like G-A1/G-A2/G-A3 above, which all
-// pre-date this task and already passed against the shipped path. A test built that
-// way would not discriminate old vs. new code (verified: it stayed green against the
+// island is a pure insertion at the caret, which a naive caret-minus-
+// length reading gets right by accident -- exactly like G-A1/G-A2/G-A3 above, which
+// pass against that reading too. A test built that
+// way would not discriminate the naive reading from the real one (verified: it stayed green against the
 // unmodified onCompositionEnd). Composing "c" -> "sea" in place is the same corruption
 // class the primary REPLACE test above pins, now crossed with an island earlier in the
 // block: the old path computes caret-minus-length, lands mid-block past the island
@@ -713,7 +703,7 @@ test("composition after an inline island in the same block: a REPLACING composit
   }
 });
 
-// FIX ROUND 2, finding 2: the crossed gate above uses an UNREGISTERED island (no listed
+// The crossed gate above uses an UNREGISTERED island (no listed
 // view), which render.ts renders as a plain single-char "￼" Text node -- so the
 // island-opacity branch inside `liveInlineLeaves` (mount.ts: the `data-z-island` early
 // return that stops the walk from descending into an island's rendered interior) is never
@@ -774,7 +764,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
   }
 });
 
-// Task 6: the divergence oracle. The four counters answer "did something happen"; this
+// The divergence oracle. The four counters answer "did something happen"; this
 // answers "did we end up right" -- a direct correctness check, per block, rather than a
 // proxy inferred from counter values.
 test("after a composition commit the model and DOM agree -- divergence is empty", () => {

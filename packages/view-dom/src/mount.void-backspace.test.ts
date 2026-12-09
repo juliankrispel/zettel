@@ -231,8 +231,8 @@ test("Backspace preserves the first empty paragraph instead of letting WebKit re
   expect(root.querySelector("p")).toBe(paragraph);
 });
 
-// THE CLASS, NOT THE CELL. 0.137.3 guarded the lone empty PARAGRAPH and the report came back
-// twice more, because a record can begin with a headline: clear it and the last block left
+// THE CLASS, NOT THE CELL. Guarding only the lone empty PARAGRAPH is not enough, because a
+// document can begin with a headline: clear it and the last block left
 // is an empty <h1>, which the type check let through. WebKit then removes the element without
 // firing `beforeinput` and the document has no block the model owns.
 //

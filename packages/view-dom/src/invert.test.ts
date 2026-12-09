@@ -72,7 +72,7 @@ describe("invertBlockText", () => {
     // narrows the window to just the first character, forcing the SAME net text
     // to be produced by an insertion right after it (oldStart 1) instead --
     // a different splice location for an identical materialized result. (The
-    // brief's original "abcabc"/"abcXabc" pair is NOT actually hint-sensitive:
+    // simpler "abcabc"/"abcXabc" pair is NOT actually hint-sensitive:
     // the whole-text diff's prefix/suffix trim already isolates the change at
     // the same offset the hint names, so hinted and unhinted ops were byte-
     // identical -- verified empirically against the real textDiffHunks before
@@ -87,7 +87,7 @@ describe("invertBlockText", () => {
     expect(JSON.stringify(ops)).not.toBe(JSON.stringify(unhinted));
   });
 
-  // THE HEADLINE PROPERTY (spec 2026-08-11-android-gboard-composition-design.md §2 ¶2):
+  // THE HEADLINE PROPERTY:
   // one splice per hunk, so an unchanged middle span keeps its original authorship instead
   // of being swept into one big replace. "aXbXc" -> "aYbYc" is the same pair
   // @zettel/text-diff's own "hunks are ordered and non-overlapping" test uses -- verified

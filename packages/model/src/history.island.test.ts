@@ -1,7 +1,6 @@
-// The CROSS-CUTTING group-undo gates for islands (pins 8 and 9 of the 2026-07-24 island-op undo
-// design spec, carried onto the two kinds of change that remain).
+// The CROSS-CUTTING group-undo gates for islands, on the two kinds of change an island has.
 //
-// Pin 8 (composite group-undo) is the headline: a table row (a splice into the island's `rows`
+// Composite group-undo is the headline: a table row (a splice into the island's `rows`
 // slot, decided by core's liveness register) and the test probe's flag (an attribute mark on the
 // island's position) are two INDEPENDENT register shapes. This file proves BOTH invert through the
 // SAME `invert`/History engine in ONE undo walk, in the SAME doc, in the SAME transaction.
@@ -33,7 +32,7 @@ const rowRemoved = (table: IslandRun, row: PositionId): boolean =>
 const flagAt = (d: Doc, probe: PositionId): unknown => attributesAt(d, offsetOf(d, probe)!)["flag"];
 const flagOf = (d: Doc): unknown => flagAt(d, PROBE);
 
-// ── Pin 8: composite group-undo — table row removal + probe setFlag, ONE tx, ONE inverse ──
+// ── Composite group-undo — table row removal + probe setFlag, ONE tx, ONE inverse ──
 
 const TABLE = pid("t", 0);
 const ROW = pid("row", 0);
@@ -241,7 +240,7 @@ test("undo of setFlag restores the earlier value", () => {
   expect(flagAt(d, PROBE)).toBe(true);
 });
 
-// ── Pin 9: interleaved group-undo — island writes mixed with text/mark ops, same AND adjacent txs ──
+// ── Interleaved group-undo — island writes mixed with text/mark ops, same AND adjacent txs ──
 
 // A composite fingerprint over everything this scenario can change: materialized text, every
 // offset's mark attrs, the table row's liveness, and the probe's flag verdict. Plain

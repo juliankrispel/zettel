@@ -3,7 +3,7 @@ import { carriedIndex, keepIndex } from "./index-carry.js";
 // THE READING API. Keypress-reachable layers receive a `Reading`, not a `Doc`.
 //
 // `Reading` structurally lacks runs(), chunks() and markOps, and there is no path from a Reading
-// back to the Doc it was made from. Within a layer holding one, an O(record) read is not a rule
+// back to the Doc it was made from. Within a layer holding one, an O(document) read is not a rule
 // that might be broken -- it is a method that does not exist. That is "not an option
 // the type system offers", delivered by the compiler rather than by a lint rule.
 //
@@ -31,10 +31,10 @@ import type { Fallback, FallbackSink } from "./fallback.js";
 // the run's own type underneath -- resolved through the index in O(claims on THIS marker).
 // `turnInto` is a mark op by design and never touches a marker's structural type, so after any
 // block conversion the two permanently disagree, and a caller that reads the wrong one sees a
-// stale type forever. That is not hypothetical: it shipped (0803837, reverted) and minted a
-// nested second list when the author typed `- [ ] ` in an already-converted list item.
+// stale type forever. That is not hypothetical: reading the wrong one minted a nested second
+// list when the author typed `- [ ] ` in an already-converted list item.
 //
-// The fix that incident earned is the NAMING -- neither field is called `type`, so neither can
+// The fix is the NAMING -- neither field is called `type`, so neither can
 // be silently substituted for the other by a migration the compiler waves through. Carrying
 // BOTH here is the second half of that fix rather than a relaxation of it: the read a caller
 // almost always wants (`effectiveType`) is now present at exactly the point where the read that
@@ -70,7 +70,7 @@ export interface BlockSpan {
    * `spliceRuns`'s LWW rule, which the differential gates prove rather than assume. Collapsing
    * either onto the other is the wrong repair: `spanFrom` cannot use the index's copy without
    * inheriting the no-entry branch above (it would start returning `null` for blocks the store
-   * holds), and `blockInfo` cannot use the store's without re-reading the record it exists to
+   * holds), and `blockInfo` cannot use the store's without re-reading the document it exists to
    * avoid. The duplication is the price of the narrowing, and it is gated, not hoped.
    */
   readonly effectiveType: string;
@@ -86,7 +86,7 @@ export interface BlockInfo {
 }
 
 // Plain identity/type data only. In particular this is NOT an IslandRun: props and slot Docs
-// would reopen a path from Reading back into record-bearing objects.
+// would reopen a path from Reading back into document-bearing objects.
 export interface TopLevelIsland {
   readonly id: PositionId;
   readonly islandType: string;
@@ -95,7 +95,7 @@ export interface TopLevelIsland {
 export interface IslandReading {
   /**
    * Every LIVE top-level island in document order. Output-sensitive on the production SumTree:
-   * O(1) for an island-free record, otherwise proportional to the island-bearing tree frontier
+   * O(1) for an island-free document, otherwise proportional to the island-bearing tree frontier
    * and returned islands. Nested slot islands are deliberately excluded.
    *
    * Returns frozen PLAIN DATA -- no Run, props, slots, Doc or store reference crosses Reading.
@@ -108,7 +108,7 @@ export interface Reading extends IslandReading {
    * The nearest STRICTLY PRECEDING block marker, for a CARET offset. O(log n), summary-guided.
    *
    * NEVER ask this about a marker's OWN offset: strictly-preceding means it answers with the
-   * block BEFORE that marker. `blockInfo(markerId)` (Task 7) is that question's answer. This is
+   * block BEFORE that marker. `blockInfo(markerId)` is that question's answer. This is
    * the real asymmetry on this interface and the one the BOUNDARY test in reading.test.ts pins.
    *
    * For a caret offset it agrees with `blockSpanAt` everywhere -- a block's contentStart is its
@@ -117,7 +117,7 @@ export interface Reading extends IslandReading {
    */
   blockAt(offset: number): PositionId | null;
   /**
-   * One block, by marker id. O(block length) -- arrives via runsFrom, never scans the record --
+   * One block, by marker id. O(block length) -- arrives via runsFrom, never scans the document --
    * PLUS O(claims standing on this ONE marker) for `effectiveType`: one index lookup and
    * `effectiveOf`'s ranking of that marker's own claim sets. The second term is NOT dominated by
    * the first: claims on a marker are not bounded by its block's length, and a one-character
@@ -130,19 +130,18 @@ export interface Reading extends IslandReading {
    * O(log n) + O(block length) + O(claims on that marker) -- the third term is `effectiveType`'s,
    * exactly as on `blockSpan` above. Equals `blockSpan(blockAt(offset))` -- pinned, see above.
    *
-   * It is a method because row 3 (`input-rule-ops.ts`, since deleted) demanded exactly this shape, not because
-   * it removes a hazard: the hazard this was originally justified by was refuted by measurement
-   * before implementation began (see the spec's struck paragraph).
+   * It is a method because caret-driven callers ask exactly this, not because it removes a
+   * hazard: `blockAt` and `blockSpanAt` do not diverge at a block's contentStart.
    */
   blockSpanAt(offset: number): BlockSpan | null;
   /**
    * THE MARKER QUESTION -- "what is THIS marker's block" -- answered directly, in the EFFECTIVE
    * (mark-resolved) terms every caller of it means. O(claims standing on this ONE marker): a
    * store `offsetOf`, one index lookup, and `effectiveOf`'s ranking of that marker's own claim
-   * sets. Never the record.
+   * sets. Never the document.
    *
    * `null` for an id the store never saw, for a marker with no index entry, and -- the case that
-   * has already cost this branch one silent-corruption bug -- for a marker that is DELETED.
+   * has already caused one silent-corruption bug -- for a marker that is DELETED.
    * `offsetOf` is not a liveness test (it returns a live collapse point for a dead id,
    * store.ts:22); liveness arrives here through the index's own `run.deleted`, which
    * `effectiveOf` gates on.
@@ -155,7 +154,7 @@ export interface Reading extends IslandReading {
    * Does `parentId` have at least one live child block? TWO MAP LOOKUPS AND NO LOOP -- which is
    * the entire point of the index keying child counts BY PARENT rather than settling for
    * "arguably linear". The call site this replaces (`hasChildBlocks`, view-dom) walked every run
-   * in the record and resolved marks per marker, once per Enter.
+   * in the document and resolved marks per marker, once per Enter.
    *
    * `false` for an unknown parent, and `false` for a DELETED one. The second is a decision, not
    * a fallout: `children` is keyed on each child's EFFECTIVE parent and never asks whether that
@@ -163,7 +162,7 @@ export interface Reading extends IslandReading {
    * `true` there would put this interface in direct contradiction with itself -- `blockInfo(p)`
    * says `p` names no block while `hasChildren(p)` asserts an edge whose parent is `p` -- and
    * would hand a caller a dead marker to parent new content under. The orphaned children are a
-   * real fact about the record, but they are not this question's answer; ask `blockInfo` about
+   * real fact about the document, but they are not this question's answer; ask `blockInfo` about
    * each child if that is what you want. Pinned by the DELETED-parent test and the
    * `hasChildren(id) => blockInfo(id) !== null` invariant sweep in reading.test.ts.
    */
@@ -174,7 +173,7 @@ const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => Object.freeze
   [...doc.store.liveIslands()].map((run) => Object.freeze({
     // Clone as well as freeze: a plain PositionId is mutable at runtime despite its readonly
     // TypeScript fields. Returning the run's own object would let a cast mutate store content
-    // through an API whose central promise is that no record-bearing reference escapes.
+    // through an API whose central promise is that no document-bearing reference escapes.
     id: Object.freeze({ ...run.id }),
     islandType: run.islandType,
   })),
@@ -198,15 +197,14 @@ export const islandReadingOf = (doc: Doc): IslandReading => Object.freeze({
 // Keyed on the store object rather than its `lineage` symbol, which is what the symbol was
 // standing in for anyway: symbols as WeakMap KEYS are ES2023 and this repo pins `lib: ES2022`
 // (measured: TS2344, "Type 'symbol' does not satisfy the constraint 'object'"). Raising lib
-// repo-wide is an ambient-type change to every package and does not belong in this slice.
+// repo-wide is an ambient-type change to every package and is not worth it for this.
 // Lineage symbols keep their separate role as the hint chain's joint identity -- symbols as
 // VALUES are unaffected.
 const memo = new WeakMap<RunStore, { readonly markOps: readonly MarkOp[]; readonly state: IndexState }>();
 
 // ── THE HINT CHAIN ────────────────────────────────────────────────────────────────────────────
 //
-// FIX ROUND 1 (spec correction `751c55e`, "the hint's endpoints were the wrong referent"): a link
-// was first specified as `{ txn, beforeLineage, afterLineage }`, verified by `lineage` SYMBOL
+// WHY A LINK'S ENDPOINTS ARE DOCS, NOT LINEAGES: a link was first specified as `{ txn, beforeLineage, afterLineage }`, verified by `lineage` SYMBOL
 // identity. The unforgeability of `lineage` was never in doubt -- the REFERENT was wrong.
 // `lineage` names the STORE; `IndexState` is a function of the PAIR `(store, markOps)`, which the
 // ordinary memo hit above already knows (it checks `cached.markOps === doc.markOps` alongside
@@ -220,7 +218,7 @@ const memo = new WeakMap<RunStore, { readonly markOps: readonly MarkOp[]; readon
 // re-created the same defect one field over: a first joint comparing `S === S` still verifies when
 // the divergence was only ever in the mark log.
 //
-// Recorded by the seam that applies a txn (Task 9: `dispatch`/`applyExternal`), AT THE MOMENT it
+// Recorded by the seam that applies a txn (`dispatch`/`applyExternal`), AT THE MOMENT it
 // applies it -- the only moment both the store BEFORE and the store AFTER are in hand. A single
 // link is the wrong unit: a local dispatch and a peer arrival landing in the same animation frame
 // is the ROUTINE shape under co-typing, not the exotic one, and a single-txn hint would miss its
@@ -266,12 +264,11 @@ export interface HintLink {
 //     MEASURED RATHER THAN ASSUMED. The compound gates drive the real seams end to end over
 //     `OP_CORPUS` and compare every folded state against `recomputeIndex`'s oracle, so a
 //     SYSTEMATICALLY dishonest seam diverges in CI even though production cannot check any
-//     individual link. The first version of this paragraph said that flatly and was too generous:
-//     a reviewer installed a plausible slip at `txn-loop.applyExternal` (record ONCE after the
-//     loop, honest endpoints for the whole batch, naming only the LAST of several transitions) and
-//     the ENTIRE 1,576-test suite stayed green while the folded index was genuinely wrong for
-//     three corpus members. No gate drove that seam. One does now
-//     (`reading-fallback.test.ts`'s txn-loop compound gate), and it reddens on that exact slip.
+//     individual link. But only for a seam a gate drives: a plausible slip at
+//     `txn-loop.applyExternal` (record ONCE after the loop, honest endpoints for the whole batch,
+//     naming only the LAST of several transitions) leaves the folded index wrong for three corpus
+//     members, and nothing reddens unless a gate drives that seam. `reading-fallback.test.ts`'s
+//     txn-loop compound gate does, and it reddens on that exact slip.
 //
 //     THREE CONDITIONS HAVE TO HOLD FOR THE BACKSTOP TO SEE A WRONG-`txn` RECORDING, and a future
 //     seam gets none of them by default: a gate must DRIVE that seam; it must deliver MORE THAN ONE
@@ -298,9 +295,9 @@ export const recordHint = (before: Doc, txn: Transaction, after: Doc): HintLink 
 // happy-path hint test, never touch a mark op), `markOps` stays reference-identical across the
 // ENTIRE lineage, and `store` is the ONLY field actually distinguishing one link's doc from
 // another's. Drop `store` and the check is trivially satisfied by any two docs sharing that one
-// unchanging `markOps` array -- a wrong STORE, not merely a stale mark log, folds silently (round
-// 3's regression test, further down in reading-fallback.test.ts, is that exact counterexample).
-// Conversely `markOps` earns its keep only WHEN a mark op intervenes (round 1/2's regressions).
+// unchanging `markOps` array -- a wrong STORE, not merely a stale mark log, folds silently (a
+// regression test in reading-fallback.test.ts is that exact counterexample).
+// Conversely `markOps` earns its keep only WHEN a mark op intervenes (its own regression tests there).
 // Each field is load-bearing in a DIFFERENT shape, which is exactly why "one of them looks
 // redundant" is the wrong conclusion to draw from reading either regression test in isolation.
 const sameDoc = (a: Doc, b: Doc): boolean => a.store === b.store && a.markOps === b.markOps;
@@ -316,12 +313,10 @@ const memoizedFor = (doc: Doc): IndexState | undefined => {
 };
 
 // A hint is VERIFIED, never trusted. FOUR independent conditions, each earning its own mutation
-// (`reading-fallback.test.ts` pins each one individually -- see "each of the four ... earns its
-// own mutation" in the spec correction, prompted by the reviewer deleting the first-joint and
-// terminal checks individually and finding 7/7 still green): an empty chain is meaningless (1);
+// (`reading-fallback.test.ts` pins each one individually): an empty chain is meaningless (1);
 // the chain's own claimed starting doc must be a genuine, CURRENTLY-memoized entry (2) -- not "was,
-// as of some earlier call" bookkeeping, which is exactly the shape of the critical defect this
-// fixes; every INTER-link joint must hold, both fields (3); and the chain's own claimed ending doc
+// as of some earlier call" bookkeeping, which is exactly the shape of a real defect this
+// guards against; every INTER-link joint must hold, both fields (3); and the chain's own claimed ending doc
 // must equal the doc actually being read, both fields (4). Any broken link rejects the WHOLE
 // chain -- there is no partial credit, and no "close enough". Returns a bare `boolean`
 // (deliberately, not the looked-up `IndexState`) so condition (2)'s existence check is a REAL gate
@@ -329,9 +324,9 @@ const memoizedFor = (doc: Doc): IndexState | undefined => {
 //
 // Why verification rather than trust: a missed memo is SLOW and correct; folding a txn the doc did
 // not actually absorb would be silently WRONG, which is the failure-mode inversion this whole
-// architecture refuses (a bad READING over an intact record, never silent corruption). "A verified
+// architecture refuses (a bad READING over an intact document, never silent corruption). "A verified
 // token proves you hold what it names -- it cannot prove its name was the right question" is the
-// sentence this fix exists to make true of `HintLink` rather than merely true in prose.
+// sentence this makes true of `HintLink` rather than merely true in prose.
 const verifies = (chain: readonly HintLink[], doc: Doc): boolean => {
   if (chain.length === 0) return false; // (1) empty chain
   if (memoizedFor(chain[0]!.before) === undefined) return false; // (2) starting doc not memoized
@@ -345,8 +340,7 @@ const verifies = (chain: readonly HintLink[], doc: Doc): boolean => {
 // but a mark-only transaction REUSES the store object and swaps only `markOps`, so store identity
 // alone is not enough). `everComputed` exists ONLY to tell `cold-start` apart from
 // `foreign-lineage` below; it is a bare boolean, not a lineage chain, and deliberately does not
-// try to verify single-step succession the way a host's thread reader can -- see
-// the reason table. Reset by `debugSetReadingFallbackSinkForTest` below -- see that function's
+// try to verify single-step succession -- see the reason table. Reset by `debugSetReadingFallbackSinkForTest` below -- see that function's
 // comment for why an unreset boolean is an order-dependent test bug waiting to happen.
 let everComputed = false;
 
@@ -365,36 +359,30 @@ let everComputed = false;
 //   mark-log-changed     Same store OBJECT, different `markOps` array, and NO hint chain passed: a
 //                        comment, a resolve, a bold landed with no splice, so the WeakMap hits on
 //                        store identity but the cached claims are stale. Expected once per
-//                        UNHINTED mark-only transaction; a BURST of these is the alarm, and after
-//                        Task 9 it also means a seam that applied a mark op without recording it
+//                        UNHINTED mark-only transaction; a BURST of these is the alarm, and it
+//                        also means a seam that applied a mark op without recording it
 //                        (a hinted mark-only advance FOLDS -- see `indexFor`'s header).
 //   foreign-lineage      A store this memo has never memoized, arriving after the very first read
 //                        -- an unrelated probe document, or simply this doc's own next edit (every
 //                        `applySplice` returns a NEW store object, `store.ts:8`) -- reached with NO
-//                        hint at all. FIX ROUND 1 CORRECTION: an earlier version of this row claimed
-//                        a COLD hint rejection also lands here -- false, measured. `indexFor`'s
+//                        hint at all. A COLD hint rejection does NOT land here: `indexFor`'s
 //                        reason ternary checks `hint !== undefined` before `everComputed`, so ANY
 //                        miss presented WITH a hint reports `hint-rejected`, whether or not
 //                        anything has ever been computed -- the hint argument's mere PRESENCE, not
 //                        the memo's age, is what routes here vs. there. Pinned by
 //                        reading-fallback.test.ts's "hint-rejected outranks foreign-lineage/cold-
-//                        start" control, added because this row drifted from the code once already
-//                        with no control catching it. Task 9 wired every seam that applies a txn
-//                        (`editor-core`'s `txn-loop` and the mount's probe chain), so this row
-//                        now means what its name says: a store nobody offered a chain for. It is
-//                        still REACHED in two honest situations -- a probe document, and a chain
-//                        dropped past its retention bound -- deliberately the SAME name
-//                        a host's thread reader reports for the multi-step store advance named in
-//                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
-//                        straggler or a two-entry integrate advancing the store more than one
-//                        tracked step) -- reused on purpose, so this layer's residual full-recompute
-//                        is that ALREADY-TRACKED debt and not a second one invented for Reading.
+//                        start" control. Every seam that applies a txn (`editor-core`'s `txn-loop`
+//                        and the mount's probe chain) passes a chain, so this row means what its
+//                        name says: a store nobody offered a chain for. It is still REACHED in two
+//                        honest situations -- a probe document, and a chain dropped past its
+//                        retention bound -- and in a multi-step store advance (a straggler or a
+//                        two-entry integrate advancing the store more than one tracked step).
 //   hint-rejected        A hint chain was PASSED and `verifies` rejected it -- an empty chain, a
 //                        claimed starting doc that is not (or is no longer) the memo's entry for
 //                        that store, a broken inter-link joint, a chain that does not reach the
 //                        presented doc, or any other mismatch between what the seam claimed and
 //                        what the docs actually say. OUTRANKS ALL THREE other rows -- including
-//                        `mark-log-changed` as of Task 9, see the reason ternary's own comment:
+//                        `mark-log-changed`, see the reason ternary's own comment:
 //                        presenting a hint on the very first-ever read (nothing
 //                        memoized yet, so verification necessarily fails) still reports
 //                        `hint-rejected`, not `cold-start` -- see the control this row's own drift
@@ -403,7 +391,7 @@ let everComputed = false;
 //                        is minted by the seam from the txns it JUST applied, so a rejection means
 //                        the seam's own bookkeeping (or the doc being patched) disagrees with what
 //                        it recorded. A triager treats a BURST of these as a seam bug to chase down
-//                        in Task 9's wiring, not a bug in verification itself -- verification is
+//                        in the seam's wiring, not a bug in verification itself -- verification is
 //                        deliberately conservative by design, and "it correctly said no" is not the
 //                        same finding as "it said no when it should have said yes".
 export type ReadingFallbackReason = "cold-start" | "mark-log-changed" | "foreign-lineage" | "hint-rejected";
@@ -440,16 +428,15 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 //
 // `hint`, when present, is tried on ANY miss -- including `mark-log-changed`.
 //
-// TASK 6 SAID OTHERWISE AND TASK 9 REFUTED IT. That version gated the fold on `cached ===
-// undefined`, reasoning that "`mark-log-changed` -- same store object, stale markOps -- is a
+// AN EARLIER VERSION GATED THE FOLD on `cached === undefined`, reasoning that "`mark-log-changed` -- same store object, stale markOps -- is a
 // different situation a hint chain (built from doc-advancing txns) has nothing to say about". It
 // is not: `foldTxn` folds MARK ops (that is the entire subject of the `retire-promotes-runner-up`
 // corpus member), and a mark-only txn REUSES the store object, so `turnInto` -- the op behind
 // every block conversion, every input rule that opens a list, and every heading chord -- lands
 // EXACTLY on the branch the guard excluded. Measured: with that guard in place the compound
 // corpus gate reported `mark-log-changed` for `retire-promotes-runner-up`'s three generations,
-// with an honest, verifiable chain in hand. The guard cost the fold the one shape the milestone's
-// own headline path is made of.
+// with an honest, verifiable chain in hand. The guard cost the fold the one shape block
+// conversion is made of.
 //
 // Nothing about verification relaxes here. `verifies` still requires the chain's claimed starting
 // doc to be memoized for its EXACT `(store, markOps)` pair, so on a mark-only advance the entry it
@@ -462,21 +449,19 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 // THE FOLD IS NOT BOUNDED. `foldTxn` (reading-index.ts) copies the whole `byMarker` Map and
 // re-derives `childCounts` over it -- BOTH O(markers) -- once PER FOLDED TRANSACTION. So the
 // verified-hint path is O(markers) per txn, not O(1); what it buys over the miss below is
-// O(markers) instead of O(record), which is a real and large win at 64 positions per block and
+// O(markers) instead of O(document), which is a real and large win at 64 positions per block and
 // is NOT the same claim as "bounded".
 //
-// Task 4 deferred optimising it -- correctly, under "do not optimise before it is measured" --
-// while the fold sat off the keypress path. TASK 9 PUT IT ON THAT PATH: every `beforeinput`
-// requests a Reading and every commit mints a new store, so every keystroke folds. The deferral's
-// premise expired; the deferral itself is still the right call, and the fix (maintaining
-// `children` inside `applyOne`) is named at `childCounts`'s own declaration.
+// The fold is ON the keypress path: every `beforeinput` requests a Reading and every commit mints
+// a new store, so every keystroke folds. The fix (maintaining `children` inside `applyOne`) is
+// named at `childCounts`'s own declaration.
 //
 // IT IS NAMED HERE BECAUSE NOTHING ELSE CAN NAME IT. The migration gate
 // (`view-dom/src/reading-migration.test.ts`) counts `runs()` calls and `runsFrom()` yields; a Map
-// copy touches neither door, so the gate is green at every record size while this term grows with
-// the marker count. That is this branch's own gate-physics law -- a gate must be able to observe
-// the failure mode it guards -- landing on the milestone's own headline. Until a counter watches
-// it, this comment and the migration gate's exception paragraph are the whole of the disclosure.
+// copy touches neither door, so the gate is green at every document size while this term grows
+// with the marker count -- a gate must be able to observe the failure mode it guards. Until a
+// counter watches it, this comment and the migration gate's exception paragraph are the whole of
+// the disclosure.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const state = carriedIndex(doc) ?? indexForUncached(doc, hint);
   keepIndex(doc, state);
@@ -520,8 +505,8 @@ const indexForUncached = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
 // TEST-ONLY. Peeks the `IndexState` currently memoized for `doc`'s store, with no `markOps` check
 // -- the caller is expected to know exactly what it just caused to be memoized. Exists so a
 // regression test can compare what actually got cached against `recomputeIndex`'s oracle value,
-// the same shape the reviewer used to measure the critical defect this fix closes (a folded
-// `blockType` claim count diverging from the oracle's). `IndexState` carries no `Doc`/store
+// the shape of the defect the hint's verification guards against (a folded `blockType` claim
+// count diverging from the oracle's). `IndexState` carries no `Doc`/store
 // reference of its own (`byMarker`/`children`/`retired` are marker-key strings and claims), so
 // this does not reopen the "no leaked reference back to Doc" rule the file header states for
 // `Reading`'s own public surface -- that rule is about what `Reading`'s METHODS return, not about
@@ -555,8 +540,7 @@ const spanFrom = (doc: Doc, state: IndexState, markerId: PositionId): BlockSpan 
 };
 
 // `hint`, when supplied, is a chain of links each recorded by the applying seam at the moment it
-// applied the txn (Task 9 wires the actual callers; this task only adds the parameter and its
-// verification -- see `verifies`, above). Passing one never changes what `readingOf` RETURNS, only
+// applied the txn, and verified by `verifies`, above. Passing one never changes what `readingOf` RETURNS, only
 // how a miss is paid for: a chain that verifies is folded instead of recomputed, and a chain that
 // does not is rejected -- reported as `hint-rejected` -- and the memo falls back to a full,
 // correct recompute exactly as it would with no hint at all.

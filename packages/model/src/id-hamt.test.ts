@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import fc from "fast-check";
 import { emptyIdMap, idMapFromEntries, debugRoot, hashKeyForTest, type IdMap, type HamtNode } from "./id-hamt.js";
 
-// id-hamt.test.ts — persistent HAMT (M2 Task 2). Mirrors sumtree.test.ts's style:
+// id-hamt.test.ts — persistent HAMT. Mirrors sumtree.test.ts's style:
 // unit tests for the basic contract, then a property test vs a plain-Map oracle.
 // See id-hamt.ts's header comment for the design (32-way bitmap nodes, FNV-1a,
 // collision leaves).

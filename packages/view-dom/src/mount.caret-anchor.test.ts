@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-// Anchor-based caret snapshot across an edit (mount-transaction-seam design doc,
-// "Grounding to confirm in the plan (amendment 3)"): mount's Sel is OFFSET-based
+// Anchor-based caret snapshot across an edit: mount's Sel is OFFSET-based
 // (writeSelection resolves via offsetToDomPoint(doc, map, offset)), so a raw
 // numeric offset snapshot would land on the WRONG character once an edit
 // inserts/deletes text before it. `snapshotCaretAsAnchor`/`restoreCaretFromAnchor`
 // close that gap by naming the caret via an anchor (packages/model's
 // anchorAt/resolveAnchor) that re-resolves to the same logical character after
-// any edit -- the primitive `applyExternal` (Task 4) will use to preserve the
+// any edit -- the primitive `applyExternal` uses to preserve the
 // local caret across a remote edit.
 //
 // The three-row gate: a splice lands BEFORE, INSIDE, and AFTER the

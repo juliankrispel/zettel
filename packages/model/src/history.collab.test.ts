@@ -1,13 +1,10 @@
-// Collaborative-undo convergence gates (mount-transaction-seam, Task 5, pins 1-3):
-// per-user undo must stay convergent when a remote (peer or same-peer-other-session)
+// Collaborative-undo convergence gates: per-user undo must stay convergent when a remote (peer or same-peer-other-session)
 // transaction interleaves with local edits. `MountHandle.applyExternal` is exercised at the
 // DOM layer in packages/view-dom/src/mount.applyExternal.test.ts; THIS file pins the same
 // contract at the model layer, driving `History` + `apply`/`undo`/`redo` directly and
-// simulating "remote arrival" the way the brief spells out: apply the remote txn's ops onto
-// the local doc, then `alloc.observe` every id it carries -- exactly what `applyExternal`
-// does (packages/view-dom/src/mount.ts's `applyExternal`/`idsInOp`), just without the DOM.
-//
-// See docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pins 1-3).
+// simulating "remote arrival": apply the remote txn's ops onto the local doc, then
+// `alloc.observe` every id it carries -- exactly what `applyExternal` does (editor-core's
+// txn-loop.ts, `applyExternal`/`idsInOp`), just without the DOM.
 import { test, expect } from "vitest";
 import {
   doc, text, pid, apply, tx, attributesAt, createAllocator, emptyHistory, commit,
@@ -15,7 +12,7 @@ import {
 } from "./index.js";
 import { addMark, undo } from "@zettel/test-islands/bound";
 
-// Model-level mirror of mount.ts's `idsInOp` (Pin 1), scoped to the splice/mark ops
+// Model-level mirror of mount.ts's `idsInOp` (clock dominance), scoped to the splice/mark ops
 // these gates use (no islands here -- the DOM-layer test file above already covers the
 // island-payload-id cases). Every PositionId an op directly carries: a splice's
 // deleteIds/reviveIds/livenessId + its inserted content's ids, or a mark's own id.
@@ -38,7 +35,7 @@ const idsInOp = (op: Op): PositionId[] => {
 // Model-level mirror of `MountHandle.applyExternal` (minus the DOM re-render/selection
 // concerns, which belong to the view-dom layer): apply the txn's ops, then advance the
 // allocator's own high-water past every id it carries. This is the ONE thing a later local
-// `undo`'s dominance guarantee (Pin 1) depends on -- an external txn that skipped this step
+// `undo`'s dominance guarantee depends on -- an external txn that skipped this step
 // would be the "bypass could silently mean forget" bug.
 const applyExternalSim = (d: Doc, alloc: Allocator, t: Transaction): Doc => {
   const d2 = apply(d, t);
@@ -46,10 +43,10 @@ const applyExternalSim = (d: Doc, alloc: Allocator, t: Transaction): Doc => {
   return d2;
 };
 
-// --- Pin 1 — clock dominance -----------------------------------------------------------
+// --- Clock dominance -----------------------------------------------------------
 
 test("PIN 1 (clock dominance): a local mark edit, then a same-peer remote applyExternal, then local undo -- the undo's counter-op dominates the remote op it overlaps (LWW winner is the undo)", () => {
-  // Same-peer scenario Pin 1 protects: another session/device of the SAME collaborator
+  // Same-peer scenario clock dominance protects: another session/device of the SAME collaborator
   // writes a same-peer txn AFTER the local one, with a counter far ahead of the local
   // allocator's current high-water (as a real peer session's own allocator would have
   // minted many more ids by then). Absent applyExternal's clock-advance (`alloc.observe`),
@@ -71,7 +68,7 @@ test("PIN 1 (clock dominance): a local mark edit, then a same-peer remote applyE
 
   // remote arrival: same peer "user" (another session), OVERLAPPING range, a counter
   // (500) far ahead of the local allocator's current high-water (2) -- mirrors the
-  // equivalent Pin 1 gate in mount.applyExternal.test.ts.
+  // equivalent clock-dominance gate in mount.applyExternal.test.ts.
   const remoteMarkId = pid("user", 500);
   const remoteTxn: Transaction = tx({ origin: "remote", peer: "user" }, addMark(d, 1, 4, "bold", remoteMarkId)); // remove (no value)
   d = applyExternalSim(d, alloc, remoteTxn); // apply + alloc.observe -- exactly what applyExternal does
@@ -89,9 +86,9 @@ test("PIN 1 (clock dominance): a local mark edit, then a same-peer remote applyE
   expect(attributesAt(d2, 2).bold).toBeUndefined();
 });
 
-// --- Pin 3 — undo-over-remote-marks (NAMED) --------------------------------------------
+// --- Undo over remote marks (NAMED) --------------------------------------------
 
-// PIN 3 (undo-over-remote-marks, NAMED): the answer to "I hit undo and their highlight
+// UNDO OVER REMOTE MARKS, NAMED: the answer to "I hit undo and their highlight
 // vanished/survived" -- both outcomes are correct, depending on OVERLAP and on pidCompare's
 // peer-name-first LWW ordering, not on causal recency. This test pins the EXACT
 // outcome for one concrete, deliberately chosen pair of peer names so the behavior is a

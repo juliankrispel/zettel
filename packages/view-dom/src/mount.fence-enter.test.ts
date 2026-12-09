@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// M2.5 Task 9 — Enter means a LINE inside a fence, and only the empty last line
-// means "let me out". Shape A (Task 0): a fence is one block holding its own
+// Enter means a LINE inside a fence, and only the empty last line
+// means "let me out". A fence is one block holding its own
 // newlines, so a split here would cut one code block into two.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { attributesAt, createSchema, defineBlock, doc, marker, text, pid, materialize, materializeRange, type BlockDef, type Doc, type Schema } from "@zettel/model";

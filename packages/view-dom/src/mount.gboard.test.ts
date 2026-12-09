@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 //
-// Task 7: the archived m3-scout battery (prototypes/m3-scout/run.ts), ported as NET-EFFECT
-// cases. See docs/m3-scout-findings.md and prototypes/m3-scout/README.md for the archive's
-// own framing: the spike drove a DOM-diff *inverter* directly (`reconcileBlock`) through a
+// An archived Gboard composition battery, ported as NET-EFFECT cases. The original spike
+// drove a DOM-diff *inverter* directly (`reconcileBlock`) through a
 // 7-step per-mutation splice trace; this codebase inverts once, at `compositionend` --
 // per-mutation diagnosis was never the requirement, the FINAL result is. So each battery
 // entry below is "given this before-text and this after-DOM-text, the model ends up correct
 // after one compositionstart/mutate/compositionend cycle" -- not a replay of the spike's own
 // intermediate steps.
 //
-// ENUMERATION (from prototypes/m3-scout/run.ts, read before any of this was written):
+// ENUMERATION (from the archived battery):
 //
 //   §1 Clean-intent battery (non-composition beforeinput), one doc threaded through 6 checks:
 //     1.1 insertText "hi" appended at the caret                    -> "Say hi"
@@ -22,29 +21,27 @@
 //     2a. reconcile path: multi-keystroke IME insert incl. a mid-composition BACKSPACE
 //         ("Say " -[composing, backspacing, recomposing]-> "Say help"), asserted at every
 //         one of the spike's 7 intermediate steps PLUS the final commit -- collapsed here to
-//         the NET effect per this task's instructions.
+//         the NET effect.
 //     2b. naive intent-trusting path (the documented Android bug): CORRUPTS. KEPT LIVE.
 //   §3 Autocorrect whole-word replacement (one DOM mutation): "teh" -> "the"
 //   §4 Composition insert in the MIDDLE of existing text (no caret hint): "go there" -> "go over there"
 //   §5 Genuinely ambiguous case: duplicate-character delete "aa" -> "a" (text correct;
 //      *which* 'a' died is a guess -- a collab-anchor question, not a solo-correctness one)
 //
-// That is 10 distinct scenario-cases (collapsing §2a's 7-step trace into 1 net-effect case,
-// as instructed; §1.4/§1.5 share one action and are ported as one test with two assertions).
+// That is 10 distinct scenario-cases (collapsing §2a's 7-step trace into 1 net-effect case;
+// §1.4/§1.5 share one action and are ported as one test with two assertions).
 // All 10 are ported below -- none dropped.
 //
-// PLUS ONE REQUIRED ADDITION, not in the archive: a composition whose mutations span TWO
-// blocks. The archive predates Task 5's cross-block detection (the spike only ever diffed a
-// single block) and has no case for it; this task's brief requires one here because that
-// branch was completely uncovered until very recently and its absence hid a silent
-// data-loss path (see mount.composition.test.ts's fix-round-3 header for the measured
-// pre-detection behavior).
+// PLUS ONE ADDITION, not in the archive: a composition whose mutations span TWO
+// blocks. The archive predates cross-block detection (the spike only ever diffed a
+// single block) and has no case for it; one is here because an uncovered cross-block
+// branch hid a silent data-loss path (see mount.composition.test.ts's crossBlockDeclines
+// header for the measured pre-detection behavior).
 //
 // Total ported: 10 archived cases (as 11 tests -- §2b is a PAIR: the corrupting control
-// plus its fix, both required live) + 1 required addition = 12 tests. Running count is
-// reported in Step 3 of task-7-report.md; see that file if 12 and the vitest count disagree.
+// plus its fix, both required live) + 1 addition = 12 tests.
 //
-// Every case asserts the oracle's (Task 6, handle.divergence()) EXPECTED reading, not a
+// Every case asserts the oracle's (handle.divergence()) EXPECTED reading, not a
 // blanket "always empty" -- divergence() IS the battery's acceptance assertion, not a side
 // claim, and what it should honestly report differs by case:
 //   - Every case that COMMITS (successfully or as a no-op) asserts divergence() === [] --
@@ -206,15 +203,13 @@ test("§2a Android Gboard composition acid test: net effect of a mid-composition
 });
 
 // ============================================================================
-// §2b THE NEGATIVE CONTROL. prototypes/m3-scout/run.ts §2b modelled the naive
+// §2b THE NEGATIVE CONTROL. The archived §2b modelled the naive
 // intent-trusting path double-applying a composing word and asserted the model ends
-// CORRUPTED -- aimed squarely at the approach this editor shipped before Task 5.
+// CORRUPTED -- aimed squarely at the approach this editor once took.
 //
 // KEPT LIVE, not deleted: a defect's memory is strongest when the defect is still
 // reproducible beside its fix. `naiveCompositionCommit`/`applyIntent` below reconstruct the
-// OLD onCompositionEnd body (mount.ts, commit 79dc990's parent -- recovered via
-// `git show 79dc990^:packages/view-dom/src/mount.ts | sed -n '3268,3300p'`, never from plan
-// prose):
+// OLD onCompositionEnd body:
 //
 //   const composed = (e as CompositionEvent).data ?? "";
 //   if (composed.length > 0) {
@@ -279,7 +274,7 @@ test("§2b negative control: the naive intent-trusting path CORRUPTS a recompose
   expect(intent.lo).toBe(5); // caret(10) - data.length(5)
   const corrupted = applyIntent(before, intent);
   expect(materialize(corrupted)).not.toBe(" Say hello");
-  // The measured corruption from Task 5's own commit message: composing "helo" -> "hello"
+  // The measured corruption: composing "helo" -> "hello"
   // produces " Say hellohelo" -- "hello" spliced in at position 5 (right before the model's
   // still-resident "helo"), never replacing it.
   expect(materialize(corrupted)).toBe(" Say hellohelo");
@@ -361,12 +356,12 @@ test("§5 duplicate-character delete: \"aa\" -> \"a\" -- text is correct", () =>
   }
 });
 
-// REQUIRED ADDITION (brief item 5, not in the archive): a composition whose mutations span
+// ADDITION (not in the archive): a composition whose mutations span
 // TWO blocks is declined outright -- nothing committed, crossBlockDeclines() counts it. The
-// archive predates Task 5's cross-block detection (the spike only ever diffed a single
-// block); this case belongs in the battery anyway because that branch was, until very
-// recently, a genuinely uncaught silent-corruption path (see mount.composition.test.ts's
-// fix-round-3 header for the measured pre-detection symptom: block 1 committed correctly,
+// archive predates cross-block detection (the spike only ever diffed a single
+// block); this case belongs in the battery anyway because that branch was once a
+// genuinely uncaught silent-corruption path (see mount.composition.test.ts's
+// crossBlockDeclines header for the measured pre-detection symptom: block 1 committed correctly,
 // block 2's DOM edit silently stomped back to the model's stale text by syncDom, all four
 // counters reading 0).
 //
@@ -380,13 +375,11 @@ test("§5 duplicate-character delete: \"aa\" -> \"a\" -- text is correct", () =>
 // went stale (no node was added or removed, only textContent mutated in place), so
 // mapIsStaleFor is false for both and blockTextOf reads each block's real live text; it's the
 // MODEL side that's stale, because nothing committed.
-// FIX ROUND 4 re-pointing: driving both blocks' mutations synchronously (as this test
-// originally did) is the shape a JS-driven test produces, not the shape a real keyboard
-// produces -- see mount.composition.test.ts's own "ACROSS a microtask checkpoint" gate for
-// the full explanation and the measured pre-fix-round-4 stomp this reproduces identically.
-// `await Promise.resolve()` between the two blocks' mutations forces the same microtask
-// checkpoint a real keyboard's separate-task dispatch does. Confirmed RED against the
-// pre-fix-round-4 code before implementing the fix.
+// Driving both blocks' mutations synchronously is the shape a JS-driven test produces, not
+// the shape a real keyboard produces -- see mount.composition.test.ts's own "ACROSS a
+// microtask checkpoint" gate for the full explanation and the measured stomp this reproduces
+// identically. `await Promise.resolve()` between the two blocks' mutations forces the same
+// microtask checkpoint a real keyboard's separate-task dispatch does.
 test("REQUIRED (not in the archive): a composition spanning TWO blocks, ACROSS a microtask checkpoint, is declined, and divergence() correctly reports BOTH blocks as diverged", async () => {
   const { host, handle: h } = mountTwoParaWith("one", "two");
   try {

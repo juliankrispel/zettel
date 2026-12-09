@@ -10,9 +10,9 @@ import { defaultPaste } from "./default-paste.js";
 import type { EditorState } from "./commands.js";
 import { view, type Island, type View } from "./islands/island-view.js";
 
-// A host's own block and mark read back from pasted HTML by the views that draw them (paste slice
-// 4a). The fixture is ../demo/paste-views.ts's page; the HTML strings are what Chromium put on the
-// clipboard for it (the plan's "Facts measured on the base"), with the computed styles shortened.
+// A host's own block and mark read back from pasted HTML by the views that draw them.
+// The fixture is ../demo/paste-views.ts's page; the HTML strings are what Chromium put on the
+// clipboard for it, measured, with the computed styles shortened.
 
 const callout = defineBlock("callout", { attrs: { tone: ["info", "warn"] } });
 const highlight = defineMark("highlight", { expands: true });
@@ -353,7 +353,7 @@ test("what the views read but the schema does not declare: an unknown block is t
   expect(written("h", "<h1>h</h1>")).toEqual({ markers: ["paragraph", "paragraph"], marks: [] });
 });
 
-// ---------------------------------------------------------------- the default vocabulary's rules (task 2)
+// ---------------------------------------------------------------- the default vocabulary's rules
 
 const blocksOf = (d: Doc): { type: string; attrs: unknown; text: string }[] =>
   rootBlocks(project(d)).map((b) => ({ type: b.blockType, attrs: b.attrs ?? {}, text: b.inline.map((i) => i.kind === "text" ? i.text : "").join("") }));
@@ -392,7 +392,7 @@ test("a surface whose views leave out the defaults reads nothing: a pasted <stro
   expect(rootBlocks(project(handle.getDoc()))[0]!.inline.map((i) => i.kind === "text" ? [i.text, i.attrs["bold"]] : [])).toEqual([["xb", undefined]]);
 });
 
-// ---------------------------------------------------------------- fix round 1
+// ---------------------------------------------------------------- text blocks after the paste
 
 const textBlocksAfterX = (schemaFor: Parameters<typeof mount>[2], html: string, plain: string): { type: string; text: string }[] => {
   handle = mount(root, xDoc(), schemaFor);
@@ -457,7 +457,7 @@ test("a block fromHtml that throws while paste decides whether lone inline HTML 
 
 // ---------------------------------------------------------------- known limits (as built)
 
-// ---------------------------------------------------------------- fix round 2: as on the base
+// ---------------------------------------------------------------- as on the base
 
 test("an unclaimed element inside a paragraph or heading reads inline, as on the base: a <div>'s text joins, an image is dropped", () => {
   expect(textBlocksAfterX(undefined, "<h1>a<div>b</div></h1>", "ab")).toEqual([

@@ -94,7 +94,7 @@ const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefine
 // Two ways to ask: per position (`offsetOf`, an index lookup on the sumtree but itself a walk on
 // the array store that island slots use), or one walk of the store's runs against the insert's id
 // ranges. The walk is taken only when the insert is a large share of the store, so its cost stays
-// within a constant of the insert's size and never grows with a big record: a 2,000-character
+// within a constant of the insert's size and never grows with a big document: a 2,000-character
 // paste into a 2,000-run cell took ~40 ms asking per position, ~1 ms walking.
 const WALK_SHARE = 8;
 const heldId = (store: RunStore, content: readonly Run[]): PositionId | undefined => {
@@ -165,9 +165,9 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
     if (newSlot === slot) return doc;
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
-    // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
-    // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
-    // (M2 verdict §5). Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
+    // replaceRun path-copies only the island's own chunk/leaf — the outer store
+    // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version.
+    // Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
     return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps };
   }
 
@@ -226,7 +226,7 @@ export const livenessKeys = (
 // `tryFastRangeDelete`) splices the SAME op into every leaf it spans, and the op's id
 // set does not vary between them -- so keying it inside this function would rebuild an
 // identical set once per leaf, making a whole-document delete O(leaves x ids) in string
-// allocation while the real work is only O(atoms). On a large real record that was 5.88M
+// allocation while the real work is only O(atoms). On a large real document that was 5.88M
 // key builds for 12,932 atoms (471 leaves x 12,665 ids), ~330ms per apply. Callers that
 // splice one run-list use `spliceRuns` below and never see this; callers that loop over
 // leaves hoist `livenessKeys` out of the loop and call this.

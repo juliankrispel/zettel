@@ -62,7 +62,7 @@ test("a path step naming an absent island reports island-absent", () => {
   expect(skips[0]!.code).toBe("island-absent");
 });
 
-// THE ≥2-OPS HONESTY CONDITION (spec §7 gate 1). A single-op fixture cannot distinguish
+// THE ≥2-OPS HONESTY CONDITION. A single-op fixture cannot distinguish
 // "reported once per op" from "reported once per transaction", AND it passes under the reduce
 // trap for the wrong reason: reduce would feed index 0, which is falsy, so `onSkip?.()` would
 // no-op and the test would see zero skips only if it expected zero. Two ops, both skipping, is
@@ -75,7 +75,7 @@ test("apply reports once PER OP, not once per transaction", () => {
   expect(skips.map((s) => s.code)).toEqual(["unknown-op", "island-absent"]);
 });
 
-// THE EXPLICIT-LAMBDA GATE (spec §7 gate 2). If `apply` is ever restored to
+// THE EXPLICIT-LAMBDA GATE. If `apply` is ever restored to
 // `t.ops.reduce(applyOp, doc)`, reduce hands applyOp the op's INDEX as its sink: op 0 gets the
 // falsy 0 (silently no sink at all) and op 1 gets 1, which is not callable. This test fails on
 // both halves of that — it is the gate for a footgun that has no other symptom.

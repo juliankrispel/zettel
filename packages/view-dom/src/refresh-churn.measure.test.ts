@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// Step 0 of the selection-direction slice: does a bare refresh() over an UNCHANGED doc
+// Does a bare refresh() over an UNCHANGED doc
 // churn the DOM? reconcile.ts:280-310 predicts a reference-skipped LEAF hits the fast path
 // (untouched) while a reference-skipped CONTAINER recurses through reconcileBlockInto, which
 // runs staleInlineNodes.remove() unconditionally. Recorded either way: a measurement that
-// finds nothing is still a receipt.
+// finds nothing is still evidence.
 //
-// Container fixture note: the brief's literal `marker(pid("a", 10), "list-item")` /
+// Container fixture note: the literal `marker(pid("a", 10), "list-item")` /
 // `marker(pid("a", 20), "list-item")` (no 4th `parent` arg) do NOT nest under the "list"
 // marker -- @zettel/model's `marker()` fixture only sets a run's *birth-time* `.parent` when
 // the 4th arg is passed; omitted, it defaults to "root" (reading-index.ts: `r.parent ?? "root"`).
@@ -53,7 +53,7 @@ const firstText = (el: HTMLElement): Text => {
 
 // ASSERTED, not measured. reconcile.ts:280's reference-skip fast path reuses a LEAF's element
 // and offset entry verbatim, so its text node must never leave the document. This is the free
-// gate: if it goes red, the fast path is not doing what the rest of this slice assumes, and
+// gate: if it goes red, the fast path is not doing what refresh() assumes, and
 // that failure is worth more than the measurement it sits beside.
 test("a reference-skipped LEAF survives refresh() with its text node intact", () => {
   handle = mount(root, leafDoc(), { peer: "a" });
@@ -64,14 +64,13 @@ test("a reference-skipped LEAF survives refresh() with its text node intact", ()
   expect(before.isConnected).toBe(true);
 });
 
-// GRADUATED (Task 10) from a bare MEASUREMENT. Step 0's recorded answer --
+// GRADUATED from a bare MEASUREMENT. The recorded answer --
 //   [container] touched= 3 removed= 0 sameTextNode= true isConnected= true rangeCount= 1
 // -- is: the reference-skipped CONTAINER recurses through reconcileBlockInto (touched=3, the
 // list block plus both list-item children were revisited) exactly as reconcile.ts:294-310
 // predicts, but on this fixture that recursion does NOT detach or replace the inline text node
-// and does NOT disturb the live selection. That is a real invariant worth pinning, not a guess:
-// no follow-up board row was opened (spec section 9's "Step 0 result"), so there is no reason to
-// expect this number to move under later work. Pinned here as the SAME-DOC-REFERENCE case
+// and does NOT disturb the live selection. That is a real invariant worth pinning, not a guess.
+// Pinned here as the SAME-DOC-REFERENCE case
 // specifically -- a FRESH content-identical doc DOES disturb the reconcile; this test's
 // `refresh()` call runs against the mount's own unchanged doc reference, not a fresh one.
 test("a reference-skipped CONTAINER survives refresh() with its text node intact and selection undisturbed", () => {

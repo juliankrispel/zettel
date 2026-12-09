@@ -117,7 +117,7 @@ export const planEdit = (
 // stays what it is -- a pure inputType -> Intent table with no event in it.
 // `multiline` says whether the caret's block's definition holds line breaks, and it is REQUIRED
 // rather than defaulted: one inputType already means two different edits depending on where the
-// caret is (Enter splits a paragraph, but adds a line to a fence — shape A, M2.5 § 3),
+// caret is (Enter splits a paragraph, but adds a line to a fence),
 // and a default would let a call site forget to say where it is and get the paragraph
 // answer in a code block, silently. That is the failure class of continuing silently, so the
 // type system asks the question instead.
@@ -177,7 +177,7 @@ export const rangeFullyMarked = (doc: Doc, lo: number, hi: number, markType: str
 };
 
 // Composition (IME) events must not be intercepted mid-composition -- their
-// preventDefault would break IME input entirely. Reconciling after
-// compositionend is M3.3; for now these are recorded as escapes.
+// preventDefault would break IME input entirely. They are recorded as escapes and
+// reconciled after compositionend.
 export const isComposition = (inputType: string): boolean =>
   inputType.startsWith("insertComposition") || inputType === "deleteCompositionText";

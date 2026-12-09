@@ -3,7 +3,7 @@ import { test, expect } from "vitest";
 import { sumTree, marker, text, pid, materialize } from "@zettel/model";
 import { mount } from "@zettel/test-islands/bound";
 
-// Smoke test (Task 1): the mount loop must work identically on a sumTree-backed
+// Smoke test: the mount loop must work identically on a sumTree-backed
 // doc, not just the arrayStore `doc(...)` fixture other view-dom tests use. This
 // is the precondition for later incremental-view work — sumTree is what makes a
 // forward-lineage projector() session meaningful (arrayStore has no chunk

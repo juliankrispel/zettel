@@ -11,10 +11,9 @@ export interface HistoryEntry {
   readonly kind: EntryKind;
   readonly unitId: string;      // identity of the edit unit this entry belongs to (edit entries: the
                                   // undoGroup, or a synthetic `unit-<n>`). undo/redo entries carry an inert
-                                  // synthetic id this task — Task 2 gives them meaning via `targetUnit`.
+                                  // synthetic id; what they act on is `targetUnit`.
   readonly targetUnit?: string | undefined; // undo/redo entries: the unitId being cancelled/restored.
-                                  // Unset by today's commit/undo/redo (Task 2 stamps it); net-derivation
-                                  // below is written against the eventual shape.
+                                  // Unset on edit entries.
 }
 export interface History {
   readonly log: readonly HistoryEntry[];       // local edits + committed undos/redos, oldest→newest (append-only)
@@ -38,7 +37,7 @@ export const commit = (h: History, t: Transaction, base: Doc): History => {
   // mints `group-${seq++}` monotonically, so it holds; synthetic singletons use the monotonic `unit-${n}`.
   const unitId = t.meta.undoGroup ?? `unit-${h.nextUnit}`; // grouped edits share the undoGroup as unitId
   const entry: HistoryEntry = Object.freeze({ tx: t, base, undoGroup: t.meta.undoGroup, kind: "edit" as const, unitId });
-  const log = evict([...h.log, entry], h.maxDepth); // tail-only eviction (Step 6)
+  const log = evict([...h.log, entry], h.maxDepth); // tail-only eviction
   // Redo eligibility is log-derived (topUnitToRedo): appending this fresh "edit" entry after any
   // prior undo makes those undone units un-redoable — no `redoable` stack to clear (retired).
   return Object.freeze({ ...h, log, nextUnit: synthesized ? h.nextUnit + 1 : h.nextUnit });
@@ -100,11 +99,9 @@ export const redo = (
 
 // --- Log-derived frontier (net-derivation) ------------------------------------------------
 //
-// THIS task adds these as pure, additive functions over `log` — undo()/redo() above are NOT
-// wired to them yet (Task 2). They are written against the eventual shape where undo/redo
-// entries are APPENDED to the log (never spliced out) and stamp `targetUnit`, so a unit's
-// current liveness can be recovered purely from the log's entries instead of from mutable
-// `redoable` state.
+// Pure functions over `log`. Undo/redo entries are APPENDED to the log (never spliced out)
+// and stamp `targetUnit`, so a unit's current liveness is recovered purely from the log's
+// entries, with no mutable redo stack.
 
 // Net (undos - redos) per unit id across the whole log. A unit is LIVE iff net === 0.
 const netUndone = (log: readonly HistoryEntry[]): Map<string, number> => {
@@ -143,9 +140,9 @@ export const topUnitToUndo = (log: readonly HistoryEntry[]): HistoryEntry[] => {
 
 // The redo frontier: among currently-undone units (net > 0), the one whose LATEST "undo"
 // entry targeting it sits latest in the log — i.e. the most-recently-undone, not-yet-redone
-// unit — plus that undo entry itself (Task 2 inverts it to perform the redo).
+// unit — plus that undo entry itself (`redo` inverts it).
 //
-// redo-branch rule (pin 2): a fresh edit committed after that undo entry makes the undone
+// Redo-branch rule: a fresh edit committed after that undo entry makes the undone
 // unit un-redoable (the log-derived replacement for a cleared `redoable` stack), so if ANY "edit" entry appears
 // later in the log than the winning undo entry, there is nothing to redo — return null. Since
 // the winning undo entry is, by construction, the LATEST live-undo in the whole log, this

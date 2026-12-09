@@ -25,15 +25,15 @@ import { reconcile } from "./reconcile.js";
 import { zid } from "./render.js";
 import { rootBlocks } from "@zettel/projection";
 
-// M3.1b GATE task: cross-block range operations (delete/type-over) plus the
-// undo-of-type-over REVIVE seam (welding range selection to the undo slice's
+// Cross-block range operations (delete/type-over) plus the
+// undo-of-type-over REVIVE seam (welding range selection to undo's
 // invertSplice machinery). Three gates:
 //   1. cross-block delete (merge)      -- touched <= dirty, materialize joins prefix+suffix
 //   2. cross-block type-over (replace) -- same span, "X" typed over it
 //   3. undo-of-type-over revive seam   -- same PositionIds live again, marks intact
-// Gate 4 (valve counters) is mostly Task 2's territory (mount.input.test.ts already
+// Gate 4 (valve counters) is mostly mount.input.test.ts's territory (it already
 // pins fallbacks()'s degraded single-char delete); this file adds only the one thing
-// Task 2 didn't cover -- a genuine mount-level multi-range drive.
+// that file doesn't cover -- a genuine mount-level multi-range drive.
 
 // Same chunk-sizing convention as incremental-gate.test.ts / incremental-undo.test.ts:
 // each block is sized to EXACTLY fill its own 64-position sumTree leaf (marker +
@@ -171,7 +171,7 @@ test("Gate 2 -- cross-block type-over: replaces blocks 2-4's span with 'X', care
 });
 
 // -----------------------------------------------------------------------------
-// Gate 3 -- undo-of-type-over REVIVE seam (the M3.1b x undo weld).
+// Gate 3 -- undo-of-type-over REVIVE seam (the range x undo weld).
 // -----------------------------------------------------------------------------
 // A WITHIN-block type-over over marked (bold) text, committed to History, then undone.
 // This exercises transaction.ts's invertSplice: the inverse of a delete-and-insert
@@ -288,9 +288,9 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
 // -----------------------------------------------------------------------------
 // Gate 4 -- valve counter gates.
 // -----------------------------------------------------------------------------
-// The degraded word-delete-on-fallback single-char delete is already Task 2's territory
+// The degraded word-delete-on-fallback single-char delete is already covered
 // (mount.input.test.ts's "REGRESSION: Backspace..." + "fallbacks() counts every event..."
-// tests drive exactly that path end-to-end and count it via fallbacks()). What Task 2's
+// tests drive exactly that path end-to-end and count it via fallbacks()). What that
 // suite never actually exercises is `multiRange()` being incremented for real -- every
 // existing mount-level test either gets a single target range or (jsdom's common case) no
 // getTargetRanges() at all. This closes that one gap: a real dispatched beforeinput event

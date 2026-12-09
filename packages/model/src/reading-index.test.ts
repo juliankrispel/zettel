@@ -53,7 +53,7 @@ test("with no mark, a marker's effective type is the run's own markerType", () =
   expect(effective(state, pid("t", 1))?.parent).toBe("root");
 });
 
-// The distinction that caused this branch's reverted regression, stated as a test rather than as a
+// The distinction whose confusion has caused a regression, stated as a test rather than as a
 // comment: `turnInto` is a mark op BY DESIGN and never touches the marker run's structural type.
 test("a blockType mark beats the marker run's own type, which is unchanged underneath it", () => {
   const start = twoBlocks();

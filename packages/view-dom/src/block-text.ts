@@ -6,7 +6,7 @@ import type { OffsetMapEntry } from "./render.js";
 // builds, so the two reads cannot disagree about what "offset in this block" means.
 //
 // This module used to ALSO export the caret half directly (`blockCaretOffset`, a same-module
-// walker over `entry.inlines`). Task 5 (gboard-composition) retired it: it refuses a caret
+// walker over `entry.inlines`). It is retired: it refuses a caret
 // addressed to a mark wrapper, to the block element itself, or to a container block --
 // exactly the DOM shapes a real caret lands on at a composition boundary (Gboard ends
 // compositions at word boundaries, and word boundaries are where marks live), where a refusal
@@ -88,10 +88,10 @@ export const blockTextOf = (entry: OffsetMapEntry): string => {
 // no block of its own to report text for) -- a refusal, not an empty-string default, so a
 // caller cannot mistake "no such block" for "an empty block".
 //
-// COST CLASS: O(block) -- arrives via `doc.store.runsFrom`, never scans the record (never
-// `doc.store.runs()`, which is one of the banned whole-record names inside this fenced
+// COST CLASS: O(block) -- arrives via `doc.store.runsFrom`, never scans the document (never
+// `doc.store.runs()`, which is one of the banned whole-document names inside this fenced
 // directory -- scripts/whole-record-scan.ts). Also never calls `materialize(doc)`: that
-// is an O(record) read, and the composition-boundary caller (Task 5's `onCompositionEnd`)
+// is an O(document) read, and the composition-boundary caller (`onCompositionEnd`)
 // runs this once per IME composition end, not once per keystroke, but still pays only for the
 // one block being diffed, not the whole document.
 //

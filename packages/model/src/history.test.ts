@@ -10,10 +10,9 @@ import { emptyHistory, commit, topUnitToUndo, topUnitToRedo } from "./history.js
 import { addMark, undo, redo } from "@zettel/test-islands/bound";
 import type { EntryKind, HistoryEntry } from "./history.js";
 
-// Hand-built entry for pure net-derivation tests (Task 1): topUnitToUndo/topUnitToRedo are
-// pure functions of `log`, and today's commit/undo/redo do NOT yet append undo/redo entries
-// with a stamped `targetUnit` (that's Task 2) — so scenarios that hinge on log-derived
-// undone/redone state are constructed directly rather than by driving undo()/redo().
+// Hand-built entry for pure net-derivation tests: topUnitToUndo/topUnitToRedo are pure
+// functions of `log`, so scenarios that hinge on log-derived undone/redone state are
+// constructed directly rather than by driving undo()/redo().
 const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string }): HistoryEntry => {
   const base: Doc = doc();
   const t = tx({ origin: "a", peer: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "x")]));
@@ -33,8 +32,7 @@ const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string })
 // (projection already depends on model) — verified: adding @zettel/projection as a
 // devDependency of @zettel/model produces a pnpm "cyclic workspace dependencies" warning AND
 // breaks `tsc -b`. Every fixture below is plain text (no markers/blocks), so `materialize`
-// has identical discriminating power to a projected-tree comparison for these cases — this
-// mirrors the parent task's own allowance ("or materialize as the brief specifies").
+// has identical discriminating power to a projected-tree comparison for these cases.
 const treeStr = (d: Doc): string => materialize(d);
 
 test("commit -> undo restores the pre-edit reading; redo re-applies", () => {
@@ -123,7 +121,7 @@ test("group-undo composes in REVERSE order: composing forward would leave a stal
 });
 
 test("group-undo shares ONE allocator across entries: no counter-op id collisions", () => {
-  // Per the Task 3 review's critical invariant: `undo` passes ONE shared `alloc` (the
+  // The invariant: `undo` passes ONE shared `alloc` (the
   // caller-supplied session Allocator) into every entry's `invert` call in the group.
   // Minting a FRESH allocator per entry instead — even each seeded from the same starting
   // counter — would hand out IDENTICAL ids to two different same-peer mark-inversions in
@@ -194,7 +192,7 @@ test("redo-after-remote: deterministic, no throw", () => {
   expect([...materialize(d)].sort().join("")).toBe([..."abcZ"].sort().join(""));
 });
 
-// Step 4 payoff (spec addendum pin e): undo of a delete REVIVES the deleted ids in
+// Undo of a delete REVIVES the deleted ids in
 // place rather than re-inserting a lookalike copy under fresh ids.
 //
 // A PRIOR version of this test bolded exactly the deleted range ("bc" bolded, offsets
@@ -205,9 +203,7 @@ test("redo-after-remote: deterministic, no throw", () => {
 // both anchor ids ('a' and 'd') sit OUTSIDE the deleted span and are never touched by
 // the delete under either implementation. Worse, the old bug did not mint fresh ids: it
 // re-inserted the deleted content via `sliceOnePosition`, which reuses the ORIGINAL
-// ids — an id-DUPLICATION bug, not an id-freshness bug (see git 56102b8's
-// `invertSplice`). A misleading comment on the old version of this test claimed
-// "re-insertion would have produced fresh ids"; that was false.
+// ids — an id-DUPLICATION bug, not an id-freshness bug.
 //
 // This version bolds "c" alone (offsets 2..3), one position INSIDE the deleted range
 // ("bc", offsets 1..3). Per addMark's bias rules, the start anchor binds `after` ->
@@ -275,7 +271,7 @@ test("payoff (pin e): bold survives delete-then-undo — marks anchored to a rev
   expect(d.store.fullLength()).toBe(preDelete.store.fullLength());
 });
 
-// REGRESSION (final-review Critical): redo of an undone DELETION must re-delete.
+// REGRESSION: redo of an undone DELETION must re-delete.
 // invertSplice must be total over ALL three splice shapes — insert, deleteIds AND
 // reviveIds. Undo of a delete produces a REVIVE tx (deleteIds:[], reviveIds:[b]);
 // redo re-inverts that stored revive via the SAME `invert`. If invertSplice ignores
@@ -398,7 +394,7 @@ test("undo of nothing / redo of nothing are no-ops", () => {
   expect(r.history).toBe(h);
 });
 
-// --- Task 1: log-derived frontier (net-derivation) ---------------------------------------
+// --- Log-derived frontier (net-derivation) ----------------------------------------------
 
 test("topUnitToUndo picks the most-recent LIVE edit unit (net-derived), skipping past undone units", () => {
   const e1 = mkEntry({ kind: "edit", unitId: "u1" });
@@ -459,7 +455,7 @@ test("topUnitToUndo groups contiguous same-unitId edits into one unit", () => {
   expect(topUnitToUndo([other, g1, g2])).toEqual([g1, g2]);
 });
 
-// --- Task 2: multi-level undo/redo walk + reconcile-over-live ------------------------------
+// --- Multi-level undo/redo walk + reconcile-over-live ------------------------------
 
 test("multi-level: undo,undo walks back through BOTH edits (no toggle); redo,redo restores both", () => {
   let d: Doc = doc();

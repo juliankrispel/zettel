@@ -3,8 +3,8 @@
 // `segment` emits one SegItem per character, and for each one it needs that offset's folded
 // mark attributes. Asking `attributesAt(doc, offset)` per character re-resolves EVERY mark
 // op's two anchors at EVERY offset — O(chars x markOps) anchor resolutions, each one a
-// sumtree/HAMT walk. On a long-lived record that made one comment body of 12,845
-// chars x 76 marks cost 956 ms inside a single click (docs measured 2026-08-13).
+// sumtree/HAMT walk. On a long-lived document that made one block of 12,845
+// chars x 76 marks cost 956 ms inside a single click.
 //
 // The mark index (mark-index.ts) exists precisely to pay those resolutions ONCE per doc, and
 // `projector.ts`'s own main-doc text path already uses it (`foldAttrsAt`). This gate holds
@@ -42,8 +42,8 @@ const fixture = (chars: number, marks: number): Doc => {
   let d = doc(marker(pid("m", 0), "paragraph"), text(pid("t", 0), "x".repeat(chars)));
   for (let i = 0; i < marks; i++) {
     // Spans deliberately overlap and span most of the text, so every offset is covered by
-    // many marks — the worst case for a per-offset fold, and the shape a long comment
-    // thread actually has (author/timestamp/code marks layered over the whole body).
+    // many marks — the worst case for a per-offset fold, and the shape of a long block
+    // carrying many marks layered over its whole text.
     const from = 1 + Math.floor((i / marks) * (chars / 2));
     const to = chars - Math.floor((i / marks) * (chars / 4));
     d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, from, to, `m${i}`, pid("a", i), true)));

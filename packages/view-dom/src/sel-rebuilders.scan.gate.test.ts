@@ -1,23 +1,19 @@
-// sel-rebuilders.scan.gate.test.ts -- a STATIC SHAPE FENCE for Pin 1's rebuild sites, NOT proof
+// sel-rebuilders.scan.gate.test.ts -- a STATIC SHAPE FENCE for the Sel rebuild sites, NOT proof
 // that direction is preserved. Read that sentence twice before trusting this file for more than
-// it does; it is worded this bluntly because two earlier wordings ("self-enforcing", "no longer
-// aspirational") over-claimed and had to be walked back, and the owner's ruling on the third
-// attempt is that this must stop.
+// it does; it is worded this bluntly because wordings like "self-enforcing" over-claim.
 //
 // WHAT THIS FILE ACTUALLY IS: a scan that flags the common, careless way to lose `backward` --
 // rebuilding `selBefore`/`selAfter` as a bare `{ lo, hi }` with no spread and no `backward` in
 // sight anywhere. It cannot see through a spread to ask whether the SPREAD SOURCE itself ever
 // carried direction, and it cannot see through the identifier `backward` to ask whether the
-// value attached to it is `true`. Both are proven false-greens (owner amendment, review round 3),
-// not hypothetical:
+// value attached to it is `true`. Both are proven false-greens, not hypothetical:
 //   - `{ ...someSel, lo, hi }` passes this gate even when `someSel` is a fresh, directionless
 //     `Sel` that never touched a live selection -- the gate sees `...` and stops looking.
 //   - `{ lo, hi, backward: false }` passes this gate -- `exactOptionalPropertyTypes` bans
 //     `backward: undefined`, not `backward: false`, so this is constructible today, and the
 //     gate's regex matches the IDENTIFIER `backward`, not its value.
 // Both were injected into `mount.ts`, this gate stayed green for both, and that is the correct,
-// documented, honest limit of a text scan -- see task-6-report.md's fix report for the verbatim
-// runs, both here and for the two round-2 blocklist misses this version was built to fix.
+// documented, honest limit of a text scan.
 //
 // WHAT ACTUALLY PROVES DIRECTION SURVIVES: the runtime cross-product fixtures in
 // `sel-rebuilders.gate.test.ts`. Those mount a real editor, set a real backward `Selection` via
@@ -28,10 +24,10 @@
 // being blind to a mistake that is merely disguised. Both properties are worth having; neither
 // one is the other.
 //
-// REVIEW ROUND 3 HISTORY, because the reasoning is the point, not just the current code:
+// WHY A PRESENCE CHECK, because the reasoning is the point, not just the current code:
 //
-// Round 2 built a BLOCKLIST: ban the literal text `selBefore: { lo:` anywhere in `mount.ts`
-// outside a named allowlist. Proven wrong by injection, not by reading: `const __probe = (lo,
+// A BLOCKLIST -- ban the literal text `selBefore: { lo:` anywhere in `mount.ts` outside a named
+// allowlist -- is wrong, proven by injection, not by reading: `const __probe = (lo,
 // hi, group, selAfter) => ({ group, selBefore: { lo, hi }, selAfter });` and `const selBefore:
 // Sel = { lo, hi };` BOTH left the scan green, because neither contains the literal substring
 // `lo:` immediately after the brace (shorthand `{ lo, hi }` has no colon at all; the second
@@ -39,12 +35,12 @@
 // annotation sits in between). Enumerating lossy SHAPES is unbounded -- every new way to write
 // an object literal is a new way to slip past a blocklist built from the shapes seen so far.
 //
-// Round 3 inverts it: enumerate the PRESERVING shape instead, which is bounded and small. Every
+// This gate inverts it: enumerate the PRESERVING shape instead, which is bounded and small. Every
 // object literal actually assigned to `selBefore` or `selAfter` in this file, at every call site
-// this task's audit found, does exactly one of two things: it SPREADS a source `Sel` (`{ ...r,
+// found, does exactly one of two things: it SPREADS a source `Sel` (`{ ...r,
 // lo: ..., hi: ... }`) or it EXPLICITLY NAMES `backward` (`{ lo, hi, backward: true }`, generally
 // paired with a sibling branch of the same conditional that doesn't). This closes the two
-// round-2 misses (a shape-presence check, unlike a shape-absence blocklist, does not care
+// blocklist misses (a shape-presence check, unlike a shape-absence blocklist, does not care
 // whether the marker sits right after the brace, or after a type annotation, or anywhere else)
 // while opening the two false-greens named above -- a strictly different, narrower set of blind
 // spots, not a strictly smaller one, which is why this banner does not call the trade a win.
@@ -58,7 +54,7 @@ const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "mount
 // Same discipline as write-selection.gate.test.ts's stripComments -- this file's OWN comments
 // (and mount.ts's, quoting shapes in prose) must not trip the gate they describe.
 //
-// KNOWN LIMITATION (stated, not fixed -- final review, Minor 5): this is a regex, not a lexer.
+// KNOWN LIMITATION (stated, not fixed): this is a regex, not a lexer.
 // It does not understand string literals, so a `//` or `/* */` sequence INSIDE a string would be
 // treated as the start of a comment and everything after it on that line dropped. Verified
 // non-exploitable against the current tree -- `mount.ts` contains no `//` inside any string
@@ -139,14 +135,10 @@ const PRESERVING = /\.\.\.|\bbackward\b/;
 // The three sites where an object literal legitimately carries neither marker: each one is
 // PROVABLY a collapsed caret (both `lo` and `hi` trace to the same source value), which has no
 // direction to lose by definition -- not "no direction preserved", but "no direction exists".
-// One line of reason per entry, per the controller's ruling. Snippets (not line numbers, which
+// One line of reason per entry. Snippets (not line numbers, which
 // drift) are what the allowlist matches on; re-verify with the sanity test below after this file
-// changes. (Fix round 4: was four at the ruling's own time -- commitOps's DERIVED selBefore,
-// fix round 1's Important 2, was the fifth; keys slice 1 deleted doMark and its entry, leaving
-// four again; keys slice 2a deleted mergeForward and its entry, leaving three. A gate whose header miscounts its own contents is
-// the exact same defect class this branch keeps finding elsewhere -- see
-// docs/superpowers/audits/2026-08-06-review-instruments.md's eighth entry -- just inside the
-// instrument this time.)
+// changes, and keep this header's count in step with the list: a gate whose header miscounts
+// its own contents is a defect inside the instrument.
 const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; reason: string }[] = [
   {
     name: "selAfter",

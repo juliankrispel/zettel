@@ -2,8 +2,8 @@
 //
 // THE EMPTY-DOCUMENT INVARIANT.
 //
-// Reported 2026-08-06 as data loss: backspace in an empty comment composer left the author
-// typing into a surface that saved nothing. Root cause -- the backspace deletes the only block
+// The failure guarded: backspace in an empty editor left the author typing into a surface that
+// saved nothing. Root cause -- the backspace deletes the only block
 // marker, the document reaches ZERO blocks, and Chromium then accepts typing directly into the
 // contenteditable host as raw text nodes the model never sees. Everything downstream reads the
 // model, so the text is gone at save time even though the author can see it on screen.
@@ -13,13 +13,13 @@
 //
 // THE INVARIANT IS STATED VIEW-SIDE, deliberately. "A document never has zero blocks" would be
 // wrong under collaboration -- a peer can legitimately tombstone the last block in an
-// append-only record, and the model must be able to represent that. What must hold is:
+// append-only document, and the model must be able to represent that. What must hold is:
 //
 //   a projection with zero body blocks renders as ONE EMPTY PARAGRAPH BACKED BY A MINTED
 //   BLOCK, so there is never a DOM position a keystroke can land in that the model does not own.
 //
-// Stated that way the multi-seat case comes for free: a peer emptying the document leaves every
-// other seat with a real, owned block to type into rather than a hole.
+// Stated that way the multi-peer case comes for free: a peer emptying the document leaves every
+// other peer with a real, owned block to type into rather than a hole.
 //
 // WHY THESE ASSERTIONS AND NOT `textContent`: the defect's signature is that the DOM looks
 // right while the model is empty. Asserting on rendered text would pass while the bug stands.
@@ -96,7 +96,7 @@ test("a block feature applies in a repaired document", () => {
 });
 
 // The minted block must be REAL -- owned by the model, with an id -- not a shadow the DOM shows
-// and the record cannot name. That is the whole difference between this fix and the defect.
+// and the document cannot name. That is the whole difference between this fix and the defect.
 test("the minted block is owned by the model, with a live id", () => {
   editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);
   const blocks = modelBlocks(editor);

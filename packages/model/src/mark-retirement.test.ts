@@ -8,10 +8,9 @@ import { apply, tx } from "./transaction.js";
 import { invert } from "@zettel/test-islands/bound";
 
 // Retirement by name. A `remove` that names the op id it retires wins regardless of
-// the peer-name ordering pidCompare imposes. These pins are written against the live record's
-// real inversion: `import/html` minted every legacy gloss, and any `cc/...` migration peer
-// sorts BELOW it ('c' < 'i'), so a fixture where the retirer outranked the author would pass
-// for the wrong reason and prove nothing.
+// the peer-name ordering pidCompare imposes. These pins are written with the retirer's peer
+// sorting BELOW the author's (`cc/...` < `import/html`, 'c' < 'i'): a fixture where the retirer
+// outranked the author would pass for the wrong reason and prove nothing.
 
 const IMPORT = "import/html";
 const MIGRATE = "cc/gloss-migrate";

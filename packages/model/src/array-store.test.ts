@@ -69,7 +69,7 @@ test("blockAt skips a deleted marker when computing the nearest preceding one", 
   expect(s2.blockAt(0)).toBeNull(); // 'h', now at live offset 0, has no live preceding marker
 });
 
-// ── blockAt contract, pinned for the M2 (Task 8) projector consumer ──────────
+// ── blockAt contract, pinned for the projector, which consumes it ────────────
 //
 // Contract: blockAt(o) = the id of the nearest LIVE marker whose live position is
 // STRICTLY LESS THAN o (a marker does not precede itself at its own offset); null
@@ -103,7 +103,7 @@ test.each([
   expect(s3.blockAt(2)).toEqual(pid("b", 0)); // 'y' (now live offset 2) skips the dead marker
 });
 
-// ── Task 5: replaceRun (in-place content replacement, shared across backends) ──
+// ── replaceRun (in-place content replacement, shared across backends) ──
 test.each([
   ["arrayStore", arrayStore],
   ["sumTree", sumTree],

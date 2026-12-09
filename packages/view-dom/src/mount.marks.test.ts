@@ -4,7 +4,7 @@ import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model
 import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 
-// Task 4: format-toggle input (Ctrl/Cmd+B/I via formatBold/formatItalic
+// Format-toggle input (Ctrl/Cmd+B/I via formatBold/formatItalic
 // beforeinput + keydown, exactly-once) -- mark add/remove keyed off whether
 // the selected range is currently ENTIRELY that mark. Mirrors
 // mount.undo.test.ts's real-dispatched-event convention throughout.
@@ -183,7 +183,7 @@ test("collapsed selection + formatBold stores a pending mark -- not a bail, doc 
   const before = materialize(handle.getDoc());
   fireFormatBeforeInput("formatBold");
 
-  // M3.2b replaces the old collapsed-format bail with a transient, view-only
+  // A collapsed format gesture sets a transient, view-only
   // pending mark (see mount.pending.test.ts) -- the gesture is "handled"
   // (preventDefault, no bailed() increment), but the Doc itself is untouched.
   expect(handle.bailed()).toBe(0);

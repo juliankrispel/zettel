@@ -4,7 +4,7 @@ import { doc, marker, text, pid, materialize, emptyHistory, commit, spliceAt, tx
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
-// Task 3: session History wired into mount, with burst coalescing, view-side
+// Session History wired into mount, with burst coalescing, view-side
 // selection snapshots, and exactly-once undo/redo routing (Cmd+Z /
 // historyUndo). Reuses mount.input.test.ts's real-dispatched-beforeinput
 // convention throughout (jsdom's InputEvent never populates getTargetRanges,
@@ -325,7 +325,7 @@ test("selection restore: after undoing a collapsed insert, the caret returns to 
 
 // ---------------------------------------------------------------------------
 // Doc-purity (the hard constraint): no caret/selection field may ever enter
-// the model Doc/Transaction/History. Structural checks, matching the brief:
+// the model Doc/Transaction/History. Structural checks:
 // getDoc() carries only {store, markOps}; a HistoryEntry produced by the SAME commit() mount.ts
 // calls carries only {tx, base, undoGroup, kind, unitId} -- no lo/hi/caret/selection
 // field anywhere.
@@ -357,7 +357,7 @@ test("collapsed formatBold stores a pending mark -- no bail, no doc change (M3.2
   handle = mount(root, oneBlockDoc());
   const before = materialize(handle.getDoc());
   fireBeforeInput(0, "formatBold");
-  // M3.2b replaces the old collapsed-format bail with a transient, view-only
+  // A collapsed format gesture sets a transient, view-only
   // pending mark (see mount.pending.test.ts): the event is "handled"
   // (preventDefault, no bailed() increment) even though the Doc is untouched.
   expect(handle.bailed()).toBe(0);

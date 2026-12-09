@@ -7,10 +7,10 @@ import type { ChildNode, ProjTree } from "./tree.js";
 
 const defaultSchema = schemaOf(kit);
 
-// The invariant this slice installs, stated as an executable oracle:
+// The containment invariant, stated as an executable oracle:
 //
 //   Every node in a projected tree satisfies the default schema's nesting with
-//   respect to its parent, ROOT INCLUDED — even when the record does not.
+//   respect to its parent, ROOT INCLUDED — even when the document does not.
 //
 // Today `list-item` is the only block type root cannot contain, so every
 // violation below reads `root > list-item`. The oracle is written against
@@ -147,9 +147,9 @@ test("type recovery falls back to an unordered list when the dead parent cannot 
 });
 
 // ---------------------------------------------------------------------------
-// The shadow carries no record identity. This is the property that makes
+// The shadow carries no document identity. This is the property that makes
 // wrong-referent use unconstructible rather than merely discouraged: there is
-// no id-shaped field to hand to offsetOf/addMark/a CLI handle.
+// no id-shaped field to hand to offsetOf/addMark or any other id-taking call.
 // ---------------------------------------------------------------------------
 
 test("a shadow container carries no id-shaped field", () => {

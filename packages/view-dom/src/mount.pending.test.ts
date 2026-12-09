@@ -6,8 +6,8 @@ import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
 
-// Task 1 (m3.2b-pending-format): pending STATE + markAt reflection only
-// -- NO typing-consumption yet (that's Task 2). A collapsed Ctrl+B/I (keyboard
+// Pending STATE + markAt reflection (typing consumption is further
+// down). A collapsed Ctrl+B/I (keyboard
 // OR the programmatic toggleMark) must store a transient, view-side pending
 // mark instead of bailing, and markAt must reflect it for the collapsed
 // case -- while the Doc itself stays completely untouched (Doc-purity: pending
@@ -190,7 +190,7 @@ test("programmatic parity: toggleMark('bold') with a collapsed selection sets pe
 });
 
 // ---------------------------------------------------------------------------
-// Task 2: typing CONSUMES the pending marks; selectionchange lifecycle
+// Typing CONSUMES the pending marks; selectionchange lifecycle
 // (persist across a typing burst, clear on a non-typing caret move).
 // ---------------------------------------------------------------------------
 
@@ -366,7 +366,7 @@ test("toggling bold OFF inside a bold run, then a caret move, still reports {bol
 // regression here).
 // ---------------------------------------------------------------------------
 
-// Fix 1 (spec §B/§D): applying a mark to a real, non-collapsed RANGE --
+// Applying a mark to a real, non-collapsed RANGE --
 // whether via the keyboard's non-collapsed tryFormat branch or the
 // programmatic toggleMark's non-collapsed branch, both of which route
 // through doMark -- must explicitly clear any pending toggle armed

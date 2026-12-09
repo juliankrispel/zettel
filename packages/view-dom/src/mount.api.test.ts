@@ -6,7 +6,7 @@ import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
 import { setMark, toggleMark } from "./commands.js";
 
-// Task 1: the programmatic mark API (toggleMark/link/markAt/subscribe)
+// The programmatic mark API (toggleMark/link/markAt/subscribe)
 // -- the headless command/query/subscribe surface a toolbar needs. Mirrors
 // mount.marks.test.ts's mount + real-Selection harness throughout; these
 // tests drive the SAME selection-resolution path the keyboard gestures use,

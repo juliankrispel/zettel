@@ -136,7 +136,7 @@ export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 export const zid = (id: PositionId): string => `${id.peer}:${id.counter}`;
 
 // Blocks carry two names for two boundaries: data-z remains the view's compact internal
-// reconciliation key, while id is the canonical handle accepted and emitted by the CLI.
+// reconciliation key, while id is the canonical serialized handle a host accepts and emits.
 // Keeping both writes together prevents fresh render and replacement paths from drifting.
 export const setBlockIdentity = (el: HTMLElement, id: PositionId): void => {
   el.setAttribute("data-z", zid(id));
@@ -167,7 +167,7 @@ const valueOf = (attrs: Attrs, { definition: { name, value } }: Mark): AttrValue
   return v === "" ? undefined : fit(v, value!);
 };
 
-// Reads a run's `class` attr value (decoration overlay, Task 1-2), or undefined when
+// Reads a run's `class` attr value (decoration overlay), or undefined when
 // absent/empty/non-string.
 const classOf = (attrs: Attrs): string | undefined => {
   const c = attrs["class"];
@@ -290,8 +290,7 @@ export const captureInline = (
   // cursor instead means the island never has to move at all, so it is never detached.
   // `Node`, NOT `ChildNode`: this file imports `ChildNode` from `@zettel/projection`, so the bare
   // name here means a PROJECTION node, not a DOM one. Typed wrong it still ran (esbuild strips
-  // types) and `tsc` rejected it -- shipped in 0.169.3 and caught later by a typecheck nobody had
-  // run. `Node` carries `parentNode`, `nextSibling` and `nodeType`, which is all this cursor uses.
+  // types) and `tsc` rejected it. `Node` carries `parentNode`, `nextSibling` and `nodeType`, which is all this cursor uses.
   let cursor: Node | null = el.firstChild;
   const place = (node: Node): void => {
     // The cursor can be orphaned mid-pass -- a stale island shell is removed at the end of this
@@ -402,7 +401,7 @@ export const captureInline = (
     let inner = inl.kind === "text" ? wrapMarks(node, inl.attrs, byType.plain) : node;
     // showDeleted reading: a tombstoned text node is struck through. <del> is the semantic
     // strike; `data-deleted-by` names its deleter, for a host to colour. Deleted nodes carry no
-    // marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner` here is the bare text
+    // marks/link/class (segment emits only {deleted, deletedBy}), so `inner` here is the bare text
     // node — the <del> is its sole wrapper. Live nodes never enter this branch, so the live
     // editor's DOM has no <del>.
     if (inl.kind === "text" && inl.attrs["deleted"] === true) inner = deleted(inner, inl.attrs["deletedBy"]);
@@ -441,7 +440,7 @@ export const captureInline = (
   //   - text ENDING in a newline. A trailing "\n" in a `white-space: pre-wrap` block
   //     paints no line box after itself, so Blink snaps a caret aimed past it back in
   //     FRONT of it, and the next characters typed land before the newline instead of on
-  //     the new line. Measured in real Chromium (M2.5 Task 10): typing "one", Enter, "two"
+  //     the new line. Measured in real Chromium: typing "one", Enter, "two"
   //     inside a fence produced "onetwo\n". jsdom cannot see this — it has no layout —
   //     which is exactly why that gate runs in a browser.
   // A block with children gets no filler, unless its view named its text host with `ctx.text`:
@@ -469,7 +468,7 @@ export const captureInline = (
  * "become reference-skip candidates once the projector's cache has had a chance to hand back
  * stable BlockNode objects on some later call" -- but the projector is ready immediately (198 of
  * 200 children are reference-identical at generation 2, measured), so the only thing missing was
- * the record. Recording here costs one Map.set per block on a path that is already building that
+ * the map entry. Recording here costs one Map.set per block on a path that is already building that
  * block. Gate 1d.
  */
 export const renderBlock = (
@@ -490,7 +489,7 @@ export const renderBlock = (
 };
 
 // A shadow container's DOM key. Deliberately NOT `data-z`: it is a view-local handle for
-// reconcile's element matching, never a record identity, and nothing may resolve it against
+// reconcile's element matching, never a document identity, and nothing may resolve it against
 // the Doc. Derived from the group's first member so it survives text edits (which cannot
 // change group membership — that would be a structural change, which rebuilds the forest).
 export const shadowKey = (s: ShadowNode, index: number): string =>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Commands IN (the mount transaction seam, Task 1): `MountHandle.dispatch`
+// Commands IN (the mount transaction seam): `MountHandle.dispatch`
 // commits a caller-built op (or ops) through the SAME commit -> history -> render ->
 // selection loop typing/toggleMark/toggleList use -- one undo unit, real render, no
 // destroy()+remount. Two op families are gated: a plain text splice, and a path
@@ -210,7 +210,7 @@ test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table wi
   expect(materialize(slot)).toContain("AAZ");
 });
 
-// --- Pin 1 symmetry (Task 7 acceptance -- the seam gap the acceptance surfaced):
+// --- Clock-dominance symmetry:
 // `applyExternal` already advances the shared allocator's high-water past every id it
 // integrates (mount.applyExternal.test.ts's own "Pin 1" test); `dispatch` commits
 // CALLER-BUILT ops through the same commit -> history -> render -> selection loop, but
@@ -255,7 +255,7 @@ test("dispatch observes the ids in the ops it commits: a later native edit's id 
   // the dispatched id it followed -- not just "different". Absent the fix, the allocator's
   // high-water was never advanced by dispatch, so this mints at counter 1 (or wherever the
   // allocator's untouched sequence was), well UNDER 500 -- a collision at the pidCompare
-  // dominance level, exactly what Pin 1 (applyExternal's own guarantee) protects against.
+  // dominance level, exactly what clock dominance (applyExternal's own guarantee) protects against.
   expect(inserted!.startId.peer).toBe("user");
   expect(inserted!.startId.counter + yIndex).toBeGreaterThan(dispatchedId.counter);
 });

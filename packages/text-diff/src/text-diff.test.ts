@@ -41,7 +41,7 @@ describe("textDiffHunks", () => {
   });
 });
 
-// Word mode still addresses the record in UTF-16, including astral punctuation and combining marks.
+// Word mode still addresses the text in UTF-16, including astral punctuation and combining marks.
 test("word tokens preserve whitespace runs, punctuation, and unchanged Unicode words", () => {
   expect(textDiffHunks("éclair  café 🙂 stays.", "éclair\tcafé 🙃 stays!", "word")).toEqual([
     { oldStart: 6, deleteCount: 7, insertText: "\tcafé" },

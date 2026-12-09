@@ -4,7 +4,7 @@ import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
-// This file closes a coverage gap flagged by the Task-1 review: every other
+// This file closes a coverage gap: every other
 // view-dom test exercises intentOf/planEdit directly (input.test.ts) or drives
 // mount() without ever dispatching a real DOM beforeinput event
 // (mount.projector.test.ts). Nothing in the suite actually fires a browser
@@ -39,8 +39,7 @@ afterEach(() => {
 // bubbling beforeinput InputEvent at rootEl -- exactly what a browser fires
 // before it would otherwise mutate contenteditable content. jsdom's
 // InputEvent does not populate getTargetRanges() (returns []), which is fine:
-// that's precisely the pre-valve collapsed-range path this test targets
-// (Task 2's getTargetRanges valve is a separate, later task).
+// that's precisely the collapsed-range fallback path this test targets.
 const fireBeforeInput = (charOffset: number, inputType: string, data: string | null = null): void => {
   const p = root.querySelector("p");
   if (!p) throw new Error("expected a rendered <p>");
@@ -99,11 +98,11 @@ test("Enter (insertParagraph) via a real dispatched beforeinput splits the block
   expect(materialize(handle.getDoc())).toBe(" a b"); // two blocks now: "a" then "b"
 });
 
-// Task 2: jsdom's InputEvent has no getTargetRanges method at all (not even one
+// jsdom's InputEvent has no getTargetRanges method at all (not even one
 // that returns []), so every event dispatched through fireBeforeInput above hits
 // the valve's fallback arm (chooseRange, valve.ts) and is counted by fallbacks().
 // This is the expected, correct behavior for jsdom -- the real getTargetRanges
-// plumbing is exercised against a real browser in the Task 5 Playwright e2e, not
+// plumbing is exercised against a real browser in the Playwright e2e, not
 // here.
 test("fallbacks() counts every event routed through the getSelection fallback (jsdom never reports target ranges)", () => {
   handle = mount(root, oneBlockDoc());
@@ -139,7 +138,7 @@ const fireBeforeInputWithSelection = (
   root.dispatchEvent(event);
 };
 
-// THE non-collapsed-selection witness (Task 2's headline capability): with a
+// THE non-collapsed-selection witness: with a
 // real, non-collapsed Selection, getTargetRanges()'s empty-array fallback still
 // resolves to the FULL selected span (lo=1, hi=3 -- the whole "ab"), not a
 // synthesized 1-char span -- the fallback-arm degradation in mount.ts only

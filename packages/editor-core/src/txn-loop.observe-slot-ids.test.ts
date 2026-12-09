@@ -15,7 +15,7 @@ import { createTxnLoop } from "@zettel/test-islands/bound";
 // `idsInRun`'s recursion into the island's slots, so `applyExternal`/`commit` advance the session
 // allocator past every id inside them. Without it, the ids inside a slot are never observed and
 // this editor's OWN next same-peer mint can land at or under a counter the peer already used, a
-// silent duplicate PositionId in an append-only record.
+// silent duplicate PositionId in an append-only document.
 const TYPE = "observe-slot-ids-test-island/v1";
 
 test("applyExternal observes ids inside an arriving island's slots (no double-allocation)", () => {

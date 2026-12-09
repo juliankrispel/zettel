@@ -107,7 +107,7 @@ export const invertWith = (
   // the same clock, where the allocator's fresh counters settle the tie against `t`'s stamps;
   // undo/redo then restamp the inverse with a fresh clock before applying it.
   const clock = validClock(t.meta.clock);
-  // `invert` computes a HYPOTHETICAL inverse; it does not apply to the record. A skip reported
+  // `invert` computes a HYPOTHETICAL inverse; it does not apply to the document. A skip reported
   // from here would be a phantom event no user action caused, so no sink is threaded. The
   // lambda is still required: see the reduce note on `apply` above.
   const after = t.ops.reduce((d, op) => applyOp(d, op, undefined, clock), before);
@@ -132,15 +132,12 @@ export const invertWith = (
   // Same reduce trap as `apply`'s (see the note above), and the same no-sink rationale as the
   // `after` fold above: this is still `invert`'s internal hypothetical, not an applied transaction.
   // GATED BY TYPECHECK, not by a unit test: reverting this to the bare `spliceInvs.reduce(applyOp,
-  // after)` form does not fail any of the 245 packages/model tests (spliceInvs's ops are always
-  // constructed against islands/positions the walk already confirmed exist, so `skip(...)` is
-  // never reached here in current usage) — but it DOES fail `pnpm typecheck` (TS2769 at this line
-  // plus a TS2345 at the next), because `reduce`'s 4-arg callback shape no longer matches
-  // `applyOp`'s widened signature. The plan pins typecheck's baseline at exactly 3 pre-existing
-  // lines, so a 4th is a hard, enforced failure — confirmed by reverting this line and running
-  // `pnpm typecheck` (2026-07-31, task 1 fix round).
+  // after)` form does not fail any model test (spliceInvs's ops are always constructed against
+  // islands/positions the walk already confirmed exist, so `skip(...)` is never reached here in
+  // current usage) — but it DOES fail the typecheck (TS2769 at this line plus a TS2345 at the
+  // next), because `reduce`'s 4-arg callback shape no longer matches `applyOp`'s widened signature.
   const D = spliceInvs.reduce((d, op) => applyOp(d, op, undefined, clock), after);
-  // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3).
+  // 3. Base-diff marks (domain-restricted in production, full-walk as the oracle).
   const markInvs = diffMarks(before, D, t.ops, a, mode, schema);
 
   return { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };

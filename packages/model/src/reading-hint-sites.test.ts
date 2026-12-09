@@ -1,5 +1,4 @@
-// THE ONE-CONSTRUCTION-SITE GATE for `HintLink` (Task 9,
-// .superpowers/sdd/2026-08-04-reading-api-v1). Same shape as
+// THE ONE-CONSTRUCTION-SITE GATE for `HintLink`. Same shape as
 // `packages/editor-core/src/txn-loop.purity.test.ts`: a runnable check over raw source text, with
 // a companion test that proves the scanner by INJECTION rather than by reasoning about it.
 //
@@ -62,7 +61,7 @@ const sourceFiles = ROOTS.flatMap((root) => walk(repoRoot, root));
 // unpairing later quotes in that file. No file in this repo does that today, and the whole-repo
 // assertion below would go RED (a phantom site) rather than silently green if one appeared.
 //
-// THE SECOND KNOWN LIMIT, FIXED RATHER THAN STATED (final review, finding M10/N1). This scanner
+// THE SECOND KNOWN LIMIT, FIXED RATHER THAN STATED. This scanner
 // used to enumerate brace groups with `\{[^{}]*\}`, which by construction matches only INNERMOST
 // groups: a construction site whose member VALUE contains a nested brace --
 // `recordApplied({ txn, before, after: { ...d } })` -- was never offered to the filters at all and

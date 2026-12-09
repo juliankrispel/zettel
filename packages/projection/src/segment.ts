@@ -9,7 +9,7 @@ export type { RawBlock };
 
 // One segment item per live run-slice, in document order. `segment` never merges or
 // groups — that's `assembleForest`'s job, so per-chunk callers (the incremental
-// projector, Task 6) can split the item stream at any boundary and still coalesce
+// projector) can split the item stream at any boundary and still coalesce
 // correctly downstream.
 export type SegItem =
   | { readonly kind: "marker"; readonly block: RawBlock }
@@ -23,7 +23,7 @@ export const IMPLICIT = { peer: "$implicit", counter: 0 } as const;
 export const key = (p: PositionId): string => `${p.peer}:${p.counter}`;
 
 // A paint decoration overlays a computed `class` attr onto the covered text offsets
-// at render time, WITHOUT touching the record (doc/markOps are never mutated). Half-open
+// at render time, WITHOUT touching the document (doc/markOps are never mutated). Half-open
 // range [from, to). Purely additive: never overrides a real mark attr.
 export interface AbsoluteDecoration {
   readonly from: number;
@@ -215,7 +215,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
 // Seam-merge adjacent same-attrs TextNodes (content equality via `attrsEqual`, not
 // reference equality) within one block's already-ordered inline list. Extracted so
 // both `assembleForest` (groups a flat, full-doc SegItem stream) and the
-// block-incremental projector (Task 10 — recomputes only DIRTY blocks' inline by
+// block-incremental projector (which recomputes only DIRTY blocks' inline by
 // concatenating their contributing chunks' cached inline and re-merging the seam)
 // share the exact same merge semantics; a text run split across a chunk boundary,
 // or two same-attrs runs in adjacent chunks within one block, must still coalesce
@@ -252,7 +252,7 @@ export const isUnknownBlock = (b: { readonly blockType: string }, schema: Schema
 
 // Build the forest in document order from an ALREADY-CORRECTED parent map (blockId key
 // -> corrected parent, `resolveParent`'s output per block). Split out from `buildForest`
-// (below) so the incremental projector (Task 7, packages/projection/src/projector.ts)
+// (below) so the incremental projector (projector.ts)
 // can build the output tree from a CACHED corrected-parent map on its fast path — reusing
 // this exact node-construction logic — without paying `buildForest`'s O(blocks)
 // `resolveParent` recompute when nothing that could change a corrected parent happened.
@@ -349,7 +349,7 @@ export const encloseRootInvalid = (
 
 // Parent-correction + forest build over an already-assembled (seam-merged) block
 // list, in document order. Shared by `assembleForest` (below, grouped from a flat
-// SegItem stream) and the block-incremental projector (Task 10, which assembles
+// SegItem stream) and the block-incremental projector (which assembles
 // this list directly from its per-block cache — O(blocks) — instead of re-grouping
 // a flat item stream every call).
 export const buildForest = (blocks: readonly AssembledBlock[], deadTypeOf: DeadTypeResolver | undefined, schema: Schema): ProjTree => {

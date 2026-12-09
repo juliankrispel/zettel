@@ -12,11 +12,11 @@ const countingEncoders = (body: () => void): number => {
   return built;
 };
 
-// KEYPRESS gate. blockMarks resolves marks per LIVE OFFSET, so a single
-// classify() on the roadmap record serializes ~20k position ids across a
-// handful of peers. Encoding the peer once per call made toBase64Url 53% of
-// a 1.9s keydown. The peer->token map is pure and its key space is the record's
-// peer set (5 on that record), so one encode per DISTINCT peer is the bar.
+// KEYPRESS gate. Resolving marks per LIVE OFFSET over a large document
+// serializes ~20k position ids across a handful of peers. Encoding the peer
+// once per call made toBase64Url 53% of a 1.9s keydown. The peer->token map
+// is pure and its key space is the document's peer set, so one encode per
+// DISTINCT peer is the bar.
 test("serializePositionId encodes each distinct peer once, however many ids carry it", () => {
   const peer = "gate/encode-once";
   const built = countingEncoders(() => {

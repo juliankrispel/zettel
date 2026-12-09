@@ -77,7 +77,7 @@ test("blockAt skips a deleted marker when computing the nearest preceding one", 
   expect(s2.blockAt(0)).toBeNull(); // 'h', now at live offset 0, has no live preceding marker
 });
 
-// ── blockAt contract, pinned for the M2 (Task 8) projector consumer ──────────
+// ── blockAt contract, pinned for the projector, which consumes it ────────────
 //
 // Contract: blockAt(o) = the id of the nearest LIVE marker whose live position is
 // STRICTLY LESS THAN o (a marker does not precede itself at its own offset); null
@@ -140,7 +140,7 @@ test("summary-guided reads over a MULTI-LEAF tree (>64 positions) stay correct",
   expect(s.blockAt(150)).toEqual(pid("a", 149)); // nearest preceding marker across leaves
 });
 
-// ── Task 2: path-copy identity ──────────────────────────────────────────────
+// ── Path-copy identity ──────────────────────────────────────────────────────
 //
 // Rebuild-first re-chunks the WHOLE flattened run list from scratch on every edit
 // (chunkRuns packs by cumulative FULL length across the entire list), so an insert
@@ -211,7 +211,7 @@ test("a delete-only splice (after='doc-start') targets the leaf holding the dele
   expect(after[1]!.version).toBe(before[1]!.version + 1); // the actually-edited leaf bumped
 });
 
-// ── Task 3: leaf split + stable ids ─────────────────────────────────────────
+// ── Leaf split + stable ids ─────────────────────────────────────────────────
 //
 // Path-copy's overflow case: an insert that pushes a leaf past LEAF_TARGET splits
 // it (balanced, not lopsided) instead of falling back to rebuild-first. This is the
@@ -262,8 +262,8 @@ test("leaf split: insert overflow splits the target leaf (left keeps id+version+
 // that parent already has FANOUT (32) children, absorbing the extra one overflows it
 // — rebuildAndSplit's rare, multi-level propagation path: split the parent into 2
 // balanced internal nodes and recurse up (a new root if the OLD root itself
-// overflows, as here). This is genuine path-copy propagation, not the brief's
-// documented fallback-to-rebuild-first escape hatch — proven by construction: 32
+// overflows, as here). This is genuine path-copy propagation, not a
+// fallback-to-rebuild-first escape hatch — proven by construction: 32
 // leaves, each exactly LEAF_TARGET (so `buildTree` packs them under one root with
 // exactly FANOUT children, no slack), then split leaf 0 and confirm every read
 // (chunks/materialize/positionIdAt/offsetOf) is still correct across every leaf,
@@ -311,7 +311,7 @@ test("leaf split propagates through parent overflow: root splits, all reads stay
   }
 });
 
-// Task 3's Low finding, closed: a paste so large that ONE leaf's split alone
+// A paste so large that ONE leaf's split alone
 // produces more new children than a fixed 2-way parent split can absorb
 // without EITHER half itself exceeding FANOUT (32). 2500 atoms into leaf 0 of
 // a 64-atom leaf -> ceil((64+2500)/64) = 41 pieces, so leaf 0's parent goes
@@ -375,7 +375,7 @@ test("a long text run is split across leaves but reads/offsets stay per-id corre
   expect([...s.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe(long);
 });
 
-// ── Task 5: replaceRun locality ─────────────────────────────────────────────
+// ── replaceRun locality ─────────────────────────────────────────────────────
 //
 // The whole point of replaceRun over "delete + re-insert" (which would go through
 // applySplice) is that it path-copies ONLY the leaf holding the replaced run — every
@@ -418,7 +418,7 @@ test("replaceRun path-copies only the leaf holding the run — every other leaf 
   expect([...s.chunks()][1]!.runs.find((r) => r.kind === "island")).toEqual(isl);
 });
 
-// ── M2 Task 3: idIndex is a persistent HAMT, updated INCREMENTALLY per edit ─
+// ── idIndex is a persistent HAMT, updated INCREMENTALLY per edit ─
 //
 // The point of wiring the HAMT in (over a flat rebuilt-every-edit Map) is that a
 // path-copy edit only needs to `.set` the CHANGED leaves' atoms into the PREVIOUS
@@ -516,7 +516,7 @@ test("undo-shaped revive over a bounded leaf range does not call buildTree and m
 // A whole-document delete resolves to EVERY leaf, so it is the shape that exposes
 // whether `tryFastRangeDelete` shares one delete-key set across the leaves it splices
 // or rebuilds that set inside each one. Rebuilding costs O(leaves x ids) -- on the
-// large real record (12,665 live positions over 471 leaves) that measured 5.88M key
+// large real document (12,665 live positions over 471 leaves) that measured 5.88M key
 // builds against 12,932 atoms of real work, and made undo of a select-all delete take
 // ~330ms per apply. The honest bound is O(ids + atoms): the set once, plus one key per
 // atom actually visited. Pinned as a COUNT, not a duration, so it cannot flake.

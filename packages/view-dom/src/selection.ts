@@ -23,7 +23,7 @@ const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
 // ancestors', so the first entry whose own inlines directly contain `node`
 // is necessarily the deepest match — no extra depth-tracking needed here.
 //
-// Exported (Task 5, gboard-composition): reused directly by mount.ts's
+// Exported: reused directly by mount.ts's
 // onCompositionEnd to resolve the composing block WITHOUT a second DOM-node ->
 // block-element walker. `range.ts`'s targetRangeToModel does the same job by
 // calling domPointToOffset (which calls this internally) rather than

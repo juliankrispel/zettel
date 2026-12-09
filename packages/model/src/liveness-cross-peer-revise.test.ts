@@ -7,11 +7,11 @@ import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
 import type { Run } from "./runs.js";
 
-// ── Field incident, 2026-08-18: interleaved corruption in a cross-peer revise ─────────────
+// ── Interleaved corruption in a cross-peer revise ──────────────────────────────────────────
 //
 // `liveness-register.test.ts` pins the cross-peer asymmetry ONE ATOM AT A TIME, which is why
 // its MIRROR case reads as a curiosity rather than a hazard: a single character that refuses to
-// die is a shrug. This file pins the same rule at the scale the field failure actually had, where
+// die is a shrug. This file pins the same rule at the scale of a whole-block revise, where
 // it stops being a curiosity.
 //
 // A whole-block revise is not a delete. It is delete-old + insert-new, one splice per diff run,
@@ -22,17 +22,15 @@ import type { Run } from "./runs.js";
 // diff's own boundaries. That third outcome is what nobody predicted, and it is unreachable
 // from a one-atom fixture: interleaving needs at least two runs to interleave.
 //
-// Reproduced from `docs/threads-leave-the-sequence.zettel`, block `18382.YWR2aXNvci9jbGF1ZGU`:
-// seat `advisor/claude` revised a paragraph whose positions seat `julian` had last stamped via
-// an undo. All 227 of the revise's deletes lost the register race; all of its inserts landed.
-// See `docs/mark-lww-atemporality-finding.md` § "Field corruption 1".
+// The shape: a peer revised a paragraph whose positions a higher-sorting peer had last stamped
+// via an undo. Every one of the revise's deletes lost the register race; all of its inserts landed.
 
 const onBoth = (runs: readonly Run[]): Doc[] => [
   { store: arrayStore(runs), markOps: [] },
   { store: sumTree(runs), markOps: [] },
 ];
 
-// The two seats, named for what the comparator does with them rather than for the incident:
+// The two peers, named for what the comparator does with them:
 // `pidCompare` is peer-first, so "advisor/claude" can never outrank "julian" at any counter.
 const LOW = "advisor/claude";
 const HIGH = "julian";
@@ -68,8 +66,8 @@ const readAfter = (ops: Op[]): string => {
   return full.slice(1);
 };
 
-// The revise itself, identical in every test below except for the seat stamped on its deletes.
-// Two diff runs, mirroring the shape the CLI's legacy whole-block door emits: each run anchors its
+// The revise itself, identical in every test below except for the peer stamped on its deletes.
+// Two diff runs, the shape a whole-block text replacement emits: each run anchors its
 // insert after an OLD position and deletes the old positions that follow. That anchoring is what
 // makes the failure a WEAVE rather than a clean prepend — the new text is threaded into the old
 // text's own gaps, so when the deletes lose there is no seam to cut along. Anchoring the second run
@@ -82,12 +80,12 @@ const revise = (seat: string): Op[] => [
 
 test("baseline: with no prior liveness claim, the revise replaces the block cleanly", () => {
   // The control. Freshly-inserted atoms carry NO livenessId (−∞), so every delete outranks it and
-  // the door does exactly what its receipt says. This is the world the receipt assumes it is in.
+  // the revise does exactly what it was asked to. This is the world the caller assumes it is in.
   expect(readAfter(revise(LOW))).toBe("NEW1NEW2");
 });
 
 test("FIELD FAILURE: a higher-peer revive makes the revise interleave old and new text", () => {
-  // Seat HIGH deletes the block and immediately undoes itself — a no-op to any reader, but the
+  // Peer HIGH deletes the block and immediately undoes itself — a no-op to any reader, but the
   // undo stamps every position with a livenessId that LOW can never outrank.
   const watermarked: Op[] = [
     { op: "splice", deleteIds: [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], livenessId: pid(HIGH, 450) },
@@ -99,15 +97,14 @@ test("FIELD FAILURE: a higher-peer revive makes the revise interleave old and ne
   // Now LOW revises. Its inserts land; its deletes lose. Neither the old block nor the new one.
   const after = readAfter([...watermarked, ...revise(LOW)]);
   expect(after).toBe("NEW1keepNEW2drop");
-  expect(after).not.toBe("NEW1NEW2"); // not what the door reported
+  expect(after).not.toBe("NEW1NEW2"); // not what the revise asked for
   expect(after).not.toBe("keepdrop"); // and not a clean refusal either
 });
 
 test("the same revise, from a seat that outranks the watermark, replaces the block cleanly", () => {
   // The single-variable control for the test above: identical base, identical watermark, identical
-  // deleteIds and insert anchors — ONLY the seat stamped on the ops changes. This is the model-scale
-  // form of the record-scale probe that re-seated the live revise's livenessIds and recovered the
-  // intended paragraph, which is what makes the seat name the cause rather than a correlate.
+  // deleteIds and insert anchors — ONLY the peer stamped on the ops changes, which is what makes
+  // the peer name the cause rather than a correlate.
   const watermarked: Op[] = [
     { op: "splice", deleteIds: [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], livenessId: pid(HIGH, 450) },
     revive({ store: arrayStore(baseRuns), markOps: [] }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
@@ -119,7 +116,7 @@ test("the bar is PERMANENT, not a race: no counter LOW can ever mint wins the po
   // A race is a timing problem, and a timing problem can be retried. This is not one. Because
   // `pidCompare` compares peer first and counter only as a tiebreak, EVERY counter in LOW's
   // space — including ones it has not spent yet — loses to a single HIGH stamp. Waiting, retrying,
-  // or re-reading changes nothing; the seat is barred from that position for the life of the record.
+  // or re-reading changes nothing; the peer is barred from that position for the life of the document.
   const stamp = pid(HIGH, 0); // HIGH's *lowest possible* counter, against LOW's highest
   for (const counter of [0, 1, 452, 20_000, Number.MAX_SAFE_INTEGER]) {
     expect(pidCompare(pid(LOW, counter), stamp)).toBeLessThan(0);

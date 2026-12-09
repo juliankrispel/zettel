@@ -46,7 +46,7 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
         blockChildren.set(key, node as HTMLElement);
         continue;
       }
-      // A shadow container (render.ts's renderShadow) is a real element with no record
+      // A shadow container (render.ts's renderShadow) is a real element with no document
       // identity. It matches by its view-local key so reconcile can reuse it, but it is
       // NEVER recorded in the OffsetMap and never resolved against the Doc.
       const shadowK = (node as Element).getAttribute("data-z-shadow");
@@ -62,7 +62,7 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
         // captureInline's table branch only reuses via `existing.islands`, not `existingTexts`)
         // nor walked by collectInlineTextNodes (which would otherwise harvest the cell
         // interior's text nodes as if they were this block's OWN inline content). Its interior
-        // (cell hosts + their content) is NEVER reconciled here -- Task 6's binding owns it.
+        // (cell hosts + their content) is NEVER reconciled here -- the cell binding owns it.
         islands.set(islandKey, node as HTMLElement);
         continue;
       }
@@ -126,7 +126,7 @@ const reconcileBlockInto = (
   // nested sub-list — see the "combined content" tests below), and detaching an unchanged
   // child block just to fix ordering would be a remove-then-insert of a subtree nothing about
   // it changed, collapsing any live Selection/Range anchored inside it — exactly the
-  // regression 018c4b3's MINIMAL-MOVE guarantee exists to prevent. Ordering is fixed up AFTER
+  // regression the MINIMAL-MOVE guarantee exists to prevent. Ordering is fixed up AFTER
   // captureInline runs instead, below, without ever detaching a block-child element.
   for (const node of staleInlineNodes) node.remove();
 
@@ -180,7 +180,7 @@ const reconcileBlockInto = (
 // SAME BlockNode object as last generation (`prev?.get(b)` hits), this block's whole projection
 // is unchanged, so its element + offset entry are reused verbatim with no content patch, and
 // `counters.touched` is NOT incremented (the whole point — an unchanged block costs only the
-// pointer comparison, not a DOM patch). Only nested subtree-skip is deferred (M3.1c): a block
+// pointer comparison, not a DOM patch). Only nested subtree-skip is not done: a block
 // that DOES take the slow path still recurses into its own children via reconcileBlockInto,
 // so an unchanged child of a changed parent can still hit the fast path on its own.
 //
@@ -236,7 +236,7 @@ const reconcileChildren = (
     cursor = cursor.nextSibling;
   }
   for (const [blockIndex, b] of blocks.entries()) {
-    // SHADOW: a projection-synthesized container (no record identity, never in the
+    // SHADOW: a projection-synthesized container (no document identity, never in the
     // OffsetMap). Reuse its element while its type is unchanged, then reconcile its REAL
     // block children into it exactly as any other parent — so the items inside a repaired
     // list keep their element identity, and their carets, across edits.
@@ -302,8 +302,7 @@ const reconcileChildren = (
       // leaf fast path) and re-records ITS OWN descendants in turn. Falls through to the
       // shared CHANGED/NEW bookkeeping below like every other non-fast-path branch -- a
       // reference-skipped container still counts as "touched" (it was revisited/re-patched,
-      // even though nothing in its own content actually changed; see the report for the
-      // resulting touched()-count trade-off).
+      // even though nothing in its own content actually changed -- a touched()-count trade-off).
       el = cached.el;
       reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, byType);
       nodeMap.set(b, { el, entry: map.blocks.get(el)! });

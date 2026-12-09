@@ -76,7 +76,7 @@ export interface ActiveSelection {
 // `BlockInfo` is now THE MODEL'S -- `Reading.blockInfo` returns it, and this file used to
 // declare a structurally identical twin next to the function that built one by hand. Two
 // identical declarations of the same fact is a drift waiting to happen, and the hand-built
-// half is what this task deleted. Re-exported under its old name so `mount.ts` keeps the
+// half is deleted. Re-exported under its old name so `mount.ts` keeps the
 // surface its importers already have.
 export type { BlockInfo } from "@zettel/model";
 
@@ -84,8 +84,8 @@ export type { BlockInfo } from "@zettel/model";
 // `Reading.blockInfo`. This used to fold mark space by hand: `attributesAt` at the marker's own
 // offset, plus `[...doc.store.runs()].find(...)` to fetch the marker RUN underneath -- for an id
 // it had just been HANDED, and whose bound its own caller had already computed via `store.blockAt`
-// and thrown away. That made every `beforeinput` O(record), and `hasChildBlocks` (which called
-// this once per marker) O(record^2). `Reading.blockInfo` answers the same question off the marker
+// and thrown away. That made every `beforeinput` O(document), and `hasChildBlocks` (which called
+// this once per marker) O(document^2). `Reading.blockInfo` answers the same question off the marker
 // index, in the claims standing on that ONE marker and nothing else.
 //
 // ONE BEHAVIOUR CHANGE, DELIBERATE: for a DELETED marker the old body returned a FABRICATED
@@ -103,18 +103,16 @@ export const blockInfoForMarker = (reading: Reading, markerId: PositionId): Bloc
 
 // ONE ENTRY of `MountHandle.divergence()`'s result, discriminated by `kind` -- REQUIRED, not
 // optional (an optional discriminant that a rebuild drops still type-checks against a two-
-// field object, which is exactly the failure this codebase has already paid for once; see
-// docs/superpowers/audits/2026-08-06-review-instruments.md, instrument 7).
+// field object, which is exactly the failure this codebase has already paid for once).
 //
 // "diverged": the block WAS checked -- `blockTextOf` read the DOM, `blockModelTextOf` read
 // the Doc, and they disagree. Both strings are trustworthy; both are reported.
 //
-// "unchecked" (fix round 1): the block's recorded OffsetMap no longer describes its live DOM
+// "unchecked": the block's recorded OffsetMap no longer describes its live DOM
 // structure (`mapIsStaleFor` -- Gboard's mid-composition node split), so `blockTextOf` would
 // read the OLD recorded node(s) and come back short/wrong -- not a real DOM/model
-// disagreement, a stale bookkeeping artifact. The FIRST version of this oracle silently
-// SKIPPED such a block from the result entirely, which made `divergence() === []` ambiguous:
-// it could mean "every block agrees" OR "some blocks were never actually checked" -- and the
+// disagreement, a stale bookkeeping artifact. Silently SKIPPING such a block from the result
+// would make `divergence() === []` ambiguous: it could mean "every block agrees" OR "some blocks were never actually checked" -- and the
 // stale-map window is NOT instantaneous (see onCompositionEnd's STALE-MAP GUARD comment: the
 // composed text sits uncommitted in the DOM until the next reconcile), so an owner reading
 // `[]` off a phone during exactly that window would wrongly conclude the edit recovered.
@@ -132,17 +130,16 @@ export interface MountHandle {
   composedMutations(): number;
   crossBlockDeclines(): number;
   staleMapDeclines(): number;
-  // THE DIVERGENCE ORACLE (Task 6): does the DOM still say what the model says, per block?
+  // THE DIVERGENCE ORACLE: does the DOM still say what the model says, per block?
   // The four counters above answer "did something happen"; this answers "did we end up
   // right" -- the question the composition inverter actually has to get correct. Empty
   // means EVERY block was checked and every one agreed -- see DivergenceEntry's own comment
   // for why that is now a REQUIRED discriminant rather than an assumption: a stale-map block
   // is reported as "unchecked", never silently dropped, so `[]` stays unambiguous.
   //
-  // A QUERYABLE CAPABILITY, not a private assertion: docs/roadmap.zettel's "Foreign hands
-  // on the DOM" row (extensions, translation, dictation) inherits this by name and
-  // describes itself as classification rather than construction -- which is only true if
-  // it can call this. Keep it callable and keep its shape stable.
+  // A QUERYABLE CAPABILITY, not a private assertion: a host classifying foreign hands on the
+  // DOM (extensions, translation, dictation) can call this rather than build its own. Keep it
+  // callable and keep its shape stable.
   //
   // Names the block and its available strings, not a count: the reading that matters is
   // taken on a phone by someone who will not be running a debugger, so a nonzero result has
@@ -189,32 +186,32 @@ export interface MountHandle {
   // history and its `origin`. This is the collab client's broadcast/persist channel;
   // `origin` lets it skip re-broadcasting a transaction it just received back from
   // itself. Distinct from `subscribe()` (a bare change-ping, no txn): `applyExternal`
-  // (Task 4) fires `subscribe` (the UI must repaint) but deliberately does NOT fire
+  // fires `subscribe` (the UI must repaint) but deliberately does NOT fire
   // `onCommit` -- echoing a remote transaction back onto this channel would loop it back
   // onto the wire. Fired AFTER this commit's render (syncDom), same choke point as
   // `notify` -- see notify()'s own ORDERING NOTE.
-  // Re-entrancy (amendment 1): a listener may synchronously call `dispatch` (a bot
+  // Re-entrancy: a listener may synchronously call `dispatch` (a bot
   // auto-responder, a lint-on-commit). Such a listener-initiated commit does NOT run
   // nested inside this call -- it is queued and runs AFTER the current commit -> history
   // -> render loop fully unwinds (see the mount-level `runExclusive`/`pendingLoopCalls`
   // below), so onCommit's own call stack never grows unbounded no matter how many
   // listeners keep dispatching.
   onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
-  // Transactions IN (the mount transaction seam, Task 4): integrate a peer's
+  // Transactions IN (the mount transaction seam): integrate a peer's
   // transaction(s) into the local doc. Applies every txn's ops, IN THE ORDER GIVEN (the
-  // caller's causal contract -- tv:0's Lamport ordering lives in the caller, not here), to
+  // caller's causal contract -- causal ordering lives in the caller, not here), to
   // the ONE authoritative doc, accumulating all of them before a SINGLE re-render at the
   // end (a client catching up on hundreds of queued txns after reconnect must not pay
-  // hundreds of renders -- amendment 2). Preserves the local caret/selection across the
+  // hundreds of renders). Preserves the local caret/selection across the
   // integration via the anchor snapshot/restore pair above (debugSnapshotCaretAsAnchor/
-  // debugRestoreCaretFromAnchor -- amendment 3: a remote edit must not clobber the caret).
+  // debugRestoreCaretFromAnchor -- a remote edit must not clobber the caret).
   // Fires `subscribe`'s bare change-ping (the UI must repaint) but deliberately NOT
   // `onCommit` (echoing a remote txn back onto that channel would loop it back onto the
   // wire -- see onCommit's own doc comment).
   //
   // Adds NO History entry -- per-user undo (the collaborative-undo policy):
   // `Ctrl+Z` undoes the local user's own edits, never a peer's. But bypassing History must
-  // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here, from any peer,
+  // NOT bypass the id clock (load-bearing): every op id integrated here, from any peer,
   // is fed to the session allocator's `observe` (packages/model/src/ids.ts), so the next local
   // id outranks it and a later local insert sorts as causally later.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
@@ -243,8 +240,8 @@ export interface MountHandle {
   // from === to (never null). A selection inside a nested editing host (a table cell) is
   // foreign to the root binding and returns null -- the same Minor nested-host limitation as
   // applyExternal's root-binding-only caret snapshot; cell-interior selections aren't mapped
-  // through the seam yet. The seam a consumer building a comment op (buildComment's
-  // `[from, to)`) reads instead of re-implementing DOM->offset plumbing.
+  // through the seam yet. The seam a consumer anchoring an op to the selection reads
+  // instead of re-implementing DOM->offset plumbing.
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   // The live selection in its owning editing host's LOCAL offset space, together with that
   // host's path from the outer document. Unlike selectionOffsets(), this resolves selections
@@ -268,7 +265,7 @@ export interface MountHandle {
   // browser code path that normalizes it away first. See
   // ../e2e/nested.e2e.ts's container-addressed regression-guard test.
   debugResolveDomPoint(node: Node, offset: number): number;
-  // TEST/DEBUG ONLY (Task 6) -- not part of the editing API surface. Returns the
+  // TEST/DEBUG ONLY -- not part of the editing API surface. Returns the
   // per-cell reconcile diagnostics for the nested-host binding whose slot-Path key
   // equals `key` (mount's `pathKey`, which for a table cell is `islandZid|rowZid|colZid`
   // -- the same string `ctx.slot` stamps as the region's `data-z-slot`), or undefined if no
@@ -278,23 +275,18 @@ export interface MountHandle {
   debugCell?(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
   // TEST/DEBUG ONLY -- not part of the editing API surface. Exercises the
   // module-internal snapshotCaretAsAnchor/restoreCaretFromAnchor pair
-  // (mount-transaction-seam design doc, amendment 3) directly, so a test can
-  // drive the three-row gate (an edit landing before/inside/after the
-  // caret/selection) without needing `applyExternal` (Task 4, which is what
-  // actually calls these in production) to exist yet.
+  // directly, so a test can drive the three-row gate (an edit landing
+  // before/inside/after the caret/selection) without going through
+  // `applyExternal` (which is what actually calls these in production).
   debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null;
   debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel;
-  // TEST/DEBUG ONLY (Task 4, selection-direction). Drives `writeSelection` directly with a
-  // caller-built `Sel`, bypassing every rebuilder between a gesture and the write seam.
-  // Exists because, at Task 4, `writeSelection` is the only place `backward` is HONOURED, but
-  // no production caller yet THREADS a backward-carrying `Sel` this far in -- `dispatch`'s
-  // `opts.select` and `debugRestoreCaretFromAnchor`'s anchor round-trip both still rebuild a
-  // flag-less `Sel` (Pin 1's enumerated rebuilders, Task 6). Without this seam a test proving
-  // "writeSelection preserves direction" would have to route through one of those rebuilders
-  // and therefore couldn't pass until they carry the flag too -- conflating two different
-  // defects into one test. This isolates the write seam itself.
+  // TEST/DEBUG ONLY. Drives `writeSelection` directly with a caller-built `Sel`, bypassing
+  // every rebuilder between a gesture and the write seam. Without this seam a test proving
+  // "writeSelection preserves direction" would have to route through a rebuilder that might
+  // drop the `backward` flag -- conflating two different defects into one test. This
+  // isolates the write seam itself.
   debugWriteSelection(sel: Sel): void;
-  // TEST/DEBUG ONLY (Task 2) -- not part of the editing API surface. Exposes the
+  // TEST/DEBUG ONLY -- not part of the editing API surface. Exposes the
   // composition gate's own state (composition.ts) so mount.composition.test.ts can
   // assert the buffered/drained counts directly, separately from the doc content --
   // same discipline as debugCell/escapes/bailed/fallbacks above.
@@ -306,7 +298,7 @@ export interface MountHandle {
 // `getDoc()`, projects it via `project()`, and routes every edit through
 // `commit()`/`applyHistory()`, which mutate the ONE authoritative doc +
 // history owned by `mount`. `pathPrefix` addresses this host's sub-tree in
-// the outer doc ([] for the root; a cell path in a later task). This is the
+// the outer doc ([] for the root; a cell path for a nested host). This is the
 // only parameterization the input/selection/sync loop needs to be reused for
 // a nested editing host (an editable table cell) without forking the loop.
 interface BindingCtx {
@@ -318,21 +310,21 @@ interface BindingCtx {
   // doc). Called once per transaction; a two-transaction edit (a typed insert
   // that also consumes a pending mark) calls it twice, each capturing the
   // then-current doc as the pre-edit doc -- exactly as the inline code did.
-  // `origin` (Task 2) is threaded straight through to the mount-level
+  // `origin` is threaded straight through to the mount-level
   // commit queue `onCommit` drains at syncDom() -- see applyTxn.
   commit(txn: Transaction, origin: CommitOrigin): void;
   // Undo/redo a step of the authoritative history (whole-editor scope). Returns
   // false (an exact no-op) when there's nothing to undo/redo -- the same signal
   // History.undo/redo give by handing back the SAME history ref.
   applyHistory(kind: "undo" | "redo"): boolean;
-  // The Reading hint chain for THIS binding's doc-view, drained (Task 9). Present on the ROOT
+  // The Reading hint chain for THIS binding's doc-view, drained. Present on the ROOT
   // binding only, where `getDoc()` IS the loop's own authoritative doc and the loop's links
   // therefore describe it. A nested host's doc-view is `docAtPath(...)` -- a DIFFERENT `Doc`
   // object that no link's `after` endpoint names -- so a cell binding leaves this absent rather
   // than offering a chain that could only ever be rejected. Absent -> no hint, and the read pays
   // one correct recompute exactly as it did before this existed.
   takeHints?(): readonly HintLink[] | undefined;
-  // Cross-binding refresh hook (Task 6): called by syncDom AFTER this host's own
+  // Cross-binding refresh hook: called by syncDom AFTER this host's own
   // reconcile + observer-drain, BEFORE notify -- so a commit on ANY host brings
   // every OTHER live host's DOM back in sync with the one outer doc. For the
   // root: reconcile the cell layer (create/update/destroy cell bindings). For a
@@ -342,8 +334,8 @@ interface BindingCtx {
   onCommitted?(): void;
 }
 
-// `idsInRun`/`islandTypeAt`/`idsInOp` (Pin 1 support, applyExternal's clock-advance) moved
-// to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
+// `idsInRun`/`islandTypeAt`/`idsInOp` (applyExternal's clock-advance support) live
+// in txn-loop.ts -- they are pure `@zettel/model`-only functions with zero DOM
 // surface, so they belong with the loop, not the DOM mount.
 
 // How `schema` declares a definition: undefined when it does not, else whether it agrees with it:
@@ -392,18 +384,18 @@ export const mount = (
   initialDoc: Doc,
   opts: {
     peer?: string;
-    // Paint-decoration provider (editor's per-block tokenize memo, Task 4):
+    // Paint-decoration provider (editor's per-block tokenize memo):
     // called with the CURRENT `doc` on every `p.project(doc, ...)` call below
     // (initial mount + each syncDom re-project), so it always sees
     // post-edit state. Omitted -> `p.project(doc)` with no decorations arg,
-    // byte-identical to pre-Task-4 behavior (project.ts's own guarantee).
+    // byte-identical to projecting without decorations (project.ts's own guarantee).
     decorations?: (doc: Doc) => readonly Decoration[];
     // The loop observes its starting doc into whichever allocator it holds. Pass one only to share
     // it between sibling editors under one peer name; inserted ids must come from it.
     alloc?: Allocator;
-    // Skip-sink pass-through (Task 5b; to createTxnLoop's own `onSkip` opt -- see
-    // txn-loop.ts). Omitted -> silent, byte-identical to prior behavior. Supplied -> reports
-    // both Task 5's `hook-threw` (a presentation hook that threw) AND, via `applyExternal`'s
+    // Skip-sink pass-through (to createTxnLoop's own `onSkip` opt -- see
+    // txn-loop.ts). Omitted -> silent. Supplied -> reports
+    // both `hook-threw` (a presentation hook that threw) AND, via `applyExternal`'s
     // `apply()` call, a peer transaction's model-level skips (unknown-op/
     // island-absent/unaddressable-offset) -- one sink for everything this surface could not do.
     onSkip?: SkipSink;
@@ -530,16 +522,16 @@ export const mount = (
   // serving both answers neither.
   let composedMutations = 0;
 
-  // Compositions this slice's inverter declined because they dirtied more than one block.
+  // Compositions the inverter declined because they dirtied more than one block.
   // Counted rather than logged, so a nonzero reading is a discovered fact with a name -- and
-  // the admission evidence for whenever cross-block composition earns its own slice.
+  // the evidence for whether cross-block composition needs handling of its own.
   let crossBlockDeclines = 0;
 
-  // Compositions this slice's inverter declined because the OffsetMap's recorded inline
+  // Compositions the inverter declined because the OffsetMap's recorded inline
   // nodes no longer describe the block's LIVE DOM structure -- distinct from
   // `crossBlockDeclines` (that's "the composition crossed a block boundary"; this is "the
-  // recorded map is stale even for the ONE block we did resolve"). Fix-round-1 finding
-  // (Critical): Gboard routinely SPLITS a text node mid-composition -- the recorded node
+  // recorded map is stale even for the ONE block we did resolve"). Why it matters:
+  // Gboard routinely SPLITS a text node mid-composition -- the recorded node
   // shrinks in place and a NEW sibling node appears that the map never saw -- which made
   // `blockTextOf(entry)` read back SHORT and the inverter mistake the gap for a deletion,
   // silently destroying the composed text (see mapIsStaleFor's own comment for the
@@ -552,7 +544,7 @@ export const mount = (
   // "block-child elements are the ONLY elements ever carrying data-z"). MOUNT-LEVEL
   // (no `hostEl`/`map` closure, unlike the per-binding `blockKeyOf` this mirrors) because
   // the ONE shared MutationObserver below spans every binding's DOM (root AND cells,
-  // `subtree: true`), and cross-block detection (fix round 4) needs a resolver that works
+  // `subtree: true`), and cross-block detection needs a resolver that works
   // regardless of which binding a mutation's target belongs to. Returns null when no
   // ancestor carries `data-z` (a detached node, or one outside any block) -- deliberately
   // NOT cross-block evidence, see `dirtiedDuringComposition`'s own comment.
@@ -567,17 +559,17 @@ export const mount = (
     return null;
   };
 
-  // The distinct block keys (data-z) dirtied SINCE the composing window started -- fix
-  // round 4, Critical. `observer.takeRecords()` at compositionend drains and DISCARDS
+  // The distinct block keys (data-z) dirtied SINCE the composing window started.
+  // `observer.takeRecords()` at compositionend drains and DISCARDS
   // everything queued so far (composedMutations's own comment above), so it only ever sees
   // mutations queued since the LAST microtask checkpoint. A real keyboard's event dispatch
   // is a SEPARATE TASK per DOM mutation (packages/view-dom/e2e/gboard-composition.e2e.ts's
   // own banner), meaning a genuine two-block composition's FIRST block can already have
   // been drained (by the observer callback below, itself, at the microtask checkpoint
   // between the two tasks) by the time compositionend's OWN drain runs at the end -- which
-  // then sees only the SECOND block, missing the first entirely. Measured, round-3-style
-  // detection stayed blind to this exact shape (fix round 4's own report has the
-  // byte-identical stomp signature, reproduced with an added microtask checkpoint).
+  // then sees only the SECOND block, missing the first entirely. Measured: detection from
+  // the final drain alone stayed blind to this exact shape (the byte-identical stomp
+  // signature, reproduced with an added microtask checkpoint).
   //
   // Accumulating HERE, continuously, for the WHOLE composing window (cleared at
   // `gate.start()`, unioned with the final drain's own records at compositionend) fixes
@@ -677,7 +669,7 @@ export const mount = (
   // binds must not pay.
   let states = 0;
 
-  // The composition gate (composition.ts, Task 1): a DOM-free state machine deciding
+  // The composition gate (composition.ts): a DOM-free state machine deciding
   // whether an `applyExternal` txn applies immediately or buffers until IME composition
   // ends. Forward-declared here (assigned once, below, right after its applier --
   // applyExternalNow, which needs rootBinding/refreshCellLayer -- exists) so the
@@ -687,10 +679,10 @@ export const mount = (
   // setting it up.
   let gate: CompositionGate;
 
-  // View-side undo/redo selection stacks (pin 2), owned by mount because a
+  // View-side undo/redo selection stacks, owned by mount because a
   // session has ONE undo history spanning every editing host. They MIRROR
   // History's undo units 1:1 -- one entry per group -- but live only here, in
-  // the view: this is the Doc-purity guard the reviewer checks (see
+  // the view: this is the Doc-purity guard (see
   // mount.undo.test.ts's DOC-PURITY test). `groupSeq` mints the monotonic
   // group ids those units are keyed by, likewise session-wide so no two
   // bursts (in any host) collide.
@@ -709,7 +701,7 @@ export const mount = (
     for (const l of [...listeners]) l();
   };
 
-  // Transactions OUT (Task 2) and the re-entrancy guard both now
+  // Transactions OUT and the re-entrancy guard both
   // live in txn-loop.ts: `loop.onCommit`/`loop.drainCommits` own the listener set + the
   // queue every commit site (`loop.commit`, `loop.undoRedo`) pushes onto instead of firing
   // listeners inline; `loop.runExclusive` is the re-entrancy queue EVERY commit-producing
@@ -720,7 +712,7 @@ export const mount = (
   // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
   // reaches back in through `onCommit`, which fires from EITHER kind of commit.
 
-  // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
+  // Exactly-once undo/redo dedupe: one Cmd+Z keypress can reach mount
   // via TWO independent signals -- the keydown itself, and a beforeinput
   // historyUndo the browser synthesizes for the same gesture in a real
   // contenteditable. `handled` is set by whichever signal arrives first and
@@ -743,7 +735,7 @@ export const mount = (
   };
 
   // Undo/redo needs a dedupe that survives across a TASK boundary, unlike
-  // `handled` above (pin 4, Task 7 cross-host carry-in). With a live table, one
+  // `handled` above. With a live table, one
   // Cmd+Z's keydown fires on the focused CELL host, but its paired historyUndo
   // beforeinput arrives in a SEPARATE task -- handled by the ROOT binding after
   // the browser's own undo machinery has already nudged the selection out of the
@@ -841,7 +833,7 @@ export const mount = (
     let lastCaretAfter = -1; // no previous edit yet -- never equals a real lo
     let lastBlock: string | null = null;
 
-    // Pending format (M3.2b): a command's `nextMarks` -- a collapsed Ctrl+B/I, or the programmatic
+    // Pending format: a command's `nextMarks` -- a collapsed Ctrl+B/I, or the programmatic
     // toggleMark, with nothing selected -- is stored here, transiently,
     // view-side ONLY: `pendingMarks` is NEVER written to the Doc (Doc-purity,
     // same guarantee as Sel/UndoUnit above) -- the next typed run consumes it
@@ -960,7 +952,7 @@ export const mount = (
       return renderedIsland(first.id) === null ? null : first.id;
     };
 
-    // ROUTING (Task 6, carry-in 3): a cell `<td>` host is ce=true INSIDE the
+    // ROUTING: a cell `<td>` host is ce=true INSIDE the
     // ce=false table shell, itself under rootEl -- so a beforeinput/keydown fired
     // at a cell BUBBLES to rootEl and reaches the ROOT binding's listener too.
     // Exactly one binding must act. `isForeign(node)` is true when `node` lives
@@ -1029,13 +1021,13 @@ export const mount = (
       return r.backward === true ? { from: r.lo, to: r.hi, backward: true } : { from: r.lo, to: r.hi };
     };
 
-    // ── THE PROBE CHAIN (Task 9) ────────────────────────────────────────────
+    // ── THE PROBE CHAIN ─────────────────────────────────────────────────────
     //
     // A command's `state.after` builds an evolving PROBE doc: `probe =
     // apply(probe, tx(...))` once per call, so a multi-item command's lookups for
     // each root see the previous roots' moves. Every one of those probes is a NEW store,
-    // and `readingOf` memoizes on the store object -- so before this, a Tab over
-    // N selected items paid N-1 full `recomputeIndex` walks of the record, one
+    // and `readingOf` memoizes on the store object -- so without this, a Tab over
+    // N selected items pays N-1 full `recomputeIndex` walks of the document, one
     // per probe generation, for a batch whose per-item change is a single mark.
     //
     // The loop already HAD every transaction, in order. `advanceProbe` is the
@@ -1101,16 +1093,16 @@ export const mount = (
     // to the marker RUN's own markerType/parent field otherwise (a `parent`
     // field of "root" -- not present as a mark -- reads as no parent, i.e.
     // top-level). `Reading.blockInfo` resolves exactly that, off the marker
-    // index rather than by scanning the record.
+    // index rather than by scanning the document.
     //
     // `doc` defaults to THIS binding's live doc-view; a command's `state.after`
     // passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
     // `doc` param -- never re-derive via ctx.getDoc() internally. `readingFor`
     // is a memo LOOKUP keyed on that doc's own store, so a probe doc reads
-    // itself and nothing else; its entry dies with the probe -- and, since Task
-    // 9, that lookup arrives carrying the probe chain that produced the doc, so
-    // a miss is a FOLD of the batch's own txns rather than a record walk.
+    // itself and nothing else; its entry dies with the probe -- and that
+    // lookup arrives carrying the probe chain that produced the doc, so
+    // a miss is a FOLD of the batch's own txns rather than a document walk.
     const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): BlockInfo | null =>
       blockInfoForMarker(readingFor(doc), markerId);
 
@@ -1156,7 +1148,7 @@ export const mount = (
     // What DID change is the door: `runsFrom(markerId)` (the bounded iterator
     // Reading itself is built on) starts at this marker's own run, so the walk
     // stops at the first live run after it instead of materialising the whole
-    // record to find where to start. Same answer, O(1) live runs examined.
+    // document to find where to start. Same answer, O(1) live runs examined.
     const isBlockEmpty = (bi: { markerId: PositionId }): boolean => {
       const doc = ctx.getDoc();
       if (doc.store.isDeleted(bi.markerId)) return true; // defensive: bi came from a live blockAt lookup
@@ -1174,10 +1166,10 @@ export const mount = (
       return true; // nothing live follows at all -> doc end (or an unknown marker) -> empty
     };
 
-    // THE HEADLINE. This walked every run in the record and called
+    // THE HEADLINE. This walked every run in the document and called
     // `infoForMarker` per live marker -- and `infoForMarker` in turn
-    // materialised the whole record again to find the run for the id it had
-    // just been handed. O(record^2), once per Enter. `Reading.hasChildren` is
+    // materialised the whole document again to find the run for the id it had
+    // just been handed. O(document^2), once per Enter. `Reading.hasChildren` is
     // two map lookups and no loop, because the index keys child counts BY
     // PARENT.
     //
@@ -1201,7 +1193,7 @@ export const mount = (
     // Both read POSITIONS, not the block's characters: an island or inline object occupies a
     // position and contributes no character, so a block that holds one (any block declared
     // multiline may) would otherwise look ended before its end. The position before the caret is
-    // a "\n" character, and the position at it is the next block's marker or the record's end.
+    // a "\n" character, and the position at it is the next block's marker or the document's end.
     const onEmptyLastLine = (caret: number): boolean => {
       const doc = ctx.getDoc();
       if (caret <= 0 || materializeRange(doc, caret - 1, caret) !== "\n") return false;
@@ -1296,19 +1288,18 @@ export const mount = (
       if (!s) return;
       // setBaseAndExtent, NOT createRange + addRange. A Range is normalized start<=end by spec, so
       // addRange can only ever produce anchor=start/focus=end -- it FORCES a backward selection
-      // forward, which is defect A. setBaseAndExtent names anchor and focus separately, and
+      // forward, losing selection direction. setBaseAndExtent names anchor and focus separately, and
       // replaces the selection outright (no removeAllRanges needed).
       if (sel.backward === true) s.setBaseAndExtent(b.node, b.offset, a.node, a.offset);
       else s.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
     };
 
-    // Anchor-based caret snapshot across an edit (mount-transaction-seam design
-    // doc, "Grounding to confirm in the plan (amendment 3)"): Sel is
+    // Anchor-based caret snapshot across an edit: Sel is
     // OFFSET-based, so a raw numeric snapshot would land on the wrong character
     // once an edit inserts/deletes text before it. `snapshotCaretAsAnchor`
     // names the live caret/selection via `anchorAt` (packages/model) instead --
     // an anchor re-resolves to the SAME LOGICAL CHARACTER after any edit, no
-    // transform math required. This is the primitive `applyExternal` (Task 4)
+    // transform math required. This is the primitive `applyExternal`
     // uses to preserve the local caret across a remote transaction.
     //
     // Bias choice: `lo` binds "before" its following atom (anchorAt's `ref` is
@@ -1337,7 +1328,7 @@ export const mount = (
       const lo = anchorAt(d, r.lo, "before");
       const hi = r.hi === r.lo ? lo : anchorAt(d, r.hi, "after");
       // Direction rides the snapshot. Without this the flag dies HERE -- before the anchors
-      // exist -- and no amount of care in writeSelection can recover it (Pin 1, Pin 2).
+      // exist -- and no amount of care in writeSelection can recover it.
       return r.backward === true ? { lo, hi, backward: true } : { lo, hi };
     };
     // A selection offset is never 0, which is before the first block's marker: an anchor whose
@@ -1423,7 +1414,7 @@ export const mount = (
 
     const syncDom = (): void => {
       reconcileHost();
-      // Cross-binding refresh (Task 6): a commit on THIS host may have changed
+      // Cross-binding refresh: a commit on THIS host may have changed
       // the outer doc in a way OTHER live hosts must reflect (a cell edit changes
       // the outer doc's island slot; the root shell + sibling cells re-sync).
       // Runs AFTER this host's own reconcile so the editing host is already
@@ -1445,7 +1436,7 @@ export const mount = (
       // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
       // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
       notify();
-      // Transactions OUT (Task 2): drain whatever this commit (or, for the
+      // Transactions OUT: drain whatever this commit (or, for the
       // pending-mark-consume burst, these TWO commits) queued in loop.commit/
       // loop.undoRedo -- fired AFTER notify(), same choke point, same post-render
       // guarantee. `onCommit` listeners are free to synchronously call `dispatch` (see
@@ -1709,14 +1700,11 @@ export const mount = (
 
     // Shared commit tail for a CALLER-PREPARED Op[] as ONE transaction, ONE undo unit --
     // never continues a typing burst, never coalesces with whatever came before. The ONE
-    // commit primitive both `commitInsertAt` (below) and `onCompositionEnd` use (fix round 1
-    // merged what were briefly two separate tails: `commitInsertAt` used to build its op via
-    // `planEdit` and run its own copy of this exact commit/syncDom/writeSelection/pushUndo/
-    // resetBurst sequence -- see git history on this file for the pre-merge shape).
+    // commit primitive both `commitInsertAt` (below) and `onCompositionEnd` use.
     //
     // `selBefore` is OPTIONAL: a caller who already knows which selection this edit targeted
     // (`commitInsertAt`'s caller has the live resolved range in hand) passes it explicitly, so
-    // `backward` rides along by construction -- same Pin-1 discipline `applyEdit` follows.
+    // `backward` rides along by construction -- same direction discipline `applyEdit` follows.
     // A caller with no such range (`onCompositionEnd`'s net-effect commit: there is no single
     // "the selection this edit targeted", only hunks scattered across a diff) gets a DERIVED
     // collapsed caret instead. NOT `resolveRange()`: for onCompositionEnd (this primitive's
@@ -1728,16 +1716,15 @@ export const mount = (
     // 0..8), which a later undo()'s writeCaret/offsetToDomPoint threw on ("offset N maps to no
     // block") -- caught by this file's "ONE transaction, ONE undo unit" gate.
     //
-    // The DERIVATION (fix round 1, Important 2 -- the earlier clamp-only version was SAFE but
-    // not CORRECT): `caretAfter` is already in the AFTER-commit doc's offset space (once the
+    // The DERIVATION (clamping alone is SAFE but not CORRECT): `caretAfter` is already in the AFTER-commit doc's offset space (once the
     // diff that produced `ops` is applied, the DOM caret's in-block offset IS a model offset --
     // no hunk arithmetic needed). Subtracting the commit's own net position delta
     // (`positionCount(after) - positionCount(before)`) walks that same caret back into the
     // BEFORE-commit doc's offset space, which is exactly where the user's caret sat when
     // composition started IF the edit region sat entirely at-or-before the final caret (true
     // for ordinary typing/composition, where the edit tracks the caret). Measured: a mid-block
-    // composition ("Say helo world" -> "Say hello world", net +1 position) previously left
-    // undo's restored caret off by exactly that delta (in-block 9 instead of 8, silently, on
+    // composition ("Say helo world" -> "Say hello world", net +1 position) under clamping alone
+    // left undo's restored caret off by exactly that delta (in-block 9 instead of 8, silently, on
     // EVERY mid-block composition -- the end-of-block fixtures in this file's test suite never
     // exercised it because the delta happens to vanish there). Still clamped into
     // `[0, positionCount(before)]` as a FLOOR/CEILING, not as the answer -- the clamp is what
@@ -1781,7 +1768,7 @@ export const mount = (
     // A focused ce=false island does not reliably produce beforeinput after a Delete or
     // Backspace keydown. Commit its already-resolved atomic selection directly while keeping
     // ordinary text selections on the browser's authoritative beforeinput path.
-    // Pin 1: takes the full `Sel` (its one caller already holds the `resolveRange()` result
+    // Takes the full `Sel` (its one caller already holds the `resolveRange()` result
     // synchronously, see onKeyDown's Backspace/Delete branch below) rather than loose
     // `lo`/`hi`, so a backward-selected atomic island's direction survives into `selBefore`.
     const commitAtomicDelete = (range: Sel): boolean => {
@@ -1883,10 +1870,10 @@ export const mount = (
       // changes how many positions precede the caret that guess is only right by
       // luck: the stale offset stays "valid" whenever there is more document after
       // this block, so the caret silently lands in the NEXT one. Measured against a
-      // real record 2026-08-01 — a `> ` conversion left the caret one position past
+      // real document — a `> ` conversion left the caret one position past
       // where the author was typing, a ```fence five. A caller composing a
       // structural op knows where the caret belongs; nothing in here can.
-      // Pin 1's headline site: `clampSel` spreads its source, so `backward` rides along.
+      // Direction's headline site: `clampSel` spreads its source, so `backward` rides along.
       const selAfter = clampSel(opts?.select ?? before);
       writeSelection(selAfter);
       pushUndo({ group, selBefore: before, selAfter });
@@ -1951,7 +1938,7 @@ export const mount = (
         // and the surface behaves exactly as the owner described it -- "like the editor was
         // unmounted and now I'm just editing an uncontrolled contenteditable".
         //
-        // Measured 2026-09-13/14, Backspace at the start of the lone remaining element:
+        // Measured, Backspace at the start of the lone remaining element:
         //
         //             lone empty p   lone empty h2   lone empty blockquote   lone empty pre   lone li
         //   chromium   beforeinput    beforeinput     beforeinput             beforeinput      beforeinput
@@ -1959,9 +1946,8 @@ export const mount = (
         //
         // THIS USED TO SAY `bi.type === "paragraph"`, which closed the reported shape instead of
         // the class -- and the shape a reader actually reaches is the HEADING, because a
-        // record commonly begins with a headline typed as "# ...". Clear that headline and the
-        // last block left is an empty <h1>; the guard stood by and WebKit ate it. Third report in
-        // two days, each one this same cell.
+        // document commonly begins with a headline typed as "# ...". Clear that headline and the
+        // last block left is an empty <h1>; the guard stood by and WebKit ate it.
         //
         // Refusing costs nothing anywhere else: a first block has nothing before it to merge into,
         // so `planEdit` already returns null and Chromium already refuses this gesture through the
@@ -1994,7 +1980,7 @@ export const mount = (
 
     // CHROMIUM DROPS THE HTML FROM A PASTE'S beforeinput. Its `paste` event carries both
     // flavours, but the `insertFromPaste` beforeinput that follows it carries only text/plain
-    // -- measured 2026-09-18 on a copy made inside this editor: paste types=[text/plain,
+    // -- measured on a copy made inside this editor: paste types=[text/plain,
     // text/html], beforeinput types=[text/plain]. Reading beforeinput alone turned every
     // in-editor copy into a plain-text paste there: formatting, nesting and todo state lost.
     // WebKit carries both on beforeinput. The `paste` event always fires first, so its HTML
@@ -2015,7 +2001,7 @@ export const mount = (
 
     const onInput = (e: InputEvent): void => {
       if (isViewOwnedEvent(e.target)) return;
-      // ROUTING (carry-in 3): a beforeinput fired at a cell host bubbles to
+      // ROUTING: a beforeinput fired at a cell host bubbles to
       // rootEl, so the root binding's listener also fires. Bail unless the
       // selection is inside THIS binding's host -- the owning binding acts (and
       // preventDefault()s) alone. Bailing here does NOT preventDefault: the
@@ -2024,7 +2010,7 @@ export const mount = (
       if (isForeign(selAnchor())) return;
       if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
         // Routed straight to History -- NEVER through the range reader/valve
-        // below (pin 4): an undo/redo has no model span of its own to compute,
+        // below: an undo/redo has no model span of its own to compute,
         // and reading one from a stale/synthetic target range would be wrong.
         e.preventDefault();
         if (!urPaired(e)) {
@@ -2093,10 +2079,10 @@ export const mount = (
       try {
         ({ lo, hi } = targetRangeToModel(range, doc, map));
       } catch {
-        return; // container-addressed range (M3.1 territory) -> degrade to no-op, not a throw
+        return; // unresolvable container-addressed range -> degrade to no-op, not a throw
       }
 
-      // FALLBACK-ARM DEGRADATION (pin 5): when the valve had to fall back to
+      // FALLBACK-ARM DEGRADATION: when the valve had to fall back to
       // getSelection() (no getTargetRanges() span), a collapsed selection maps
       // to lo === hi. planEdit's delete case treats hi-lo === 0 as "nothing
       // selected, no-op" (by design -- see input.ts), which would silently swallow
@@ -2105,7 +2091,7 @@ export const mount = (
       // is non-null), so nothing would happen at all. To honor at least a
       // single-char delete in this degraded case, synthesize a directional
       // 1-char span around the collapsed offset -- exactly the character
-      // M3.0/M3.1a's caret+direction model used to delete -- guarded at the doc
+      // a caret+direction model would delete -- guarded at the doc
       // boundary so a boundary Backspace/Delete still degrades to a genuine
       // no-op (not a lost keystroke) instead of going out of range. This ONLY
       // applies on the fallback arm: when getTargetRanges() gives a real range
@@ -2159,7 +2145,7 @@ export const mount = (
       const multiline = caretBlock !== null && schema.block(caretBlock.type)?.multiline === true;
       // A PLAIN Enter is a paragraph break whatever inputType the engine chose for it. Chromium
       // reports Enter in an empty todo item -- caret beside the item's non-editable checkbox -- as
-      // `insertLineBreak` (measured 2026-09-18), which this surface refuses as Shift+Enter; the
+      // `insertLineBreak` (measured), which this surface refuses as Shift+Enter; the
       // Enter did nothing and the todo list could not be left. The keydown just before says which
       // key it really was.
       const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
@@ -2262,7 +2248,7 @@ export const mount = (
       const isPureInsert = intent.kind === "replace" && hi === lo;
       const isCollapsedBackDelete = intent.kind === "delete" && e.inputType === "deleteContentBackward" && hi - lo <= 1;
       const caretAdjacent = isPureInsert ? lo === lastCaretAfter : isCollapsedBackDelete ? hi === lastCaretAfter : false;
-      // Cross-binding guard (final-review blocker): `lastGroup`/`lastBlock`/
+      // Cross-binding guard: `lastGroup`/`lastBlock`/
       // `lastCaretAfter` are per-binding and are NOT reset when focus leaves this
       // binding, so on their own they can report `continues` even after another
       // cell committed in between -- reusing `lastGroup` there would splice a
@@ -2288,14 +2274,13 @@ export const mount = (
       }
       const plan = planEdit(doc, alloc, intent, group, schema);
       if (!plan) {
-        // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
-        // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
-        // was half true in a way that cost data (reported 2026-08-06; diagnosed by Julian's
-        // observation that "the contenteditable is no longer managed in this failure mode").
+        // NO PLAN -- and the gesture is REFUSED, whatever it was. Treating this as a "genuine
+        // no-op" where the browser default stays uncontrolled is half true in a way that costs
+        // data: the contenteditable is no longer managed in this failure mode.
         //
         // A declined INSERT is not a no-op: the browser writes raw text into the contenteditable,
         // the author sees it, no transaction records it, and saving files nothing. Measured on
-        // the live surface: DOM `- dwqdqwZZmarker`, record unchanged, txn count unchanged -- ZERO
+        // the live surface: DOM `- dwqdqwZZmarker`, document unchanged, txn count unchanged -- ZERO
         // transactions, not a wrong one.
         //
         // A declined DELETE is not a no-op either, and this is the subtler half: it cannot
@@ -2326,7 +2311,7 @@ export const mount = (
       loop.runExclusive(() => {
       ctx.commit(plan.txn, "edit");
 
-      // Pending-format consumption (M3.2b, Task 2): a pure insert (this edit
+      // Pending-format consumption: a pure insert (this edit
       // added text and deleted nothing -- hi===lo, and the insert actually grew
       // the doc) while a pending mark is armed applies that mark over EXACTLY
       // the just-inserted run [lo, plan.caretAfter), as a SECOND transaction in
@@ -2385,7 +2370,7 @@ export const mount = (
       const clamped = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
       writeCaret(clamped);
 
-      // View-side selection snapshot (pin 2): mirror History's undo unit here,
+      // View-side selection snapshot: mirror History's undo unit here,
       // in the view -- the engine's Doc/Transaction/History carry no caret
       // field at all (Doc-purity). Every commit, continuing or not, starts a
       // fresh redo horizon, same as History.commit() unconditionally clearing
@@ -2436,7 +2421,7 @@ export const mount = (
     };
 
     // TRUE when `entry`'s recorded inline nodes no longer describe `el`'s LIVE DOM structure.
-    // Fix-round-1 finding (Critical): Gboard routinely SPLITS a text node mid-composition --
+    // CRITICAL: Gboard routinely SPLITS a text node mid-composition --
     // the recorded node shrinks in place and a NEW sibling Text node appears next to it, a
     // mutation the MutationObserver sees (composedMutations) but that never goes through
     // render.ts's reconcile, so `entry.inlines` still names only the ORIGINAL (now-shrunk)
@@ -2445,8 +2430,7 @@ export const mount = (
     // counter, no throw (see the "SPLITS the block's recorded text node" gate in
     // mount.composition.test.ts for the reproduction).
     //
-    // NOT `blockTextOf(entry) !== el.textContent` (the reviewer's own cheap first suggestion,
-    // rejected). Precisely: for an island WITH a view (render.ts
+    // NOT `blockTextOf(entry) !== el.textContent`, the cheap first idea. Precisely: for an island WITH a view (render.ts
     // records its shell element with `len: 1`, "ONE opaque inline position"), that shell's DOM
     // textContent is the concatenation of everything rendered inside it (a table's cells, say),
     // which `blockTextOf`'s single `OBJECT_REPLACEMENT` placeholder never includes -- so the two
@@ -2454,7 +2438,7 @@ export const mount = (
     // this predicate would decline every such composition unconditionally. (An island with NO
     // view renders as a literal `"￼"` Text node via render.ts's generic placeholder path, so for
     // THAT case the naive comparison happens to read identically on both sides and would not
-    // misfire; Step 4b's crossed gate uses a view-less island for exactly this reason, so it alone
+    // misfire; mount.composition.test.ts's crossed gate uses a view-less island for exactly this reason, so it alone
     // would not have caught this.) The with-a-view case is what an island-with-a-view composition
     // gate below exists to prove this predicate handles correctly, where the naive one would not.
     // This instead walks the SAME shape `entry.inlines` was built from (`liveInlineLeaves`, above)
@@ -2469,7 +2453,7 @@ export const mount = (
     // `blockTextOf` already reads correctly), so that case is not attempted here and is not
     // claimed to be covered.
     //
-    // A SECOND, NARROWER gap in the same family (fix round 2): this predicate compares node
+    // A SECOND, NARROWER gap in the same family: this predicate compares node
     // IDENTITY and COUNT, never `len`. `blockTextOf` reads each recorded node's LIVE
     // `textContent` (correct, and how the inverter reads the composed text at all), but
     // `domPointToOffset` (selection.ts) -- the ONE caret reader, used both for
@@ -2501,7 +2485,7 @@ export const mount = (
     // argument, one level more specific). Closing it for real means changing
     // `domPointToOffset`'s block-element-addressed branch to resolve against LIVE text
     // rather than recorded `len` -- a shared selection seam every caller of that function
-    // relies on, not something scoped to composition -- and is out of scope for this task.
+    // relies on, not something scoped to composition -- and is out of scope here.
     // No test is added for this: there is nothing this guard can gate, and a test asserting
     // the wrong caret would enshrine the defect rather than pin a fix.
     //
@@ -2518,7 +2502,7 @@ export const mount = (
       return false;
     };
 
-    // THE DIVERGENCE ORACLE (Task 6). See MountHandle.divergence's and DivergenceEntry's own
+    // THE DIVERGENCE ORACLE. See MountHandle.divergence's and DivergenceEntry's own
     // doc comments for the "why a capability, not an assertion" and "why a required
     // discriminant" reasoning; this is the implementation.
     //
@@ -2529,7 +2513,7 @@ export const mount = (
     // -- that omits islands entirely (see block-text.ts's header), which would make every
     // island-bearing block report a permanent false divergence.
     //
-    // THE STALE-MAP INTERACTION (brief item 5; corrected fix round 1). `mapIsStaleFor` exists
+    // THE STALE-MAP INTERACTION. `mapIsStaleFor` exists
     // because the recorded node set can stop describing a block's LIVE DOM structure (Gboard's
     // mid-composition node split -- see mapIsStaleFor's own comment). When that's true,
     // `blockTextOf(entry)` reads the OLD node(s) and can come back short or wrong even though
@@ -2538,13 +2522,12 @@ export const mount = (
     // ("does the DOM disagree with the model" vs. "is our bookkeeping of the DOM current")
     // under one name.
     //
-    // The FIRST version of this function resolved that by SKIPPING a stale block from the
-    // result entirely -- which fixed the conflation but broke something else: it made
-    // `divergence() === []` ambiguous between "every block agrees" and "some blocks were never
+    // SKIPPING a stale block from the result entirely would fix the conflation but break
+    // something else: it would make `divergence() === []` ambiguous between "every block agrees" and "some blocks were never
     // checked", exactly during the unbounded window (until the next reconcile -- see
     // onCompositionEnd's STALE-MAP GUARD comment) where a stale block's DOM genuinely CAN hold
     // uncommitted composed text. A silent skip is the same one-instrument-two-questions failure
-    // wearing the opposite face. So a stale block is now REPORTED, as `{ kind: "unchecked",
+    // wearing the opposite face. So a stale block is REPORTED, as `{ kind: "unchecked",
     // blockId, modelText }` -- distinct from a `"diverged"` entry, carrying only the side
     // (`modelText`) this function can honestly vouch for. `staleMapDeclines()` remains the
     // instrument for "how many times has this happened since mount" (cumulative history); this
@@ -2580,15 +2563,15 @@ export const mount = (
     // `applyExternal` call consults, root or nested. Named (not inline) so destroy's
     // removeEventListener below unregisters the SAME reference, same discipline as
     // onInput/onKeyDown.
-    // Clears the mount-wide cross-block accumulator (fix round 4) at the START of every
-    // composing window -- but ONLY when one isn't already in progress (fix round 5).
+    // Clears the mount-wide cross-block accumulator at the START of every
+    // composing window -- but ONLY when one isn't already in progress.
     // `createCompositionGate`'s own `start()` is already idempotent (`composing = true`,
     // harmless to set twice); this mirrors that SAME "already composing" predicate for the
     // clear rather than inventing a second notion of it. Some IMEs fire `compositionstart`
     // TWICE inside one composition -- this repo already knows and tests for it
     // (composition.test.ts: "nested start() is idempotent"). An UNGUARDED clear here wiped
     // everything `dirtiedDuringComposition` had accumulated so far the moment that second
-    // `compositionstart` arrived, reopening the exact Critical fix round 4 fixed through a
+    // `compositionstart` arrived, reopening the cross-block stomp the accumulator closes through a
     // narrower door: measured, a duplicate compositionstart landing between two blocks'
     // mutations reproduced the identical silent stomp (crossBlockDeclines() staying 0).
     // `gate.composing()` is read BEFORE `gate.start()` runs (which would itself flip it to
@@ -2598,18 +2581,17 @@ export const mount = (
       if (!gate.composing()) dirtiedDuringComposition.clear();
       gate.start();
     };
-    // G-A1/Task 5 (gboard-composition): the composed run must land in the MODEL too, as one
+    // The composed run must land in the MODEL too, as one
     // transaction/one undo unit, or it only ever exists as an uncommitted DOM mutation the
     // next reconcile would stomp.
     //
-    // `event.data` is NOT an input to the edit -- it is the payload the whole scout doctrine
-    // says not to trust. The ORIGINAL approach here trusted it as a pure insertion at the
-    // caret (`lo = caret - data.length`): correct for desktop IME, which only ever composes
+    // `event.data` is NOT an input to the edit -- it is a payload not to trust. Trusting it
+    // as a pure insertion at the caret (`lo = caret - data.length`) is correct for desktop IME, which only ever composes
     // fresh text at the caret, but WRONG on Android/Gboard whenever the composition SPANS
     // text the model already holds (a recomposed word, an autocorrect swap, a mid-word
     // backspace) -- `data` is the browser's account of the WHOLE composed word while the
     // model still holds the pre-composition text, so inserting `data` at caret-minus-length
-    // duplicates instead of replacing (measured, pre-fix: composing "helo" -> "hello" produced
+    // duplicates instead of replacing (measured: composing "helo" -> "hello" produced
     // " Say hellohelo", not " Say hello" -- see mount.composition.test.ts's "REPLACES existing
     // text" gate).
     //
@@ -2619,7 +2601,7 @@ export const mount = (
     // commit whatever hunks that diff produces as ONE transaction. Order matters: this commit runs BEFORE gate.end() drains any buffered external txns, so a
     // queued remote insert whose offset falls PAST the composition point lands relative to the
     // POST-composition doc, not the pre-composition one.
-    // Every `onCompositionEnd` exit routes through here (fix round 5), NOT just `gate.end()`
+    // Every `onCompositionEnd` exit routes through here, NOT just `gate.end()`
     // directly: `dirtiedDuringComposition` must ALSO be cleared after the decision is made,
     // not only guarded at `gate.start()`. A start-only clear leaks whenever a composing
     // window never cleanly ends (Android supplies exactly that input free of charge -- a
@@ -2644,7 +2626,7 @@ export const mount = (
       // written against. gate.composing() is still true at this point (gate.end() runs below),
       // so every record this drains is composing-window traffic, not an escape.
       //
-      // Captured into a local (fix round 3), not just summed inline: the SAME drained
+      // Captured into a local, not just summed inline: the SAME drained
       // records are ALSO the cross-block detection input below. observer.takeRecords()
       // drains AND DISCARDS its queue -- calling it a second time down there would see
       // nothing. One drain, two uses, so inspecting the records for cross-block evidence
@@ -2652,15 +2634,13 @@ export const mount = (
       const records = observer.takeRecords();
       composedMutations += records.length;
 
-      // CROSS-BLOCK DETECTION (fix round 3, corrected fix round 4). Spec §6: a composition
-      // whose mutations span MORE THAN ONE block must decline -- commit nothing -- rather
-      // than diff the wrong region. `crossBlockDeclines` used to fire ONLY when resolving
-      // the CARET's own block threw (see the narrower, still-kept throw-based decline
-      // further below); it never once inspected whether the composing window's mutations
-      // actually touched more than one block.
+      // CROSS-BLOCK DETECTION. A composition whose mutations span MORE THAN ONE block must
+      // decline -- commit nothing -- rather than diff the wrong region. Resolving the CARET's
+      // own block (the narrower throw-based decline further below) never inspects whether the
+      // composing window's mutations actually touched more than one block.
       //
-      // Fix round 3 tried: resolve THIS drain's own records to blocks and check for >1.
-      // Fix round 4 finding (Critical): that is blind once a microtask checkpoint runs
+      // Resolving only THIS drain's own records to blocks and checking for >1 is not enough:
+      // that is blind once a microtask checkpoint runs
       // between two blocks' mutations -- exactly what a real keyboard produces (separate
       // tasks per DOM mutation, not one synchronous batch) -- because the observer callback
       // ITSELF drains-and-discards each batch as it arrives (composedMutations's own
@@ -2670,13 +2650,12 @@ export const mount = (
       // the SAME callback for the WHOLE composing window, cleared only at `gate.start()`)
       // fixes that: no single drain has to see everything.
       //
-      // A genuine cross-block composition (a merge, a spanning autocorrect, or any engine
-      // quirk that edits two blocks before compositionend) used to resolve the caret's
-      // block fine, commit THAT block's diff, and let `syncDom` silently stomp the OTHER
+      // Without detection, a genuine cross-block composition (a merge, a spanning autocorrect,
+      // or any engine quirk that edits two blocks before compositionend) resolves the caret's
+      // block fine, commits THAT block's diff, and lets `syncDom` silently stomp the OTHER
       // block's DOM edit back to whatever the model still said -- uncounted, unlogged,
-      // invisible (measured pre-fix-round-3: crossBlockDeclines() stayed 0; measured again
-      // pre-fix-round-4 WITH a microtask checkpoint inserted: byte-identical stomp, same
-      // reading of 0 -- see task-5-report.md's "Fix round 4"). `mapIsStaleFor` does NOT
+      // invisible (measured: crossBlockDeclines() stayed 0, with and without a microtask
+      // checkpoint between the two blocks' mutations). `mapIsStaleFor` does NOT
       // already catch this under a different name either -- checked, not assumed: the
       // resolved block's own node set is unchanged by a mutation that happened in a
       // DIFFERENT block, so it correctly (if uselessly, for this question) reports "not
@@ -2705,9 +2684,9 @@ export const mount = (
       }
 
       const sel = readSelectionRange();
-      // No `e`/`e.data` parameter at all (fix round 1) -- "e.data is not an input to the
-      // edit" is now structural (nothing to read it from), not merely a convention nobody
-      // reaches for by accident. `bailed++` here (restored, fix round 1): "no resolvable
+      // No `e`/`e.data` parameter at all -- "e.data is not an input to the
+      // edit" is structural (nothing to read it from), not merely a convention nobody
+      // reaches for by accident. `bailed++` here: "no resolvable
       // selection at compositionend" is exactly as much an unobserved decline as every other
       // `bailed++` site in this file -- it should not read as a silently-handled zero.
       if (sel === null) { bailed++; endComposition(); return; }
@@ -2718,7 +2697,7 @@ export const mount = (
       // than returning null): caught here and routed to the SAME conservative decline
       // `entry === null` would have been in a nullable-return design.
       //
-      // NOT subsumed by the cross-block detection above (fix round 3): that inspects the
+      // NOT subsumed by the cross-block detection above: that inspects the
       // MUTATION RECORDS' targets, this resolves the CARET's own position -- a genuinely
       // different question. The caret can resolve fine even when 2+ blocks were dirtied
       // (caught above, before this ever runs) or fail to resolve even when only ONE block's
@@ -2726,7 +2705,7 @@ export const mount = (
       // Counted under the SAME `crossBlockDeclines` name deliberately: both conditions are
       // instances of "cannot safely diff a single well-defined block region", the thing this
       // counter exists to gate, even though the mutation-record detection is the one that
-      // matches Spec §6's literal wording.
+      // matches the counter's name literally.
       let resolved: { el: HTMLElement; entry: ReturnType<typeof findBlock>["entry"] } | null = null;
       try {
         resolved = findBlock(map, sel.startContainer);
@@ -2740,7 +2719,7 @@ export const mount = (
       }
       const { el, entry } = resolved;
 
-      // COMPANION GUARD (fix round 4, Important). `dirtiedDuringComposition.size > 1` is
+      // COMPANION GUARD. `dirtiedDuringComposition.size > 1` is
       // caught above; this catches the companion silent outcome the same code path can
       // still produce: EXACTLY ONE block was dirtied, but it is NOT the block the CARET
       // resolved to. That happens when the composing window's mutation landed somewhere
@@ -2761,7 +2740,7 @@ export const mount = (
         return;
       }
 
-      // STALE-MAP GUARD (fix round 1, Critical -- data-loss regression). See mapIsStaleFor's
+      // STALE-MAP GUARD (a data-loss regression without it). See mapIsStaleFor's
       // own comment for the predicate and its honest limits. Declining leaves the composed
       // text sitting in the DOM until the next reconcile overwrites it with whatever the
       // model still says -- the SAME harmless-decline behaviour the old e.data-trusting path
@@ -2842,7 +2821,7 @@ export const mount = (
        * `reconcileHost` alone restores the elements, and that is enough to keep the editor alive —
        * but not enough to keep it USABLE. Measured: after a bare re-render the caret is left on
        * the host rather than in a block, and the next keystrokes commit transactions whose text
-       * lands nowhere a reader can see. The record read back `"#·"` while the person typed a
+       * lands nowhere a reader can see. The document read back `"#·"` while the person typed a
        * sentence. So the caret is restored HERE, from the model, rather than guessed.
        *
        * A key whose marker the model no longer holds is skipped rather than forced: the browser
@@ -2961,7 +2940,7 @@ export const mount = (
 
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
   // `prefix` (`[{ islandId, slotId }]` for a region a top-level island declared). The
-  // path-prefixing lives in THIS commit CLOSURE (carry-in 1): each op the binding built
+  // path-prefixing lives in THIS commit CLOSURE: each op the binding built
   // in the SLOT doc's own offset space gets its `path` prefixed here before the shared
   // apply+history runs, so the op lands in the outer doc's slot. getDoc reads the CURRENT
   // slot doc (docAtPath over the live outer doc) every call. A binding may be read after its
@@ -2993,7 +2972,7 @@ export const mount = (
     // can paint an implicit empty text block, but that block has no model marker, so a DOM
     // range inside it cannot resolve. Materialise the slot on first interaction; subsequent
     // typing then follows the ordinary nested-host path. This is generic for any genuinely
-    // empty editable island slot and stays lazy: merely opening a record writes nothing.
+    // empty editable island slot and stays lazy: merely opening a document writes nothing.
     const ensureEditableSlot = (event: Event): void => {
       const current = docAtPath(loop.getDoc(), prefix);
       if (positionCount(current) !== 0) return;
@@ -3098,9 +3077,9 @@ export const mount = (
     for (const entry of cellBindings.values()) entry.binding.update();
   };
 
-  // Transactions IN (Task 4): integrate a peer's transaction(s) -- see the
+  // Transactions IN: integrate a peer's transaction(s) -- see the
   // MountHandle.applyExternal doc comment above for the full contract. `loop.applyExternal`
-  // (txn-loop.ts) owns the actual doc-mutation + Pin-1 clock-advance semantics (no
+  // (txn-loop.ts) owns the actual doc-mutation + clock-advance semantics (no
   // History.commit, no onCommit queueing); mount supplies the DOM-shaped tail as callbacks
   // -- the caret anchor snapshot/restore (reads/writes the live DOM Selection) and the
   // render (rootBinding.update() + refreshCellLayer(), mirroring syncDom's own reconcile ->
@@ -3109,11 +3088,9 @@ export const mount = (
   // deliberately does NOT -- echoing a remote txn back onto that channel would loop it back
   // onto the wire.
   //
-  // Renamed applyExternalNow (Task 2): the pre-Task-2 `applyExternal` body, unchanged,
-  // with ONE addition -- the `loop.runExclusive` wrap the MountHandle-level entry used to
-  // apply at ITS OWN call site (`applyExternal: (txn) => loop.runExclusive(() =>
-  // applyExternal(txn))`) is folded in HERE instead, because this function is now also the
-  // composition gate's `applyNow` (composition.ts, Task 1) -- reached from `gate.end()`
+  // The `loop.runExclusive` wrap is HERE rather than at the MountHandle-level entry's own
+  // call site, because this function is also the
+  // composition gate's `applyNow` (composition.ts) -- reached from `gate.end()`
   // fired by the compositionend listener, a call path that never goes through the public
   // `applyExternal` wrapper below at all. Folding the guard in here means every actual
   // doc-mutating apply, on any path (immediate or gate-drained), goes through the exact
@@ -3131,7 +3108,7 @@ export const mount = (
       if (applied) notify();
     });
   };
-  // composition.ts (Task 1) owns the "buffer or apply now?" decision; mount owns the
+  // composition.ts owns the "buffer or apply now?" decision; mount owns the
   // applier (applyExternalNow above). Assigns the forward-declared `gate` (see its
   // own comment near escapes/bailed/fallbacks, above) now that applyExternalNow --
   // which needs rootBinding + refreshCellLayer -- actually exists.
@@ -3159,20 +3136,19 @@ export const mount = (
   // whenever its inline shape changes, which collapses any live Range anchored inside them, so
   // a restore is still needed when a reconcile genuinely moved the caret -- but writing on
   // EVERY call fires a spurious `selectionchange` that a host's presence publisher listens
-  // to (POST, echo, repaint, write, POST). A fix that depends on two OTHER dampers (B1's echo
-  // gate, a host's `json === lastSelection` guard) to avoid oscillating is the wrong shape.
+  // to (POST, echo, repaint, write, POST). A fix that depends on two OTHER dampers (a host's
+  // echo gate and its `json === lastSelection` guard) to avoid oscillating is the wrong shape.
   // Restore only when the reconcile actually disturbed the selection. Direction is part of
   // "disturbed": identical lo/hi with a flipped backward flag is a different selection, and
   // comparing offsets alone would skip a restore that was needed.
   //
-  // NAMED HOLE (final review, Minor 3) -- the no-op guarantee does NOT hold for a selection
+  // NAMED HOLE -- the no-op guarantee does NOT hold for a selection
   // inside a nested editing host (a table cell). The two sides of the comparison below use
   // different foreignness rules: `live` comes from `rootBinding.selectionOffsets()`, which
   // returns `null` for a cell-interior selection (`isForeign`, the nested-host
   // limitation), while `want` comes from raw `resolveAnchor`. So `intact` is always false there
   // and a cell selection reads as "disturbed" on every call -- i.e. it still gets the
-  // UNCONDITIONAL restore, exactly as it did before Task 8. Byte-identical to pre-Task-8
-  // behaviour, so it is not a regression and nothing observable is broken; what is wrong is only
+  // UNCONDITIONAL restore. Nothing observable is broken; what is wrong is only
   // the SCOPE of the invariant, which is why it is named here rather than quietly implied. The
   // real fix is mapping cell-interior selections through the seam (the same deferred work
   // `applyExternal`'s root-binding-only caret snapshot is waiting on), not a patch here.
@@ -3285,7 +3261,7 @@ export const mount = (
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
     // Every mutating MountHandle entry point below routes through `loop.runExclusive`
-    // (Task 2, re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
+    // (re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
     // Cmd+Z, Tab/Backspace/Delete structural edits, etc.) call the binding's own
     // methods directly, bypassing THIS wrapper -- but they are NOT exempt from
     // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
@@ -3360,7 +3336,7 @@ export const mount = (
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
     },
-    // TEST/DEBUG ONLY (Task 2) -- see the MountHandle interface doc comment above.
+    // TEST/DEBUG ONLY -- see the MountHandle interface doc comment above.
     compositionState: {
       composing: () => gate.composing(),
       drained: () => gate.drainedCount(),

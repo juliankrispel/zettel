@@ -4,7 +4,7 @@ import { project, projector, undo } from "@zettel/test-islands/bound";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 import { rootBlocks } from "./tree.js";
 
-// Task 4 — pass-3 block-sequence valve regressions. Every case asserts incremental
+// Pass-3 block-sequence valve regressions. Every case asserts incremental
 // projector().project(doc) is bit-identical to pure project(doc) after the op (the
 // same invariant the fuzz differential enforces), PLUS the specific structural claim
 // the case exists to pin: which path (fast vs fallback) ran, how many blocks were
@@ -149,12 +149,12 @@ test("clean-block reference stability: an untouched block's AssembledBlock is ==
   expect(p.assembledBlocks()[1]).toBe(block2Before); // reused by reference (===)
 });
 
-// ── Task 5 — pass-4 forest structural sharing (memoized BlockNode reuse) ────────
+// ── Pass-4 forest structural sharing (memoized BlockNode reuse) ─────────────────
 //
 // The projector's forest build reuses a BlockNode BY REFERENCE iff its
 // AssembledBlock is reference-identical AND every child was reused. These
 // regressions pin the load-bearing structural claims on top of the differential's
-// bit-identity: the cycle-break M2-Critical (a stale reused node would keep the
+// bit-identity: the cycle-break case (a stale reused node would keep the
 // outside block promoted), the deep re-parent identity ripple (`!==` up the
 // ancestor chain, `===` on the untouched sibling subtree), the orphan rebuild, and
 // the inline-only-change O(dirty+depth) allocation bound with sibling reuse.
@@ -182,7 +182,7 @@ const isRootChild = (t: ProjTree, id: PositionId): boolean =>
       : c.id.peer === id.peer && c.id.counter === id.counter);
 // marker+text runs, one block per entry — 60-char text keeps each block ~61 positions
 // so SumTree (LEAF_TARGET=64) packs ~one block per leaf/chunk. That per-block chunk
-// separation is what makes clean blocks' AssembledBlocks reference-stable (Task 4),
+// separation is what makes clean blocks' AssembledBlocks reference-stable (pass 3),
 // which is the precondition pass-4 node reuse reads through.
 const mkRuns = (blocks: readonly { readonly id: PositionId; readonly type: string; readonly tid: PositionId; readonly txt: string }[]): Run[] =>
   blocks.flatMap((b) => [marker(b.id, b.type), text(b.tid, b.txt)]);
@@ -223,7 +223,7 @@ test("cycle break: the formerly-promoted OUTSIDE block returns to its correct pa
 
   d = apply(d, tx(meta, indent(d, A, "root", pid("m", 3)))); // A -> root: BREAKS the cycle
   const tree = p.project(d);
-  eq(tree, project(d)); // the M2-Critical: a stale reused node would keep W at root
+  eq(tree, project(d)); // the cycle-break case: a stale reused node would keep W at root
   // Structurally: root -> A -> B -> W. W is no longer a root child; it re-nested.
   expect(tree.children.length).toBe(1);
   // A is a `list-item` promoted to root, which root may not contain, so the reading
@@ -316,7 +316,7 @@ test("inline-only change reuses structure: forestNodeAllocs() <= 1+depth, siblin
   expect(findNode(tree1, S(2))).toBe(s2);
 });
 
-// ── Task 6 — pass-4 route-B (O(dirty+depth) forest traversal) ───────────────────
+// ── Pass-4 route-B (O(dirty+depth) forest traversal) ────────────────────────────
 //
 // Route-A reused BlockNodes by reference but still VISITED every block each pass
 // (O(blocks) traversal — the ~15% wall-time regression). Route-B skips a
@@ -573,7 +573,7 @@ test("route-C cycle-forming indent stays structural (parentMapChanged fast path 
   expect(isRootChild(tree, B)).toBe(true);
 });
 
-// ── Task 9 (§F) — route-C ∩ undo: the turnInto round-trip seam weld ─────────────
+// ── Route-C ∩ undo: the turnInto round-trip seam weld ───────────────────────────
 //
 // Route-C's fast path (parentMapChanged=false ⇒ O(dirty+depth), see the leaf
 // turnInto test above) has to survive a SECOND keystroke that undoes the first —

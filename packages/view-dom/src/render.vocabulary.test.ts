@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// M2.5 Task 3 — the vocabulary reaches the view: the `ordered-list` and `code` BLOCK types,
+// The vocabulary reaches the view: the `ordered-list` and `code` BLOCK types,
 // and the `code` MARK. Companion to render.heading-2.test.ts, which is the precedent this
 // file follows for adding a block type (a mounted tag assertion).
 import { test, expect } from "vitest";
@@ -46,7 +46,7 @@ test("a checked list item renders a checkbox before its text", () => {
 });
 
 test("a code block mounts as <pre> and keeps its interior newlines (shape A)", () => {
-  // Task 0 answered shape A: a text run may hold "\n", so a fence is ONE block whose
+  // Shape A: a text run may hold "\n", so a fence is ONE block whose
   // body carries its own newlines — not a container of per-line children.
   const d = doc(marker(pid("a", 0), "code", { lang: "ts" }), text(pid("a", 1), "a\nb"));
   const root = document.createElement("div");
@@ -103,7 +103,7 @@ test("code nests inside em too: italic + code renders <em><code>", () => {
 });
 
 test("a leaf block whose text ENDS with a newline gets a trailing <br>, so the last line exists", () => {
-  // Found in real Chromium (M2.5 Task 10), not reasoning: pressing Enter at the end of a
+  // Found in real Chromium, not reasoning: pressing Enter at the end of a
   // fence inserted the "\n" correctly and then the next characters landed BEFORE it —
   // "one\n" + "two" came out as "onetwo\n". A trailing newline in a `white-space: pre-wrap`
   // block paints no line box, so there is no position after it for a caret to occupy, and

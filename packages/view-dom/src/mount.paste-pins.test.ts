@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// Paste slice 4b, step 1: what the base does at the places the `paste` list will touch, pinned
-// before anything moves. Each test says what it pins; the slice's report says which ones flip.
+// What paste does at the places the `paste` list touches, pinned. Each test says what it pins.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createSchema, doc, marker, pid, text, materialize, type Doc, type Skip } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
@@ -74,7 +73,7 @@ const cellDoc = (): Doc => {
 
 // ---------------------------------------------------------------- undo
 
-// Flipped by slice 4b: on the base the typing joined the paste's step.
+// Typing after a paste is its own undo step, not joined to the paste's.
 test("typing right after a plain paste starts its own undo step", () => {
   handle = mount(root, paraDoc());
   caretIn(root.querySelector("p")!, 5);
@@ -137,7 +136,7 @@ test("PIN: lines pasted in a code block become text blocks", () => {
 
 // ---------------------------------------------------------------- markdown through bare mount
 
-// Flipped by slice 4b: bare `mount` reads no Markdown, so these land as their literal text. The
+// Bare `mount` reads no Markdown, so these land as their literal text. The
 // base results are pinned through `createEditor` in @zettel/kit's markdown-paste.test.ts.
 test("markdown pasted in a list item through bare mount lands as its literal text", () => {
   handle = mount(root, listDoc());

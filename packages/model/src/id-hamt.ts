@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // id-hamt — a persistent (immutable, structurally-shared) hash array-mapped trie
-// keyed by string, values V. Built for the sum-tree's secondary id index (M2 Task
-// 3 wires this in as `idIndex`, replacing a plain rebuilt-every-edit `Map`): `set`
+// keyed by string, values V. Built for the sum-tree's secondary id index (`idIndex`,
+// in place of a plain rebuilt-every-edit `Map`): `set`
 // path-copies root→leaf, sharing every untouched subtree BY REFERENCE, so an old
 // snapshot (any previously-observed `IdMap`) is provably unaffected by a later
 // `set` — see the "immutability: a retained old version is never mutated by later
@@ -70,7 +70,7 @@ const makeCollision = <V>(hash: number, entries: readonly (readonly [string, V])
 
 // The NODE is frozen; its `children` array deliberately is NOT. Freezing the array
 // was, on measurement, essentially the entire cost of this module: re-setting 12,932
-// entries (a whole-document edit on a large real record) took 34.6ms with it and 7.7ms
+// entries (a whole-document edit on a large real document) took 34.6ms with it and 7.7ms
 // without, and freezing the node object alone accounts for almost none of that. The
 // array's immutability is carried by the `readonly HamtNode<V>[]` type (which rejects
 // `children[i] = x` at compile time) and by the fact that no code outside this ~200-line
@@ -188,7 +188,7 @@ export interface IdMap<V> {
 // Concrete shape returned by `makeIdMap`: adds a `root` field beyond the public
 // `IdMap<V>` contract, used only by `debugRoot` below to let tests reach into a
 // node for reference-equality (structural-sharing) proofs. Callers that only see
-// the `IdMap<V>` type (Task 3's sum-tree wiring) never observe it.
+// the `IdMap<V>` type (the sum-tree's wiring) never observe it.
 interface IdMapImpl<V> extends IdMap<V> {
   readonly root: HamtNode<V> | undefined;
 }

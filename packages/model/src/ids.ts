@@ -138,7 +138,7 @@ declare function atob(data: string): string;
 // anchor caches). Digit-start identifies this format; non-digit-start tokens
 // are reserved for future formats (version dispatch, no prefix today).
 // Memoized because serializePositionId is on the keypress path: resolving marks
-// over a large record serializes tens of thousands of ids drawn from a handful of
+// over a large document serializes tens of thousands of ids drawn from a handful of
 // peers (see ids.test.ts). Keys are peer strings the caller's document already
 // holds -- every PositionId carries one -- so the map is bounded by data already
 // resident, never by call count. Only the encode is cached: serializePositionId's

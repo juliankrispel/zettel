@@ -19,8 +19,8 @@ import { zid } from "./render.js";
 import { domPointToOffset } from "./selection.js";
 import { rootBlocks } from "@zettel/projection";
 
-// M3.1a headline evidence: reconcile's DOM touches are O(dirty), not O(document size).
-// Six gates, per the task-3 brief:
+// Headline evidence: reconcile's DOM touches are O(dirty), not O(document size).
+// Six gates:
 //   1. sumTree, one-block edit -> touched===1  (the O(dirty) proof)
 //   2. arrayStore, SAME edit  -> touched===40 (the non-vacuity twin: proves 1 isn't tautological)
 //   3. split                  -> touched===2  (patched survivor + new block)
@@ -185,13 +185,12 @@ test("Gate 1b -- checked task reconcile consumes projected checked state, not re
 });
 
 // A NESTED list-item is the case Gate 1b cannot see: a corpus of LEAF list-items (Gate 1b's)
-// never exercises a per-block path that only PARENT list-items take. Found 2026-09-24 from
-// "typing has got slow, especially in deeply nested list items": a per-parent record-wide
-// offsetOf + attributesAt cost 400 attributesAt calls and ~16ms PER KEYSTROKE for 400 nested
+// never exercises a per-block path that only PARENT list-items take: a per-parent document-wide
+// offsetOf + attributesAt once cost 400 attributesAt calls and ~16ms PER KEYSTROKE for 400 nested
 // parents.
 //
 // The corpus here is deliberately NESTED: the invariant is that reconciling a list costs no
-// record-wide attribute read, however deep it goes.
+// document-wide attribute read, however deep it goes.
 const NESTED_GROUPS = 20;
 const nestedListDoc = (): Doc => {
   const listId = pid("nest", 0);
@@ -283,8 +282,8 @@ test("Gate 2 -- arrayStore non-vacuity twin: the SAME edit touches ALL 40 blocks
   }
 });
 
-// FINDING (real, not fudged -- see the report): a mid-document split touches 3 blocks, not
-// the 2 the brief predicted (split block + new block). A leaf overflow/split changes the
+// FINDING (real, not fudged): a mid-document split touches 3 blocks, not
+// the naive 2 (split block + new block). A leaf overflow/split changes the
 // store's chunk-id SET, which the projector treats as structural (projector.ts's pass-3
 // `runFallback`); and `runFallback` conservatively marks the block that was `current`
 // (the last one opened, i.e. the block immediately BEFORE the dirty chunk in doc order)
@@ -294,7 +293,7 @@ test("Gate 2 -- arrayStore non-vacuity twin: the SAME edit touches ALL 40 blocks
 // against a chunk's leading-emptiness having flipped, which the fallback can't cheaply rule
 // out without this over-approximation). Empirically confirmed by splitting at several
 // interior indices (5, 15, 25, 39): all touch 3. Only a split of the very FIRST block (index
-// 0, no predecessor to ripple into) touches 2, matching the brief's naive count -- included
+// 0, no predecessor to ripple into) touches 2, matching the naive count -- included
 // below as its own case so both numbers are pinned, not just asserted past.
 test("Gate 3 -- split (interior block): inserting a paragraph marker mid-block touches 3 (preceding block conservatively re-dirtied + the split block patched + the new block created), removed 0", () => {
   const doc1 = sumTreeDoc();
@@ -425,8 +424,8 @@ test("Gate 6 -- flat-corpus child-descent guard: domPointToOffset never hits the
     // Every block-content position, element-addressed: domOffset from 0 through (and one
     // past) the block's own inline count. The flat corpus is all leaf `paragraph` blocks
     // (no `list`/`blockquote` containers), so selection.ts's `hasChildBlocks` check is
-    // always false and the M3.0 container-element-addressed throw can never fire here --
-    // documenting that nested-selection resolution (child descent) is deferred to M3.1c.
+    // always false and the container-element-addressed throw can never fire here; nested-
+    // selection resolution (child descent) is not exercised by this corpus.
     for (let domOffset = 0; domOffset <= entry.inlines.length + 1; domOffset++) {
       expect(() => domPointToOffset(doc, map, el, domOffset)).not.toThrow();
     }

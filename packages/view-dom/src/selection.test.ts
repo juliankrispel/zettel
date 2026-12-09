@@ -406,8 +406,8 @@ test("domPointToOffset still descends (not throws) for a caret addressed against
   expect(domPointToOffset(listDoc, listMap, ul, 1)).toBe(domPointToOffset(listDoc, listMap, item2Text, 0));
 });
 
-// --- Nested-block selection: container-addressed child-descent (task 1 of the
-// m3.1c-nested-selection slice). Ids gapped by >=20 within each peer, following
+// --- Nested-block selection: container-addressed child-descent.
+// Ids gapped by >=20 within each peer, following
 // this file's established convention (see twoBlockDoc's comment above), so no
 // text run's counter range ever collides with a later marker's own id.
 const threeItemListDoc = () =>
@@ -555,11 +555,11 @@ test("combined-content (own text AND a nested child block): domPointToOffset deg
 });
 
 // ============================================================================
-// Task 5 (gboard-composition), Step 4a: the retirement gate. block-text.ts used to export
+// The retirement gate. block-text.ts used to export
 // a second caret reader, `blockCaretOffset` -- a same-module walker over `entry.inlines`
 // that this file's own `domPointToOffset` PRE-DATES and duplicates for the simple cases.
-// Task 5 retired the export (block-text.ts, block-text.test.ts) because production must
-// end that task with exactly ONE caret reader; this differential gate is what proves the
+// The export is retired because production must have exactly ONE caret reader;
+// this differential gate is what proves the
 // hardened reader (domPointToOffset) still agrees with the retired walker wherever the
 // walker COULD answer, so drift in the entry.inlines[].len accounting is caught the day
 // it happens rather than the day a caret lands in the wrong block.
@@ -649,8 +649,8 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
   // through @zettel/test-islands (see islands-integration.test.ts), more machinery than this
   // gate needs. What matters here is only the (node, len) SHAPE render.ts's captureInline
   // produces for an island shell: `len: 1` while the shell's own DOM textContent is its
-  // rendered interior, arbitrarily longer. That mismatch is exactly what "prove it" (the
-  // brief's Step 4a) perturbs: swap the oracle's accumulation to sum
+  // rendered interior, arbitrarily longer. That mismatch is exactly what "prove it"
+  // perturbs: swap the oracle's accumulation to sum
   // `node.textContent.length` instead of `len` and this is the one case among the five in
   // this file that goes red, because it is the only fixture where a node's textContent
   // length and its model `len` genuinely diverge.

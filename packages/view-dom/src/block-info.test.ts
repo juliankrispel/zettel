@@ -1,11 +1,10 @@
 // `blockInfoForMarker` is now `Reading.blockInfo` under this file's old name, so what is left to
 // pin here is the CALLER-VISIBLE contract view-dom depends on: the marker you name is the marker
 // you get, mark space beats the run's own field, a dead marker is `null` -- and none of it costs a
-// record scan.
+// document scan.
 //
 // MULTI-MARKER, DELIBERATELY. The version this replaces counted an injected `readAttrs` on a
-// ONE-marker fixture (`expect(reads).toBe(1)`), which the keypress-fallback audit called out: at
-// N=1 a scan and a bounded lookup are indistinguishable, and "the right marker" is the only marker
+// ONE-marker fixture (`expect(reads).toBe(1)`), which proves nothing: at N=1 a scan and a bounded lookup are indistinguishable, and "the right marker" is the only marker
 // there is. Every assertion below is about a marker with neighbours on both sides.
 import { expect, test } from "vitest";
 import {
@@ -60,7 +59,7 @@ test("an id the store never saw is null", () => {
 // rather than null (store.ts:22).
 test("a DELETED marker is null, not a fabricated paragraph-at-root", () => {
   const base = withMarks();
-  // Retire block 2's marker (and its text) -- the middle of the record, with live blocks either side.
+  // Retire block 2's marker (and its text) -- the middle of the document, with live blocks either side.
   const d = applyOp(base, spliceAt(base, 9, 4, undefined, undefined, undefined, pid("del", 0)));
   expect(d.store.isDeleted(M(2))).toBe(true);
   expect(d.store.offsetOf(M(2))).not.toBeNull(); // the collapse point -- why `offsetOf` is not the gate

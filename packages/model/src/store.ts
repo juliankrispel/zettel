@@ -15,7 +15,7 @@ export interface RunStore {
   runs(): Iterable<Run>;                          // flat convenience iterate
   // Runs in document order STARTING at the run holding `id` (inclusive), tombstones included.
   // Empty when `id` is unknown. This is the bounded counterpart to `runs()`: sumTree arrives in
-  // O(log n) via idIndex, so a caller reading ONE block pays block length, not record length.
+  // O(log n) via idIndex, so a caller reading ONE block pays block length, not document length.
   // Reading (reading.ts) is built on this; `runs()` is the unbounded door and is not on Reading.
   runsFrom(id: PositionId): Iterable<Run>;
   // Every LIVE top-level island in document order. SumTree is output-sensitive: it prunes

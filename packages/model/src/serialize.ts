@@ -9,7 +9,7 @@ import type { Transaction, TxMeta } from "./transaction.js";
 
 // Recursive canonical Doc persistence format: a Doc (incl. every island slot,
 // recursively) serializes to ONE canonical JSON string via canonicalJson (sorted keys,
-// deterministic — a lossy or ambiguous record is impossible by construction) and
+// deterministic — a lossy or ambiguous encoding is impossible by construction) and
 // deserializes back to a real Doc (a fresh sumTree-backed store per level). Strict on the
 // envelope (version, run-kind vocabulary, per-kind identity fields) but faithful on
 // everything else: unknown island types and emergent tree malformation (orphaned parents,
@@ -25,18 +25,17 @@ interface DocBody {
 }
 
 /**
- * ONE DOCUMENT, ONE SERIALIZATION (row 173).
+ * ONE DOCUMENT, ONE SERIALIZATION.
  *
- * Adjacent text runs that describe a contiguous span of one seat's characters, agreeing on
+ * Adjacent text runs that describe a contiguous span of one peer's characters, agreeing on
  * everything else, are the same span however the store came to hold them in pieces. Left
- * unmerged, `serialize` is PATH-dependent: replaying a record whole and replaying a prefix then
- * applying the rest produce identical documents in different bytes (measured on a real record: 61,552
- * characters identical by id, liveness and order; 10,783 runs versus 10,951).
+ * unmerged, `serialize` is PATH-dependent: replaying a document's transactions whole and replaying
+ * a prefix then applying the rest produce identical documents in different bytes (measured on a
+ * real document: 61,552 characters identical by id, liveness and order; 10,783 runs versus 10,951).
  *
- * That matters because two things compare these bytes — a host's reading
- * token, whose refusal tells a person to "read again", and a host's receipt digest, the replica
- * identity peers are told to quote. A check whose remedy is "read
- * again" must never be able to fail on a correct read.
+ * That matters because a host may compare these bytes — to check a read is current, or as a
+ * replica identity peers quote. A check whose remedy is "read again" must never be able to fail
+ * on a correct read.
  *
  * Merged only when: both are text, the same peer, the second starts exactly where the first ends,
  * and EVERYTHING else about the run is equal. "Everything else" is compared by canonicalizing the

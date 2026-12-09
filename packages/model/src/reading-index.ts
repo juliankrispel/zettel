@@ -8,7 +8,7 @@
 //
 // A mark is retired by NAMING its op id, so retiring the CURRENT WINNER must promote the
 // runner-up. A winner-only state cannot do that: it threw the runner-up away at the moment it
-// decided. The sets are bounded by the claims standing on ONE marker -- never by the record -- so
+// decided. The sets are bounded by the claims standing on ONE marker -- never by the document -- so
 // this costs nothing a winner-only state was saving. `retire-promotes-runner-up` in
 // `packages/fuzz/src/op-corpus.ts` exists to make that structural decision FALSIFIABLE rather than
 // merely argued, and the mutation that keeps only the winner reddens on it.
@@ -94,7 +94,7 @@ const winner = (claims: readonly Claim[]): Claim | undefined =>
  * underneath. `null` when the entry names no LIVE marker run -- a deleted marker has no block, and
  * a key that only ever held claims never had one.
  *
- * This is the distinction that caused a reverted regression on this branch and is why
+ * Confusing the two has caused a regression, and this distinction is why
  * `Reading.BlockSpan.structuralType` is named for the structural fact: `turnInto` is a mark op BY
  * DESIGN and never touches a marker's `markerType`, so after any block conversion the two
  * permanently disagree. Effective type is this function; structural type is that field.
@@ -112,7 +112,7 @@ export const effectiveOf = (e: MarkerEntry): { type: string; parent: PositionId 
   };
 };
 
-// The claim's anchor, as a marker key. Sound because Task 0 proved every `blockType`/`parent`
+// The claim's anchor, as a marker key. Sound because every `blockType`/`parent`
 // claim anchors on an ID at both ends: every schema makes both types NON-EXPANDING, so
 // `anchorAt` takes the `positionIdAt` branch at each end and both refs land on the marker itself.
 // Attribution is therefore BY POSITION ID and never by resolved offset -- an offset would have to
@@ -128,7 +128,7 @@ const withClaim = (e: MarkerEntry, type: string, claim: Claim): MarkerEntry =>
 // Derived in ONE place so the incremental path and the oracle cannot disagree about it.
 //
 // DELIBERATELY RECOMPUTED from `byMarker` rather than maintained incrementally: it is O(markers)
-// per fold, which is NOT what the spec's O(1) `hasChildren` claim needs at scale. It is left
+// per fold, which is NOT what an O(1) `hasChildren` claim needs at scale. It is left
 // derived on purpose -- maintaining `children` inside `applyOne` is the fix if a call-count gate
 // ever shows this is the bottleneck, and having exactly one derivation is what makes that change
 // safe to make later. Do not optimise it before it is measured.

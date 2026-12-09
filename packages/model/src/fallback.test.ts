@@ -1,11 +1,9 @@
 import { expect, test } from "vitest";
 import { fallbackCollector } from "./fallback.js";
 
-// The layers and reasons below are ones that ACTUALLY SHIP -- a host's thread-reading layer emits both of the first
-// two, and `sumtree.ts` emits that exact positional composite (its `multi-leaf-span` decline from
-// `tryFastSplice` paired with `scattered-revive` from `tryFastRangeDelete`). A seam's own
-// test is where a reader looks to see what the seam carries, so a made-up example there teaches
-// the wrong vocabulary -- cheap to get right, and this file is the only place it costs nothing.
+// The first two layer and reason values below are illustrative; `sumtree.ts` emits the third
+// exactly (its `multi-leaf-span` decline from `tryFastSplice` paired with `scattered-revive`
+// from `tryFastRangeDelete`).
 test("a collector counts fallbacks and keeps them per layer", () => {
   const c = fallbackCollector();
   expect(c.count()).toBe(0);
@@ -21,7 +19,7 @@ test("a collector counts fallbacks and keeps them per layer", () => {
 });
 
 // A gate asserts zero. It must be able to distinguish "nothing happened" from "nothing was
-// reported" -- which is why every layer also gets a positive control (Task 9).
+// reported" -- which is why every layer also gets a positive control.
 test("an untouched collector reports zero for an unknown layer rather than throwing", () => {
   const c = fallbackCollector();
   expect(c.byLayer().get("never-ran")).toBeUndefined();

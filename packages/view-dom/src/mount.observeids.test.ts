@@ -23,7 +23,7 @@ test("observeIds advances the id clock past same-peer ids without rendering or n
   handle.onCommit(() => { commits++; });
   const domBefore = root.innerHTML;
 
-  // A transaction minted elsewhere under OUR OWN peer (the two-allocators-one-seat case).
+  // A transaction minted elsewhere under OUR OWN peer (the two-allocators-one-peer case).
   const foreign = tx({ origin: "client", peer: "local" }, spliceAt(base, 1, 0, [text(pid("local", 500), "Z")]));
   handle.observeIds(foreign);
 

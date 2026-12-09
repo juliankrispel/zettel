@@ -2,14 +2,13 @@ import { expect, test } from "vitest";
 import { doc, marker, text, pid } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
 
-// ROW 173. The same document must serialize to the same bytes whatever path derived it.
+// The same document must serialize to the same bytes whatever path derived it.
 //
-// Today it does not: replaying a record whole, and replaying a prefix then applying the tail onto
-// that state, produce identical documents — every character matching by id, liveness and order —
-// in different bytes, because adjacent text runs coalesce differently. Two things already compare
-// those bytes: a host's reading token, whose refusal tells the user to "read
-// again", and a host's receipt digest, which is the replica identity peers are told to
-// quote. A check whose remedy is "read again" must never be able to fail on a correct read.
+// Without merging, replaying a document's transactions whole, and replaying a prefix then applying
+// the tail onto that state, produce identical documents — every character matching by id, liveness
+// and order — in different bytes, because adjacent text runs coalesce differently. A host that
+// compares those bytes (to check a read is current, or as a replica identity) must never see a
+// mismatch on a correct read.
 
 const runsOf = (json: string) => (JSON.parse(json) as { runs: { kind: string; text?: string }[] }).runs;
 

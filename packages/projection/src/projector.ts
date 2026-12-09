@@ -14,9 +14,8 @@ import { project as projectPure } from "./project.js";
 import { islandNode } from "./island-slot-docs.js";
 
 // ── Sub-phase attribution (committed, env-flagged; zero-cost when off) ─────────
-// Third milestone to need project() sub-phase attribution (M2, secondary-index,
-// project-phase-sublinearization). A measurement needed three times is
-// infrastructure, not scratch. `ZETTEL_PROJ_PHASES=1` (or setProjPhases(true))
+// project() sub-phase attribution, kept as infrastructure because it has been needed
+// repeatedly. `ZETTEL_PROJ_PHASES=1` (or setProjPhases(true))
 // enables per-pass wall-time accumulation; OFF by default with only a boolean
 // check per pass (no performance.now() calls) so it cannot perturb normal-path
 // numbers. `setProjPhases`/`resetProjPhases`/`projPhaseTimings` are the bench API.
@@ -51,17 +50,15 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 //
 // A layer with a
 // recompute-from-scratch path must not only NAME the known clients of that path, it must COUNT
-// its invocations through a sink a test can observe. The audit
-// (docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md, row 10) recorded this layer as
-// "Partial — no header": each fallback SITE described its own clients, but nothing collected
-// them. This is that collection, and every entry below is the `reason` string the sink emits, so
-// the list cannot drift from the code without a gate noticing.
+// its invocations through a sink a test can observe. Each fallback SITE describes its own
+// clients; this is their collection, and every entry below is the `reason` string the sink
+// emits, so the list cannot drift from the code without a gate noticing.
 //
 // | reason                 | site   | what it costs         | known clients |
 // | ---------------------- | ------ | --------------------- | ------------- |
 // | `unverified-successor` | pass 1 | O(chunks)             | any pass that cannot trust `changedChunks()`'s single-step delta — today exactly the two below, which is why it never appears alone |
 // | `cold-start`           | pass 3 | O(chunks) + O(blocks) | the first `project()` on a fresh projector |
-// | `foreign-lineage`      | pass 3 | O(chunks) + O(blocks) | a branch / cross-document doc; ALSO any store advanced more than ONE step since the last project — a multi-op transaction or an `applyExternal` batch (audit note 2) |
+// | `foreign-lineage`      | pass 3 | O(chunks) + O(blocks) | a branch / cross-document doc; ALSO any store advanced more than ONE step since the last project — a multi-op transaction or an `applyExternal` batch |
 // | `new-chunk-id`         | pass 3 | O(chunks) + O(blocks) | a leaf split (an insert pushing a leaf past LEAF_TARGET — typing into a full leaf, or a paste) |
 // | `chunk-shape-changed`  | pass 3 | O(chunks) + O(blocks) | a block boundary moved inside a dirty chunk: Enter / marker insert, marker delete, or text inserted before a chunk's opening marker |
 // | `chunk-id-removed`     | pass 3 | O(chunks) + O(blocks) | NONE today, deliberately: the current sumTree never MERGES leaves. Kept as declared future-proofing for a merging store — see the note at its site, and the unit-level positive control that reaches it through a chunk-omitting store double |
@@ -77,8 +74,8 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 //
 // Collapsing a co-occurring pair into one report was tried and REVERTED: pass 1's report looked
 // redundant because it cannot fire today without pass 3 also falling back, but that coupling is a
-// property of the current guards, not of the design. Breaking the successor check — the exact
-// relaxation audit note 2 contemplates for batches — put every keystroke through pass 1's
+// property of the current guards, not of the design. Breaking the successor check — the
+// relaxation one might reach for to serve batches — put every keystroke through pass 1's
 // O(chunks) scan with pass 3 still on its fast path, and the collapsed version reported nothing
 // at all. A report that exists only while another fallback happens to co-occur is not observation.
 //
@@ -93,7 +90,7 @@ export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) =>
 };
 
 export interface Projector {
-  // `decorations` (Task 2 — paint slice): an OPTIONAL per-offset `class` overlay
+  // `decorations`: an OPTIONAL per-offset `class` overlay
   // applied to covered text offsets AFTER the incremental block assembly. Omitted
   // or empty ⇒ byte-identical + reference-stable to the pre-decoration projector
   // (the no-deco path is completely untouched). Non-empty ⇒ exactly the blocks the
@@ -102,28 +99,28 @@ export interface Projector {
   // across two projects yields reference-stable decorated blocks too (anti-churn).
   project(doc: Doc, decorations?: readonly Decoration[]): ProjTree;
   recomputes(): number; // chunks recomputed on the last project() call
-  blockRecomputes(): number; // blocks re-assembled on the last project() call (Task 10)
-  forestRecomputes(): number; // blocks whose corrected-parent was (re)computed on the last project() call (Task 7 — incremental forest assembly)
-  // Test-only (Task 4 — pass-3 valve): whether the last project() call took the
+  blockRecomputes(): number; // blocks re-assembled on the last project() call
+  forestRecomputes(): number; // blocks whose corrected-parent was (re)computed on the last project() call (incremental forest assembly)
+  // Test-only (pass-3 valve): whether the last project() call took the
   // structural fallback (true) or the O(dirty) fast path (false). Lets the targeted
   // regressions assert the turnInto case really stays on the fast path.
   lastStructureDirty(): boolean;
-  // Test-only (Task 4): the last pass's ordered AssembledBlock[] — its object
+  // Test-only: the last pass's ordered AssembledBlock[] — its object
   // identities are what the clean-block reference-stability regression checks (and
-  // what pass 4 will key on next task).
+  // what pass 4 keys on).
   assembledBlocks(): readonly AssembledBlock[];
-  // Test-only (Task 5 — pass-4 forest structural sharing): the count of BlockNodes
+  // Test-only (pass-4 forest structural sharing): the count of BlockNodes
   // allocated on the last project() call. On a text edit this must stay ≤ dirty+depth
   // (the changed block's node + its ancestor path to root), never O(blocks).
   forestNodeAllocs(): number;
-  // Test-only (Task 6 — pass-4 route-B): the count of `buildNode` invocations
+  // Test-only (pass-4 route-B): the count of `buildNode` invocations
   // (subtree roots visited) on the last project() call. On a text keystroke route-B
   // must keep this ≤ dirty+depth (skipping clean sibling subtrees without recursion),
   // NOT O(blocks) as route-A did.
   forestVisits(): number;
   // Test-only: inline offsets inspected by the decoration overlay on the last
   // project call. Block-relative decorations must stay proportional to their
-  // decorated blocks, not the whole record.
+  // decorated blocks, not the whole document.
   decorationInlineVisits(): number;
 }
 
@@ -159,7 +156,7 @@ const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
   return { leading, pieces };
 };
 
-// The block-sequence boundary signature of one chunk (Task 4 — pass-3 valve).
+// The block-sequence boundary signature of one chunk (the pass-3 valve).
 // DERIVED from segmentChunkItems, which splits the sequence on EXACTLY
 // `item.kind === "marker"` (islands/inline-objects are kind:"inline" — inline
 // content, never boundaries). So the ONLY determinants of where this chunk's
@@ -185,7 +182,7 @@ interface CacheEntry {
   readonly shape: ChunkShape;
 }
 
-// One binary search per new mark op (Task 8 review, Low finding): chunks are in
+// One binary search per new mark op: chunks are in
 // document order with monotonically increasing `lo`/`hi` (chunk i+1's lo === chunk
 // i's hi), so "first chunk whose hi > s" is a valid sorted-search key. Replaces a
 // linear scan of ALL chunks per mark op with O(log chunks + overlapped-chunks).
@@ -199,13 +196,13 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 };
 
 // Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index.
-// Task 8: `idx.overlap(chunkLo, chunkHi)` is called ONCE for the whole chunk — not
+// `idx.overlap(chunkLo, chunkHi)` is called ONCE for the whole chunk — not
 // per character — gathering the (small, bounded) set of marks whose resolved span
 // actually overlaps this chunk; every character/marker/inline-object/island offset
 // in the chunk then folds THAT list locally via `foldAttrsAt` instead of
 // re-querying the index per offset. That single per-chunk `overlap()` call is the
 // O(log marks + overlap) win — folding `foldAttrsAt(overlapping, offset)` is
-// defined to equal `attributesAt(doc, offset)` exactly (Task 5's contract,
+// defined to equal `attributesAt(doc, offset)` exactly (a contract
 // preserved by `overlap`'s doc.markOps-order guarantee). Mirrors segment.ts's
 // per-run item shape so the output slots into assembleForest unchanged.
 // `projectSlot` is how an island's slot docs are projected. It is a PARAMETER
@@ -213,8 +210,8 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // memo (see `slotMemo` in `projector()`): a slot Doc is an immutable value, so the same Doc
 // object must project to the same subtree, and re-walking it is pure waste. Without this, ANY
 // chunk going dirty re-projected every island in it from scratch — on a long-lived
-// record, resolving one thread (which changes island PROPS only, leaving all 30 body slot docs
-// reference-identical) cost 124-886 ms of re-projecting bodies nobody had touched.
+// document, changing one island's PROPS only (leaving all 30 of its slot docs
+// reference-identical) cost 124-886 ms of re-projecting slots nobody had touched.
 // Pinned by island-slot-reuse.test.ts.
 const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex, projectSlot: (d: Doc) => ProjTree, schema: Schema): SegItem[] => {
   const items: SegItem[] = [];
@@ -269,11 +266,11 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
 const parentIdEquals = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
   a === undefined || b === undefined ? a === b : pidEquals(a, b);
 
-// The pre-Task-7 behavior, still needed as the sound fallback whenever the
+// The non-incremental behavior, still needed as the sound fallback whenever the
 // incremental valve (below) can't prove a bounded recompute is safe: resolve every
 // block's corrected parent fresh, and hand back the corrected-parent map so the
 // caller can build the tree (via `buildForestIncremental`) AND re-seed its cache
-// instead of throwing that work away. Task 5 drops the tree build here: the caller
+// instead of throwing that work away. There is no tree build here: the caller
 // always routes through the memoizing builder so a full recompute still reuses any
 // unchanged BlockNodes, rather than allocating a fresh node per block.
 // `anyCycle`: true iff ANY block resolved with reason === "cycle" this pass —
@@ -295,8 +292,7 @@ const fullRecompute = (
 
 // projector(): a stateful, per-chunk-memoized wrapper around `project` that is
 // bit-identical to `project(doc)` after every op. Cache key: chunk id -> {version,
-// items}. Dirty detection is DELTA-DRIVEN, not fingerprint-based (see "The enabling
-// theorem" in docs/m2-incremental-redesign.md): a chunk's projected content changes
+// items}. Dirty detection is DELTA-DRIVEN, not fingerprint-based: a chunk's projected content changes
 // iff (a) its runs changed (store `version` bumped — "splice-dirty"), or (b) a mark
 // op whose resolved interval overlaps it was added/removed since the last call
 // ("mark-dirty"). `doc.markOps` is APPEND-ONLY (add/removeMark, turnInto, indent all
@@ -335,12 +331,12 @@ export const projector = (schema: Schema): Projector => {
   // can't be spoofed. `undefined` at cold start ⇒ neither branch matches ⇒ the O(chunks)
   // version-diff fallback fires against the empty cache and correctly dirties every chunk.
   let lastLineage: symbol | undefined = undefined;
-  let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter (Task 8)
+  let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
-  let lastStructureDirty = true; // whether the last call took the fallback (Task 4, test-only)
+  let lastStructureDirty = true; // whether the last call took the fallback (test-only)
 
-  // Task 4 — pass-3 block-sequence valve. The four caches below let a plain text
+  // Pass-3 block-sequence valve. The four caches below let a plain text
   // keystroke rebuild ONLY the dirty blocks' AssembledBlocks (O(dirty)) instead of
   // re-allocating one per block (O(blocks)); they are rebuilt wholesale on the
   // structural fallback and patched in place on the fast path.
@@ -362,7 +358,7 @@ export const projector = (schema: Schema): Projector => {
   let provenanceOfBlock = new Map<string, Provenance[]>();
   let prevChunkIds = new Set<ChunkId>();
 
-  // Task 7 — incremental forest assembly. `blockRawCache` mirrors each block's raw
+  // Incremental forest assembly. `blockRawCache` mirrors each block's raw
   // (uncorrected) {blockType, parent} as of the last pass; `correctedParentCache` is
   // `resolveParent`'s output per block, also as of the last pass. Both are keyed by
   // `blockKey(block.id)` and always kept in sync (same keyset) EXCEPT mid-recompute
@@ -392,7 +388,7 @@ export const projector = (schema: Schema): Projector => {
   // O(blocks) scan on those paths.
   let hadCycle = false;
 
-  // Task 5 — pass-4 forest structural sharing. `nodeCache` maps a block key to the
+  // Pass-4 forest structural sharing. `nodeCache` maps a block key to the
   // memoized BlockNode AND the AssembledBlock it was built from (kept together in one
   // map so the reuse check below is a single lookup, not two), persisted across
   // keystrokes. `lastForestNodeAllocs` counts BlockNodes allocated on the last pass
@@ -404,7 +400,7 @@ export const projector = (schema: Schema): Projector => {
   let lastForestNodeAllocs = 0;
   const EMPTY_KIDS: readonly BlockNode[] = Object.freeze([]); // shared frozen [] for leaves
 
-  // Task 6 — pass-4 route-B (O(dirty+depth) traversal). The forest STRUCTURE is
+  // Pass-4 route-B (O(dirty+depth) traversal). The forest STRUCTURE is
   // persisted as block KEYS (never AssembledBlocks — those swap out on a text edit;
   // the current AB for a key is resolved O(1) as `assembled[blockIndexByKey.get(k)!]`).
   // Persisting keys across fast-path keystrokes is sound because blockIndexByKey is
@@ -426,7 +422,7 @@ export const projector = (schema: Schema): Projector => {
   // by the shadow enclosure, which is the sole thing that ever asks about a dead marker.
   let currentDeadTypeOf: DeadTypeResolver | undefined;
 
-  // Task 2 — paint decorations. The decoration overlay is a POST-PASS layered on
+  // Paint decorations. The decoration overlay is a POST-PASS layered on
   // top of the untouched no-deco tree: `projectBase` runs exactly as before and its
   // caches are never perturbed; `applyDecorations` (below) transforms the resulting
   // tree, replacing ONLY the inline of blocks the decorations overlap. `decoNodeCache`
@@ -481,7 +477,7 @@ export const projector = (schema: Schema): Projector => {
   // Rebuild ONE block's inline WITH the decoration class overlay. Expands the
   // already-seam-merged inline back to per-offset nodes (matching `segment`'s
   // per-character stream), overlays `class` on each covered text offset exactly as
-  // Task 1's pure path does (`cls === undefined ? base : { ...base, class: cls }`;
+  // the pure `project` path does (`cls === undefined ? base : { ...base, class: cls }`;
   // class is never applied to inline-objects/islands), then re-seam-merges. Byte-
   // identical to `project(doc, decorations)` for this block because the base inline's
   // per-char attrs equal `attributesAt` and the class logic + `mergeInline` match.
@@ -505,7 +501,7 @@ export const projector = (schema: Schema): Projector => {
     return mergeInline(expanded);
   };
 
-  // Task 2 post-pass: overlay decorations onto the no-deco `base` tree. Uses
+  // Post-pass: overlay decorations onto the no-deco `base` tree. Uses
   // `assembledCache` (the base pass's ordered blocks) to reconstruct each block's
   // absolute inline-start offset — a marker consumes one offset, then the block's
   // inline follows — WITHOUT threading offsets through any incremental cache, so the
@@ -841,8 +837,8 @@ export const projector = (schema: Schema): Projector => {
       //
       // An earlier draft folded this into pass 3's single report, on the argument that this branch
       // cannot be reached without pass 3 also falling back (both need empty caches). That is true
-      // of today's code and it made the gate blind: breaking the successor check above — the exact
-      // relaxation audit note 2 contemplates for batches — sent every keystroke through this
+      // of today's code and it made the gate blind: breaking the successor check above — the
+      // relaxation one might reach for to serve batches — sent every keystroke through this
       // O(chunks) scan with warm caches, and the negative gate stayed green because pass 3 was
       // still happily on its fast path. Two fast paths, two fallbacks, two reports.
       fallbackSink({ layer: "projector", reason: "unverified-successor" });
@@ -860,8 +856,8 @@ export const projector = (schema: Schema): Projector => {
     // append-only), and dirty every chunk each one's resolved [s,e) overlaps. Anchors
     // are resolved directly (resolveAnchor is O(1) dispatch + a doc.store lookup, no
     // prebuilt index needed). Chunks are visited via `firstChunkIndexAfter`'s binary
-    // search + a forward walk bounded by `e`, not a full linear scan (Task 8 review,
-    // Low finding) — O(log chunks + overlapped) per op instead of O(chunks).
+    // search + a forward walk bounded by `e`, not a full linear scan — O(log chunks +
+    // overlapped) per op instead of O(chunks).
     const t0Mark = _t();
     const newOps = doc.markOps.slice(prevMarkOpCount);
     for (const op of newOps) {
@@ -875,9 +871,9 @@ export const projector = (schema: Schema): Projector => {
     }
     _acc("mark_dirty", t0Mark);
 
-    // Advance the mark index (Task 8): the first call builds it fresh from `doc`
+    // Advance the mark index: the first call builds it fresh from `doc`
     // (nothing to add from yet); every later call just indexes the new tail of
-    // `doc.markOps`. Unlike the M2 incremental index this replaces, splices need
+    // `doc.markOps`. Splices need
     // NO re-resolve step at all — marks are ordered by startId/endId DOCUMENT
     // ORDER, which is stable under a splice (an insert only adds ids, never
     // reorders existing ones — see mark-index.ts's header comment), so nothing
@@ -898,7 +894,7 @@ export const projector = (schema: Schema): Projector => {
     const t0Pass2 = _t();
     const nextCache = new Map<ChunkId, CacheEntry>();
     let recomputeCount = 0;
-    // `structureDirtyReason` (Task 4 — pass-3 valve): non-null iff the block SEQUENCE could
+    // `structureDirtyReason` (the pass-3 valve): non-null iff the block SEQUENCE could
     // have changed this pass — a dirty chunk's boundary shape changed, the chunk-id
     // set changed (leaf split/merge), or a cold start with no caches yet. When it
     // stays null the sequence + all four caches are provably still valid and the
@@ -971,7 +967,7 @@ export const projector = (schema: Schema): Projector => {
     interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; readonly prov: Provenance[]; dirty: boolean }
     const t0Pass3 = _t();
 
-    // Task 6 — the set of block keys whose AssembledBlock changed this pass, exposed
+    // The set of block keys whose AssembledBlock changed this pass, exposed
     // to pass 4's route-B traversal (the leaves of forest change on a fast path).
     // The fast path fills it with the blocks it rebuilt; the structural fallback
     // records the blocks it recomputed (though pass 4 ignores it there — a structural
@@ -1050,7 +1046,7 @@ export const projector = (schema: Schema): Projector => {
           if (cached) { nextBlockCache.set(agg.key, cached); return cached; }
         }
         blockRecomputeCount++;
-        dirtyBlockKeys.add(agg.key); // record the recomputed key (Task 6)
+        dirtyBlockKeys.add(agg.key); // record the recomputed key
         const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
         const ab = Object.freeze({
           id: agg.block.id,
@@ -1073,7 +1069,7 @@ export const projector = (schema: Schema): Projector => {
     // dirty chunk, from CURRENT chunk data, in place.
     const runFastPath = (): AssembledBlock[] => {
       const assembled = assembledCache.slice(); // one O(blocks) ref-copy — the sole non-sublinear residual
-      dirtyBlockKeys = new Set<string>(); // Task 6: hoisted — pass 4 reads this for the route-B skip
+      dirtyBlockKeys = new Set<string>(); // hoisted — pass 4 reads this for the route-B skip
       // Iterate the dirty SET (O(dirty)), not all chunks — this is the O(dirty blocks) path.
       for (const id of dirty) for (const k of (blocksOfChunk.get(id) ?? [])) dirtyBlockKeys.add(k);
       let blockRecomputeCount = 0;
@@ -1117,7 +1113,7 @@ export const projector = (schema: Schema): Projector => {
     lastStructureDirty = structureDirty;
     _acc("pass3_blocks", t0Pass3);
 
-    // Pass 4 (Task 7 — incremental forest assembly): `buildForest` recomputes
+    // Pass 4 (incremental forest assembly): `buildForest` recomputes
     // `resolveParent` for EVERY block and rebuilds the whole tree every call — the
     // remaining O(blocks) cost Mechanism 3 (Pass 3, above) didn't address, since a
     // block's INLINE going dirty says nothing about whether its CORRECTED PARENT
@@ -1163,7 +1159,7 @@ export const projector = (schema: Schema): Projector => {
       // text/mark edits never touch a block's blockType/parent) — reuse the cached
       // corrected-parent map verbatim. NO resolveParent call this pass.
       //
-      // Task 6: this is the ONLY branch where the corrected-parent structure is
+      // This is the ONLY branch where the corrected-parent structure is
       // provably unchanged, so `parentStructureChanged = false`. Route-B's skip-clean
       // traversal runs iff pass 3 was ALSO non-structural
       // (`structureChanged = structureDirty || false`); if pass 3 rebuilt the block

@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 //
-// THE PROBE CHAIN, AT THE REAL CALL SITE (Task 9,
-// .superpowers/sdd/2026-08-04-reading-api-v1). Tab over a multi-item selection runs mount.ts's
+// THE PROBE CHAIN, AT THE REAL CALL SITE. Tab over a multi-item selection runs mount.ts's
 // batch loop: one probe transaction PER MOVED ROOT, `probe = advanceProbe(probe, ops)`, so each
 // root's own lookups see the previous roots' moves. Every probe is a NEW store, and `readingOf`
-// memoizes on the store object -- so before this task, a batch over N roots paid N-1 full
-// `recomputeIndex` walks of the record, one per probe generation, for a gesture whose per-item
+// memoizes on the store object -- so without the chain, a batch over N roots pays N-1 full
+// `recomputeIndex` walks of the document, one per probe generation, for a gesture whose per-item
 // change is a single mark op.
 //
 // COUNTED, NEVER TIMED. The container observed is the reading layer's own fallback sink -- the ONLY
@@ -158,13 +157,13 @@ test("the recompute count does NOT grow with the number of roots the batch moves
 // Measured on `quoteLedRecord(512)` with a harness that wraps successor stores recursively (the
 // blind spot `reading-migration.test.ts`'s own counters declare), one Enter:
 //
-//   before this task   keystroke 1: 2 runs() calls / 2,052 runs · keystrokes 2-4: 2 calls / ~2,057
-//   after              keystroke 1: 2 runs() calls / 2,052 runs · keystrokes 2-4: 1 call / ~1,029
+//   without the chain  keystroke 1: 2 runs() calls / 2,052 runs · keystrokes 2-4: 2 calls / ~2,057
+//   with the chain     keystroke 1: 2 runs() calls / 2,052 runs · keystrokes 2-4: 1 call / ~1,029
 //
 // The FIRST keystroke is unchanged and always will be: nothing is memoized yet, so there is no
 // entry for any chain to be folded onto -- `cold-start` is the honest reason and a hint cannot
 // repair it. What went to zero is the STEADY STATE. The ~1,029 that remain are
-// `enumerateHostBindings`' own unconditional walk (audit row 5), which is not a memo miss and
+// `enumerateHostBindings`' own unconditional walk, which is not a memo miss and
 // which no hint chain touches -- see `reading-migration.test.ts`'s header.
 //
 // This gate counts the reading sink rather than store iterators, because the sink is the door a

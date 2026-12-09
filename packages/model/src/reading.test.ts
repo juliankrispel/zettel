@@ -54,7 +54,7 @@ test("blockSpan reads ONE block by marker id", () => {
   expect(r.blockSpan(pid("zzz", 9))).toBe(null);
 });
 
-// CRITICAL FIX (review round 1): `offsetOf` is NOT a liveness test -- for a deleted id it
+// CRITICAL: `offsetOf` is NOT a liveness test -- for a deleted id it
 // returns a live collapse point, not null (store.ts:22). The original guard (`offsetOf ===
 // null`) let a deleted marker id through, and the runsFrom loop's `if (r.deleted) continue`
 // then skipped the dead marker's own run and silently adopted the NEXT marker's type/text --
@@ -87,15 +87,11 @@ test("blockSpanAt never surfaces a deleted block, at any live offset", () => {
 // BOTH HALVES ARE PINNED HERE, and that is load-bearing rather than tidy: `reading.ts` warns
 // against the `blockAt(offsetOf(markerId))` composition in THREE doc comments (on `blockAt`, on
 // `blockInfo`, and at `mount.ts`'s marker-question call site), each of them citing "the BOUNDARY
-// test in reading.test.ts" by name. Written for Task 2, this test asserted only the `blockAt`
-// half and carried a note deferring the other to Task 7. Task 7 shipped `blockInfo` and never
-// came back, so for the rest of the branch three shipped comments cited a pin that did not
-// exist -- the failure class the branch itself calls Important rather than Minor. Deleting
-// either expectation below makes those three citations false again.
+// test in reading.test.ts" by name. Deleting either expectation below makes those three
+// citations false.
 //
-// (The spec's original claim -- that blockAt and blockSpanAt diverge at a block's contentStart
-// -- was REFUTED by measurement before this was written; see the spec's struck paragraph. They
-// agree at every caret offset, and that equivalence is now itself pinned below.)
+// (blockAt and blockSpanAt do NOT diverge at a block's contentStart: they agree at every caret
+// offset, and that equivalence is itself pinned below.)
 test("BOUNDARY: a marker's own offset is not its own block", () => {
   const d = twoBlocks();
   const r = readingOf(d);
@@ -137,12 +133,9 @@ test("Reading exposes no unbounded door", () => {
 // THE DEEP DOOR. The shallow check above only proves `Reading` itself carries no `.store`. The
 // stronger claim is required: no value a `Reading` method RETURNS carries one either --
 // not nested, not on a prototype. A single leaked reference anywhere in a returned value's
-// reachable graph restores the O(record) path this interface exists to remove.
+// reachable graph restores the O(document) path this interface exists to remove.
 //
-// EVERY struct-shaped return, not just the first one written. This originally covered `BlockSpan`
-// alone, because `BlockSpan` was the only one that existed when it was written; Task 7 added
-// `BlockInfo` and left it UNCERTIFIED while the enforcement claim -- "no value a Reading method
-// returns carries a path back to Doc" -- is the milestone's headline. The certification is per
+// EVERY struct-shaped return, not just the first one written. The certification is per
 // RETURN TYPE, so a new one is not covered by an old one's test, and the loop below is written
 // over a list precisely so the next type is added by appending an entry rather than by
 // remembering to. (`blockAt` and `hasChildren` return a `PositionId | null` and a `boolean`; there
@@ -219,9 +212,8 @@ test("blockSpan: effectiveType is mark-resolved where structuralType is the run'
   expect(readingOf(d).blockInfo(pid("t", 1))?.type).toBe(span?.effectiveType);
 });
 
-// Row 3 reaches its span through an OFFSET (`blockSpanAt(caretOffset)`), never through a marker
-// id it already holds -- so the field has to be there on that path too, or the migration is not
-// one call after all.
+// A caret-driven caller reaches its span through an OFFSET (`blockSpanAt(caretOffset)`), never
+// through a marker id it already holds -- so the field has to be there on that path too.
 test("blockSpanAt carries effectiveType too -- the path row 3 actually uses", () => {
   let d = twoBlocks();
   d = apply(d, tx({ origin: "test", peer: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
@@ -284,13 +276,11 @@ test("INVARIANT: hasChildren(id) implies blockInfo(id) is not null", () => {
 //      implementation this design exists to refuse) trips `Symbol.iterator`;
 //      `.forEach`/`.keys()`/`.values()`/`.entries()` are the other doors. All five are patched
 //      on `Map.prototype` and counted, and `get` is counted separately and asserted CONSTANT
-//      across three record sizes -- the boundedness claim as a counter, not an equality check
+//      across three document sizes -- the boundedness claim as a counter, not an equality check
 //      against a magic number.
 //   2. THE STORE -- `runs()` / `runsFrom()`. `hasChildren`'s closure holds `doc`, and the
 //      implementation it replaces (`hasChildBlocks`, packages/view-dom/src/mount.ts -- cited by
-//      SYMBOL, because this branch measured line-number citations to have no stable referent at
-//      all, and the number this comment shipped with, `:793`, was already a different line by the
-//      end of the same branch) is LITERALLY
+//      SYMBOL, because line-number citations drift) is LITERALLY
 //      `for (const r of doc.store.runs())`. An earlier version of this gate patched
 //      `Map.prototype` only and asserted in a comment that "Map is the only container
 //      hasChildren may touch" -- an assumption the gate then RELIED ON instead of TESTING.
@@ -356,7 +346,7 @@ test("hasChildren is a bounded lookup: no Map iteration, no run walk, and a get-
   // The boundedness claim, as a COUNTER rather than an equality against a magic number: whatever
   // the lookup count is, it must be the SAME at 8, 64 and 512 blocks. (Measured today: 3 --
   // serializePositionId's own base64 cache hit, byMarker, children. Recorded, not asserted; a
-  // fourth bounded lookup is a refactor, a count that MOVES with the record is the bug.)
+  // fourth bounded lookup is a refactor, a count that MOVES with the document is the bug.)
   const counts = new Set(measured.map((m) => m.gets));
   expect(counts.size, `hasChildren's lookup count moved with record size: ${JSON.stringify(measured)}`).toBe(1);
 });

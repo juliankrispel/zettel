@@ -15,8 +15,7 @@ export { view, type Block, type BlockCtx, type Island, type IslandView, type Isl
 // composition primitives render.ts and reconcile.ts share INSIDE this package, not a shape
 // designed for an outside caller to hand-compose. Exporting `renderInert` instead keeps that
 // composition loop free to change shape later without an external consumer depending on its
-// internals -- an earlier version of this barrel widened to the three internal names directly;
-// task review (round 1) narrowed it to this single function for exactly that reason.
+// internals, which exporting the three internal names directly would not.
 // Core view-dom is island-AGNOSTIC: this barrel re-exports the view TYPES, no view and no island
 // package (the kit's views live in @zettel/kit). The island
 // packages live in standalone downstream packages (@zettel/island-table / @zettel/island-figure),

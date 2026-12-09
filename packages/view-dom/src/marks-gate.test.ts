@@ -5,11 +5,10 @@ import type { Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
-// Task 5: acceptance gates over Tasks 1-4 (render bold/italic, selection
-// through marks, reconcile marked inline, format-toggle input). These are NOT
-// red-first TDD -- they're ACCEPTANCE assertions against the already-landed
-// feature; a failure here is a real defect in Tasks 1-4, not a spec to
-// implement against. Reuses mount.marks.test.ts's format-gesture harness
+// Acceptance gates over marks (render bold/italic, selection
+// through marks, reconcile marked inline, format-toggle input). These are
+// ACCEPTANCE assertions against the landed feature; a failure here is a real
+// defect, not a spec to implement against. Reuses mount.marks.test.ts's format-gesture harness
 // (selectRange/fireFormatBeforeInput), mount.undo.test.ts's real-dispatched
 // beforeinput undo convention, and incremental-gate.test.ts's sumTree
 // multi-block fixture convention for the touched===1 gate.
@@ -185,22 +184,16 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 // ---------------------------------------------------------------------------
 // Gate 2 -- expansion at a boundary (mark config bias)
 //
-// EMPIRICAL FINDING (see the report): the expanding edge rule (what the default
+// EMPIRICAL FINDING: the expanding edge rule (what the default
 // schema gives bold) is
 // `{ startBias: "after", endBias: "before" }`, which -- per anchorAt/resolveAnchor's
 // actual formulas -- expands at BOTH the start and the end boundary of a bold
 // run, not just the end. This matches marks.ts's own comment ("Expanding
-// (bold-like): start binds 'after', end binds 'before'") and the
-// earlier slice2-marks design doc ("bold (expands both edges)"), but
-// contradicts the m3.2a design doc / this task's brief, which both assert the
-// START boundary should NOT be bold. A `link`-config contrast (non-expanding:
-// `{startBias:"before", endBias:"after"}`) inserted at the same two boundaries
-// is NOT absorbed at either edge -- confirming the formula/gate logic here is
-// right and the asymmetry is a genuine mark-config property, not a test bug.
-// Gates below assert the REAL observed behavior at both boundaries, per this
-// task's own instruction: if observed expansion differs from the
-// stated bias, report the discrepancy rather than asserting a wrong
-// expectation.
+// (bold-like): start binds 'after', end binds 'before'"). A `link`-config
+// contrast (non-expanding: `{startBias:"before", endBias:"after"}`) inserted at the
+// same two boundaries is NOT absorbed at either edge -- confirming the formula/gate
+// logic here is right and the asymmetry is a genuine mark-config property, not a
+// test bug. Gates below assert the REAL observed behavior at both boundaries.
 // ---------------------------------------------------------------------------
 
 test("Gate 2a -- insert a char at the END of a bold run: absorbed into bold (expanding), rendered inside <strong>", async () => {

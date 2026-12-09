@@ -26,7 +26,7 @@ describe("the resolution seam (spec §2)", () => {
     const i = isl("a", 0);
     expect(() => docAtPath(placedDoc(i), [{ islandId: pid("z", 9), slotId: "body" }])).toThrow(IslandAbsentError);
     const d = docAtPath(placedDoc(i), [{ islandId: i.id, slotId: "not-yet-written" }]);
-    expect(d.store.liveLength()).toBe(0); // lazily-created state, not an absence (spec §2 census)
+    expect(d.store.liveLength()).toBe(0); // lazily-created state, not an absence
   });
   // The mount's cell bindings rely on this: a binding may read its island's slot after the
   // island was deleted (an undo of its insertion), and that read must not refuse.

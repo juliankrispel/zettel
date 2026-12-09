@@ -12,8 +12,8 @@ export const blockContent = (doc: Doc, id: PositionId) => {
     // serialize/load round trip the runs are coalesced differently from an incrementally built
     // document, so a block's own marker can arrive second, behind the tail of the block before
     // it. Reading that leading run as "this block does not begin with a marker" dropped the
-    // block entirely and silently: `bodyReadings` returned one row for a two-block document,
-    // which took out the shelf's arrangement groups (7 tests) with no error anywhere.
+    // block entirely and silently: a two-block document read as one block, with no error
+    // anywhere.
     //
     // So the marker is FOUND rather than assumed: everything before this block's own marker is
     // somebody else's content and is skipped, and only then does the fold begin.

@@ -20,7 +20,7 @@ export const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 // Resolve the slot Doc reached by walking `path` (each step: the island run with
 // islandId, then its slots[slotId]). A missing ISLAND refuses (throws IslandAbsentError —
 // absence is never silently substituted); a missing SLOT on a found island is lazily-created
-// state, not an absence, so it yields an empty doc (spec §2 census).
+// state, not an absence, so it yields an empty doc.
 // Empty path returns the doc itself. Mirrors applyOp's own path recursion, read-only.
 export const docAtPath = (doc: Doc, path: Path): Doc => {
   let d = doc;

@@ -1,4 +1,4 @@
-// write-selection.gate.test.ts -- the textual gate for defect A's write seam, in the style of
+// write-selection.gate.test.ts -- the textual gate for the selection-direction write seam, in the style of
 // packages/editor-core/src/txn-loop.purity.test.ts.
 //
 // WHY a grep gate and not just the behavioural test: `addRange` is the familiar API, and the
@@ -36,7 +36,7 @@ const writeSelectionBody = (): string => {
 // would make that explanatory comment itself trip the gate it is describing. Code, not commentary,
 // is what this gate polices.
 //
-// KNOWN LIMITATION (stated, not fixed -- final review, Minor 5): this is a regex, not a lexer.
+// KNOWN LIMITATION (stated, not fixed): this is a regex, not a lexer.
 // It does not understand string literals, so a `//` or `/* */` sequence INSIDE a string would be
 // treated as the start of a comment and everything after it on that line dropped. Verified
 // non-exploitable against the current tree -- `mount.ts` contains no `//` inside any string

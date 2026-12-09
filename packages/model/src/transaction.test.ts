@@ -44,7 +44,7 @@ test("invert undoes a delete", () => {
   const d = doc(text(pid("a", 0), "abc"));
   // livenessId peer matches the tx's own peer ("a") so the undo's revive — seeded from
   // the SAME peer's allocator, per the "same-peer chains stay exact via max+1 seeding"
-  // guarantee (spec addendum) — is guaranteed to outrank this delete's id. A cross-peer
+  // guarantee — is guaranteed to outrank this delete's id. A cross-peer
   // sentinel (e.g. an unrelated "del" peer) would trip the DOCUMENTED, not-fixed-here
   // cross-peer LWW asymmetry (pidCompare is peer-first) and is exercised separately.
   const t = tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
@@ -52,7 +52,7 @@ test("invert undoes a delete", () => {
   expect(materialize(apply(after, invert(t, d)))).toBe("abc");
 });
 
-// Step 1 (RED-first): undo of a delete must REVIVE the deleted ids in place, not
+// Undo of a delete must REVIVE the deleted ids in place, not
 // re-insert a fresh copy under the same ids. Under the old re-insert-based inverse,
 // resurrecting "vea" leaves a dead tombstone AND a live copy sharing ids base:2..4 —
 // so a THIRD op anchored at one of those (now-duplicated) ids gets spliced in twice.

@@ -73,7 +73,7 @@ test("island props with a Date throw (fail-loud, no silent-lossy record)", () =>
   expect(() => serialize(d)).toThrow();
 });
 
-// M1 (Task 2 review amendment): serialize.test.ts's "tombstones + livenessId survive" test only
+// serialize.test.ts's "tombstones + livenessId survive" test only
 // asserts `.deleted` — it never byte-fixpoint-checks a doc carrying a real livenessId, nor asserts
 // the livenessId itself survives. livenessId is load-bearing for convergence + undo-after-reload,
 // so its survival must be pinned directly, not just the deleted flag.
@@ -89,7 +89,7 @@ test("tombstone with a livenessId byte-fixpoints and the livenessId survives on 
   expect(tombstoned?.livenessId).toEqual(livenessId);
 });
 
-// M4 (final-review hardening): a malformed body container (runs/markOps not an array) throws a
+// A malformed body container (runs/markOps not an array) throws a
 // NAMESPACED @zettel/model error, consistent with the envelope errors above — not a stray TypeError.
 // Still scoped to the envelope: run/op CONTENTS stay faithful; only the containers are shape-checked.
 test("deserialize rejects a non-array `runs` with a namespaced error", () => {

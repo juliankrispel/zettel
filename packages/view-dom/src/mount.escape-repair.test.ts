@@ -58,7 +58,7 @@ test("the last block of a document cannot be taken away", async () => {
 
 // Restoring the elements keeps the editor ALIVE; restoring the caret keeps it USABLE. Measured
 // before this was added: typing after a bare re-render committed transactions whose text landed
-// nowhere, and the record read back "#·" while a whole sentence had been typed.
+// nowhere, and the document read back "#·" while a whole sentence had been typed.
 test("the caret returns to the block that was taken", async () => {
   handle = mount(root, doc(marker(pid("a", 0), "heading"), text(pid("a", 1), "A headline")));
   root.firstElementChild!.remove();
@@ -71,8 +71,8 @@ test("the caret returns to the block that was taken", async () => {
   expect(anchor === root, "a caret on the bare host is what left the record reading '#·'").toBe(false);
 });
 
-// WHAT THE BACKSTOP DELIBERATELY DOES NOT DO, stated so the narrowness is a decision on the
-// record rather than a gap someone "fixes" later.
+// WHAT THE BACKSTOP DELIBERATELY DOES NOT DO, stated so the narrowness reads as a decision
+// rather than a gap someone "fixes" later.
 //
 // A PARTIAL removal is left alone. Two wider rules were tried first — "an owned element was
 // removed", then "...and the model still holds its marker" — and both repaired against the model

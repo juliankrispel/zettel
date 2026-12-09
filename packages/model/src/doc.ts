@@ -55,8 +55,8 @@ export const materializeRange = (doc: Doc, from: number, to: number): string => 
       cursor = stop;
       continue;
     }
-    // Markerless prefixes are legal model input. They have no block scope, so read only the
-    // requested range directly; initialized records acquire a marker in their birth transaction.
+    // Markerless prefixes are legal model input. They have no block, so read only the
+    // requested range directly.
     const id = doc.store.positionIdAt(cursor);
     const run = doc.store.runsFrom(id)[Symbol.iterator]().next().value!;
     const skip = run.kind === "text" ? id.counter - run.startId.counter : 0;

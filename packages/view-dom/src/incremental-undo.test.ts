@@ -18,7 +18,7 @@ import { projector, undo } from "@zettel/test-islands/bound";
 import { reconcile } from "./reconcile.js";
 import { rootBlocks } from "@zettel/projection";
 
-// This file welds M3.1a's incremental reconcile (Task 2/3) to the undo slice
+// This file welds the incremental reconcile to undo
 // (@zettel/model's history.ts): it proves undo is O(dirty) through the SAME
 // incremental path the edit gates in incremental-gate.test.ts already pin, and
 // converts "reference-stable DOM elements" into the user-facing payoff — a
@@ -80,7 +80,7 @@ test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flo
 
   const tree3 = p.project(doc3);
   const gen3 = reconcile(root, tree3, gen2.nodeMap);
-  // THE headline number for this task: undo touches <= dirty (<= 1 for a same-length
+  // THE headline number: undo touches <= dirty (<= 1 for a same-length
   // edit's undo -- it dirties only EDIT_BLOCK's own chunk, nothing else).
   expect(gen3.touched).toBeLessThanOrEqual(1);
   expect(gen3.removed).toBe(0);
@@ -120,7 +120,7 @@ test("Step 2 -- caret in a clean block survives an edit-then-undo in a DIFFERENT
   expect(sel.getRangeAt(0).startContainer).toBe(caretTextNode);
   expect(sel.getRangeAt(0).startOffset).toBe(10);
 
-  // Apply + undo a same-length edit in EDIT_BLOCK, exactly as Step 1 -- driving
+  // Apply + undo a same-length edit in EDIT_BLOCK, exactly as the first test -- driving
   // project()/reconcile() directly (no mount(), so writeCaret is never called: the
   // whole point is that nothing needs to reposition this caret).
   let h = emptyHistory("user");

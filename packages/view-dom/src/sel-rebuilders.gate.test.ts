@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Pin 1's cross-product fixture. `backward?: boolean` is optional on the PRODUCER side, which is
-// exactly what lets an intermediary substitute absence for a value with tsc silent -- how `kind`
-// died in parseMentions. Every site that REBUILDS a Sel (rather than passing one through) is a
+// Selection direction's cross-product fixture. `backward?: boolean` is optional on the PRODUCER
+// side, which is exactly what lets an intermediary substitute absence for a value with tsc
+// silent. Every site that REBUILDS a Sel (rather than passing one through) is a
 // place direction can revert to forward unnoticed.
 //
 // The enumeration below IS this gate's input list, and this file is what actually PROVES
@@ -10,60 +10,35 @@
 // It does NOT, by itself, make "a rebuilder added without a row fails" true -- a `selBefore: {
 // lo: r.lo, hi: r.hi }` added to a brand-new command tomorrow would not make any row here fail,
 // since nothing drives it. `sel-rebuilders.scan.gate.test.ts` narrows that gap from the other
-// side (a static shape fence over `mount.ts` itself), but review round 3 corrected an earlier
-// claim that the two gates TOGETHER closed it completely -- they don't: the scan can be fooled by
-// a spread of a directionless source, or a hardcoded `backward: false` (proven by injection; see
-// that file's own banner and task-6-report.md). So: this file proves the behavioural property for
+// side (a static shape fence over `mount.ts` itself), but the two gates TOGETHER do not close it
+// completely: the scan can be fooled by a spread of a directionless source, or a hardcoded
+// `backward: false` (proven by injection; see that file's own banner). So: this file proves the behavioural property for
 // every site someone found and rowed; the scan file catches the common careless miss on sites
 // nobody rowed yet; neither one is a substitute for the other, and neither is complete alone.
 //
-// This file's own row list is NOT identical to the task-6 brief's sketch. Step 1 of the task
-// (re-running the enumeration against the tree as it now stands, rather than trusting the
-// brief's line numbers) turned up several more genuinely lossy rebuild sites than the brief
-// named -- the native `beforeinput` path (mount.ts's onInput, the single highest-traffic undo
-// site in the file) and five list-structure commands (toggleList/setBlockType/
-// setSelectedListItems/indentItem/outdentItem) that all rebuilt `selBefore` from `r.lo`/`r.hi`
-// after already holding the full `Sel` in `r`. All of those are fixed in mount.ts; this file
-// gates a representative row per DISTINCT mechanism rather than one row per call site -- see
-// docs/superpowers/specs/2026-08-10-selection-direction-design.md §5 for the full site-by-site
-// table, including the sites judged safe (collapsed-only) or intentionally out of scope.
+// Lossy rebuild sites have included the native `beforeinput` path (mount.ts's onInput, the
+// single highest-traffic undo site) and list-structure commands that rebuilt `selBefore` from
+// `r.lo`/`r.hi` after already holding the full `Sel` in `r`. This file gates a representative
+// row per DISTINCT mechanism rather than one row per call site.
 //
-// REVIEW ROUND 2 findings fixed here (see task-6-report.md's "Fix report" appendix for the full
-// account):
-//  - Important 1: toggleList (and, less visibly, indentItem/outdentItem) flipped a backward
-//    selection forward in the LIVE write, not just in the undo unit -- the old "toggleList():
-//    undo restores selBefore" row only ever checked the POST-UNDO state, so it stayed green while
-//    the user-visible gesture was broken. Renamed for honesty, and a new row below checks the
-//    live post-gesture state directly.
-//  - Important 2: the old single `test.fails` row for `refresh()` bundled a passing assertion
-//    (direction survives) with a failing one (Range identity) -- `test.fails` passes when the
-//    body throws for ANY reason, so if a future regression broke direction, the identity
-//    assertion below it would still throw, the row would still report "expected fail", and
-//    nothing would distinguish the two failure modes. Split into an ordinary green row (Tasks
-//    4+5's direction fix, driven through `refresh()`) and a `test.fails` row containing ONLY the
-//    identity assertion, moved to its own `describe` since it is about write-redundancy (B2b),
-//    not about a rebuilder dropping `backward`.
-//    FINAL-REVIEW CORRECTION: round 2 justified that green row as locking in a fix "which had no
-//    other green assertion anywhere in the suite". Both halves of that were wrong. It locked in
-//    nothing (Task 8 then made a clean `refresh()` write nothing at all, so the row could not
-//    fail -- see Critical 1 on the row itself, now fixed by driving a DISTURBING refresh), and
-//    the fix was never assertion-less: this file's own first row drives the snapshot/restore
-//    round trip directly, and `mount.selection-direction.test.ts` gates it across a real edit.
+// Rows check the LIVE post-gesture state, not only the POST-UNDO state: a list toggle once
+// flipped a backward selection forward in the live write while its undo unit was fine, and a
+// post-undo-only row stayed green while the user-visible gesture was broken.
 //
-// REVIEW ROUND 3:
-//  - New Defect A: this banner used to cite a file that does not exist
-//    (`sel-rebuilders.selBefore.gate.test.ts`) -- the scan file is `sel-rebuilders.scan.gate.test.ts`.
-//  - Promoted from deferred: the multi-root/non-collapsed "else" branch in setBlockType/
-//    setSelectedListItems/indentItem/outdentItem (a fresh EXPANDED span, not a translation) had
-//    the identical live-broken defect Important 1 found in the translation branches, differing
-//    only in shape. New row below drives it via `setBlockType()`, whose guard means any
-//    non-collapsed selection -- no multi-block fixture needed -- already takes that branch.
+// The `refresh()` rows are split: an ordinary green row for direction, driven through a
+// DISTURBING `refresh()` (a clean one writes nothing, so it could not fail), and a `test.fails`
+// row containing ONLY the Range-identity assertion, in its own `describe` since it is about
+// write-redundancy, not a rebuilder dropping `backward`. One `test.fails` row bundling both
+// would pass when the body throws for ANY reason, so a direction regression would hide behind
+// the identity failure.
 //
-// KEYS SLICE 3b: toggleMark, toggleList and setBlockType are commands in commands.ts and
-// default-keys.ts now, run through `handle.run`; mount.ts's own versions, and doMark and
-// setSelectedListItems, are gone. A command names its selection by block id and offset (`kept`),
-// and `applyEdit` writes it back with its direction. The rows below name the commands, and their
-// notes are the history of the mount.ts code they replaced.
+// The multi-root/non-collapsed "else" branch of the block commands (a fresh EXPANDED span, not
+// a translation) is rowed via `setBlockType()`, whose guard means any non-collapsed selection
+// -- no multi-block fixture needed -- already takes that branch.
+//
+// toggleMark, toggleList and setBlockType are commands in commands.ts and default-keys.ts,
+// run through `handle.run`. A command names its selection by block id and offset (`kept`),
+// and `applyEdit` writes it back with its direction. The rows below name the commands.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
@@ -139,8 +114,8 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
   {
     site: "mount.ts onInput (native beforeinput): undo restores selBefore",
     // The highest-traffic site of the whole class -- every real keystroke in a real browser
-    // goes through this path, not through insertText()'s public API. A rebuilder here was
-    // missing from the brief's own enumeration entirely (see the file banner comment).
+    // goes through this path, not through insertText()'s public API. A rebuilder here is
+    // easy to miss in an enumeration (see the file banner comment).
     drive: (h) => {
       void h;
       root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "Z", cancelable: true, bubbles: true }));
@@ -152,18 +127,16 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     drive: (h) => { h.run(toggleMark(defaultMarks.bold)); h.undo(); },
   },
   {
-    // Renamed (review round 2, Important 1): the old name ("toggleList(): undo restores
-    // selBefore") read as a general direction guarantee for toggleList, but this row only ever
-    // exercised the POST-UNDO state -- it stayed green even while the LIVE post-gesture write
-    // flipped direction forward (see the next row, which checks exactly that and was red before
-    // the fix). Undo and the live write are two different code paths inside toggleList
+    // POST-UNDO only: this row is not a general direction guarantee for toggleList -- it stays
+    // green even if the LIVE post-gesture write flips direction forward (see the next row,
+    // which checks exactly that). Undo and the live write are two different code paths inside toggleList
     // (`pushUndo`'s selBefore vs. the immediate `writeSelection(selAfter)`), and this row can
     // only speak for the former.
     site: "the toggleList command: POST-UNDO state only -- undo restores selBefore",
     drive: (h) => { h.run(toggleList); h.undo(); },
   },
   {
-    // NEW (review round 2, Important 1). Representative of the five list-structure commands
+    // Representative of the five list-structure commands
     // (toggleList/setBlockType/setSelectedListItems/indentItem/outdentItem), all of which had a
     // `selAfter` translation (`{ lo: r.lo + caretShift, hi: r.hi + caretShift }`) that dropped
     // `backward` in the LIVE write -- toggleList's was unconditionally exposed (no collapsed
@@ -174,13 +147,12 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     drive: (h) => { h.run(toggleList); },
   },
   {
-    // NEW (review round 3, PROMOTED FROM DEFERRED). The multi-root/non-collapsed "else" branch
+    // The multi-root/non-collapsed "else" branch
     // in setBlockType/setSelectedListItems/indentItem/outdentItem builds a FRESH expanded span
     // (`{ lo: firstOff + 1, hi: contentEndOf(...) }`, content-start of the first root to
     // content-end of the last) rather than translating `r` -- but it is still the same user
-    // gesture, and dropped `backward` just as live as the translation branch Important 1 found.
-    // Round-2's review filed this out-of-scope as a shape difference from Important 1; the
-    // controller overruled that as the identical user-visible defect. `setBlockType`'s guard
+    // gesture, and dropped `backward` just as live as the translation branch did, a different
+    // shape of the identical user-visible defect. `setBlockType`'s guard
     // (`roots.length === 1 && r.lo === r.hi`) means ANY non-collapsed selection -- even a
     // single-root one, no multi-block fixture needed -- already reaches this branch, which is
     // what this row drives. Proven red before the fix: this exact drive left the live selection
@@ -190,10 +162,10 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
   },
   {
     site: "mount.ts dispatch(): opts.select arm preserves backward",
-    // Pin 1's headline site (the spec's `parseMentions` analogue): a conditional where only
+    // The headline site: a conditional where only
     // ONE arm was lossy. This row drives the `opts.select` arm specifically; the sibling
     // clamp-fallback arm (`before` reconstructed when a dispatched op shrinks the doc) shares
-    // the identical spread fix and is verified by code inspection (see the spec table) rather
+    // the identical spread fix and is verified by code inspection rather
     // than a second row, since reproducing it needs an op that shrinks the doc below the
     // selection's own endpoints -- a materially more complex fixture for the same fix shape.
     drive: (h) => {
@@ -202,25 +174,20 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     },
   },
   {
-    // NEW (review round 2, Important 2). `refresh()`'s direction preservation is the deliverable
-    // of Tasks 4 (the `setBaseAndExtent` write seam) and 5 (the anchor round-trip carrying
-    // `backward`) composed -- i.e. Pin 2 -- observed through the public presentation entry.
+    // `refresh()`'s direction preservation is the `setBaseAndExtent` write seam and the anchor
+    // round-trip carrying `backward` composed, observed through the public presentation entry.
     //
-    // FINAL-REVIEW CRITICAL 1: this row drove a BARE `h.refresh()` until now, and that made it
-    // toothless the moment Task 8 landed. Task 8 made `refresh()`'s restore CONDITIONAL, so a
-    // refresh over a doc nothing has disturbed writes NO SELECTION AT ALL -- the row passed
-    // because the selection was never touched, not because direction survived a write. The
-    // review proved it by reintroducing defect A in full (`writeSelection` -> an unconditional
-    // FORWARD `setBaseAndExtent`): 11 rows went red, this one stayed green. Round 2's note that
-    // it was locking in "Tasks 4+5's direction fix, which had no other green assertion anywhere
-    // in the suite" was therefore wrong twice over -- it locked in nothing, and it was never the
-    // only candidate (`mount.selection-direction.test.ts` gates the snapshot/restore round trip
-    // directly, as does this file's own first row).
+    // A BARE `h.refresh()` would be toothless: `refresh()`'s restore is CONDITIONAL, so a
+    // refresh over a doc nothing has disturbed writes NO SELECTION AT ALL -- the row would pass
+    // because the selection was never touched, not because direction survived a write. Proven
+    // by forcing `writeSelection` to an unconditional FORWARD `setBaseAndExtent`: 11 rows went
+    // red and a bare-refresh row stayed green. (`mount.selection-direction.test.ts` gates the
+    // snapshot/restore round trip directly, as does this file's own first row.)
     //
-    // Fixed by making the refresh DISTURBING, in the shape `refresh()` actually exists for: a
+    // So the refresh is DISTURBING, in the shape `refresh()` actually exists for: a
     // peer's presence decoration changes, so the block's inline shape changes, reconcileBlockInto
     // re-appends the inline nodes, the live Range collapses, and the restore branch runs for
-    // real. `refresh-selection-safe.test.ts`'s "Pin 2" row is the fuller statement of the same
+    // real. `refresh-selection-safe.test.ts`'s composition-of-fixes row is the fuller statement of the same
     // claim (it additionally spies the write, so it cannot rot back into a no-op silently); this
     // row keeps the class gate's coverage of the site honest.
     site: "mount.ts refresh(): a backward selection survives a DISTURBING refresh(), live",
@@ -245,14 +212,13 @@ describe("Pin 1: every Sel rebuilder preserves direction", () => {
   }
 });
 
-// Separate `describe` (review round 2, Important 2c): this is NOT a rebuilder dropping
-// `backward` -- Tasks 4+5 already made `refresh()`'s restore direction-safe, proven by the green
-// row above. What is still broken, and is what Task 8 (B2b) fixes, is that `refresh()`'s restore
-// is UNCONDITIONAL: it replaces the live Range object on every call, whether or not the reconcile
-// disturbed anything. Housing this under "every Sel rebuilder preserves direction" would have
-// been the same mis-filing Important 2 flagged in the old bundled row, just moved one level up.
+// Separate `describe`: this is NOT a rebuilder dropping `backward` -- `refresh()`'s restore is
+// direction-safe, proven by the green row above. This is about write redundancy: an
+// UNCONDITIONAL restore would replace the live Range object on every call, whether or not the
+// reconcile disturbed anything. Housing this under "every Sel rebuilder preserves direction"
+// would mis-file a write-redundancy claim as a direction claim.
 describe("refresh() write redundancy (B2b, Task 8) -- NOT a direction defect", () => {
-  // This row is why `refresh()` restores conditionally (Task 8, B2b): the restore is skipped
+  // This row is why `refresh()` restores conditionally: the restore is skipped
   // when the reconcile did not disturb the live selection, so the Range object survives a
   // no-op refresh() untouched.
   //
@@ -260,8 +226,8 @@ describe("refresh() write redundancy (B2b, Task 8) -- NOT a direction defect", (
   // above. `REBUILDERS`' shared `checkRow` only asserts `isBackward()` after `drive()` -- that's
   // the right check for a rebuilder dropping `backward`, but it is silent on Range *identity*,
   // which is the only thing this row is about. Routing this assertion through `checkRow` would
-  // both lose it and re-create the exact mis-filing review round 2's Important 2 already fixed
-  // once (see the file banner) -- a write-redundancy claim is not a direction claim.
+  // both lose it and mis-file it (see the file banner) -- a write-redundancy claim is not a
+  // direction claim.
   test("mount.ts refresh() restore path -- conditional write leaves an untouched Range alone", () => {
     handle = mount(root, baseDoc(), { peer: "a" });
     selectBackward(2, 6);

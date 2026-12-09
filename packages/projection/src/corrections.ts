@@ -43,7 +43,7 @@ export const shadowTypeFor = (childType: string, declaredParentType: string | un
 // Why `resolveParent` promoted a block to root, or "none" if its declared parent was
 // honored as-is (or it had no declared parent to begin with). Exposed separately from
 // the plain PositionId|undefined result (via `resolveParentDetailed` below) because the
-// incremental projector's cycle-safe valve (Task 7, packages/projection/src/projector.ts)
+// incremental projector's cycle-safe valve (projector.ts)
 // needs to distinguish "cycle" from the other two reasons: only a cycle's
 // root-promotion can ripple to blocks OUTSIDE the corrected block's own direct children
 // (walking up ANY block's ancestor chain that passes through the cyclic pair also
@@ -56,7 +56,7 @@ export type ParentCorrectionReason = "none" | "orphaned" | "cycle" | "invalid-ne
 
 // Resolve a block's corrected parent id (or undefined = root), plus WHY (see
 // `ParentCorrectionReason` above). Order: orphaned-parent -> cycle -> invalid-nesting.
-// (invalid-nesting added in Task 3.) `resolveParent` below is the plain-result oracle,
+// `resolveParent` below is the plain-result oracle,
 // implemented in terms of this — identical behavior, reason just discarded.
 export const resolveParentDetailed = (
   block: RawBlock, byId: ReadonlyMap<string, RawBlock>, schema: Schema,

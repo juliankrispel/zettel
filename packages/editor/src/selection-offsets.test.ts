@@ -4,9 +4,8 @@ import { createEditor } from "./index.js";
 
 // Editor re-exposes MountHandle.selectionOffsets (the production
 // selection->model-offset seam) so a consumer can read the live DOM selection as a
-// `[from, to)` model range -- the exact input buildComment needs to file a comment. Before
-// this, the only DOM->offset accessor was MountHandle.debugResolveDomPoint (TEST/DEBUG
-// ONLY), and createEditor keeps its MountHandle private, so no production path existed.
+// `[from, to)` model range, the input a host needs to anchor anything to the selection.
+// createEditor keeps its MountHandle private, so this is the host's one way to read it.
 
 let el: HTMLElement;
 beforeEach(() => { el = document.createElement("div"); document.body.appendChild(el); });
