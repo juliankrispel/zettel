@@ -14,19 +14,31 @@ import { ownSlot } from "./own-slot.js";
 
 export type InsertRef = PositionId | "doc-start";
 
+/** A change to a document's positions: some deleted, some deleted ones brought back, and runs
+ *  inserted after a position. A host reads one in a transaction; commands make them. */
 export interface Splice {
+  /** Tells it from a mark change. */
   readonly op: "splice";
+  /** The positions it deletes. */
   readonly deleteIds: readonly PositionId[];
+  /** The deleted positions it brings back. */
   readonly reviveIds?: readonly PositionId[];
   // REQUIRED iff `deleteIds` or `reviveIds` is non-empty — the op's LWW identity for the
   // liveness register it writes. Absent for pure inserts (creation asserts no liveness).
+  /** The change's name, when it deletes or brings back positions; absent for an insert alone. */
   readonly livenessId?: PositionId;
+  /** The runs it inserts, after a position or at the document's start. */
   readonly insert?: { readonly after: InsertRef; readonly content: readonly Run[] };
+  /** The island slot it changes; the outer document when absent. */
   readonly path?: Path;
 }
+/** A change to a document's marks, or to a block's or island's attributes: one `MarkOp`. */
 export interface MarkChange {
+  /** Tells it from a splice. */
   readonly op: "mark";
+  /** The mark change. */
   readonly markOp: MarkOp;
+  /** The island slot it changes; the outer document when absent. */
   readonly path?: Path;
 }
 /** One change to a document: a splice of positions or a mark change. A host passes ops to

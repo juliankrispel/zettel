@@ -79,11 +79,16 @@ const runToSer = (r: Run): unknown => {
   return { ...r, slots }; // canonicalJson sorts the slot keys + prop keys
 };
 
+/** The document as JSON text, deleted positions and every mark change included, for a host to
+ *  store; `deserialize` reads it back. The same document always gives the same text. */
 export const serialize = (d: Doc): string => {
   const body = docBody(d);
   return canonicalJson({ v: FORMAT_VERSION, ...body });
 };
 
+/** The document `serialize` wrote as `str`. Throws for text that is not JSON or of another format
+ *  version, when its runs or mark changes are not lists, and for a run of an unknown kind or
+ *  without its id (or a text run's text). */
 export const deserialize = (str: string): Doc => {
   const o = JSON.parse(str) as { v?: unknown } & Partial<DocBody>;
   if (o.v !== FORMAT_VERSION)

@@ -34,6 +34,9 @@ const statusFor = (parent: HTMLElement, retry: () => void, existing?: HTMLElemen
   };
 };
 
+/** Shows whether `image`'s asset has loaded: a "Syncing…" status beside it until it does, and
+ *  "Image unavailable." with a Retry button when it fails. Does nothing for an image with no parent,
+ *  one already bound, or one whose source is not a same-origin `/assets/<sha256>` file. */
 export const bindImageStatus = (image: HTMLImageElement): void => {
   if (actions.has(image) || !image.parentElement || !assetPath(image.src, image.ownerDocument)) return;
   const media = image.parentElement;
@@ -62,6 +65,9 @@ export const bindImageStatus = (image: HTMLImageElement): void => {
   show(image.complete ? (image.naturalWidth > 0 ? "ready" : "failed") : "syncing");
 };
 
+/** Checks at once (a `HEAD` request) whether `link`'s file can be downloaded, showing "Syncing…"
+ *  meanwhile and "File unavailable on this device." with a Retry button when it cannot; a click
+ *  does nothing until it can. Skips links as `bindImageStatus` skips images. */
 export const bindFileStatus = (link: HTMLAnchorElement): void => {
   if (actions.has(link) || !link.parentElement || !assetPath(link.href, link.ownerDocument)) return;
   const update = statusFor(link.parentElement, () => void check());

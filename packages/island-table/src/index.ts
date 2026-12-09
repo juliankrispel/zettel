@@ -11,13 +11,16 @@ import type { PositionId, SlotId, Doc, IslandRun, Path, Splice } from "@zettel/m
 import { view } from "@zettel/view-dom/island-view";
 
 const pk = (p: PositionId): string => `${p.peer}:${p.counter}`;
-export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
+/** The name of the slot holding the cell at row `rowId` and column `colId`. */
+export const cellKey =(rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
 
 // Row and column markers are the table's own type, which no schema declares: nothing reads their
 // type, and the slot is never drawn.
 const AXIS = "table-axis";
 const axis = (ids: readonly PositionId[]): Doc => ({ store: arrayStore(ids.map((id) => marker(id, AXIS))), markOps: [] });
 
+/** A table island run at `id` with `rows` and `columns`, in order, and the cell documents in
+ *  `cells` (by `cellKey`); a cell left out is empty. A host inserts it with a splice. */
 export const tableIsland = (
   id: PositionId,
   rows: readonly PositionId[],
@@ -47,14 +50,20 @@ const remove = (slotId: SlotId) => (islandId: PositionId, id: PositionId, livene
   path: into(islandId, slotId, path),
 });
 
+/** The op that adds row `id` to the table `islandId` after row `after` (`"start"`: first); `path`
+ *  names the slot holding the table when it is not in the outer document. */
 export const addRow = add("rows");
+/** The op that adds column `id` to the table `islandId` after column `after`, as `addRow`. */
 export const addColumn = add("columns");
+/** The op that removes row `id` from the table `islandId`, named `livenessId` (a fresh id); its
+ *  cells stay stored. `path` as `addRow`'s. */
 export const removeRow = remove("rows");
+/** The op that removes column `id` from the table `islandId`, as `removeRow`. */
 export const removeColumn = remove("columns");
 
-// The table a host lists in `views` and its schema declares. Its view draws one `tr` per live
-// row and one `td` per live row × live column, each cell its own region. It claims a pasted
-// `<table>` with a cell: spans become a plain grid, a spanning cell's content at its top-left.
+/** The table a host lists in `views` and its schema declares. Its view draws one `tr` per live
+ *  row and one `td` per live row × live column, each cell its own region. It claims a pasted
+ *  `<table>` with a cell: spans become a plain grid, a spanning cell's content at its top-left. */
 export const table = view(defineIsland("table"), (_node, ctx) => {
   const el = document.createElement("table");
   const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");

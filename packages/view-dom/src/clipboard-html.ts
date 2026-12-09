@@ -8,10 +8,16 @@ export interface HtmlPaste {
   readonly block: boolean;
 }
 
+/** A mark (or block attribute) a paste's `build` puts on what it builds, `landPaste` writing it once
+ *  the content is placed. */
 export interface PasteMark {
+  /** Where it starts: a document offset, counting the content from `at`. */
   readonly from: number;
+  /** Where it ends, as `from`. */
   readonly to: number;
+  /** The mark's or attribute's name. */
   readonly type: string;
+  /** Its value; a mark without one leaves it out. */
   readonly value?: Value | undefined;
 }
 // What a pasted mark or attribute carries: the values a schema can declare.
@@ -254,6 +260,10 @@ const claimedBy = (el: HTMLElement, reader: Reader, alloc: Allocator, schema: Sc
   return { host, run };
 };
 
+/** The first of `views`' islands, in list order, whose paste reader claims `el`: the island run it
+ *  builds, and the id of the empty text block minted to host it (`before` runs first, so what
+ *  precedes the island gets lower ids); null when none claims it. Throws when an island builds a
+ *  run of another type. */
 export const claimed = (el: HTMLElement, views: readonly View[], alloc: Allocator, schema: Schema, before = (): void => {}): { host: PositionId; run: IslandRun } | null =>
   claimedBy(el, new Reader(views), alloc, schema, before);
 

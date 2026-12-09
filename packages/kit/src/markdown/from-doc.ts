@@ -24,7 +24,9 @@ const SPELLABLE = new Set(["bold", "italic", "underline", "strikethrough", "link
  *  trailing newline. It returns the whole block's Markdown, written as is. A type Markdown already
  *  spells keeps that spelling; its writer is not asked. */
 export interface BlockWriter<A extends AttrTypes = AttrTypes> {
+  /** The block type it writes. */
   readonly definition: BlockDef<A>;
+  /** The block's whole Markdown, given its attributes and its written `body`. */
   write(attrs: AttrValues<A>, body: string): string;
 }
 /** A host's Markdown for its own mark. `write` gets `true` (a mark that declares no value) or the
@@ -32,7 +34,9 @@ export interface BlockWriter<A extends AttrTypes = AttrTypes> {
  *  nothing for that text: the text is left out and reported once per block to `onSkip`. A mark
  *  Markdown already spells keeps that spelling; its writer is not asked. */
 export interface MarkWriter<V extends MarkDef["value"] = MarkDef["value"]> {
+  /** The mark it writes. */
   readonly definition: MarkDef<V>;
+  /** The delimiters around text carrying the mark, given its value; null leaves the text out. */
   write(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): readonly [open: string, close: string] | null;
 }
 /** A block writer or a mark writer, as `toMarkdown`'s `writers` lists them. */

@@ -3,12 +3,15 @@
 
 /** One connection to a relay: hand it what the client sends, and close it when the client goes. */
 export interface Connection {
+  /** Hands the relay one message the client sent; ignored once closed. */
   receive(message: string): void;
+  /** Closes the connection: nothing more is sent to the client on it. */
   close(): void;
 }
 
 /** A relay: `connect` takes what sends to the client and returns the connection. */
 export interface Relay {
+  /** Opens a connection whose messages to the client go to `send`. */
   connect(send: (message: string) => void): Connection;
   /** Every logged change, in order, as sent to clients. */
   readonly log: readonly string[];
@@ -57,6 +60,7 @@ export interface Plug {
   disconnect(): void;
 }
 
+/** A network that holds messages until a test delivers them, as `faultyNetwork` makes it. */
 export interface FaultyNetwork {
   /** A client's end: `receive` is handed what the relay sends it. */
   plug(receive: (message: string) => void): Plug;

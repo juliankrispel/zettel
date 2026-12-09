@@ -49,8 +49,12 @@ export type SkipCode =
   // first id found.
   | "already-applied";
 
+/** Something the editor or a reader did not do, and why, told to `onSkip` instead of being
+ *  dropped in silence. A host logs it, counts it, or tests on its code. */
 export interface Skip {
+  /** What kind of thing was not done; one of a fixed list. */
   readonly code: SkipCode;
+  /** Which one, in words (an op kind, an input type, a type name), for a person to read. */
   readonly detail: string;
 }
 

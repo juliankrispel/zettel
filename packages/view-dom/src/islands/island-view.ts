@@ -24,6 +24,7 @@ import type { IslandNode } from "@zettel/projection";
  *  element, `blocks` to read a slot's block ids, `setAttr` to change the island's attributes from
  *  the view's own handlers, and whether it is drawn for an editor. */
 export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
+  /** The key a drawn element names `id` by in its `data-z` attribute (`peer:counter`). */
   readonly zid: (id: PositionId) => string; // the `data-z` key format (peer:counter)
   /** Paints slot `key` into `el`, replacing its children. By default `el` also becomes the slot's
    *  editable region. `{ editable: false }` only paints: no region is recorded and `el` is marked
@@ -54,12 +55,15 @@ export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
  *  definition declares. An island type with no listed view is drawn as the one-character `￼`
  *  placeholder, silently. `mount` refuses a listed island its schema does not declare. */
 export interface Island<A extends AttrTypes = AttrTypes> {
+  /** The island type it draws. */
   readonly definition: IslandDef<A>;
+  /** Draws the island: its element, given the node with its attributes typed by `definition`. */
   view(node: Omit<IslandNode, "attrs"> & { readonly attrs: AttrValues<A> }, ctx: IslandRenderCtx<A>): HTMLElement;
   /** Asked by paste, in list order, for each pasted element at block level. Return null to pass,
    *  or a function that builds the island; only the builder may allocate. */
   readonly fromHtml?: (el: HTMLElement) => ((ctx: PasteCtx) => IslandRun) | null;
 }
+/** An island's draw function, as `view` takes it for an island definition. */
 export type IslandView<A extends AttrTypes = AttrTypes> = Island<A>["view"];
 
 /** A mark's view: the element that wraps text carrying the mark. A mark that declares a value is
@@ -68,7 +72,9 @@ export type IslandView<A extends AttrTypes = AttrTypes> = Island<A>["view"];
  *  A mark that declares none is drawn where its value is `true`; one that declares a value, where the
  *  value fits that type and is not the empty string. */
 export interface Mark<V extends MarkDef["value"] = MarkDef["value"]> {
+  /** The mark it draws. */
   readonly definition: MarkDef<V>;
+  /** The empty element that wraps text carrying the mark, given its value. */
   view(value: V extends undefined ? true : AttrValue<Exclude<V, undefined>>): HTMLElement;
   /** Asked by paste for each pasted inline element, as every listed mark is: `true`, or a value
    *  that fits and is not "", puts the mark on the element's text. */
@@ -79,7 +85,9 @@ export interface Mark<V extends MarkDef["value"] = MarkDef["value"]> {
  *  carries with a value that fits. Core makes the element non-editable and counts it as one
  *  position. Null draws the one-character `￼` placeholder. */
 export interface InlineObject<P extends AttrTypes = AttrTypes> {
+  /** The inline object type it draws. */
   readonly definition: InlineObjectDef<P>;
+  /** The object's element, given its props typed by `definition`; null for the placeholder. */
   view(props: AttrValues<P>): HTMLElement | null;
 }
 
@@ -105,7 +113,9 @@ export interface BlockCtx<A extends AttrTypes = AttrTypes> {
  *  with no listed view, or listed as `{ definition }` alone, is a `<div data-block-type="…">`. Core
  *  calls the view again, and replaces the element, only when the block's type or those attributes change. */
 export interface Block<A extends AttrTypes = AttrTypes> {
+  /** The block type it draws. */
   readonly definition: BlockDef<A>;
+  /** The block's element, given its attributes typed by `definition`; a `<div>` when omitted. */
   view?(attrs: AttrValues<A>, ctx: BlockCtx<A>): HTMLElement;
   /** Asked by paste, in list order after the islands, for each pasted element at block level.
    *  Null passes; an answer makes the element this block, with each attribute whose value fits
@@ -134,6 +144,8 @@ export function view(definition: View["definition"], draw: NonNullable<View["vie
 /** What paste hands `fromHtml`: the allocator for the run's ids, and `slot`, which reads pasted
  *  nodes into a slot document by paste's own rules, asking the same islands. */
 export interface PasteCtx {
+  /** Mints the ids of the run being built. */
   readonly alloc: Allocator;
+  /** A slot document read from pasted `nodes`, by paste's own rules, asking the same islands. */
   slot(nodes: Iterable<Node>): Doc;
 }

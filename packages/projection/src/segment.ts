@@ -44,6 +44,9 @@ export interface BlockDecoration {
   readonly className: string;
 }
 
+/** A class painted over a range of text when the document is drawn, the document unchanged: either
+ *  `{ from, to, className }` in document offsets, or `{ block, from, to, className }` in offsets of
+ *  that block's text, which follows the block as text around it changes. */
 export type Decoration = AbsoluteDecoration | BlockDecoration;
 
 export const isBlockDecoration = (decoration: Decoration): decoration is BlockDecoration => "block" in decoration;
@@ -119,6 +122,8 @@ export const declaredAttrs = (
 
 const NO_ISLAND_ATTRS: Readonly<Record<string, unknown>> = Object.freeze({});
 
+/** Whether `value` fits `type`: a string, a finite number or a boolean as declared, or a member of
+ *  an enum. */
 export const attrFits = (value: unknown, type: AttrType): value is string | number | boolean =>
   typeof type === "string"
     ? type === "number" ? typeof value === "number" && Number.isFinite(value) : typeof value === type

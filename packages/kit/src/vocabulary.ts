@@ -23,6 +23,8 @@ export const blocks = {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "blockquote", "code", "details"],
   }),
 };
+/** The kit's marks by name, keeping what each declares: a host passes one to `toggleMark` or a
+ *  view. A link carries its URL as its value. */
 export const marks = {
   bold: defineMark("bold", { expands: true }),
   italic: defineMark("italic", { expands: true }),

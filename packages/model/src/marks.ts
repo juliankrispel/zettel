@@ -13,16 +13,26 @@ import type { Schema } from "./schema.js";
 // compare clock first, name second. Identity (`pidEquals`, `serializePositionId`) ignores it.
 export type MarkOpId = Stamp;
 export type MarkAction = "add" | "remove";
+/** One mark change a document holds: a mark of `type` added over, or removed from, the text
+ *  between two anchors. A host that reads who changed what walks `doc.markOps` with
+ *  `retiredSet` and `isLiveClaim`. */
 export interface MarkOp {
+  /** The change's name: its writer's id, with its clock. */
   readonly id: MarkOpId;
+  /** The mark's (or block attribute's) name. */
   readonly type: string;
+  /** Whether it puts the mark on or takes it off. */
   readonly action: MarkAction;
+  /** Where it starts. */
   readonly start: Anchor;
+  /** Where it ends. */
   readonly end: Anchor;
+  /** The mark's value, for a mark that has one. */
   readonly value?: unknown;
   // Retirement by name. Present ⇒ this remove RETIRES the op it names and does not
   // compete in the (type, start, end) key. Absent ⇒ legacy key-form: an LWW competitor within
   // the key, semantics frozen exactly as they were. Both forms are readable forever.
+  /** On a remove: the change it takes back, by name. */
   readonly target?: MarkOpId;
 }
 
@@ -31,6 +41,8 @@ export interface MarkOp {
 // mechanism extended one clause: positions die by name (livenessId), and now claims do too.
 // Keyed by the SERIALIZED id because PositionId is a structural object and Set uses reference
 // identity.
+/** The changes `ops` take back by name (each remove's `target`), as serialized ids: pass it to
+ *  `isLiveClaim`. */
 export const retiredSet = (ops: readonly MarkOp[]): ReadonlySet<string> => {
   const out = new Set<string>();
   for (const op of ops) {
@@ -43,6 +55,8 @@ export const retiredSet = (ops: readonly MarkOp[]): ReadonlySet<string> => {
 // layout alike. An op is a live claim iff it is not itself an id-form remove (those are
 // retirements, never claims) and no remove has named it. Keeping this in ONE place is what
 // makes the "every reader updates together" requirement reviewable.
+/** Whether `op` still claims its mark: it is not itself a remove that takes a change back, and no
+ *  change in `retired` (from `retiredSet`) takes it back. */
 export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean => {
   if (op.action === "remove" && op.target !== undefined) return false;
   return !retired.has(serializePositionId(op.id));

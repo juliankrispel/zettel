@@ -1,11 +1,15 @@
 import { pidEquals, project, type BlockNode, type ChildNode, type Doc, type PositionId, type Schema } from "@zettel/editor";
 
+/** The kinds of list the kit tells apart: bulleted, numbered, and task (checkbox) lists. */
 export type ListFamily = "bullet" | "ordered" | "task";
 
 // A task item is one whose `checked` attribute holds a boolean; any other stored value reads as
 // no checkbox at all.
 const isTaskItem = (item: BlockNode): boolean => typeof item.attrs?.["checked"] === "boolean";
 
+/** The family of list `block` is: `"ordered"` for an ordered list; for a list, `"task"` when every
+ *  item holds a boolean `checked`, `"bullet"` when none does or it has no items. Null for a list
+ *  that mixes the two, and for a block that is no list. */
 export const listFamilyOf = (block: BlockNode): ListFamily | null => {
   if (block.blockType === "ordered-list") return "ordered";
   if (block.blockType !== "list") return null;
@@ -33,8 +37,11 @@ const siblingContext = (
   return null;
 };
 
+/** The lists of one family drawn next to a block, as `adjacentCompatibleLists` finds them. */
 export interface AdjacentCompatibleLists {
+  /** The list just before the block, when it is of the family; else null. */
   readonly previous: PositionId | null;
+  /** The lists of the family that follow the block in an unbroken run, in order. */
   readonly following: readonly PositionId[];
 }
 

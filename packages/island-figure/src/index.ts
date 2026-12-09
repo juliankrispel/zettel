@@ -25,7 +25,8 @@ const isImageWidth = (width: number | undefined): width is number =>
 const MEDIA: SlotId = "media";
 const CAPTION: SlotId = "caption";
 
-// A figure has a read-only media doc and an editable caption.
+/** A figure island run at `id`: `media` is drawn read-only and `caption` is its one editable
+ *  region. A host inserts it with a splice. */
 export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRun => ({
   kind: "island",
   id,
@@ -175,9 +176,9 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   return el;
 };
 
-// The figure a host lists in `views` and its schema declares. Its one attribute, `width`, is a
-// mark on its position, written with `setIslandAttr`. It claims a pasted `<img>`, or a
-// `<figure>` holding one, whose source is an asset; the `<figcaption>` becomes its caption.
+/** The figure a host lists in `views` and its schema declares. Its one attribute, `width`, is a
+ *  mark on its position, written with `setIslandAttr`. It claims a pasted `<img>`, or a
+ *  `<figure>` holding one, whose source is an asset; the `<figcaption>` becomes its caption. */
 export const figure = view(definition, renderFigure, {
   fromHtml: (el) => {
     const image = el.tagName === "IMG" ? el : el.tagName === "FIGURE" ? el.querySelector("img") : null;

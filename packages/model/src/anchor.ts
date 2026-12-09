@@ -3,7 +3,14 @@ import { positionCount, positionIdAt, offsetOf, isDeleted, type Doc } from "./do
 
 export type Bias = "before" | "after";
 export type AnchorRef = PositionId | "doc-start" | "doc-end";
-export interface Anchor { readonly ref: AnchorRef; readonly bias: Bias }
+/** A place between positions, held by a position's id so it survives edits around it, as a mark's
+ *  ends are. A host reads one off a `MarkOp` and turns it into an offset with `resolveAnchor`. */
+export interface Anchor {
+  /** The position it is held by, or the document's start or end. */
+  readonly ref: AnchorRef;
+  /** `"before"`: just before `ref`; `"after"`: just after it. */
+  readonly bias: Bias;
+}
 
 export const anchorAt = (doc: Doc, offset: number, bias: Bias): Anchor => {
   if (bias === "after") return offset === 0 ? { ref: "doc-start", bias } : { ref: positionIdAt(doc, offset - 1), bias };
@@ -13,6 +20,8 @@ export const anchorAt = (doc: Doc, offset: number, bias: Bias): Anchor => {
 // Exact re-anchoring, enabled by tombstones: every ref that was ever in this
 // doc is still present (dead or alive), so offsetOf never returns null for an
 // in-doc anchor.
+/** The offset in `doc` an anchor stands at now. An anchor held by a deleted position stands where
+ *  that position was; one held by a position `doc` has never had stands at the document's end. */
 export const resolveAnchor = (doc: Doc, a: Anchor): number => {
   if (a.ref === "doc-start") return 0;
   if (a.ref === "doc-end") return positionCount(doc);

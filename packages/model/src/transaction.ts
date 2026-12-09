@@ -10,8 +10,26 @@ import type { SkipSink } from "./skip.js";
 
 // `clock` is the transaction's Lamport clock. It decides a last-writer-wins race before the
 // writer's name does; absent reads as 0, so a clockless transaction behaves as it always has.
-export interface TxMeta { readonly origin: string; readonly peer: PeerId; readonly undoGroup?: string; readonly clock?: number }
-export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
+/** Who made a transaction, and how. */
+export interface TxMeta {
+  /** What made it, in a word (`"user"`, `"paste"`, a host's own). */
+  readonly origin: string;
+  /** The peer that made it. */
+  readonly peer: PeerId;
+  /** The undo step it belongs to: consecutive transactions of one group undo as one step. Absent,
+   *  it is a step of its own. */
+  readonly undoGroup?: string;
+  /** Its Lamport clock; absent reads as 0. */
+  readonly clock?: number;
+}
+/** One change an editor commits: its ops, applied together, and who made it. A host sends it to
+ *  other editors (`encodeTransaction`), which apply it with `applyExternal`. */
+export interface Transaction {
+  /** The changes, in order. */
+  readonly ops: readonly Op[];
+  /** Who made it, and how. */
+  readonly meta: TxMeta;
+}
 
 export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 

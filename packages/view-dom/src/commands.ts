@@ -6,16 +6,24 @@ import type { View } from "./islands/island-view.js";
 export type Command = (state: EditorState) => Edit | null;
 
 /** What a paste carries: its plain text and its HTML, each "" when the clipboard holds none. */
-export interface Clipboard { readonly text: string; readonly html: string }
+export interface Clipboard {
+  /** The plain text. */
+  readonly text: string;
+  /** The HTML. */
+  readonly html: string;
+}
 /** What a host lists to handle a paste, asked as a command is: null passes to the next. */
 export type PasteHandler = (clipboard: Clipboard, state: EditorState) => Edit | null;
 
 /** What a command is handed: one surface's document, read at the moment the key arrived. */
 export interface EditorState {
+  /** The document. */
   readonly doc: Doc;
+  /** The schema it is read by. */
   readonly schema: Schema;
   /** The views this surface draws and reads with. */
   readonly views: readonly View[];
+  /** The selection, by drawn block and offset. */
   readonly selection: EditorSelection;
   /** A handle for a block the surface draws; undefined for any other id, a hidden block's included. */
   block(id: PositionId): BlockHandle | undefined;
@@ -38,11 +46,17 @@ export interface EditorState {
  *  draws it, which can differ from where it is stored; a container the reading made up to repair
  *  the document has no id and is skipped. */
 export interface BlockHandle {
+  /** The block's id. */
   readonly id: PositionId;
+  /** Its type, as its definition names it. */
   readonly type: string;
+  /** The attributes its type declares that it carries with a value that fits; `attrsOf` types them. */
   readonly attrs: AttrValues<AttrTypes>;
+  /** Its own text, children's excluded. */
   readonly text: string;
+  /** How many positions its text holds. */
   readonly length: number;
+  /** Whether its text is empty; it may still have children. */
   readonly isEmpty: boolean;
   /** The block it is drawn inside; undefined at the top level. */
   readonly parent: BlockHandle | undefined;
@@ -63,7 +77,13 @@ export const attrsOf = <A extends AttrTypes>(node: BlockNode | BlockHandle, def:
   return out as AttrValues<A>;
 };
 
-export interface Point { readonly block: BlockHandle; readonly offset: number }
+/** One end of a selected range: a block and a position in its text. */
+export interface Point {
+  /** The block. */
+  readonly block: BlockHandle;
+  /** Positions from the start of its text. */
+  readonly offset: number;
+}
 /** `start`/`end` are the range in document order; `anchor`/`focus` are the same two points as the
  *  user selected them, which is what a command passes back to keep the direction. A selected
  *  island is the one position at `offset` of `block`. */
@@ -74,7 +94,12 @@ export type EditorSelection =
 
 /** A place in the document after an edit, named by block so it can name a block the edit's ops
  *  moved. `offset` counts positions in that block. */
-export interface EditPoint { readonly block: PositionId; readonly offset: number }
+export interface EditPoint {
+  /** The block's id. */
+  readonly block: PositionId;
+  /** Positions from the start of its text. */
+  readonly offset: number;
+}
 
 /** What a command asks for. Ops are one undo step, and `selection` is where the selection goes
  *  after them, a caret when `focus` is omitted. With `selection` omitted, each end of the
@@ -89,12 +114,19 @@ export interface EditPoint { readonly block: PositionId; readonly offset: number
  *  one the text would carry from its neighbours. `toggleMark` builds the set from what typed text
  *  would carry, so it changes only its one mark. Moving the selection drops the armed set. */
 export interface Edit {
+  /** The changes, applied as one undo step. */
   readonly ops?: readonly Op[];
+  /** Where the selection goes after them; a caret at `anchor` when `focus` is omitted. */
   readonly selection?: { readonly anchor: EditPoint; readonly focus?: EditPoint };
+  /** The value-less marks the next typed text carries, when there are neither ops nor a selection. */
   readonly nextMarks?: ReadonlySet<string>;
 }
 
-export interface Keymap { readonly bindings: Readonly<Record<string, readonly Command[]>> }
+/** Keys bound to commands, as `keymap` makes them; a host lists keymaps in `createEditor`'s `keys`. */
+export interface Keymap {
+  /** Each key, in its one spelling, and its commands in the order they are asked. */
+  readonly bindings: Readonly<Record<string, readonly Command[]>>;
+}
 
 const MODIFIERS = ["Mod", "Alt", "Shift"] as const;
 

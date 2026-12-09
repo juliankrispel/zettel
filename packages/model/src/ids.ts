@@ -1,8 +1,17 @@
 export type PeerId = string;
-export interface PositionId { readonly peer: PeerId; readonly counter: number }
+/** The identity of one position (a block, a character, an island), stable across edits and peers.
+ *  A host names blocks and points by it, and compares two with `pidEquals`, never `===`. */
+export interface PositionId {
+  /** The peer that made the position. */
+  readonly peer: PeerId;
+  /** Its number among that peer's ids. */
+  readonly counter: number;
+}
 
 export const pid = (peer: PeerId, counter: number): PositionId => ({ peer, counter });
 
+/** Whether `a` and `b` name the same position: same peer, same counter. A stamp's clock is not
+ *  compared. */
 export const pidEquals = (a: PositionId, b: PositionId): boolean =>
   a.peer === b.peer && a.counter === b.counter;
 
@@ -14,10 +23,9 @@ export const pidCompare = (a: PositionId, b: PositionId): number =>
 export const rankCompare = (a: PositionId, b: PositionId): number =>
   a.counter - b.counter || (a.peer < b.peer ? -1 : a.peer > b.peer ? 1 : 0);
 
-// A stamp is a position id carrying a Lamport clock. The clock decides a
-// last-writer-wins race before the writer's name does; identity (`pidEquals`,
-// `serializePositionId`) ignores it. A clock of 0 is the same as no clock, so the
-// key is omitted rather than written as 0.
+// A clock of 0 is the same as no clock, so the key is omitted rather than written as 0.
+/** A position id carrying a Lamport clock, which names a change: the clock decides which of two
+ *  concurrent changes wins before the writer's name does. Identity (`pidEquals`) ignores it. */
 export type Stamp = PositionId & { readonly clock?: number };
 
 // A clock arrives from peers, so every read of one goes through here: a clock is a non-negative
@@ -48,6 +56,8 @@ export const withClock = <T extends PositionId>(id: T, clock: number | undefined
   return bare as T & Stamp;
 };
 
+/** Orders two stamps as a race between their changes is decided: by clock (an invalid or absent
+ *  clock reads as 0), then by peer name, then counter. Negative when `a` loses to `b`. */
 export const stampCompare = (a: Stamp, b: Stamp): number =>
   clockOf(a) - clockOf(b) || pidCompare(a, b);
 
@@ -58,6 +68,7 @@ export const stampEquals = (a: Stamp | undefined, b: Stamp | undefined): boolean
 
 /** Mints the position ids of one peer, `peer`. */
 export interface Allocator {
+  /** The peer whose ids it mints. */
   readonly peer: PeerId;
   /** `n` new ids of `peer`. */
   alloc(n: number): PositionId[];

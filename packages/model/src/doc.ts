@@ -8,7 +8,10 @@ import type { RunStore } from "./store.js";
  *  gets one from `editor.doc`, `deserialize` or `docFrom` and reads it with `project`, `serialize`
  *  or `toMarkdown`; a document never changes, and each edit makes a new one. */
 export interface Doc {
+  /** Its positions, live and deleted, in document order. */
   readonly store: RunStore;
+  /** Every mark change it holds, retired ones included: a mark's value is read by folding them,
+   *  so the last in the list need not be the one that wins. */
   readonly markOps: readonly MarkOp[];
 }
 

@@ -3,11 +3,16 @@
 import type { Bias } from "./anchor.js";
 import type { MarkTypeConfig } from "./marks.js";
 
+/** The type a definition declares for one attribute: a string, a finite number, a boolean, or one
+ *  of a list of values (an enum). */
 export type AttrType = "string" | "number" | "boolean" | readonly (string | number | boolean)[];
 /** What a definition declares, name by name, and the values that fit it: an enum declares its members. */
 export type AttrTypes = Readonly<Record<string, AttrType>>;
+/** The values that fit `T`: `"number"` is `number`, an enum its members. */
 export type AttrValue<T extends AttrType> =
   T extends "string" ? string : T extends "number" ? number : T extends "boolean" ? boolean : T extends readonly (infer M)[] ? M : never;
+/** Attributes as a definition declaring `A` types them, each optional: what a view's `draw` and
+ *  `attrsOf` hand a host. */
 export type AttrValues<A extends AttrTypes> = { readonly [K in keyof A]?: AttrValue<A[K]> };
 
 // Each definition remembers what it declares: `defineBlock("p")` is a `BlockDef<{}>`, and
@@ -15,24 +20,57 @@ export type AttrValues<A extends AttrTypes> = { readonly [K in keyof A]?: AttrVa
 // any definition of the kind.
 /** A block type, as `defineBlock` makes it. `BlockDef` alone holds any block type. */
 export interface BlockDef<A extends AttrTypes = AttrTypes> {
-  readonly kind: "block"; readonly name: string;
+  /** Tells it from the other definitions. */
+  readonly kind: "block";
+  /** The block type's name, as documents store it. */
+  readonly name: string;
+  /** A group it belongs to: another block's `contains` can name the group to allow all its members. */
   readonly group?: string;
+  /** Whether it holds text of its own; a container (a list, say) does not. */
   readonly text: boolean;
   /** Set when its text holds line breaks: Enter adds one there rather than splitting the block. */
   readonly multiline?: true;
+  /** The blocks and groups it may hold. In a schema's `block()`, groups are already resolved to
+   *  their blocks. */
   readonly contains: readonly string[];
+  /** The attributes it declares, and their types. */
   readonly attrs: A;
+  /** The block it belongs inside: one found elsewhere is wrapped in one when read. */
   readonly defaultContainer?: string;
 }
 /** A mark, as `defineMark` makes it. `MarkDef` alone holds any mark. */
 export interface MarkDef<V extends "string" | "number" | "boolean" | undefined = "string" | "number" | "boolean" | undefined> {
-  readonly kind: "mark"; readonly name: string; readonly expands: boolean; readonly value?: V;
+  /** Tells it from the other definitions. */
+  readonly kind: "mark";
+  /** The mark's name, as documents store it. */
+  readonly name: string;
+  /** Whether text typed at its end gets it too (bold does; a link does not). */
+  readonly expands: boolean;
+  /** The type of its value; a mark without one is on or off. */
+  readonly value?: V;
 }
 /** An inline object type, as `defineInlineObject` makes it. `InlineObjectDef` alone holds any. */
-export interface InlineObjectDef<P extends AttrTypes = AttrTypes> { readonly kind: "inline-object"; readonly name: string; readonly props: P }
+export interface InlineObjectDef<P extends AttrTypes = AttrTypes> {
+  /** Tells it from the other definitions. */
+  readonly kind: "inline-object";
+  /** The type's name, as documents store it. */
+  readonly name: string;
+  /** The props it declares, and their types. */
+  readonly props: P;
+}
 /** An island type, as `defineIsland` makes it. `IslandDef` alone holds any. */
-export interface IslandDef<A extends AttrTypes = AttrTypes> { readonly kind: "island"; readonly name: string; readonly attrs: A }
+export interface IslandDef<A extends AttrTypes = AttrTypes> {
+  /** Tells it from the other definitions. */
+  readonly kind: "island";
+  /** The type's name, as documents store it. */
+  readonly name: string;
+  /** The attributes it declares, and their types. */
+  readonly attrs: A;
+}
+/** Any one definition: a block, mark, inline object or island type. */
 export type Definition = BlockDef | MarkDef | InlineObjectDef | IslandDef;
+/** Definitions, in lists nested as deep as a host likes: what `createSchema`'s `use` and a
+ *  vocabulary's `definitions` take. */
 export type Definitions = Definition | readonly Definitions[];
 
 const deepFreeze = <T>(v: T): T => {
@@ -87,6 +125,8 @@ export const defineIsland = <const A extends AttrTypes = {}>(name: string, spec:
 
 // Names the model itself writes; a host vocabulary may not reuse them.
 export const RESERVED_MARKS: ReadonlySet<string> = new Set(["blockType", "parent", "class"]);
+/** The name of the top level, where a block with no parent sits: `canContain(ROOT, type)` says
+ *  whether a block may stand there. No block, mark or group may be named it. */
 export const ROOT = "root";
 
 type BlockSpec = Omit<BlockDef, "kind" | "name">;
@@ -98,16 +138,34 @@ export interface SchemaData {
   readonly inlineObjects: Readonly<Record<string, { props: Readonly<Record<string, AttrType>> }>>;
   readonly islands: Readonly<Record<string, { attrs: Readonly<Record<string, AttrType>> }>>;
 }
+/** The rules a document is read and edited by: its block, mark, inline object and island types,
+ *  and which blocks may hold which. A host gets one from `schemaOf` or `editor.schema` and passes
+ *  it to `project` and `toMarkdown`. */
 export interface Schema {
-  readonly name: string; readonly version: number; readonly textBlock: string;
+  /** The name it was made with. */
+  readonly name: string;
+  /** The version it was made with. */
+  readonly version: number;
+  /** The block an empty document starts with and a plain split makes. */
+  readonly textBlock: string;
+  /** Everything it declares, as plain data. */
   readonly data: SchemaData;
+  /** Whether it declares a block type named `type`. */
   knowsBlock(type: string): boolean;
+  /** The block type named `type`, its `contains` resolved to block names; undefined when it
+   *  declares none. */
   block(type: string): BlockDef | undefined;
+  /** The mark named `name`; undefined when it declares none. */
   mark(name: string): MarkDef | undefined;
+  /** Whether a block of `childType` may sit inside one of `parentType` (`ROOT` for the top level). */
   canContain(parentType: string, childType: string): boolean;
+  /** The container a block of `childType` belongs inside; undefined when it names none. */
   defaultContainerOf(childType: string): string | undefined;
+  /** The attribute names `blockType` declares, in declared order; none for an unknown type. */
   attrNamesOf(blockType: string): readonly string[];
+  /** Whether some block or island type declares an attribute named `name`. */
   isAttr(name: string): boolean;
+  /** Which way a mark of `name`'s ends lean, so whether text typed at an edge gets it. */
   markBias(name: string): MarkTypeConfig;
 }
 
@@ -142,6 +200,11 @@ const sameType = (a: AttrType, b: AttrType): boolean =>
 // Records keyed by author-supplied names must not inherit from Object.prototype.
 const record = <V>(): Record<string, V> => Object.create(null) as Record<string, V>;
 
+/** A schema named `name` at `version`, declaring the definitions in `use`, with `textBlock` as its
+ *  text block. Throws for two definitions of one name, a reserved name, a `contains` or `root`
+ *  naming no block or group, a text block that holds no text or may not stand at the top level,
+ *  a default container that cannot hold its block, and an attribute that is also a mark or is
+ *  declared with two types. A host with a vocabulary calls `schemaOf` instead. */
 export const createSchema = (spec: {
   name: string; version: number; textBlock: string;
   /**

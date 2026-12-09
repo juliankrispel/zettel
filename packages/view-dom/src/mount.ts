@@ -27,8 +27,11 @@ export type { CommitOrigin } from "@zettel/editor-core";
  *  `backward` when it was made from its end. A host passes one as `dispatch`'s `select` to say
  *  where the selection goes after an op. */
 export interface Sel {
+  /** The offset where it starts. */
   lo: number;
+  /** The offset where it ends; `lo` for a caret. */
   hi: number;
+  /** Set when it was made from its end. */
   backward?: boolean;
 }
 // A binding's caret-restoration seam: the ONE host + writeSelection an undo
@@ -61,9 +64,13 @@ interface UndoUnit {
  *  `path`, or an island's slot (a table cell, say), whose document `path` names. Read it where a
  *  selection inside a slot counts; `selectionOffsets()` answers null there instead. */
 export interface ActiveSelection {
+  /** The offset where it starts. */
   readonly from: number;
+  /** The offset where it ends; `from` for a caret. */
   readonly to: number;
+  /** Set when it was made from its end. */
   readonly backward?: boolean;
+  /** The slot whose document holds it; empty for the outer document. */
   readonly path: Path;
 }
 
