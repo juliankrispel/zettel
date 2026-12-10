@@ -711,6 +711,24 @@ test("regression: a cycle-forming indent (A->B, then B->A) on markers in unedite
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
 });
 
+// A chunk with no live content feeds no block, so reviving the marker it holds changes a chunk
+// that last pass's block index says nothing about. The block that owned the text after it (here
+// the implicit one before the first marker) must still be re-walked: the revived marker takes that
+// text. Found by the deep differential arm (a scatter revive) on 2026-12-10.
+test("regression: reviving a marker alone in its chunk takes the clean text after it", () => {
+  const M = pid("b", 0);
+  // A 64-position text run does not fit beside the marker, so the marker gets a leaf to itself.
+  let d: Doc = makeDoc([marker(M, "paragraph"), text(pid("b", 1), "x".repeat(64)), marker(pid("b", 65), "paragraph"), text(pid("b", 66), "y".repeat(10))], sumTree);
+  expect([...d.store.chunks()][0]!.runs, "fixture check: the marker is alone in its chunk").toEqual([marker(M, "paragraph")]);
+  const p = projector();
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("del", 0))); // its text joins the implicit block
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  d = applyOp(d, revive(d, [M], pid("rev", 0)));
+  expect([...d.store.chunks()][0]!.liveLength, "fixture check: the revived chunk holds only the marker").toBe(1);
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
 test("regression: an orphan-chain (A->B->ghost) matches fresh project", () => {
   const p = projector();
   let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);

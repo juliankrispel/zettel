@@ -1142,8 +1142,11 @@ export const projector = (schema: Schema): Projector => {
       const replaced = new Set<string>();
       for (const id of dirty) for (const k of blocksOfChunk.get(id) ?? []) replaced.add(k);
       for (const id of gone) for (const k of blocksOfChunk.get(id) ?? []) replaced.add(k);
+      // The block that owns a dirty chunk's start: the owner of its leading segment, or, for a
+      // chunk that fed no block last pass (one with no live content, or a new id), the block that
+      // owned the text after it, which a marker revived or inserted there takes.
       for (const c of dirtyChunks) {
-        if (cache.get(c.id)!.segments.leading.length === 0) continue;
+        if (cache.get(c.id)!.segments.leading.length === 0 && (blocksOfChunk.get(c.id)?.length ?? 0) > 0) continue;
         const k = blockKey(doc.store.blockAt(c.lo) ?? IMPLICIT);
         if (blockCache.has(k)) replaced.add(k);
       }
