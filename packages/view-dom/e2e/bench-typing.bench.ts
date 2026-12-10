@@ -171,19 +171,23 @@ test("breakdown and CPU profiles", async ({ page }) => {
   const events = await traceKeystrokes(page, cdp, traced);
   report["breakdown20k"] = breakdown(events, traced);
   console.log(JSON.stringify(round(report["breakdown20k"])));
-  // CPU profiles of the same scenario at each size.
-  for (const n of SIZES) {
+  // CPU profiles of the same scenario at each size, then of Enter and of a Backspace join in the
+  // middle at 20,000 blocks. Each profile spans exactly the MEASURED keystrokes.
+  const profiled = async (n: number, kind: Kind, file: string, label: string): Promise<void> => {
     await open(page, n);
-    await keystrokes(page, "type", "middle", WARMUP);
+    await keystrokes(page, kind, "middle", WARMUP);
     await cdp.send("Profiler.enable");
     await cdp.send("Profiler.setSamplingInterval", { interval: 50 });
     await cdp.send("Profiler.start");
-    const samples = await keystrokes(page, "type", "middle", MEASURED, WARMUP);
+    const samples = await keystrokes(page, kind, "middle", MEASURED, WARMUP);
     const { profile } = await cdp.send("Profiler.stop");
     await cdp.send("Profiler.disable");
-    writeFileSync(`${OUT}/profile-${n}.cpuprofile`, JSON.stringify(profile));
-    report[`profiled${n}`] = round(summary(samples));
-  }
+    writeFileSync(`${OUT}/${file}.cpuprofile`, JSON.stringify(profile));
+    report[label] = round(summary(samples));
+  };
+  for (const n of SIZES) await profiled(n, "type", `profile-${n}`, `profiled${n}`);
+  await profiled(20_000, "enter", "profile-enter-20000", "profiledEnter20000");
+  await profiled(20_000, "join", "profile-join-20000", "profiledJoin20000");
   // A rough phone proxy: the 20,000-block typing scenario with the CPU throttled 4x.
   await open(page, 20_000);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
