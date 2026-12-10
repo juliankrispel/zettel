@@ -1274,16 +1274,18 @@ export const mount = (
       if (currentCaret() !== pendingExpectedCaret) clearPending();
     };
 
-    const writeCaret = (offset: number): void => {
+    // Writes the caret at `offset` and returns the DOM point it resolved, for a caller that needs it too.
+    const writeCaret = (offset: number): { node: Node; offset: number } => {
       const doc = ctx.getDoc();
       const p = offsetToDomPoint(doc, map, offset);
       const s = window.getSelection();
-      if (!s) return;
+      if (!s) return p;
       const r = document.createRange();
       r.setStart(p.node, p.offset);
       r.collapse(true);
       s.removeAllRanges();
       s.addRange(r);
+      return p;
     };
 
     // Restores a FULL Sel -- collapsed (a caret, via writeCaret) or a real
@@ -2430,7 +2432,7 @@ export const mount = (
       // for this synchronous loop and is deferred to a later slice once
       // async/concurrent editing is in play.)
       const clamped = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
-      writeCaret(clamped);
+      const caret = writeCaret(clamped);
 
       // View-side selection snapshot: mirror History's undo unit here,
       // in the view -- the engine's Doc/Transaction/History carry no caret
@@ -2456,7 +2458,7 @@ export const mount = (
       else {
         lastGroup = group;
         lastCaretAfter = clamped;
-        lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
+        lastBlock = blockKeyOf(caret.node); // the point writeCaret resolved: same offset, doc and map
       }
       });
     };
