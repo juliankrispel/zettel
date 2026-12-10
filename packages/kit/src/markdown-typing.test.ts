@@ -332,7 +332,7 @@ test("Enter in a host multiline block on a fence and a line adds a newline and c
   expect(shape()).toBe('verse "```js\nfoo\n"');
 });
 
-test.each(["```js", "#", "-", ">", "1.", "[ ]"])("%j and a space in a host multiline block is typed as it is", (trigger) => {
+test.each(["```js", "#", "-", ">", "1.", "[ ]", "`x`"])("%j and a space in a host multiline block is typed as it is", (trigger) => {
   verse(trigger);
   caret(trigger.length);
   input("insertText", " ");

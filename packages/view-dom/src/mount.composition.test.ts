@@ -418,6 +418,38 @@ for (const [where, at, composed, after] of [
   });
 }
 
+// Shift+Enter mid-composition in a block declared multiline takes a line: the composed text is
+// committed first, and the newline lands after it.
+test("core with no keys: Shift+Enter mid-composition in a code block keeps the composed text and adds a line after it", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "code"), text(pid("a", 1), "hi")), { peer: "v", keys: [] });
+  const block = root.querySelector("[data-z]")!;
+  const t = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode() as Text;
+  putCaret(t, 1);
+  block.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  t.textContent = "hあi";
+  putCaret(t, 2);
+  const e = new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true, bubbles: true });
+  block.dispatchEvent(e);
+  const during = [e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()];
+  block.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
+  expect([during, materialize(handle.getDoc())]).toEqual([[true, " hあ\ni", false], " hあ\ni"]);
+});
+
+// A Shift+Enter in a paragraph, its composition at the paragraph's end, with a code block after it:
+// the DOM's offset is past the paragraph's text in the model, and must not land a line in the code.
+test("Shift+Enter at the end of a composing paragraph, before a code block, changes nothing and leaves the composition open", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"), marker(pid("c", 0), "code"), text(pid("c", 1), "xy")), { peer: "v", keys: [] });
+  const before = materialize(handle.getDoc());
+  const para = root.querySelector("p")!;
+  putCaret(para.firstChild!, 2);
+  para.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  para.firstChild!.textContent = "hiあ";
+  putCaret(para.firstChild!, 3);
+  const e = new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true, bubbles: true });
+  para.dispatchEvent(e);
+  expect([e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()]).toEqual([true, before, true]);
+});
+
 // A Shift+Enter the surface refuses (a paragraph holds no line break) commits nothing and leaves
 // the composition open, even with a command bound to Shift-Enter; compositionend then commits.
 test("Shift+Enter in a paragraph mid-composition neither commits nor ends the composition, nor asks Shift-Enter", () => {

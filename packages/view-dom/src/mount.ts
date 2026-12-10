@@ -2102,6 +2102,15 @@ export const mount = (
         endComposition();
         flushedEnters++;
       }
+      // Still composing: a Shift+Enter in a block that holds no line break, refused as the
+      // `!intent` arm below refuses it, but here, before any offset is read against a model the
+      // composition has moved past (one read past this block's end lands in the next block).
+      if (enterKey !== undefined && gate.composing()) {
+        e.preventDefault();
+        bailed++;
+        opts?.onSkip?.({ code: "unsupported-input", detail: `beforeinput inputType "${e.inputType}" is not modelled by this surface; the gesture was cancelled` });
+        return;
+      }
       const doc = ctx.getDoc();
       // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
       // source -- it's the browser's own account of what DOM span this edit
