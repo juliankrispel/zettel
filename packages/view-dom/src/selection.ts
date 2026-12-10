@@ -15,13 +15,8 @@ const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
   return m + 1;
 };
 
-// Find the block that owns `node`. map.blocks iterates in the same order
-// render.ts inserted entries: post-order (every child block is set into the
-// map before its parent — see render.ts's renderBlock, which recurses into
-// b.children and only calls map.blocks.set(el, ...) afterward). That means a
-// deeper (nested) block's entry is always visited before any of its
-// ancestors', so the first entry whose own inlines directly contain `node`
-// is necessarily the deepest match — no extra depth-tracking needed here.
+// Find the block that owns `node`: the deepest block element above it that claims it, read
+// by walking up its ancestors, so the cost is its depth and not the blocks before it.
 //
 // Exported: reused directly by mount.ts's
 // onCompositionEnd to resolve the composing block WITHOUT a second DOM-node ->
@@ -33,9 +28,9 @@ export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry:
   // `node` IS a registered block element (not one of ITS OWN recorded inline
   // nodes, and not necessarily addressed via any inline content at all --
   // e.g. a leaf block's <li> itself, or a container's <ul>). Resolve to it
-  // directly. This must run BEFORE the containment scan below: for a block
+  // directly. This must run BEFORE the ancestor walk below: for a block
   // with non-empty own inlines that's nested under a container ancestor
-  // (whose own inlines are empty), the scan's `direct` check fails on the
+  // (whose own inlines are empty), the walk's `direct` check fails on the
   // block's OWN entry (node is the element, not one of its recorded text
   // nodes) and falls through to match the ANCESTOR's entry instead (empty
   // inlines match ANY contained node unconditionally) -- silently resolving
@@ -43,8 +38,13 @@ export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry:
   // first removes the ambiguity entirely, for every registered block
   // (leaf or container), nested or not.
   if (node instanceof HTMLElement && map.blocks.has(node)) return { el: node, entry: map.blocks.get(node)! };
-  for (const [el, entry] of map.blocks) {
-    if (!el.contains(node)) continue;
+  // The blocks containing `node` are its ancestors, so walk up from it, deepest first: the first
+  // that claims it wins, else the nearest.
+  let nearest: { el: HTMLElement; entry: BlockEntry } | undefined;
+  for (let cur: Node | null = node.parentNode; cur !== null; cur = cur.parentNode) {
+    const entry = cur instanceof HTMLElement ? map.blocks.get(cur) : undefined;
+    if (entry === undefined) continue;
+    const el = cur as HTMLElement;
     // A selection can address the mark wrapper itself (e.g. selectNodeContents(link)).
     // Claim its text's block before an empty list container can claim the wrapper.
     const direct = entry.inlines.some((i) => i.node === node || i.node.contains(node) || node.contains(i.node));
@@ -52,12 +52,9 @@ export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry:
     // container whose content lives entirely in child blocks) matches any
     // node it contains that no deeper block already claimed.
     if (direct || entry.inlines.length === 0) return { el, entry };
+    nearest ??= { el, entry };
   }
-  let cur: Node | null = node.parentNode;
-  while (cur) {
-    if (cur instanceof HTMLElement && map.blocks.has(cur)) return { el: cur, entry: map.blocks.get(cur)! };
-    cur = cur.parentNode;
-  }
+  if (nearest !== undefined) return nearest;
   throw new Error("no block for DOM node");
 };
 
@@ -154,49 +151,86 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
   return acc;
 };
 
+// Each map's block elements by marker id, built on the first caret write against that map and
+// rebuilt if the map has gained entries since. A map is rebuilt by every reconcile, so this is one
+// pass over the entries per map, not one offset read per block per caret.
+const byMarker = new WeakMap<OffsetMap, { size: number; els: Map<string, Map<number, HTMLElement>> }>();
+const elementOf = (map: OffsetMap, id: PositionId): HTMLElement | undefined => {
+  let index = byMarker.get(map);
+  if (index === undefined || index.size !== map.blocks.size) {
+    const els = new Map<string, Map<number, HTMLElement>>();
+    for (const [el, entry] of map.blocks) {
+      const { peer, counter } = entry.markerId;
+      let counters = els.get(peer);
+      if (counters === undefined) els.set(peer, counters = new Map());
+      if (!counters.has(counter)) counters.set(counter, el);
+    }
+    index = { size: map.blocks.size, els };
+    byMarker.set(map, index);
+  }
+  return index.els.get(id.peer)?.get(id.counter);
+};
+
 export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { node: Node; offset: number } => {
+  // The block holding `offset` is the last marker strictly before it (a block's content starts one
+  // after its marker, and its end is the next marker's own offset). Found through the store and the
+  // map's marker index; a block the map does not hold, or one that does not cover `offset`, takes
+  // the walk below, which answers exactly as before.
+  const markerId = doc.store.blockAt(offset);
+  const el = markerId === null ? undefined : elementOf(map, markerId);
+  const entry = el === undefined ? undefined : map.blocks.get(el);
+  if (el !== undefined && entry !== undefined) {
+    const point = pointIn(doc, map, el, entry, offset);
+    if (point !== null) return point;
+  }
   for (const [el, entry] of map.blocks) {
-    const start = blockStartOffset(doc, entry.markerId);
-    const len = entry.inlines.reduce((n, i) => n + i.len, 0);
-    if (offset < start || offset > start + len) continue;
-    let rem = offset - start;
-    for (const inl of entry.inlines) {
-      if (rem <= inl.len) {
-        // Islands and inline objects occupy one model position. Keep their caret boundaries
-        // in the parent: a point inside the shell can trap typing in uneditable content.
-        if (
-          inl.node instanceof HTMLElement &&
-          (inl.node.hasAttribute("data-z-island") || inl.node.getAttribute("contenteditable") === "false") &&
-          inl.node.parentNode === el
-        ) {
-          const childIndex = Array.from(el.childNodes).indexOf(inl.node);
-          if (childIndex !== -1) return { node: el, offset: childIndex + (rem === inl.len ? 1 : 0) };
-        }
-        return { node: inl.node, offset: rem };
-      }
-      rem -= inl.len;
-    }
-    // Empty block (no inline content: a <br>-filler leaf, or a container
-    // whose content is entirely in child blocks): land on a node that is
-    // actually part of the rendered tree -- returning a freshly-created
-    // detached text node here would not be a usable Selection endpoint and
-    // would break the round-trip contract.
-    //
-    // An own filler is already a real caret line, even when child blocks follow it.
-    const host = hostOf(el);
-    if (fillerOf(el) !== undefined) return { node: host, offset: 0 };
-    if (host !== el) return { node: host, offset: 0 };
-    // Container boundary: descend to the deepest first-descendant leaf and land
-    // on its text node (a bare container element is a poor endpoint).
-    let cur: HTMLElement = el;
-    for (;;) {
-      const firstChild = Array.from(cur.children).find((c) => map.blocks.has(c as HTMLElement)) as HTMLElement | undefined;
-      if (!firstChild) break;
-      cur = firstChild;
-    }
-    const leafEntry = map.blocks.get(cur);
-    if (leafEntry && leafEntry.inlines.length > 0) return { node: leafEntry.inlines[0]!.node, offset: 0 };
-    return { node: cur, offset: 0 }; // empty leaf (<br> filler, or no filler at all): the element itself is a valid endpoint
+    const point = pointIn(doc, map, el, entry, offset);
+    if (point !== null) return point;
   }
   throw new Error(`offset ${offset} maps to no block`);
+};
+
+// The DOM point for `offset` in the block `el`, or null when the block does not cover it.
+const pointIn = (doc: Doc, map: OffsetMap, el: HTMLElement, entry: BlockEntry, offset: number): { node: Node; offset: number } | null => {
+  const start = blockStartOffset(doc, entry.markerId);
+  const len = entry.inlines.reduce((n, i) => n + i.len, 0);
+  if (offset < start || offset > start + len) return null;
+  let rem = offset - start;
+  for (const inl of entry.inlines) {
+    if (rem <= inl.len) {
+      // Islands and inline objects occupy one model position. Keep their caret boundaries
+      // in the parent: a point inside the shell can trap typing in uneditable content.
+      if (
+        inl.node instanceof HTMLElement &&
+        (inl.node.hasAttribute("data-z-island") || inl.node.getAttribute("contenteditable") === "false") &&
+        inl.node.parentNode === el
+      ) {
+        const childIndex = Array.from(el.childNodes).indexOf(inl.node);
+        if (childIndex !== -1) return { node: el, offset: childIndex + (rem === inl.len ? 1 : 0) };
+      }
+      return { node: inl.node, offset: rem };
+    }
+    rem -= inl.len;
+  }
+  // Empty block (no inline content: a <br>-filler leaf, or a container
+  // whose content is entirely in child blocks): land on a node that is
+  // actually part of the rendered tree -- returning a freshly-created
+  // detached text node here would not be a usable Selection endpoint and
+  // would break the round-trip contract.
+  //
+  // An own filler is already a real caret line, even when child blocks follow it.
+  const host = hostOf(el);
+  if (fillerOf(el) !== undefined) return { node: host, offset: 0 };
+  if (host !== el) return { node: host, offset: 0 };
+  // Container boundary: descend to the deepest first-descendant leaf and land
+  // on its text node (a bare container element is a poor endpoint).
+  let cur: HTMLElement = el;
+  for (;;) {
+    const firstChild = Array.from(cur.children).find((c) => map.blocks.has(c as HTMLElement)) as HTMLElement | undefined;
+    if (!firstChild) break;
+    cur = firstChild;
+  }
+  const leafEntry = map.blocks.get(cur);
+  if (leafEntry && leafEntry.inlines.length > 0) return { node: leafEntry.inlines[0]!.node, offset: 0 };
+  return { node: cur, offset: 0 }; // empty leaf (<br> filler, or no filler at all): the element itself is a valid endpoint
 };
