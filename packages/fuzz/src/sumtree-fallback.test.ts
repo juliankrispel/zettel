@@ -106,8 +106,8 @@ const seamDoc = (): Doc => ({
 
 // LEAF-FULL, and this repo's own realistic prose fixture: marker(1) + text(63) = 64 = LEAF_TARGET
 // exactly, so every block is one full leaf and every insert SPLITS one. Load-bearing here for the
-// opposite reason it is load-bearing in `projector-fallback.test.ts`: there, a leaf split is the
-// known gap that pins the pass-3 fast path open. Here it must stay GREEN — `tryFastSplice` handles
+// reason it is load-bearing in `projector-fallback.test.ts`: there, a leaf split sent pass 3 to its
+// whole-document walk until 2026-12-10, and is now its gate. Here it must stay GREEN — `tryFastSplice` handles
 // overflow itself via `splitBalanced`, so this layer's fast path IS closed under insertion. A gate
 // that only ever ran on records with headroom could not tell the two apart.
 const agedDoc = (): Doc => buildAgedRecord(8);

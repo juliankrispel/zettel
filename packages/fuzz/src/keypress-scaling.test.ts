@@ -6,7 +6,7 @@
 // counters, never wall time, so a regression cannot hide
 // behind a fast machine.
 import { expect, test } from "vitest";
-import { pid, text, marker, apply, tx, spliceAt, turnInto, indent, type Chunk, type Doc, type RunStore, type Schema } from "@zettel/model";
+import { pid, text, marker, apply, tx, spliceAt, turnInto, indent, sumTree, type Chunk, type Doc, type Run, type RunStore, type Schema } from "@zettel/model";
 import { fallbackCollector } from "@zettel/model/testing";
 import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
 import { kitSchema, projector } from "@zettel/test-islands/bound";
@@ -110,6 +110,30 @@ test("a text keystroke reads the contents of the chunks it rebuilds and no other
     return reads.n;
   });
   expect(counts).toEqual([4, 4, 4, 4]); // the one rebuilt chunk: runs twice (its first run, then all), version, live length
+});
+
+// Every block of `buildAgedRecord` is one chunk. A block of 150 characters spans three, so a key
+// typed into its middle chunk rebuilds the block from two clean chunks as well, read from their
+// cached segments: pass 3 never yields the store's chunks, and the counts are the same at every size.
+test("a text keystroke in a block that spans several chunks: the same work at every size", () => {
+  const passes = SIZES.map((n) => {
+    const runs: Run[] = [];
+    for (let i = 0; i < n; i++) runs.push(marker(pid("long", i * 151), "paragraph"), text(pid("long", i * 151 + 1), "x".repeat(150)));
+    let d: Doc = { store: sumTree(runs), markOps: [] };
+    const reads = { n: 0, yielded: 0 };
+    const p = projector();
+    p.project({ ...d, store: countingChunks(d.store, reads) });
+    d = backspace(d, (n >> 1) * 151 + 75);
+    reads.n = 0; reads.yielded = 0;
+    p.project({ ...d, store: countingChunks(d.store, reads) });
+    expect(p.lastStructureDirty()).toBe(false);
+    return { yielded: reads.yielded, reads: reads.n, blocks: p.blockRecomputes(), visits: p.forestVisits() };
+  });
+  expect(passes.map((p) => p.yielded), "chunks yielded by the whole-document walk").toEqual(SIZES.map(() => 0));
+  expect(passes[0]!.blocks, "fixture check: one block rebuilt").toBe(1);
+  for (const of of ["reads", "blocks", "visits"] as const) {
+    expect(new Set(passes.map((p) => p[of])).size, `${of} ${passes.map((p) => p[of]).join(",")}`).toBe(1);
+  }
 });
 
 // Enter, join and a leaf-splitting insert add, remove or re-chunk blocks. Each of them used to send
