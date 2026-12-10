@@ -59,18 +59,18 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 // | `unverified-successor` | pass 1 | O(chunks)             | any pass that cannot trust `changedChunks()`'s single-step delta — today exactly the two below, which is why it never appears alone |
 // | `cold-start`           | pass 3 | O(chunks) + O(blocks) | the first `project()` on a fresh projector |
 // | `foreign-lineage`      | pass 3 | O(chunks) + O(blocks) | a branch / cross-document doc; ALSO any store advanced more than ONE step since the last project — a multi-op transaction or an `applyExternal` batch |
-// | `new-chunk-id`         | pass 3 | O(chunks) + O(blocks) | a leaf split (an insert pushing a leaf past LEAF_TARGET — typing into a full leaf, or a paste) |
-// | `chunk-shape-changed`  | pass 3 | O(chunks) + O(blocks) | a block boundary moved inside a dirty chunk: Enter / marker insert, marker delete, or text inserted before a chunk's opening marker |
-// | `chunk-id-removed`     | pass 3 | O(chunks) + O(blocks) | a sumTree rebuild-first fallback (e.g. a scattered revive) that repacks the tree into fewer leaves, retiring ids; named by the store's `removedChunks()` |
 // | `block-removed`        | pass 4 | O(blocks)             | a marker tombstoned, so a block key present last pass is gone — an ORPHAN risk whose blast radius this cache cannot bound |
 // | `cycle-formed`         | pass 4 | O(blocks)             | an indent making a block its own ancestor |
 // | `cycle-broken`         | pass 4 | O(blocks)             | an indent re-opening a cycle that stood on a previous pass |
 //
-// ONE report per FALLBACK TAKEN — not per pass, and not per cause. The three passes hold three
-// independent fast paths, so a pass that misses two of them reports twice and has paid twice: a
-// cold start is `unverified-successor` (pass 1's delta was unusable) AND `cold-start` (pass 3 had
-// no block caches); deleting a marker is `chunk-shape-changed` (pass 3's boundary moved) AND
-// `block-removed` (pass 4 lost a block key).
+// A leaf split, a moved block boundary (Enter, a marker deleted) and a retired chunk id are not
+// fallbacks: pass 3 re-walks only the changed region (`runRegion`). They were `new-chunk-id`,
+// `chunk-shape-changed` and `chunk-id-removed` until 2026-12-10.
+//
+// ONE report per FALLBACK TAKEN — not per pass, and not per cause. The passes hold independent
+// fast paths, so a pass that misses two of them reports twice and has paid twice: a cold start
+// is `unverified-successor` (pass 1's delta was unusable) AND `cold-start` (pass 3 had no block
+// caches).
 //
 // Collapsing a co-occurring pair into one report was tried and REVERTED: pass 1's report looked
 // redundant because it cannot fire today without pass 3 also falling back, but that coupling is a
@@ -101,9 +101,9 @@ export interface Projector {
   recomputes(): number; // chunks recomputed on the last project() call
   blockRecomputes(): number; // blocks re-assembled on the last project() call
   forestRecomputes(): number; // blocks whose corrected-parent was (re)computed on the last project() call (incremental forest assembly)
-  // Test-only (pass-3 valve): whether the last project() call took the
-  // structural fallback (true) or the O(dirty) fast path (false). Lets the targeted
-  // regressions assert the turnInto case really stays on the fast path.
+  // Test-only: whether the last project() call's pass 3 rebuilt from scratch (true: a cold
+  // start, or the empty caches a foreign or unverified store leaves) or worked from last pass's
+  // caches (false). Lets the targeted regressions assert an edit stays incremental.
   lastStructureDirty(): boolean;
   // Test-only: the last pass's ordered AssembledBlock[] — its object
   // identities are what the clean-block reference-stability regression checks (and
@@ -336,15 +336,15 @@ export const projector = (schema: Schema): Projector => {
   let lastBlockRecomputes = 0;
   let lastStructureDirty = true; // whether the last call took the fallback (test-only)
 
-  // Pass-3 block-sequence valve. The four caches below let a plain text
-  // keystroke rebuild ONLY the dirty blocks' AssembledBlocks (O(dirty)) instead of
-  // re-allocating one per block (O(blocks)); they are rebuilt wholesale on the
-  // structural fallback and patched in place on the fast path.
+  // Pass-3 block caches. They let a keystroke rebuild ONLY the dirty blocks' AssembledBlocks
+  // (O(dirty)) instead of re-allocating one per block (O(blocks)); every pass patches them in
+  // place (a cold start patches empty ones).
   //  - `blockCache`: block key -> the whole (frozen) AssembledBlock, so a clean
   //    block is returned BY REFERENCE (the identity pass 4 will key on). Storing the
   //    whole block, not just its inline, is what makes reference-stability possible.
-  //  - `assembledCache`: last pass's ordered AssembledBlock[] output.
-  //  - `blockIndexByKey`: block key -> its index in `assembledCache`.
+  //    Holds exactly the live blocks: a removed key is evicted, since `liveTypeOf` reads it.
+  //  - `assembledCache`: last pass's ordered AssembledBlock[] output. A block's index in it is
+  //    found by binary search on its marker's offset (`indicesOf`), not kept.
   //  - `blocksOfChunk`: chunk id -> the ordered block keys it feeds (its `leading`
   //    continues one block; each `piece` marker starts another).
   //  - `provenanceOfBlock`: the inverse — per block key, the ordered parts feeding
@@ -352,7 +352,6 @@ export const projector = (schema: Schema): Projector => {
   //    parts from the current chunk cache + mergeInline, WITHOUT the walk.
   let blockCache = new Map<string, AssembledBlock>();
   let assembledCache: AssembledBlock[] = [];
-  let blockIndexByKey = new Map<string, number>();
   let blocksOfChunk = new Map<ChunkId, string[]>();
   interface Provenance { readonly chunkId: ChunkId; readonly kind: "leading" | "piece"; readonly pieceIdx: number }
   let provenanceOfBlock = new Map<string, Provenance[]>();
@@ -401,9 +400,9 @@ export const projector = (schema: Schema): Projector => {
 
   // Pass-4 route-B (O(dirty+depth) traversal). The forest STRUCTURE is
   // persisted as block KEYS (never AssembledBlocks — those swap out on a text edit;
-  // the current AB for a key is resolved O(1) as `assembled[blockIndexByKey.get(k)!]`).
-  // Persisting keys across fast-path keystrokes is sound because blockIndexByKey is
-  // unchanged on a pass-3 fast path and `assembled` carries the swapped dirty blocks.
+  // the current AB for a key is resolved O(1) as `blockCache.get(k)`).
+  // Persisting keys across keystrokes that add or remove no block is sound because no key
+  // comes or goes and `blockCache` carries the swapped dirty blocks.
   // Rebuilt (route-A's oracle-identical derivation) ONLY when `structureChanged`.
   //  - `childrenOfKeys`: parent key -> child keys (doc order).
   //  - `rootKeys`: root block keys (doc order).
@@ -445,7 +444,7 @@ export const projector = (schema: Schema): Projector => {
   // of, the store we last projected (a branch / undo / cross-document doc). Chunk ids AND block
   // keys COLLIDE across independent lineages (`buildTree` mints `c0,c1,…` from 0 for every doc),
   // so reusing ANY of these caches against a foreign doc corrupts the output — dirty-detection
-  // alone is not enough, because pass-3/pass-4's structure caches (assembledCache, blockIndexByKey,
+  // alone is not enough, because pass-3/pass-4's structure caches (assembledCache, blockCache,
   // provenanceOfBlock, nodeCache, childrenOfKeys, …) assume forward lineage. After this the pass
   // runs exactly as a fresh projector()'s first call would (empty caches ⇒ everything rebuilt).
   const resetIncrementalState = (): void => {
@@ -455,7 +454,6 @@ export const projector = (schema: Schema): Projector => {
     lastStructureDirty = true;
     blockCache = new Map();
     assembledCache = [];
-    blockIndexByKey = new Map();
     blocksOfChunk = new Map();
     provenanceOfBlock = new Map();
     blockRawCache = new Map();
@@ -673,7 +671,7 @@ export const projector = (schema: Schema): Projector => {
   //     byte-identical to last pass and is grafted forward from `nodeCache`.
   //
   // `abOf(k)` resolves a key's CURRENT AssembledBlock in O(1) via pass 3's
-  // `blockIndexByKey` + `assembled` — never rebuilt here. `structureChanged` MUST be
+  // `blockCache` — never rebuilt here. `structureChanged` MUST be
   // conservative (any doubt ⇒ true ⇒ the full structural path); a wrongly-false value
   // would serve a stale skipped subtree (guarded by the non-vacuity proof).
   //
@@ -688,10 +686,9 @@ export const projector = (schema: Schema): Projector => {
     correctedParent: ReadonlyMap<string, PositionId | undefined>,
     structureChanged: boolean,
     dirtyBlockKeys: ReadonlySet<string>,
-    indexByKey: ReadonlyMap<string, number>,
     regroup = structureChanged,
   ): ProjTree => {
-    const abOf = (k: string): AssembledBlock => assembled[indexByKey.get(k)!]!; // O(1) current AB
+    const abOf = (k: string): AssembledBlock => blockCache.get(k)!; // O(1) current AB
     if (structureChanged) {
       // Rebuild the persisted key structure (the oracle's membership test).
       childrenOfKeys = new Map(); rootKeys = []; presentKeys = new Set();
@@ -797,9 +794,9 @@ export const projector = (schema: Schema): Projector => {
     if (phasesOn) phaseAcc.calls++;
     currentDeadTypeOf = deadMarkerTypeIn(doc);
     // Pass 1: the chunk list with live-offset bounds [lo, hi), O(chunks), built only for a pass
-    // that needs every chunk: the version diff of an unverified store, mark-dirty for new mark
-    // ops, and the structural fallback. A verified successor with no new mark ops reads only its
-    // changed chunks (`chunkList` below).
+    // that needs every chunk: the version diff of an unverified store (and the cold walk it
+    // feeds), and mark-dirty for new mark ops. A verified successor with no new mark ops reads
+    // only its changed chunks (`chunkList` below).
     type ChunkAt = { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number };
     let builtChunks: ChunkAt[] | undefined;
     const allChunks = (): ChunkAt[] => {
@@ -948,36 +945,26 @@ export const projector = (schema: Schema): Projector => {
     // content). An id that left the store is evicted below, where its absence is found.
     const t0Pass2 = _t();
     let recomputeCount = 0;
-    // `structureDirtyReason` (the pass-3 valve): non-null iff the block SEQUENCE could
-    // have changed this pass — a dirty chunk's boundary shape changed, the chunk-id
-    // set changed (leaf split/merge), or a cold start with no caches yet. When it
-    // stays null the sequence + all four caches are provably still valid and the
-    // fast path patches only dirty blocks; otherwise the fallback rebuilds them.
-    //
-    // It is a REASON, not a boolean, because the single `structureDirty ? runFallback() : ...`
-    // call site below is fed by five distinct causes and the sink has to name which one fired.
-    // Deriving that at the call site would mean re-deriving facts these assignment sites already
-    // hold, so each one tags itself and the gate merely reports the tag. FIRST cause wins: the
-    // pass is structural once, and a later cause changes nothing about what it costs.
-    //
-    // The cold start is tagged HERE, at the declaration, rather than after the loop where it used
-    // to sit: `blockIndexByKey` is last pass's state and no line between here and there writes it,
-    // so the check is equivalent — but evaluating it first is what makes a cold start report as
-    // `cold-start` instead of as `new-chunk-id`, which every chunk trivially satisfies when the
-    // chunk cache is empty too. `resetReason` (pass 1) takes precedence over the bare
-    // `cold-start`: after the foreign-lineage guard the caches ARE empty, but "foreign lineage"
-    // is why, and the emptiness is its symptom.
-    let structureDirtyReason: string | null = resetReason ?? (blockIndexByKey.size === 0 ? "cold-start" : null);
-    const markStructureDirty = (reason: string): void => { structureDirtyReason ??= reason; };
-    for (const c of chunkList(dirty)) {
+    // `structureDirtyReason` (pass 3's one fallback): non-null iff there are no caches to patch
+    // (a cold start, or the empty caches the foreign-lineage guard leaves), so pass 3 walks every
+    // chunk. It is a REASON, not a boolean, so the sink can name which one fired; `resetReason`
+    // (pass 1) takes precedence over the bare `cold-start`: after the foreign-lineage guard the
+    // caches ARE empty, but "foreign lineage" is why, and the emptiness is its symptom. A
+    // `assembledCache` is never empty after a pass (the empty document has its IMPLICIT block).
+    const structureDirtyReason: string | null = resetReason ?? (assembledCache.length === 0 ? "cold-start" : null);
+    // Whether a block boundary may have moved: a dirty chunk's shape changed, or a chunk id came
+    // (a leaf split) or went (a repack). Pass 3 then re-walks the changed region instead of
+    // patching blocks in place; neither is a fallback.
+    let shapeMoved = false;
+    const dirtyChunks = chunkList(dirty);
+    for (const c of dirtyChunks) {
       const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot, schema);
       const segments = segmentChunkItems(items);
       const shape = chunkShape(segments);
       // Compare to the OLD cached shape (read BEFORE it's overwritten below). A missing old
-      // entry means a brand-new chunk id — a structural change by itself.
+      // entry means a brand-new chunk id.
       const oldShape = cache.get(c.id)?.shape;
-      if (!oldShape) markStructureDirty("new-chunk-id"); // a brand-new chunk id: a leaf split
-      else if (!shapeEqual(oldShape, shape)) markStructureDirty("chunk-shape-changed");
+      if (!oldShape || !shapeEqual(oldShape, shape)) shapeMoved = true;
       cache.set(c.id, { version: c.version, items, segments, shape });
       recomputeCount++;
     }
@@ -985,7 +972,7 @@ export const projector = (schema: Schema): Projector => {
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
 
-    // Chunk-id REMOVAL (a vanished old id): structural, since blocks may have lived in it, and its
+    // Chunk-id REMOVAL (a vanished old id): blocks may have lived in it, so pass 3 re-walks, and its
     // cache entry is evicted. sumTree retires ids when its rebuild-first fallback repacks the tree
     // into fewer leaves. A verified successor names them (`removedChunks()`, O(removed)); any other
     // store is compared id by id with the cache, which holds exactly last pass's ids (O(chunks);
@@ -995,117 +982,214 @@ export const projector = (schema: Schema): Projector => {
       const ids = new Set(allChunks().map((c) => c.id));
       goneChunks = [...cache.keys()].filter((id) => !ids.has(id));
     }
-    if (goneChunks.length > 0) markStructureDirty("chunk-id-removed");
+    if (goneChunks.length > 0) shapeMoved = true;
     for (const id of goneChunks) cache.delete(id);
 
-    // Pass 3 (Mechanism 3 — block-incremental assembly): walk chunks in doc order,
-    // using each chunk's cheap `segments` decomposition (never its raw item content
-    // for CLEAN chunks) to re-derive the document's block list — O(chunks + markers),
-    // not O(positions). A block's inline is only rebuilt (concat contributing chunks'
-    // inline + `mergeInline` seam-merge) when at least one contributing chunk is
-    // dirty; otherwise its previously-cached merged inline is reused verbatim.
-    // `prov`: the ordered parts feeding this block's inline, captured DURING the
-    // walk so the fast path can rebuild a dirty block's inline without re-walking.
+    // Pass 3 (Mechanism 3 — block-incremental assembly): derive the document's block list from
+    // each chunk's cheap `segments` decomposition (never a CLEAN chunk's raw item content),
+    // touching only the chunks that changed. A block's inline is only rebuilt (concat contributing
+    // chunks' inline + `mergeInline` seam-merge) when at least one contributing chunk is dirty;
+    // otherwise its previously-cached merged inline is reused verbatim. `prov`: the ordered parts
+    // feeding this block's inline, captured DURING the walk so a later pass can rebuild a dirty
+    // block's inline, or find the chunks around it, without re-walking.
     interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; readonly prov: Provenance[]; dirty: boolean }
     const t0Pass3 = _t();
 
-    // The set of block keys whose AssembledBlock changed this pass, exposed
-    // to pass 4's route-B traversal (the leaves of forest change on a fast path).
-    // The fast path fills it with the blocks it rebuilt; the structural fallback
-    // records the blocks it recomputed (though pass 4 ignores it there — a structural
-    // pass 3 forces `structureChanged` true, disabling the skip that reads this).
+    // The set of block keys whose AssembledBlock was rebuilt this pass (new keys included),
+    // exposed to pass 4: its raw-field patch and route-B traversal read it.
     let dirtyBlockKeys = new Set<string>();
 
-    // Structural fallback (O(chunks), rare — cold start / marker op / leaf split):
-    // the full walk, extended to (re)build all four caches. Byte-identical output to
-    // the pre-valve pass 3. The sound oracle whenever the fast path can't be proven.
-    const runFallback = (): AssembledBlock[] => {
-      const blocksOrder: BlockAgg[] = [];
-      let current: BlockAgg | null = null;
-      const openImplicit = (): BlockAgg => {
-        if (current) return current;
-        const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }, parts: [], prov: [], dirty: false };
-        blocksOrder.push(agg);
-        current = agg;
-        return agg;
-      };
-      for (const c of allChunks()) {
-        const entry = cache.get(c.id)!;
-        const isChunkDirty = dirty.has(c.id);
-        // A dirty chunk's OWN decomposition (leading vs. pieces) may itself have
-        // changed shape since last call (e.g. a marker newly inserted at its very
-        // start now makes `leading` empty where it used to carry content) — so
-        // whenever the chunk is dirty, the currently-open block must be marked
-        // dirty REGARDLESS of whether `leading` happens to be empty this call; the
-        // block's `parts` list built below (from THIS call's fresh segments) is
-        // always correct either way, this only controls whether we trust the cache.
-        if (entry.segments.leading.length > 0) {
-          const agg = openImplicit();
-          agg.parts.push(entry.segments.leading);
-          agg.prov.push({ chunkId: c.id, kind: "leading", pieceIdx: -1 });
-          if (isChunkDirty) agg.dirty = true;
-        } else if (isChunkDirty && current) {
-          current.dirty = true;
-        }
-        for (let pi = 0; pi < entry.segments.pieces.length; pi++) {
-          const piece = entry.segments.pieces[pi]!;
-          const agg: BlockAgg = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], prov: [{ chunkId: c.id, kind: "piece", pieceIdx: pi }], dirty: isChunkDirty };
-          blocksOrder.push(agg);
-          current = agg;
+    // The block keys this pass added and removed (pass 4 reads them).
+    const addedKeys = new Set<string>();
+    const removedKeys = new Set<string>();
+
+    // A block's position in document order: its marker's live offset (a dead marker reads as its
+    // collapse point, so the order holds, with ties), and -1 for the leading IMPLICIT block.
+    const offsetOfBlock = (id: PositionId): number => {
+      if (pidEquals(id, IMPLICIT)) return -1;
+      const o = doc.store.offsetOf(id);
+      if (o === null) throw new Error(`projector: block ${blockKey(id)} has no position in the store`);
+      return o;
+    };
+    // The first index in `blocks` (document order) whose block sits at or after offset `o`.
+    const lowerBound = (blocks: readonly AssembledBlock[], o: number): number => {
+      let lo = 0, hi = blocks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (offsetOfBlock(blocks[mid]!.id) < o) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    // The indices in `blocks` of the blocks with these keys: a binary search each, or one scan
+    // when there are many of them (a mark over the whole document dirties every block).
+    const indicesOf = (blocks: readonly AssembledBlock[], keys: ReadonlySet<string>): Set<number> => {
+      const out = new Set<number>();
+      if (keys.size * 16 > blocks.length) {
+        blocks.forEach((b, i) => { if (keys.has(blockKey(b.id))) out.add(i); });
+      } else {
+        for (const key of keys) {
+          const id = blockCache.get(key)!.id;
+          let i = lowerBound(blocks, offsetOfBlock(id));
+          while (i < blocks.length && blockKey(blocks[i]!.id) !== key) i++;
+          out.add(i);
         }
       }
-      if (blocksOrder.length === 0) {
-        // Genuinely empty projection (no chunk anywhere contributed a marker or
-        // non-empty leading inline this call) — synthesize the same empty IMPLICIT
-        // paragraph `assembleForest`'s own fallback produces. MUST be forced dirty:
-        // `current` stayed null for the whole walk precisely because no chunk had
-        // non-empty leading THIS call, so no chunk ever got a chance to propagate its
-        // dirtiness into a `current` block above — including the case where the doc
-        // just became empty (e.g. the one live character was just deleted) and a
-        // stale non-empty cache entry for this exact key is still sitting in
-        // `blockCache` from before. Recomputing is O(1) here regardless (parts is
-        // always empty), so there's no cost to always doing it.
-        blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }, parts: [], prov: [], dirty: true });
+      if (out.size !== keys.size || out.has(blocks.length)) throw new Error("projector: a block is missing from last pass's sequence");
+      return out;
+    };
+
+    // Pass 3 when a block boundary may have moved (a marker came or went, a leaf split, a chunk
+    // id retired, or a cold start, where every chunk is dirty): re-walk only the changed REGION
+    // and splice its blocks into last pass's sequence.
+    //
+    // The region. `replaced` is the old blocks fed by a dirty or retired chunk, plus, for each
+    // dirty chunk that now opens with continuing text, the block open at its start (`blockAt`).
+    // The region's segments are the dirty chunks' new segments plus every clean-chunk segment in
+    // a replaced block's provenance, walked in document order (chunk `lo`, then segment index).
+    //
+    // The invariant: every block NOT replaced is fed only by clean segments outside the region,
+    // and keeps its key, its AssembledBlock (by reference) and its order. A clean chunk's cached
+    // segments are identical, and positions never reorder: a split or repack changes only which
+    // chunk holds them, and every chunk it touches is dirty. The region is closed in one step: a
+    // leading segment in it belongs, old and new, to a block whose piece is also in it, because a
+    // clean piece between the two would have owned that segment. So each contiguous run of
+    // region segments (a group) opens with a piece (or at the document start), and its old blocks
+    // are consecutive in last pass's sequence; the group's new blocks go where they stood.
+    const runRegion = (): AssembledBlock[] => {
+      const gone = new Set(goneChunks);
+      const replaced = new Set<string>();
+      for (const id of dirty) for (const k of blocksOfChunk.get(id) ?? []) replaced.add(k);
+      for (const id of gone) for (const k of blocksOfChunk.get(id) ?? []) replaced.add(k);
+      for (const c of dirtyChunks) {
+        if (cache.get(c.id)!.segments.leading.length === 0) continue;
+        const k = blockKey(doc.store.blockAt(c.lo) ?? IMPLICIT);
+        if (blockCache.has(k)) replaced.add(k);
+      }
+      // The empty document's synthetic block is fed by no chunk, so nothing above names it.
+      const only = assembledCache.length === 1 ? blockKey(assembledCache[0]!.id) : undefined;
+      if (only !== undefined && provenanceOfBlock.get(only)?.length === 0) replaced.add(only);
+
+      type Seg = { readonly chunkId: ChunkId; readonly lo: number; readonly hi: number; readonly idx: number; readonly first: number; readonly last: number };
+      const segOf = (chunkId: ChunkId, lo: number, hi: number, idx: number): Seg => {
+        const s = cache.get(chunkId)!.segments;
+        return { chunkId, lo, hi, idx, first: s.leading.length > 0 ? -1 : 0, last: s.pieces.length - 1 };
+      };
+      const segs: Seg[] = [];
+      for (const c of dirtyChunks) {
+        const s = cache.get(c.id)!.segments;
+        if (s.leading.length > 0) segs.push(segOf(c.id, c.lo, c.hi, -1));
+        for (let i = 0; i < s.pieces.length; i++) segs.push(segOf(c.id, c.lo, c.hi, i));
+      }
+      const placed = new Map<ChunkId, { lo: number; hi: number }>();
+      for (const k of replaced) {
+        for (const p of provenanceOfBlock.get(k) ?? []) {
+          if (dirty.has(p.chunkId) || gone.has(p.chunkId)) continue;
+          let at = placed.get(p.chunkId);
+          if (at === undefined) {
+            const chunk = doc.store.chunk(p.chunkId);
+            const first = chunk?.runs[0];
+            const lo = first && doc.store.offsetOf(first.kind === "text" ? first.startId : first.id);
+            if (!chunk || lo === undefined || lo === null) throw new Error(`projector: chunk ${p.chunkId} has no position in the store`);
+            at = { lo, hi: lo + chunk.liveLength };
+            placed.set(p.chunkId, at);
+          }
+          segs.push(segOf(p.chunkId, at.lo, at.hi, p.pieceIdx));
+        }
+      }
+      segs.sort((a, b) => a.lo - b.lo || a.idx - b.idx);
+
+      // The walk, exactly as a whole-document walk would make these blocks. `groups` holds the
+      // index in `walked` where each contiguous group starts.
+      const walked: BlockAgg[] = [];
+      const groups: number[] = [];
+      let current: BlockAgg | null = null;
+      let prev: Seg | undefined;
+      for (const s of segs) {
+        const contiguous = prev !== undefined && (prev.chunkId === s.chunkId
+          ? s.idx === prev.idx + 1
+          : prev.idx === prev.last && s.idx === s.first && s.lo === prev.hi);
+        if (!contiguous) { current = null; groups.push(walked.length); }
+        const entry = cache.get(s.chunkId)!;
+        const chunkDirty = dirty.has(s.chunkId);
+        if (s.idx === -1) {
+          if (current === null) {
+            if (s.lo !== 0) throw new Error(`projector: the changed region opens inside a block (chunk ${s.chunkId})`);
+            current = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }, parts: [], prov: [], dirty: false };
+            walked.push(current);
+          }
+          current.parts.push(entry.segments.leading);
+          current.prov.push({ chunkId: s.chunkId, kind: "leading", pieceIdx: -1 });
+          if (chunkDirty) current.dirty = true;
+        } else {
+          const piece = entry.segments.pieces[s.idx]!;
+          current = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], prov: [{ chunkId: s.chunkId, kind: "piece", pieceIdx: s.idx }], dirty: chunkDirty };
+          walked.push(current);
+        }
+        prev = s;
+      }
+      if (walked.length === 0 && replaced.size === assembledCache.length) {
+        // The document is now empty: the same empty IMPLICIT paragraph `assembleForest` makes.
+        groups.push(0);
+        walked.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: schema.textBlock, parent: undefined }, parts: [], prov: [], dirty: true });
       }
 
-      const nextBlockCache = new Map<string, AssembledBlock>();
-      const nextProvenance = new Map<string, Provenance[]>();
-      const nextBlocksOfChunk = new Map<ChunkId, string[]>();
-      const nextIndex = new Map<string, number>();
+      // A walked block reuses last pass's AssembledBlock when no part came from a dirty chunk and
+      // its parts are the same ones as before.
+      const sameProv = (a: readonly Provenance[] | undefined, b: readonly Provenance[]): boolean =>
+        a !== undefined && a.length === b.length && a.every((p, i) => p.chunkId === b[i]!.chunkId && p.kind === b[i]!.kind && p.pieceIdx === b[i]!.pieceIdx);
       let blockRecomputeCount = 0;
-      const assembled = blocksOrder.map((agg, i) => {
-        nextIndex.set(agg.key, i);
-        nextProvenance.set(agg.key, agg.prov);
-        for (const p of agg.prov) { const arr = nextBlocksOfChunk.get(p.chunkId) ?? []; arr.push(agg.key); nextBlocksOfChunk.set(p.chunkId, arr); }
-        if (!agg.dirty) {
-          // A non-dirty block's key always existed identically last call (none of
-          // its contributing chunks changed, so its `parts` are the same cached
-          // SegItem inline as before) — `cached` should always be set here, and is
-          // returned BY REFERENCE (reference stability). The recompute below is
-          // defensive: same concat+seam-merge dirty blocks use, so it can't hide a
-          // real divergence from the differential gate, only cost.
-          const cached = blockCache.get(agg.key);
-          if (cached) { nextBlockCache.set(agg.key, cached); return cached; }
-        }
+      const made = walked.map((agg) => {
+        const cached = blockCache.get(agg.key);
+        if (cached === undefined) addedKeys.add(agg.key);
+        else if (!agg.dirty && sameProv(provenanceOfBlock.get(agg.key), agg.prov)) return cached;
         blockRecomputeCount++;
-        dirtyBlockKeys.add(agg.key); // record the recomputed key
+        dirtyBlockKeys.add(agg.key);
         const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
-        const ab = Object.freeze({
+        return Object.freeze({
           id: agg.block.id,
           blockType: agg.block.blockType,
           parent: agg.block.parent,
           ...(agg.block.attrs === undefined ? {} : { attrs: agg.block.attrs }),
           inline: mergeInline(flat),
         }) as AssembledBlock;
-        nextBlockCache.set(agg.key, ab);
-        return ab;
       });
-      blockCache = nextBlockCache; provenanceOfBlock = nextProvenance; blocksOfChunk = nextBlocksOfChunk;
-      blockIndexByKey = nextIndex; assembledCache = assembled; lastBlockRecomputes = blockRecomputeCount;
+      const walkedKeys = new Set(walked.map((agg) => agg.key));
+      for (const k of replaced) if (!walkedKeys.has(k)) removedKeys.add(k);
+
+      // Splice: drop the replaced blocks and put each group where its first block belongs.
+      const old = assembledCache;
+      const drop = indicesOf(old, replaced);
+      const at = groups.map((g) => (old.length === 0 ? 0 : lowerBound(old, offsetOfBlock(walked[g]!.block.id))));
+      const assembled: AssembledBlock[] = [];
+      let g = 0;
+      for (let i = 0; i <= old.length; i++) {
+        for (; g < groups.length && at[g] === i; g++) {
+          const end = g + 1 < groups.length ? groups[g + 1]! : walked.length;
+          for (let j = groups[g]!; j < end; j++) assembled.push(made[j]!);
+        }
+        if (i < old.length && !drop.has(i)) assembled.push(old[i]!);
+      }
+
+      // The caches, patched in place. A dirty chunk's block list is re-derived from the walk; a
+      // clean chunk in the region keeps its pieces' blocks, and only its leading segment's owner
+      // (always the first entry) can change.
+      for (const k of removedKeys) { blockCache.delete(k); provenanceOfBlock.delete(k); }
+      for (const id of gone) blocksOfChunk.delete(id);
+      for (const c of dirtyChunks) blocksOfChunk.set(c.id, []);
+      walked.forEach((agg, i) => {
+        blockCache.set(agg.key, made[i]!);
+        provenanceOfBlock.set(agg.key, agg.prov);
+        for (const p of agg.prov) {
+          const list = blocksOfChunk.get(p.chunkId)!;
+          if (dirty.has(p.chunkId)) list.push(agg.key);
+          else if (p.kind === "leading") list[0] = agg.key;
+        }
+      });
+      assembledCache = assembled; lastBlockRecomputes = blockRecomputeCount;
       return assembled;
     };
 
-    // Fast path (`!structureDirty`) — O(dirty blocks). The sequence + all four maps
+    // Fast path (no boundary moved) — O(dirty blocks). The sequence + all three maps
     // are still valid: copy last pass's assembled array by reference (the sole
     // O(blocks) residual — a raw pointer copy) and rebuild ONLY the blocks fed by a
     // dirty chunk, from CURRENT chunk data, in place.
@@ -1139,19 +1223,20 @@ export const projector = (schema: Schema): Projector => {
           ...(rb.attrs === undefined ? {} : { attrs: rb.attrs }),
           inline: mergeInline(flat),
         }) as AssembledBlock;
-        assembled[blockIndexByKey.get(key)!] = ab;
         blockCache.set(key, ab);
         blockRecomputeCount++;
       }
+      for (const i of indicesOf(assembled, dirtyBlockKeys)) assembled[i] = blockCache.get(blockKey(assembled[i]!.id))!;
       assembledCache = assembled; lastBlockRecomputes = blockRecomputeCount;
       return assembled;
     };
 
     // One report, carrying the tag its assignment site attached — never a reason re-derived here
-    // from state the causes already knew (see `structureDirtyReason`'s declaration).
+    // from state the causes already knew (see `structureDirtyReason`'s declaration). A cold pass
+    // is the region walk over every chunk, against empty caches.
     const structureDirty = structureDirtyReason !== null;
     if (structureDirtyReason !== null) fallbackSink({ layer: "projector", reason: structureDirtyReason });
-    const assembled = structureDirty ? runFallback() : runFastPath();
+    const assembled = structureDirty || shapeMoved ? runRegion() : runFastPath();
     lastStructureDirty = structureDirty;
     _acc("pass3_blocks", t0Pass3);
 
@@ -1163,13 +1248,13 @@ export const projector = (schema: Schema): Projector => {
     // closure vars above) and skip the recompute whenever nothing that could move a
     // corrected parent happened.
     const t0Pass4 = _t();
-    // On a pass-3 fast path no block came or went, and only the blocks in `dirtyBlockKeys` can
-    // have a new raw type or parent (see below), so last pass's map is patched in place for them
-    // alone; a structural pass builds it afresh.
+    // Only the blocks pass 3 rebuilt (`dirtyBlockKeys`, new ones included) can have a new raw type
+    // or parent (see below), and only `removedKeys` left, so last pass's map is patched in place
+    // for them alone.
     const rawOf = (b: AssembledBlock): RawBlock => ({ id: b.id, blockType: b.blockType, parent: b.parent });
-    const rawChanges = structureDirty ? undefined : new Map<string, RawBlock>();
-    if (rawChanges) for (const k of dirtyBlockKeys) rawChanges.set(k, rawOf(assembled[blockIndexByKey.get(k)!]!));
-    const byId = rawChanges ? blockRawCache : new Map<string, RawBlock>(assembled.map((b) => [blockKey(b.id), rawOf(b)]));
+    const rawChanges = new Map<string, RawBlock>();
+    for (const k of dirtyBlockKeys) rawChanges.set(k, rawOf(blockCache.get(k)!));
+    const byId = blockRawCache;
 
     // A block's raw (uncorrected) {blockType, parent} can only differ from last pass
     // if ITS OWN chunk was rebuilt this call with a different value than cached
@@ -1179,7 +1264,7 @@ export const projector = (schema: Schema): Projector => {
     // this call, which can ORPHAN whatever referenced it as parent even
     // though no indent/turnInto op was involved at all — bounding exactly which
     // survivors that touches needs a reverse raw-parent index this cache doesn't
-    // keep, so it's routed straight to the full fallback below rather than guessed.
+    // keep, so it's routed straight to the full recompute below rather than guessed.
     // `anyParentChanged`: true iff an EXISTING block's raw `parent` field itself
     // differs from last pass (as opposed to only its `blockType`, or a brand-new
     // block with no prior cache entry to compare against). This is the specific
@@ -1189,14 +1274,14 @@ export const projector = (schema: Schema): Projector => {
     // any ancestor chain.
     const changedOrNewRoots = new Set<string>();
     let anyParentChanged = false;
-    for (const [k, now] of rawChanges ?? byId) {
+    for (const [k, now] of rawChanges) {
       const prev = blockRawCache.get(k);
       if (!prev || prev.blockType !== now.blockType || !parentIdEquals(prev.parent, now.parent)) changedOrNewRoots.add(k);
       if (prev && !parentIdEquals(prev.parent, now.parent)) anyParentChanged = true;
     }
-    let removed = false;
-    if (rawChanges) for (const [k, now] of rawChanges) blockRawCache.set(k, now);
-    else for (const k of blockRawCache.keys()) if (!byId.has(k)) { removed = true; break; }
+    for (const [k, now] of rawChanges) blockRawCache.set(k, now);
+    for (const k of removedKeys) blockRawCache.delete(k);
+    const removed = removedKeys.size > 0;
 
     let tree: ProjTree;
     let forestRecomputeCount: number;
@@ -1212,14 +1297,14 @@ export const projector = (schema: Schema): Projector => {
       // (`structureChanged = structureDirty || false`); if pass 3 rebuilt the block
       // sequence (`structureDirty`), the full structural path runs — conservative.
       const structureChanged = structureDirty; // parentStructureChanged = false here
-      tree = buildForestIncremental(assembled, correctedParentCache, structureChanged, dirtyBlockKeys, blockIndexByKey);
+      tree = buildForestIncremental(assembled, correctedParentCache, structureChanged, dirtyBlockKeys);
       forestRecomputeCount = 0;
     } else if (removed) {
       fallbackSink({ layer: "projector", reason: "block-removed" });
       const full = fullRecompute(assembled, byId, schema);
       // parentStructureChanged = true (a block was removed / parents moved) ⇒
       // structureChanged is necessarily true ⇒ the full route-A structural path runs.
-      tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys, blockIndexByKey);
+      tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys);
       correctedParentCache = full.correctedParent;
       forestRecomputeCount = assembled.length;
       hadCycle = full.anyCycle;
@@ -1264,7 +1349,7 @@ export const projector = (schema: Schema): Projector => {
         const full = fullRecompute(assembled, byId, schema);
         // parentStructureChanged = true (a cycle formed/broke) ⇒ structureChanged
         // true ⇒ full route-A structural path (the skip is disabled, W not stranded).
-        tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys, blockIndexByKey);
+        tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys);
         correctedParentCache = full.correctedParent;
         forestRecomputeCount = assembled.length;
         hadCycle = full.anyCycle;
@@ -1294,7 +1379,7 @@ export const projector = (schema: Schema): Projector => {
           // (this is a leaf-`turnInto`: blockType changed, no parent moved; the retyped block's new blockType is
           // in `dirtyBlockKeys` from pass 3, so route-B rebuilds its node and reuses its children by reference).
           // A type changed, so the roots are regrouped (shadow enclosure reads types).
-          tree = buildForestIncremental(assembled, correctedParentCache, structureDirty, dirtyBlockKeys, blockIndexByKey, true);
+          tree = buildForestIncremental(assembled, correctedParentCache, structureDirty, dirtyBlockKeys, true);
           forestRecomputeCount = predicted.size; // resolveParent still ran for `predicted`
           // correctedParentCache unchanged (values identical); hadCycle untouched (as in this branch today).
         } else {
@@ -1302,7 +1387,7 @@ export const projector = (schema: Schema): Projector => {
           // structurally (`structureChanged = true`), exactly as before route-C.
           const nextCorrectedParent = new Map(correctedParentCache);
           for (const [k, v] of patched) nextCorrectedParent.set(k, v);
-          tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys, blockIndexByKey);
+          tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys);
           correctedParentCache = nextCorrectedParent;
           forestRecomputeCount = predicted.size;
         }

@@ -109,9 +109,9 @@
 //    the reusable part: a declared-but-skipped member made the gap visible to every consumer of
 //    this header and made "do not build a second fixture" enforceable, which a TODO would not
 //    have. Result of closing it: **no layer's negative gate reaches a fallback on this member.**
-//    It does report `new-chunk-id` on `projector-fallback.test.ts`'s leaf-ALIGNED pin -- that is
-//    the already-pinned leaf-split gap (audit row 10), the same one four other members trip, not
-//    a new finding, and the pin failed CLOSED on the new member rather than defaulting it green.
+//    It reported `new-chunk-id` on `projector-fallback.test.ts`'s leaf-ALIGNED pin -- the
+//    leaf-split gap (audit row 10), the same one four other members tripped -- until 2026-12-10,
+//    when the projector's pass 3 learned to re-walk only the changed region and that gap closed.
 //
 // 1. NO MEMBER EXERCISES `tryFastRangeDelete` (sumtree.ts). No member produces a delete AND an
 //    insert in ONE splice: the two multi-shape members (`multi-range`,
@@ -152,10 +152,10 @@
 // (`input-rule-list`'s gen2) advances the store TWO steps, so `pureEditFromPrevious`'s LINEAGE
 // guard fires (`foreign-lineage`) before any arithmetic is reached -- audit note 2, met without
 // skipping a generation. And a generation that splices in a block MARKER re-shapes the projector's
-// chunk set at any leaf occupancy (`chunk-shape-changed`), which is a SECOND hole in pass 3,
-// independent of the leaf-split gap the corpus already pinned. Both are stated in the consuming
-// gates' own measured entries; the accurate sentence is "every generation that is a SINGLE splice
-// op and touches no marker lands on one of the three whitelisted shapes."
+// chunk set at any leaf occupancy (it was `chunk-shape-changed`, a fallback, until 2026-12-10; the
+// projector now re-walks only the changed region). Both are stated in the consuming gates' own
+// measured entries; the accurate sentence is "every generation that is a SINGLE splice op and
+// touches no marker lands on one of the three whitelisted shapes."
 //
 // AMENDED 2026-08-05: that sentence used to say "each generation", full stop, and
 // `retire-promotes-runner-up` made it false. A MARK-ONLY generation has no arithmetic to land on

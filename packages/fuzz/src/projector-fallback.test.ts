@@ -138,9 +138,8 @@ const collectFallbacks = (body: () => void): Fallback[] => {
 // name: the name is what a CI reader sees, so a qualifier that lives only in the header is a
 // qualifier that is not there.
 test(
-  "on a record whose receiving leaf has room, no op-corpus shape that leaves the BLOCK STRUCTURE " +
-  "alone sends the projector to a fallback, generation by generation -- a shape that splices in a " +
-  "block MARKER changes the chunk shape at any leaf occupancy",
+  "on a record whose receiving leaf has room, no single-step op-corpus shape sends the projector to " +
+  "a fallback, generation by generation -- block MARKER inserts included",
   () => {
     // Per-member MEASURED expectations, in the shape the leaf-aligned pin below and
     // a host thread-cache's own negative gate already use -- a flat `[]` for every member plus a
@@ -148,37 +147,21 @@ test(
     // v1, Task 9) when the corpus gained its first two members that INSERT A BLOCK MARKER, and it
     // reddened rather than defaulting them green.
     //
-    // WHAT THOSE TWO MEASURE, AND WHY IT IS NOT THE LEAF-SPLIT GAP BELOW. The pin below is about
-    // leaf OCCUPANCY: an insert into a leaf with room stays on the fast path, and only a leaf that
-    // is already full splits. These two report `chunk-shape-changed` on BOTH headroom fixtures --
-    // 31 free positions and 22 free -- because a MARKER is a chunk boundary, so inserting one
-    // re-shapes the chunk set no matter how much room the leaf had. That is a second, independent
-    // hole in the same pass-3 fast path, and until this task no corpus member could see it: every
-    // other member inserts text or moves marks, never a marker.
-    //
-    // If any entry here goes to `[]`, the fast path learned marker inserts: update this map, this
-    // title, audit row 10 and the roadmap line rather than deleting the assertion.
+    // A MARKER is a chunk boundary, so inserting one re-shapes the chunk set however much room the
+    // leaf had. Until 2026-12-10 that sent pass 3 to its whole-document walk (`chunk-shape-changed`
+    // for both members below); pass 3 now re-walks only the changed region (projector.ts,
+    // `runRegion`), so a marker insert is not a fallback. What remains is the batch gap.
     const EXPECTED: Record<string, readonly string[]> = {
       typing: [], backspace: [], "undo-revive": [], paste: [], "multi-range": [],
       "contiguous-double-insert": [], "two-seat-duel": [], "retire-promotes-runner-up": [],
-      // gen1 splices in a paragraph marker -> `chunk-shape-changed`. gen2 is the input rule's own
+      // gen1 splices in a paragraph marker: incremental. gen2 is the input rule's own
       // transaction: TWO splice ops, so the store advances two steps and the pass-1 lineage guard
       // DECLINES (`unverified-successor`, `foreign-lineage`) -- audit note 2, met without skipping
-      // a generation.
-      //
-      // AN EARLIER VERSION OF THIS SENTENCE SAID THAT PAIR FIRES "before pass 3 is reached at all",
-      // and this file's own data contradicts it: `input-rule-list` carries `structural: 2` in the
-      // leaf-split pin below, i.e. BOTH generations reach a structural pass 3. A pass-1 decline
-      // does not skip pass 3; it leaves pass 3 with nothing to patch, so pass 3 rebuilds
-      // structurally and reports no pass-3 reason of its own. This is the un-corrected TWIN of the
-      // correction that landed at `c68a80e` on the pin below -- the same wrong claim, in the same
-      // file, fixed in one place and not the other, which is the most ordinary way a corrected
-      // record stays wrong.
-      "input-rule-list": ["chunk-shape-changed", "unverified-successor", "foreign-lineage"],
-      // gen1 splices in a list container + three item markers, gen2 splices in the sub-list marker:
-      // one `chunk-shape-changed` each. gen3 is a lone `indent` MARK op -- no position moves, no
-      // chunk changes, clean.
-      "indent-batch": ["chunk-shape-changed", "chunk-shape-changed"],
+      // a generation. A pass-1 decline leaves pass 3 empty caches, so pass 3 walks every chunk.
+      "input-rule-list": ["unverified-successor", "foreign-lineage"],
+      // gen1 splices in a list container + three item markers, gen2 splices in the sub-list marker,
+      // gen3 is a lone `indent` MARK op: all incremental.
+      "indent-batch": [],
     };
     for (const fixture of HEADROOM_FIXTURES) {
       // The fixture's stated leaf arithmetic, asserted rather than narrated: this gate's whole
@@ -205,122 +188,56 @@ test(
   },
 );
 
-// PIN — THE LEAF-SPLIT GAP, and its obituary is written into its own name.
+// THE LEAF-SPLIT GATE (a PIN until 2026-12-10).
 //
-// Review round 1, FINDING 1, measured rather than argued: the gate above is true only while the
-// receiving leaf has room. On `buildAgedRecord` — this repo's own realistic prose fixture, whose
-// blocks are sized to fill a leaf EXACTLY (aged-record.ts: marker + 63 = 64 = LEAF_TARGET, "the
-// actual shape of thesis.zettel") — every INSERTION-shaped corpus member splits a leaf and takes
-// the O(chunks + blocks) structural fallback. Four of six members, at every record size swept:
+// The gate above holds on records whose receiving leaf has room. On `buildAgedRecord` — this
+// repo's own realistic prose fixture, whose blocks fill a leaf EXACTLY (aged-record.ts: marker +
+// 63 = 64 = LEAF_TARGET, "the actual shape of thesis.zettel") — every INSERTION-shaped corpus
+// member splits a leaf. Until 2026-12-10 that was a fallback: a new chunk id (`new-chunk-id`) sent
+// pass 3 to its O(chunks + blocks) walk of the whole document, measured at 10.3 ms for a
+// one-character insert at n=8,000 against 4.1 ms for a backspace. Pass 3 now re-walks only the
+// changed region (projector.ts, `runRegion`): the split leaf and its new neighbour are just dirty
+// chunks, so a split is no longer a fallback and no pass is structural.
 //
-//   typing · paste · multi-range · contiguous-double-insert  ⇒ new-chunk-id
-//   backspace · undo-revive                                  ⇒ clean
-//
-// The clean two are not a coincidence and not a fix: a delete tombstones IN PLACE and a revive
-// brings a tombstone back, so neither grows the leaf's FULL length and neither can split it. The
-// projector's pass-3 fast path is simply not closed under insertion — the one edit shape a text
-// editor performs most.
-//
-// Measured cost of the fallback (median of 9, `buildAgedRecord`, this worktree): a one-character
-// insert costs 10.3 ms at n=8,000 blocks against 4.1 ms for the backspace that stays on the fast
-// path, 0.63 ms vs 0.44 ms at n=800, 0.12 ms vs 0.07 ms at n=80. Counters at every size:
-// `lastStructureDirty() true, recomputes 2, blockRecomputes 2` against `false, 1, 1`.
-//
-// Note also what this says about the neighbouring gate: `keypress-scaling.test.ts` sweeps
-// `buildAgedRecord` and asserts `lastStructureDirty()` is false at every size — using BACKSPACE,
-// which is precisely the shape that cannot split a leaf. Typing one character into the same
-// fixture fails that same assertion.
-//
-// A second surface of the same gap, for whoever fixes it: when the split moves a MARKER across the
-// new boundary the reason is `chunk-shape-changed` instead (measured on 4 blocks of 30 chars, two
-// blocks per leaf). Same cause, different tag.
-//
-// If this goes green, the fast path learned leaf splits: update this gate, audit row 10, and the
-// docs/roadmap.zettel line recording the debt. Do not delete the assertion.
+// It still runs every member on the leaf-FULL record, because that is the record shape on which
+// the split happens: `keypress-scaling.test.ts`'s leaf-splitting insert sweeps the same shape
+// across sizes.
 test(
-  "PIN: every insertion-shaped corpus member splits a leaf on a leaf-aligned record and reports " +
-  "new-chunk-id — the pass-3 fast path is not closed under insertion. If this goes green, the " +
-  "fast path learned leaf splits: update this gate, audit row 10, and the roadmap line.",
+  "on a leaf-aligned record, where every insertion-shaped corpus member splits a leaf, no single-step " +
+  "member sends the projector to a fallback or a structural pass",
   () => {
-    // TWO NUMBERS PER MEMBER, not one. Until 2026-08-05 this map was `Record<string, string[]>`
-    // and the structural-pass assertion below read `structural.filter(Boolean).length ===
-    // expected.length` -- which silently assumed the reported fallbacks and the structural passes
-    // are the same set counted twice. That held for every member the corpus then had.
-    //
-    // `input-rule-list` breaks it in BOTH directions at once, and the numbers are worth stating
-    // exactly because the first version of this paragraph got them wrong. Measured per generation
-    // on `buildAgedRecord(8)`, and the member has TWO generations, not three:
-    //
-    //   gen1  reasons ["chunk-shape-changed"]                      structural true
-    //   gen2  reasons ["unverified-successor", "foreign-lineage"]  structural true
-    //
-    // So: THREE reasons of which exactly ONE is a pass-3 reason, against TWO structural passes.
-    // gen2's pair is PASS 1 declining (the store advanced two steps -- one transaction, two splice
-    // ops), and a pass-1 decline does not report a pass-3 reason of its own even though pass 3 then
-    // has nothing to patch and rebuilds structurally anyway. Neither number can be derived from the
-    // other, which is why the entry carries both rather than the assertion being relaxed to an
-    // inequality.
+    // TWO NUMBERS PER MEMBER, not one: the reported fallbacks and the structural passes are not
+    // the same set counted twice. `input-rule-list`'s gen2 is PASS 1 declining (the store advanced
+    // two steps -- one transaction, two splice ops), which leaves pass 3 empty caches and so one
+    // structural pass, against TWO reasons. Neither number can be derived from the other.
     const EXPECTED: Record<string, { readonly reasons: readonly string[]; readonly structural: number }> = {
-      typing: { reasons: ["new-chunk-id"], structural: 1 },
+      typing: { reasons: [], structural: 0 },
       backspace: { reasons: [], structural: 0 },
       "undo-revive": { reasons: [], structural: 0 },
-      paste: { reasons: ["new-chunk-id"], structural: 1 },
-      "multi-range": { reasons: ["new-chunk-id"], structural: 1 },
-      "contiguous-double-insert": { reasons: ["new-chunk-id"], structural: 1 },
-      // Added 2026-08-04 with the member itself. THIS PIN FAILED CLOSED when `two-seat-duel` went
-      // from `pending` to runnable -- `expect(expected).toBeDefined()` reddened rather than
-      // defaulting it to green, which is the behaviour the whole-branch review built in and the
-      // first time it has actually caught a new member.
-      //
-      // Measured, `buildAgedRecord(8)`: `["new-chunk-id"]`, 1 structural pass across 6
-      // GENERATIONS. It is the same already-pinned gap, not a new one -- six single-character
-      // inserts, of which the FIRST splits the leaf and the remaining five ride the headroom that
-      // split created. Worth having: it is the first corpus member long enough to show the cost is
-      // once per leaf FILL rather than once per insert, which no one- or two-generation member can
-      // distinguish. The structural-count assertion below is what pins that (1, not 6).
-      "two-seat-duel": { reasons: ["new-chunk-id"], structural: 1 },
-      // Added 2026-08-05 with the member itself (the Reading API slice). THIS PIN FAILED CLOSED
-      // again -- `expect(expected).toBeDefined()` reddened rather than defaulting the new member
-      // to green, the second time that has caught a new member.
-      //
-      // Measured, `buildAgedRecord(8)`: no pass-3 reason and no structural pass across all THREE
-      // generations. It is the corpus's first MARK-ONLY member: `applyOp`'s mark branch returns
-      // `{ ...doc, markOps: [...] }`, reusing the store OBJECT, so no leaf can split because no
-      // leaf changed. That is a different reason for an empty list than `backspace`/`undo-revive`
-      // have (those move positions but cannot grow a leaf's FULL length); worth having, because
-      // it is the only member that exercises pass 3 with a store that did not move at all.
+      paste: { reasons: [], structural: 0 },
+      "multi-range": { reasons: [], structural: 0 },
+      "contiguous-double-insert": { reasons: [], structural: 0 },
+      // Six single-character inserts, of which the first splits the leaf.
+      "two-seat-duel": { reasons: [], structural: 0 },
+      // The corpus's first MARK-ONLY member: `applyOp`'s mark branch reuses the store OBJECT.
       "retire-promotes-runner-up": { reasons: [], structural: 0 },
-      // Added 2026-08-05 with the members themselves (Reading API v1, Task 9). Both splice in a
-      // block MARKER, which re-shapes the chunk set at ANY leaf occupancy -- so unlike every other
-      // member here their fallback is not the leaf-split gap this pin is named for. They are
-      // carried here because this pin's `toBeDefined()` requires every member to be accounted for,
-      // and the gate that OWNS their shape is the headroom gate above (which reports the same
-      // `chunk-shape-changed` on records with room to spare, which is the evidence that occupancy
-      // is not their cause). Measured per generation on `buildAgedRecord(8)`:
-      //
-      //   input-rule-list  gen1 ["chunk-shape-changed"] / structural true
-      //                    gen2 ["unverified-successor", "foreign-lineage"] / structural true
-      //   indent-batch     gen1 ["chunk-shape-changed"] / structural true
-      //                    gen2 ["chunk-shape-changed"] / structural true
-      //                    gen3 [] / structural false   (a lone `indent` MARK op -- nothing moved)
-      //
-      // `input-rule-list` is the member whose two numbers disagree -- see the paragraph above.
-      "input-rule-list": { reasons: ["chunk-shape-changed", "unverified-successor", "foreign-lineage"], structural: 2 },
-      "indent-batch": { reasons: ["chunk-shape-changed", "chunk-shape-changed"], structural: 2 },
+      // Both splice in block MARKERS (see the headroom gate above).
+      "input-rule-list": { reasons: ["unverified-successor", "foreign-lineage"], structural: 1 },
+      "indent-batch": { reasons: [], structural: 0 },
     };
-    // `typing` is the load-bearing member: one character is the cheapest edit a keypress can be,
-    // so it is the first thing that must go green if the fast path ever learns splits. The others
-    // are coverage — they would still fall back for insert-size reasons on a fixture where typing
-    // did not.
-    expect(EXPECTED["typing"], "this pin's load-bearing member is missing or renamed").toEqual({ reasons: ["new-chunk-id"], structural: 1 });
+    // `typing` is the load-bearing member: one character is the cheapest edit a keypress can be.
+    expect(EXPECTED["typing"], "this gate's load-bearing member is missing or renamed").toEqual({ reasons: [], structural: 0 });
 
     for (const member of OP_CORPUS) {
       if (member.pending !== undefined) continue;
       const expected = EXPECTED[member.name];
-      expect(expected, `corpus member "${member.name}" is not accounted for in this pin — a new member needs a measured entry, not a default`).toBeDefined();
+      expect(expected, `corpus member "${member.name}" is not accounted for in this gate — a new member needs a measured entry, not a default`).toBeDefined();
       const p = projector();
       const d = buildAgedRecord(8);
       p.project(d);
+      if (member.name === "typing") {
+        expect([...member.apply(d).store.chunks()].length, "fixture check: typing really does split a leaf").toBeGreaterThan([...d.store.chunks()].length);
+      }
       // Read `lastStructureDirty()` after EVERY generation, not once at the end: a multi-step
       // member can split a leaf on its first transaction and stay on the fast path for its
       // second, and a check that only looked at the final pass would read `false` and call the
@@ -374,7 +291,11 @@ test("foreign lineage: an unrelated doc through the same projector reports forei
   ]);
 });
 
-test("leaf split: an insert that overflows a leaf reports new-chunk-id", () => {
+// The three controls below were positive controls for `new-chunk-id`, `chunk-shape-changed` and
+// `chunk-id-removed` until 2026-12-10, when pass 3 learned to re-walk only the changed region and
+// those reasons retired. Each now asserts the same edit is NOT a fallback, and keeps its fixture
+// check, so it cannot pass by the edit doing nothing.
+test("leaf split: an insert that overflows a leaf is not a fallback", () => {
   const p = projector();
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [] };
   const before = [...d.store.chunks()].length;
@@ -382,24 +303,25 @@ test("leaf split: an insert that overflows a leaf reports new-chunk-id", () => {
   d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 61), "y".repeat(200))])));
   const reported = collectFallbacks(() => { p.project(d); });
   expect([...d.store.chunks()].length, "fixture check: the store really did split a leaf").toBeGreaterThan(before);
-  expect(reasonsOf(reported)).toEqual(["new-chunk-id"]);
+  expect(reasonsOf(reported)).toEqual([]);
+  expect(p.lastStructureDirty()).toBe(false);
 });
 
-test("marker inserted mid-block: a moved block boundary reports chunk-shape-changed", () => {
+test("marker inserted mid-block: a moved block boundary is not a fallback", () => {
   const p = projector();
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [] };
   p.project(d);
   d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   const reported = collectFallbacks(() => { p.project(d); });
   expect(p.assembledBlocks().length, "fixture check: the block really did split in two").toBe(2);
-  expect(reasonsOf(reported)).toEqual(["chunk-shape-changed"]);
+  expect(reasonsOf(reported)).toEqual([]);
 });
 
 // The chunk-removal arm, isolated: a verified successor that changes no chunk and retires one (its
-// `removedChunks()` names it), so the pass reaches the arm with `structureDirtyReason` still null.
-// A real sumTree retires ids only in its rebuild-first fallback, which also changes chunks and so
-// reports a reason first; removed-chunks.test.ts checks the store side of that.
-test("chunk-id removal: a successor whose removedChunks() names a chunk reports chunk-id-removed", () => {
+// `removedChunks()` names it). A real sumTree retires ids only in its rebuild-first fallback, which
+// also changes chunks; removed-chunks.test.ts checks the store side of that, and the projection
+// differential's `scatterRevive` reaches it end to end.
+test("chunk-id removal: a successor whose removedChunks() names a chunk is not a fallback", () => {
   const p = projector();
   // 100 chars ⇒ more than one leaf, so there is a chunk to drop. The dropped chunk carries no
   // marker, so no BLOCK disappears with it — this control isolates the pass-3 arm from pass 4's.
@@ -413,7 +335,10 @@ test("chunk-id removal: a successor whose removedChunks() names a chunk reports 
     store: { ...d.store, lineage: Symbol("successor"), prevLineage: d.store.lineage, chunks: () => kept, changedChunks: () => [], removedChunks: () => [all.at(-1)!.id] },
   };
   const reported = collectFallbacks(() => { p.project(shrunk); });
-  expect(reasonsOf(reported)).toEqual(["chunk-id-removed"]);
+  expect(reasonsOf(reported)).toEqual([]);
+  // The dropped chunk's text is gone from the reading: the pass did see the removal.
+  const live = p.assembledBlocks().reduce((n, b) => n + b.inline.reduce((m, i) => m + (i.kind === "text" ? i.text.length : 1), 0), 0);
+  expect(live, "fixture check: the dropped chunk's text left the reading").toBe(kept.reduce((n, c) => n + c.liveLength, 0) - 1);
 });
 
 test("marker deleted: a vanished block key reports block-removed", () => {
@@ -424,10 +349,9 @@ test("marker deleted: a vanished block key reports block-removed", () => {
   d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0
   const reported = collectFallbacks(() => { p.project(d); });
   expect(p.assembledBlocks().length, "fixture check: the two blocks really did merge").toBe(1);
-  // TWO reports, and both are earned: pass 3 rebuilt the block sequence (the boundary moved) and
-  // pass 4 re-derived every corrected parent (a block key vanished, which can orphan whatever
-  // named it as parent). Independent fallbacks, independent costs — see projector.ts's header.
-  expect(reasonsOf(reported)).toEqual(["chunk-shape-changed", "block-removed"]);
+  // Pass 3 re-walks only the changed region (no report); pass 4 still re-derives every corrected
+  // parent, since a block key vanished, which can orphan whatever named it as parent.
+  expect(reasonsOf(reported)).toEqual(["block-removed"]);
 });
 
 // `indent` is a MARK op: it reuses the store, so pass 1 and pass 3 both stay on their fast paths

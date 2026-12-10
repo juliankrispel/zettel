@@ -282,20 +282,12 @@ test("Gate 2 -- arrayStore non-vacuity twin: the SAME edit touches ALL 40 blocks
   }
 });
 
-// FINDING (real, not fudged): a mid-document split touches 3 blocks, not
-// the naive 2 (split block + new block). A leaf overflow/split changes the
-// store's chunk-id SET, which the projector treats as structural (projector.ts's pass-3
-// `runFallback`); and `runFallback` conservatively marks the block that was `current`
-// (the last one opened, i.e. the block immediately BEFORE the dirty chunk in doc order)
-// dirty too, REGARDLESS of whether its own content actually changed -- see projector.ts's
-// own comment on that branch: "whenever the chunk is dirty, the currently-open block must
-// be marked dirty REGARDLESS of whether `leading` happens to be empty this call" (guarding
-// against a chunk's leading-emptiness having flipped, which the fallback can't cheaply rule
-// out without this over-approximation). Empirically confirmed by splitting at several
-// interior indices (5, 15, 25, 39): all touch 3. Only a split of the very FIRST block (index
-// 0, no predecessor to ripple into) touches 2, matching the naive count -- included
-// below as its own case so both numbers are pinned, not just asserted past.
-test("Gate 3 -- split (interior block): inserting a paragraph marker mid-block touches 3 (preceding block conservatively re-dirtied + the split block patched + the new block created), removed 0", () => {
+// A mid-document split touches 2 blocks: the split block (patched) and the new block (created).
+// Until 2026-12-10 it touched 3: the projector's whole-document fallback for a moved block
+// boundary also re-dirtied the block immediately BEFORE the dirty chunk, whether or not its
+// content changed. Pass 3 now re-walks only the changed region and keeps a block whose parts are
+// the same ones by reference, so the interior split matches the first-block case below.
+test("Gate 3 -- split (interior block): inserting a paragraph marker mid-block touches 2 (the split block patched + the new block created), removed 0", () => {
   const doc1 = sumTreeDoc();
   const p = projector();
   const tree1 = p.project(doc1);
@@ -317,9 +309,8 @@ test("Gate 3 -- split (interior block): inserting a paragraph marker mid-block t
   expect(tree2.children.length).toBe(BLOCK_COUNT + 1); // one block became two
 
   const gen2 = reconcile(root, tree2, gen1.nodeMap);
-  // The real, verified number: block 14 (re-dirtied by the projector's conservative
-  // predecessor-marking) + block 15 (the split block, patched) + the new block (created).
-  expect(gen2.touched).toBe(3);
+  // Block 15 (the split block, patched) + the new block (created); block 14 is reused.
+  expect(gen2.touched).toBe(2);
   expect(gen2.removed).toBe(0);
   expect(root.children.length).toBe(BLOCK_COUNT + 1);
   // EVERY original block's DOM element survives by reference (touched counts a content
@@ -333,14 +324,14 @@ test("Gate 3 -- split (interior block): inserting a paragraph marker mid-block t
   }
 });
 
-test("Gate 3b -- split at the FIRST block (no preceding block to conservatively re-dirty): touches exactly 2, matching the naive split model", () => {
+test("Gate 3b -- split at the FIRST block: touches exactly 2, matching the naive split model", () => {
   const doc1 = sumTreeDoc();
   const p = projector();
   const tree1 = p.project(doc1);
   const root = document.createElement("div");
   const gen1 = reconcile(root, tree1);
 
-  const SPLIT_BLOCK = 0; // no `current` block open before the dirty chunk -- the ripple has nothing to hit
+  const SPLIT_BLOCK = 0; // no block before the dirty chunk
   const splitOffset = SPLIT_BLOCK * LEAF + 30;
   const newMarkerId = pid("split", 5000);
   const doc2 = applyOp(doc1, spliceAt(doc1, splitOffset, 0, [marker(newMarkerId, "paragraph")]));

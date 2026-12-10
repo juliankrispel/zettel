@@ -102,39 +102,27 @@ test("Gate 1 -- cross-block delete: merges blocks 2-4 into one, touched <= dirty
   // The surviving merged block keeps block 2's OWN marker id -- it's the block that
   // absorbed blocks 3 & 4, not a freshly-minted one.
   expect(rootBlocks(tree2)[2]!.id).toEqual(rootBlocks(tree1)[MERGE_LO_BLOCK]!.id);
-  // Blocks 0, 5 & 6 are the exact same projected BlockNode objects, pre- and post-edit --
-  // the projector's chunk cache proves these chunks were never touched by an edit that
-  // lives entirely inside blocks 1-4's own chunks (see the FINDING below for why 1, not
-  // just 2-4, is in that set).
+  // Blocks 0, 1, 5 & 6 are the exact same projected BlockNode objects, pre- and post-edit.
+  // Block 1, the edit's immediate PREDECESSOR, is outside the region pass 3 re-walks, so the
+  // projector keeps its block by reference. Until 2026-12-10 the whole-document fallback
+  // re-dirtied the block open before a dirty chunk, and it got a fresh object.
   expect(tree2.children[0]).toBe(tree1.children[0]);
+  expect(tree2.children[1]).toBe(tree1.children[1]);
   expect(tree2.children[3]).toBe(tree1.children[5]);
   expect(tree2.children[4]).toBe(tree1.children[6]);
-  // FINDING (real, not fudged): block 1 -- the edit's immediate PREDECESSOR, entirely
-  // outside [lo,hi) -- also gets a fresh BlockNode object, not the cached one. This is
-  // the sumTree's seam re-canonicalization (sumtree.ts's tryFastSplice: the window fed to
-  // spliceRuns always includes the previous leaf's last run alongside the target leaf,
-  // to correctly merge any run straddling the seam) combined with the multi-leaf span
-  // here forcing the REBUILD-FIRST path -- same "conservative predecessor" shape
-  // incremental-gate.test.ts's Gate 3 documents for a split. Content is byte-identical
-  // (block 1's own text never changed), but object identity is not preserved.
-  expect(tree2.children[1]).not.toBe(tree1.children[1]);
 
   const gen2 = reconcile(root, tree2, gen1.nodeMap);
-  // DIRTY upper bound: the edit's own span touches blocks 2-4 (3 chunks), plus the
-  // documented conservative-predecessor sweep of block 1 -- 4 chunks total. touched can
-  // never legitimately exceed that, because blocks 0, 5 & 6's chunks were never in the
-  // affected region (or adjacent to it) at all.
-  const DIRTY = (MERGE_HI_BLOCK - MERGE_LO_BLOCK + 1) + 1; // 3 affected + 1 conservative predecessor = 4
+  // DIRTY upper bound: the edit's own span touches blocks 2-4 (3 chunks). touched can never
+  // legitimately exceed that, because blocks 0, 1, 5 & 6 were outside the affected region.
+  const DIRTY = MERGE_HI_BLOCK - MERGE_LO_BLOCK + 1;
   expect(gen2.touched).toBeLessThanOrEqual(DIRTY);
   expect(gen2.touched).toBeGreaterThan(0); // sanity: the merge is not a no-op
   expect(gen2.removed).toBe(2); // blocks 3 & 4's elements leave the tree
   expect(root.children.length).toBe(BLOCK_COUNT - 2);
 
   // Flanking blocks' DOM elements are reference-identical by key -- untouched by the
-  // cross-block op, exactly as their BlockNode reference-stability above predicts. Block
-  // 1 is deliberately excluded here (see the FINDING above): its element gets re-patched
-  // (same content, new object), so it does NOT stay reference-identical.
-  for (const i of [0, 5, 6]) {
+  // cross-block op, exactly as their BlockNode reference-stability above predicts.
+  for (const i of [0, 1, 5, 6]) {
     const key = zid(rootBlocks(tree1)[i]!.id);
     expect(root.querySelector(`[data-z="${key}"]`)).toBe(elsBeforeByKey.get(key));
   }
@@ -163,9 +151,8 @@ test("Gate 2 -- cross-block type-over: replaces blocks 2-4's span with 'X', care
   expect(tree2.children.length).toBe(BLOCK_COUNT - 2);
 
   const gen2 = reconcile(root, tree2, gen1.nodeMap);
-  // Same DIRTY bound and same conservative-predecessor finding as Gate 1 (block 1, the
-  // edit's immediate predecessor, is also swept in by the multi-leaf rebuild path).
-  const DIRTY = (MERGE_HI_BLOCK - MERGE_LO_BLOCK + 1) + 1; // 4
+  // Same DIRTY bound as Gate 1: the edit's own span, blocks 2-4.
+  const DIRTY = MERGE_HI_BLOCK - MERGE_LO_BLOCK + 1; // 3
   expect(gen2.touched).toBeLessThanOrEqual(DIRTY);
   expect(gen2.removed).toBe(2);
   expect(root.children.length).toBe(BLOCK_COUNT - 2);
@@ -230,10 +217,10 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
 
   const tree2 = p.project(doc2);
   const gen2 = reconcile(root, tree2, gen1.nodeMap);
-  // The type-over ITSELF is genuinely local: block 2 (the edit) plus block 1 (the
-  // documented conservative predecessor, same finding as Gates 1 & 2) -- never blocks 0,
-  // 3 or 4.
-  expect(gen2.touched).toBeLessThanOrEqual(2);
+  // The type-over ITSELF is genuinely local: block 2 (the edit) -- never blocks 0, 1, 3 or 4.
+  // (Until 2026-12-10 the leaf split this edit causes also re-dirtied block 1, the block open
+  // before the dirty chunk, and this bound was 2.)
+  expect(gen2.touched).toBeLessThanOrEqual(1);
   expect(gen2.removed).toBe(0); // no block boundary crossed -- still UNDO_BLOCK_COUNT blocks
 
   // Undo through the SAME history machinery incremental-undo.test.ts exercises.

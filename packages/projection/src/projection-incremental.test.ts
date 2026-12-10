@@ -55,7 +55,9 @@ test("turnInto (fast-path marker case): shape unchanged ⇒ fast path, block ren
   expect(p.assembledBlocks()[0]!.blockType).toBe("heading");
 });
 
-test("marker inserted mid-block: shape change ⇒ fallback ⇒ the block splits in two", () => {
+// The four tests below took pass 3's whole-document fallback until 2026-12-10. Pass 3 now
+// re-walks only the changed region, so each asserts the pass stays incremental (`false`).
+test("marker inserted mid-block: shape change ⇒ region walk ⇒ the block splits in two", () => {
   const p = projector();
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [] };
   eq(p.project(d), project(d));
@@ -64,11 +66,11 @@ test("marker inserted mid-block: shape change ⇒ fallback ⇒ the block splits 
   // Insert a marker in the middle of the text — a new block boundary.
   d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(true); // shape (pieceKeys) changed → fallback
+  expect(p.lastStructureDirty()).toBe(false); // shape (pieceKeys) changed → region walk, not a fallback
   expect(p.assembledBlocks().length).toBe(2);
 });
 
-test("marker deleted: shape change ⇒ fallback ⇒ the two blocks merge", () => {
+test("marker deleted: shape change ⇒ region walk ⇒ the two blocks merge", () => {
   const p = projector();
   // Two paragraph blocks; delete the SECOND marker so they merge into one.
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]), markOps: [] };
@@ -77,11 +79,11 @@ test("marker deleted: shape change ⇒ fallback ⇒ the two blocks merge", () =>
 
   d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0 at offset 6
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(true); // fallback
+  expect(p.lastStructureDirty()).toBe(false); // region walk
   expect(p.assembledBlocks().length).toBe(1);
 });
 
-test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ fallback", () => {
+test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ region walk", () => {
   const p = projector();
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]), markOps: [] };
   eq(p.project(d), project(d));
@@ -91,21 +93,21 @@ test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ 
   // empty→non-empty, seeding an IMPLICIT block ahead of the marker's block.
   d = apply(d, tx(meta, spliceAt(d, 0, 0, [text(pid("a", 6), "Z")])));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(true); // leadingEmpty flipped → shape change → fallback
+  expect(p.lastStructureDirty()).toBe(false); // leadingEmpty flipped → shape change → region walk
   expect(p.assembledBlocks().length).toBe(2);
 });
 
-test("leaf split (chunk-id set change): big insert splits a leaf ⇒ fallback rebuilds the maps", () => {
+test("leaf split (chunk-id set change): big insert splits a leaf ⇒ region walk patches the maps", () => {
   const p = projector();
   let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [] };
   eq(p.project(d), project(d));
 
   // Insert 200 chars — overflows the ~64-position leaf, forcing a store split. The
   // block sequence is unchanged (no new marker), so shape alone would NOT catch it;
-  // the O(chunks) chunk-id set-diff routes it to the fallback.
+  // the new chunk id (no cached shape) routes it to the region walk.
   d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 61), "y".repeat(200))])));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(true); // chunk-set change → fallback
+  expect(p.lastStructureDirty()).toBe(false); // chunk-set change → region walk
   expect(p.assembledBlocks().length).toBe(1);
 });
 

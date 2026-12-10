@@ -38,7 +38,7 @@ export interface Fallback {
    * Why the fast path declined. Examples are drawn from reasons that ACTUALLY SHIP:
    * `reading.ts` emits "cold-start" / "mark-log-changed" / "foreign-lineage" /
    * "hint-rejected"; `projector.ts` emits "unverified-successor",
-   * "new-chunk-id", "cycle-broken" and six more; `sumtree.ts` emits the positional composite of
+   * "cold-start", "cycle-broken" and four more; `sumtree.ts` emits the positional composite of
    * its two fast paths' declines, e.g. "multi-leaf-span+scattered-revive".
    *
    * Each layer owns its vocabulary and documents it in a table beside its own sink. There is no

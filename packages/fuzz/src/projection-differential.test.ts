@@ -8,11 +8,13 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
-  arrayStore, sumTree, pid, text, marker, spliceAt, turnInto, indent,
+  arrayStore, sumTree, pid, text, marker, spliceAt, turnInto, indent, revive,
   positionCount, applyOp, offsetOf,
   type Doc, type MarkerRun, type Op, type PositionId, type Run,
 } from "@zettel/model";
 import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
+import { fallbackCollector } from "@zettel/model/testing";
+import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
 import { corrections } from "./repairs.js";
 import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
@@ -26,7 +28,15 @@ type OpSpec =
   | { readonly kind: "addMark"; readonly from: number; readonly span: number; readonly type: string }
   | { readonly kind: "removeMark"; readonly from: number; readonly span: number; readonly type: string }
   | { readonly kind: "turnInto"; readonly markerIdx: number; readonly blockType: string }
-  | { readonly kind: "indent"; readonly markerIdx: number; readonly parentIdx: number };
+  | { readonly kind: "indent"; readonly markerIdx: number; readonly parentIdx: number }
+  // Enter: a block marker spliced in at `at`. `parent` 0 puts it at the top level, 1 makes it a
+  // sibling of the block it lands in (that block's raw parent), 2 makes it that block's child.
+  | { readonly kind: "enter"; readonly at: number; readonly blockType: string; readonly parent: 0 | 1 | 2 }
+  // Join: exactly one live marker deleted, so its text runs on into the block before it.
+  | { readonly kind: "join"; readonly markerIdx: number }
+  // The first and last tombstone revived together: far apart, they decline sumTree's fast paths,
+  // and its rebuild-first repack can retire chunk ids.
+  | { readonly kind: "scatterRevive" };
 
 const isLiveMarker = (r: Run): r is MarkerRun => r.kind === "marker" && !r.deleted;
 const mod = (n: number, m: number): number => ((n % m) + m) % m; // always in [0, m)
@@ -39,6 +49,20 @@ const specToConcreteOp = (planDoc: Doc, spec: OpSpec, opIndex: number): Op => {
   if (spec.kind === "splice") return specToOp(planDoc, spec, opIndex);
 
   const n = positionCount(planDoc);
+  if (spec.kind === "scatterRevive") {
+    const dead = [...planDoc.store.runs()].filter((r) => r.deleted === true).map((r) => (r.kind === "text" ? r.startId : r.id));
+    if (dead.length === 0) return spliceAt(planDoc, 0, 0, undefined); // nothing to revive: a no-op splice
+    return revive(planDoc, dead.length === 1 ? [dead[0]!] : [dead[0]!, dead.at(-1)!], pid(`rev${opIndex}`, 0));
+  }
+  if (spec.kind === "enter") {
+    const at = mod(spec.at, n + 1);
+    const host = planDoc.store.blockAt(at);
+    const hostRun = host === null ? undefined : planDoc.store.runsFrom(host)[Symbol.iterator]().next().value;
+    const parent = spec.parent === 0 || host === null ? undefined
+      : spec.parent === 2 ? host
+      : hostRun?.kind === "marker" ? hostRun.parent : undefined;
+    return spliceAt(planDoc, at, 0, [marker(pid(`op${opIndex}`, 1_000_000 + opIndex * 1_000), spec.blockType, undefined, parent)]);
+  }
   const markId = pid(`op${opIndex}`, 0); // unique per step: one mark op per spec
 
   if (spec.kind === "addMark" || spec.kind === "removeMark") {
@@ -55,6 +79,7 @@ const specToConcreteOp = (planDoc: Doc, spec: OpSpec, opIndex: number): Op => {
   const markerIds: PositionId[] = [...planDoc.store.runs()].filter(isLiveMarker).map((r) => r.id);
   if (markerIds.length === 0) return spliceAt(planDoc, 0, 0, [marker(pid(`op${opIndex}`, 1_000_000 + opIndex * 1_000), "paragraph")]); // ranks with specToOp's inserts
   const mid = markerIds[mod(spec.markerIdx, markerIds.length)]!;
+  if (spec.kind === "join") return spliceAt(planDoc, offsetOf(planDoc, mid)!, 1, undefined, undefined, undefined, pid(`del${opIndex}`, 0));
   if (spec.kind === "turnInto") return turnInto(planDoc, mid, spec.blockType, markId);
   const parent = spec.parentIdx < 0 ? "root" : markerIds[mod(spec.parentIdx, markerIds.length)]!;
   return indent(planDoc, mid, parent, markId);
@@ -91,6 +116,17 @@ const arbOpSpec = (maxOffset: number, maxSpan: number, maxDel: number, maxIns: n
       markerIdx: fc.integer({ min: 0, max: 8 }),
       parentIdx: fc.integer({ min: -1, max: 8 }),
     }),
+    fc.record({
+      kind: fc.constant("enter" as const),
+      at: fc.integer({ min: 0, max: maxOffset }),
+      blockType: fc.constantFrom("paragraph", "list-item", "list"),
+      parent: fc.constantFrom(0 as const, 1 as const, 2 as const),
+    }),
+    fc.record({
+      kind: fc.constant("join" as const),
+      markerIdx: fc.integer({ min: 0, max: 64 }),
+    }),
+    fc.record({ kind: fc.constant("scatterRevive" as const) }),
   );
 
 // Small base: alternating paragraph markers and short text runs, ids from peer
@@ -127,7 +163,12 @@ const arbBigSpecs = fc.array(arbOpSpec(5000, 500, 12, 8), { minLength: 0, maxLen
 
 // Drive ONE projector() across the whole sequence (never rebuilt) against a fresh
 // `d` advanced in lockstep on `storeFactory`, asserting bit-identity after every op.
-const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: readonly OpSpec[]): void => {
+// `hits`, when given, counts the passes that took no projector fallback while the block sequence
+// or the chunk set changed shape: a block came or went (`blocks`), the store retired a chunk id
+// (`removed`), or it minted one (`split`). Those are the passes the structural-incremental path
+// exists for, so a count of zero means the corpus never reached it.
+type Hits = { blocks: number; removed: number; split: number };
+const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: readonly OpSpec[], hits?: Hits): void => {
   const p = projector();
   let plan = makeDoc(base, arrayStore); // op-generation oracle, never under test
   let d = makeDoc(base, storeFactory);
@@ -135,10 +176,47 @@ const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: re
   specs.forEach((spec, i) => {
     const op = specToConcreteOp(plan, spec, i);
     plan = applyOp(plan, op);
+    const blocksBefore = p.assembledBlocks().length;
+    const idsBefore = new Set([...d.store.chunks()].map((c) => c.id));
+    const storeBefore = d.store;
     d = applyOp(d, op);
-    expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+    const reported = fallbackCollector();
+    const restore = debugSetFallbackSinkForTest(reported.sink);
+    let tree;
+    try { tree = p.project(d); } finally { restore(); }
+    expect(stableStringify(tree)).toBe(stableStringify(project(d)));
+    if (hits && reported.all().length === 0) {
+      if (p.assembledBlocks().length !== blocksBefore) hits.blocks++;
+      // A mark op reuses the store object, whose deltas still describe the splice that made it.
+      if (d.store !== storeBefore && d.store.removedChunks().length > 0) hits.removed++;
+      if (d.store !== storeBefore && d.store.changedChunks().some((id) => !idsBefore.has(id))) hits.split++;
+    }
   });
 };
+
+// Nested base: list, list-item and paragraph markers whose raw parents point at earlier markers
+// (sometimes at a type that cannot hold them, so corrections and shadows are reached too).
+const arbNestedBaseRuns: fc.Arbitrary<Run[]> = fc
+  .array(fc.record({ type: fc.constantFrom("list", "list-item", "paragraph"), parent: fc.integer({ min: -1, max: 12 }), s: fc.stringMatching(/^[a-z]{0,40}$/) }), { minLength: 1, maxLength: 24 })
+  .map((parts) => {
+    const runs: Run[] = [];
+    const ids: PositionId[] = [];
+    let c = 0;
+    for (const p of parts) {
+      const id = pid("base", c++);
+      const parent = p.parent < 0 || p.parent >= ids.length ? undefined : ids[p.parent];
+      runs.push(marker(id, p.type, undefined, parent));
+      ids.push(id);
+      if (p.s.length) { runs.push(text(pid("base", c), p.s)); c += p.s.length; }
+    }
+    return runs;
+  });
+const arbNestedSpecs = fc.array(arbOpSpec(800, 60, 6, 6), { minLength: 0, maxLength: 24 });
+
+// Leaf-size base: every block is a marker and 63 characters, exactly SumTree's LEAF_TARGET of 64,
+// so any insert splits a leaf and a repack can retire chunk ids.
+const arbLeafBaseRuns: fc.Arbitrary<Run[]> = fc.integer({ min: 2, max: 30 }).map((n) => alternatingBlocks(n, 63));
+const arbLeafSpecs = fc.array(arbOpSpec(2000, 200, 70, 12), { minLength: 1, maxLength: 20 });
 
 test("incremental projector == fresh project after every op (sumTree, marks + splices interleaved)", () => {
   fc.assert(
@@ -162,6 +240,35 @@ test("incremental projector == fresh project after every op (arrayStore, sanity)
     fc.property(arbBaseRuns, arbSpecs, (base, specs) => runSequence(arrayStore, base, specs)),
     { numRuns: 300 },
   );
+});
+
+test("incremental projector == fresh project after every op (sumTree, nested lists, enter + join)", () => {
+  fc.assert(
+    fc.property(arbNestedBaseRuns, arbNestedSpecs, (base, specs) => runSequence(sumTree, base, specs)),
+    { numRuns: 300 },
+  );
+});
+
+test("incremental projector == fresh project after every op (sumTree, leaf-size blocks: splits and repacks)", () => {
+  fc.assert(
+    fc.property(arbLeafBaseRuns, arbLeafSpecs, (base, specs) => runSequence(sumTree, base, specs)),
+    { numRuns: 200 },
+  );
+});
+
+// The arms above prove the incremental path agrees with the oracle only on passes that reach it.
+// This counts those passes, over fixed seeds, so the gate cannot go vacuous: each shape the
+// structural-incremental path handles (a block added or removed, a chunk id retired, a chunk id
+// minted by a leaf split) must have been projected at least 20 times without a fallback.
+test("the differential reaches the structural-incremental path: block add/remove, chunk retire, leaf split", () => {
+  const hits: Hits = { blocks: 0, removed: 0, split: 0 };
+  fc.assert(fc.property(arbBaseRuns, arbSpecs, (base, specs) => runSequence(sumTree, base, specs, hits)), { numRuns: 300, seed: 20261210 });
+  fc.assert(fc.property(arbBigBaseRuns, arbBigSpecs, (base, specs) => runSequence(sumTree, base, specs, hits)), { numRuns: 120, seed: 20261210 });
+  fc.assert(fc.property(arbNestedBaseRuns, arbNestedSpecs, (base, specs) => runSequence(sumTree, base, specs, hits)), { numRuns: 300, seed: 20261210 });
+  fc.assert(fc.property(arbLeafBaseRuns, arbLeafSpecs, (base, specs) => runSequence(sumTree, base, specs, hits)), { numRuns: 200, seed: 20261210 });
+  expect(hits.blocks, `hits ${JSON.stringify(hits)}`).toBeGreaterThanOrEqual(20);
+  expect(hits.removed, `hits ${JSON.stringify(hits)}`).toBeGreaterThanOrEqual(20);
+  expect(hits.split, `hits ${JSON.stringify(hits)}`).toBeGreaterThanOrEqual(20);
 });
 
 // Proof the gate is genuine, not vacuously green: a "projector" that memoizes on

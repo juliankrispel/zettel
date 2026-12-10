@@ -6,7 +6,9 @@
 // counters, never wall time, so a regression cannot hide
 // behind a fast machine.
 import { expect, test } from "vitest";
-import { pid, text, apply, tx, spliceAt, type Chunk, type Doc, type RunStore, type Schema } from "@zettel/model";
+import { pid, text, marker, apply, tx, spliceAt, type Chunk, type Doc, type RunStore, type Schema } from "@zettel/model";
+import { fallbackCollector } from "@zettel/model/testing";
+import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
 import { kitSchema, projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord, agedRecordBlockOffset } from "./aged-record.js";
 
@@ -16,32 +18,13 @@ const backspace = (d: Doc, offset: number): Doc =>
 
 const SIZES = [8, 80, 800, 8_000] as const;
 
-// THE SHAPE THIS SWEEP ACTUALLY TESTS IS BACKSPACE, AND THE NAME NOW SAYS SO.
-//
-// It was called "a pure text keystroke recomputes O(1) chunks and blocks" until 2026-08-03. It
-// sweeps `backspace` — the one edit shape that cannot split a leaf, because a delete tombstones
-// IN PLACE and never grows a leaf's full length. Swap the edit for a single-character INSERT,
-// changing nothing else, and three of the four assertions below are false in all twelve cells
-// (4 sizes × 3 positions): `lastStructureDirty()` is `true` everywhere, `recomputes()` is 2
-// everywhere, and `blockRecomputes()` is 2 at every mid-block and last-block position. Measured by
-// the re-reviewer of commit f402cae:
-//
-//   n=8    block=0 sd=true rc=2 brc=1 | block=4 sd=true rc=2 brc=2 | block=7 sd=true rc=2 brc=2
-//   n=8000 ...                        | ...                       | block=7999 sd=true rc=2 brc=2
-//
-// THE GAP IS REAL AND IT IS OWNED ELSEWHERE. The projector's pass-3 fast path is not closed under
-// insertion; `packages/fuzz/src/projector-fallback.test.ts`'s leaf-split PIN holds it open by name
-// (four of six corpus members report `new-chunk-id` on this same `buildAgedRecord` fixture, with
-// the 10.3 ms vs 4.1 ms cost at n=8,000 measured in that pin's comment), audit row 10 states it,
-// and `docs/roadmap.zettel` tracks the debt. NOT fixed here on purpose: expanding the fast path is
-// a different slice, and widening this sweep to inserts before that slice lands would be a red
-// gate for a known, tracked reason rather than a new fact.
-//
-// So: this file is the SIZE sweep for the shape that stays on the fast path. Nothing below is
-// weakened; the name and this note simply stop the file from claiming the shape it skips. The
-// disclosure used to live only in a comment in projector-fallback.test.ts — a different file,
-// which is not where a reader of this test's name is standing.
-test("a BACKSPACE keystroke recomputes O(1) chunks and blocks, independent of record size (inserts are the disclosed gap above)", () => {
+// THE SHAPE THIS SWEEP TESTS IS BACKSPACE: the one edit shape that cannot split a leaf, because a
+// delete tombstones IN PLACE and never grows a leaf's full length. Every leaf of `buildAgedRecord`
+// is full, so a single-character INSERT splits one, which rebuilds 2 chunks rather than 1. Until
+// 2026-12-10 that split also sent pass 3 to its whole-document walk (`new-chunk-id`); it is now
+// incremental, and the inserting shapes (a leaf-splitting insert, Enter, join) have their own
+// size sweep below, which asserts constant counts rather than these exact ones.
+test("a BACKSPACE keystroke recomputes O(1) chunks and blocks, independent of record size", () => {
   for (const n of SIZES) {
     // Built once per size and reused across targets below (Doc is immutable — `backspace`
     // returns a fresh value, never mutates `base`) so the O(blocks) SumTree build itself, which
@@ -128,6 +111,48 @@ test("a text keystroke reads the contents of the chunks it rebuilds and no other
   });
   expect(counts).toEqual([4, 4, 4, 4]); // the one rebuilt chunk: runs twice (its first run, then all), version, live length
 });
+
+// Enter, join and a leaf-splitting insert add, remove or re-chunk blocks. Each of them used to send
+// pass 3 to a walk of every chunk (`chunk-shape-changed`, or `new-chunk-id` for the split, since
+// every leaf of `buildAgedRecord` is full) and pass 4 to a rebuild of the whole forest; now each
+// re-walks only the changed region. The measured counts are the same at every size.
+const STRUCTURAL_EDITS = {
+  enter: (d: Doc, mid: number) => apply(d, tx(meta, spliceAt(d, agedRecordBlockOffset(mid) + 10, 0, [marker(pid("enter", 1_000_000_000), "paragraph")]))),
+  join: (d: Doc, mid: number) => apply(d, tx(meta, spliceAt(d, agedRecordBlockOffset(mid) - 1, 1, undefined, undefined, undefined, pid("del", 1_000_000_000)))),
+  "leaf-splitting insert": (d: Doc, mid: number) => apply(d, tx(meta, spliceAt(d, agedRecordBlockOffset(mid) + 5, 0, [text(pid("ins", 1_000_000_000), "y")]))),
+} as const;
+
+const structuralPass = (n: number, edit: (d: Doc, mid: number) => Doc) => {
+  const reads = { n: 0, yielded: 0 };
+  const p = projector();
+  let d = buildAgedRecord(n);
+  p.project({ ...d, store: countingChunks(d.store, reads) });
+  const blocks = p.assembledBlocks().length;
+  d = edit(d, n >> 1);
+  reads.n = 0; reads.yielded = 0;
+  const collected = fallbackCollector();
+  const restore = debugSetFallbackSinkForTest(collected.sink);
+  try { p.project({ ...d, store: countingChunks(d.store, reads) }); } finally { restore(); }
+  return {
+    reasons: collected.all().map((f) => f.reason), yielded: reads.yielded, reads: reads.n,
+    blockDelta: p.assembledBlocks().length - blocks, blockRecomputes: p.blockRecomputes(),
+    forestVisits: p.forestVisits(), forestRecomputes: p.forestRecomputes(),
+  };
+};
+
+for (const [name, edit] of Object.entries(STRUCTURAL_EDITS)) {
+  test(`${name}: no fallback, no chunk walk, and the same chunk reads and block rebuilds at every size`, () => {
+    const passes = SIZES.map((n) => structuralPass(n, edit));
+    for (const [i, pass] of passes.entries()) {
+      // A join's removed block still sends pass 4 to its full recompute (pass 3 no longer falls back).
+      expect(pass.reasons, `n=${SIZES[i]}`).toEqual(name === "join" ? ["block-removed"] : []);
+      expect(pass.yielded, `n=${SIZES[i]}: chunks yielded by the whole-document walk`).toBe(0);
+    }
+    expect(passes[0]!.blockDelta, "fixture check: the edit adds, removes or keeps a block as named").toBe(name === "enter" ? 1 : name === "join" ? -1 : 0);
+    expect(new Set(passes.map((p) => p.reads)).size, `chunk-content reads ${passes.map((p) => p.reads).join(",")}`).toBe(1);
+    expect(new Set(passes.map((p) => p.blockRecomputes)).size, `blocks rebuilt ${passes.map((p) => p.blockRecomputes).join(",")}`).toBe(1);
+  });
+}
 
 // Root enclosure (shadow containers for blocks root cannot hold) asks the schema, per root, whether
 // root can contain it. On a text pass no block's type or parent changes and no block comes or
