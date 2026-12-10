@@ -73,7 +73,10 @@ test("a block retyped mid-document into one root cannot hold is enclosed in plac
   expectCardinality(root, drawn);
 });
 
-test("after the browser removes a block the model holds, the next pass draws everything and puts it back", async () => {
+test.each([
+  ["delivered to the observer", true],
+  ["still pending at the next pass", false],
+])("after the browser removes a block the model holds (records %s), the next pass draws everything and puts it back", async (_, delivered) => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   // Blocks a leaf long, so an edit to the first leaves the others' nodes as they were.
@@ -81,7 +84,7 @@ test("after the browser removes a block the model holds, the next pass draws eve
   const handle = mount(host, paragraphs(4, body), { peer: "user" });
   try {
     host.children[2]!.remove(); // not the last block, so the removal backstop stays out of it
-    await Promise.resolve(); // the observer's callback
+    if (delivered) await Promise.resolve(); // the observer's callback
     const d = handle.getDoc();
     handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 1, 0, [text(pid("peer", 1_000_000), "x")])));
     expect([...host.children].map((el) => el.textContent)).toEqual([`x${body}`, body, body, body]);
