@@ -4,6 +4,7 @@ import { doc, marker, island, inlineObject, text, pid, applyOp, createSchema, de
 import { schemaOf } from "@zettel/editor";
 import { kit } from "@zettel/kit";
 import { addMark, project } from "@zettel/test-islands/bound";
+import { islandSlotDocs } from "@zettel/projection";
 import { figure } from "@zettel/island-figure";
 import { kitDefinitions, table } from "@zettel/test-islands";
 import { render, renderInert } from "./render.js";
@@ -122,6 +123,17 @@ test("bare render hands an island view a node equal to the projected one when ev
   expect(got).toEqual([node]);
 });
 
+test("islandSlotDocs on the node an island view is handed is the island run's own slots", () => {
+  const body = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "in"));
+  const d = doc(marker(pid("p", 0), "paragraph"), island(NOTE_ID, "x-note", { width: "wide" }, { body }));
+  const got: unknown[] = [];
+  const entry: Island = { definition: defineIsland("x-note", { attrs: { width: "number" } }), view: (node) => { got.push(islandSlotDocs(node)); return document.createElement("aside"); } };
+  render(project(d, undefined, { schema: wideNote }), { views: [entry] });
+  const run = [...d.store.runs()].find((r) => r.kind === "island");
+  expect(got.length).toBe(1);
+  expect(got[0]).toBe(run!.kind === "island" ? run!.slots : undefined);
+});
+
 test("mount accepts a listed island when the schema declares it with one more attribute", () => {
   const root = document.createElement("div");
   const wider = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, defineIsland("x-note", { attrs: { width: "number" } })] });
@@ -138,6 +150,19 @@ test("mount throws when the schema declares a listed island's attribute with a d
   expect(() => { handle = mount(root, noteDoc(), { views: [wide], schema: stringWidth }); })
     .toThrow('mount: island "x-note" is declared differently in the schema');
   expect(root.outerHTML).toBe(before);
+});
+
+test("mount checks a listed island's props as it checks its attributes: a different type, or one the schema does not declare, is refused", () => {
+  const root = document.createElement("div");
+  const numberSrc: Island = { definition: defineIsland("x-note", { props: { src: "number" } }), view: note.view };
+  const stringSrc = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, defineIsland("x-note", { props: { src: "string" } })] });
+  expect(() => { handle = mount(root, noteDoc(), { views: [numberSrc], schema: stringSrc }); })
+    .toThrow('mount: island "x-note" is declared differently in the schema');
+  expect(() => { handle = mount(root, noteDoc(), { views: [numberSrc], schema: noteSchema }); })
+    .toThrow('mount: island "x-note" is declared differently in the schema');
+  // The schema may declare one more prop than the view, as with attributes.
+  handle = mount(root, noteDoc(), { views: [note], schema: stringSrc });
+  expect(root.querySelectorAll("aside").length).toBe(1);
 });
 
 test("mount's check treats an island named like an Object.prototype member as undeclared", () => {

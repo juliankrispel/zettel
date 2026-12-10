@@ -362,6 +362,40 @@ test("an Enter whose composition flush declines is refused: prevented, the docum
   expect([e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()]).toEqual([true, before, true]);
 });
 
+// One count per declined Enter, and compositionend does not count the same decline again for the
+// same composition. (It counted N Enters plus one.)
+test("a declined flush counts once per Enter; compositionend does not count it again", () => {
+  handle = mount(root, twoParas(), { peer: "v", keys: [] });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p1.firstChild!.textContent = "twoX";
+  putCaret(p0.firstChild!, 3);
+  const enter = (): void => { p0.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true })); };
+  enter();
+  enter();
+  const atEnters = [handle.crossBlockDeclines(), handle.bailed()];
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "X", bubbles: true }));
+  expect([atEnters, [handle.crossBlockDeclines(), handle.bailed()]]).toEqual([[2, 0], [2, 0]]);
+});
+
+// An Enter whose composition was flushed reads the live selection the flush wrote, not the
+// browser's target ranges: that is not the valve's fallback, so `fallbacks` stays put, and it is
+// counted on its own.
+test("a flushed Enter is counted as flushedEnters, not as a fallback, though the browser gave target ranges", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi")), { peer: "v", keys: [] });
+  const para = root.querySelector("p")!;
+  putCaret(para.firstChild!, 2);
+  para.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  para.firstChild!.textContent = "hiあ";
+  putCaret(para.firstChild!, 3);
+  const e = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
+  const t = para.firstChild!;
+  Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: 3, endContainer: t, endOffset: 3, collapsed: true }] });
+  para.dispatchEvent(e);
+  expect([materialize(handle.getDoc()), handle.fallbacks(), handle.flushedEnters()]).toEqual([" hiあ ", 0, 1]);
+});
+
 // Core with no keys, an Enter while a composition is open: the composed text is committed first,
 // then the block splits after it -- mid-block and at the block's end. The later compositionend
 // changes nothing.

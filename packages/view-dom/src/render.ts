@@ -1,5 +1,5 @@
 import { canonicalJson, liveBlockIds, serializePositionId, type AttrType, type BlockDef, type IslandDef, type AttrTypes, type AttrValue, type AttrValues, type Doc, type PositionId, type Attrs, type IslandStep, type Path, type Props } from "@zettel/model";
-import { attrFits, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
+import { attrFits, islandNodeWith, islandSlotDocs, type ProjTree, type BlockNode, type ChildNode, type IslandNode, type ShadowNode } from "@zettel/projection";
 import type { Block, InlineObject, Island, IslandRenderCtx, Mark, View } from "./islands/island-view.js";
 
 // The listed views, found once: blocks, islands and inline objects by name, and the marks in list order,
@@ -360,7 +360,7 @@ export const captureInline = (
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: Drawn = { done: false };
           try {
-            islandEl = listed.view({ ...inl, attrs, props }, islandRenderCtx(byType, inl, memo, drawn));
+            islandEl = listed.view(islandNodeWith(inl, attrs, props), islandRenderCtx(byType, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }

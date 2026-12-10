@@ -152,6 +152,7 @@ export interface MountHandle {
   divergence(): DivergenceEntry[];
   bailed(): number;
   fallbacks(): number;
+  flushedEnters(): number;
   multiRange(): number;
   /** TEST/DEBUG ONLY: how many states have been built at the live selection for commands to read. */
   states(): number;
@@ -338,18 +339,23 @@ interface BindingCtx {
 // in txn-loop.ts -- they are pure `@zettel/model`-only functions with zero DOM
 // surface, so they belong with the loop, not the DOM mount.
 
+// Why committing an open composition declined, named by the counter it moves.
+type Decline = "crossBlock" | "staleMap" | "bailed";
+
 // How `schema` declares a definition: undefined when it does not, else whether it agrees with it:
 // the same mark value, and the same type for each attribute or prop both declare. An island's
-// view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them. A
-// block view writes too, but may still declare an attribute the schema does not.
+// view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them, and
+// every prop, checked the same way. A block view writes too, but may still declare an attribute
+// the schema does not.
 const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(table, name) ? table[name] : undefined;
+const agrees = (mine: AttrTypes, theirs: AttrTypes, all: boolean): boolean =>
+  Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : !all);
 const declares = (schema: Schema, d: View["definition"]): boolean | undefined => {
   const { blocks, marks, islands, inlineObjects } = schema.data;
   if (d.kind === "mark") { const theirs = own(marks, d.name); return theirs && theirs.value === d.value; }
-  const [mine, theirs]: [AttrTypes, AttrTypes | undefined] = d.kind === "block" ? [d.attrs, own(blocks, d.name)?.attrs]
-    : d.kind === "island" ? [d.attrs, own(islands, d.name)?.attrs]
-    : [d.props, own(inlineObjects, d.name)?.props];
-  return theirs && Object.entries(mine).every(([name, type]) => Object.hasOwn(theirs, name) ? canonicalJson(theirs[name]) === canonicalJson(type) : d.kind !== "island");
+  if (d.kind === "island") { const theirs = own(islands, d.name); return theirs && agrees(d.attrs, theirs.attrs, true) && agrees(d.props, theirs.props, true); }
+  const theirs = d.kind === "block" ? own(blocks, d.name)?.attrs : own(inlineObjects, d.name)?.props;
+  return theirs && agrees(d.kind === "block" ? d.attrs : d.props, theirs, false);
 };
 
 /** Of `views`, those `schema` declares as they do. */
@@ -575,6 +581,14 @@ export const mount = (
   // that regardless of checkpoint timing: no single drain has to see everything, because
   // this Set already remembers what every PRIOR drain saw.
   let dirtiedDuringComposition = new Set<string>();
+  // The declines an Enter has counted in the composing window: compositionend does not count the
+  // same decline again. Cleared with `dirtiedDuringComposition`, when the composition ends.
+  let enterDeclines = new Set<Decline>();
+  const countDecline = (d: Decline): void => {
+    if (d === "crossBlock") crossBlockDeclines++;
+    else if (d === "staleMap") staleMapDeclines++;
+    else bailed++;
+  };
 
   // THE BACKSTOP: A REMOVAL THE MODEL DID NOT SANCTION IS REPAIRED, NOT MERELY COUNTED.
   //
@@ -664,6 +678,9 @@ export const mount = (
   // of the edit itself, just how the span was obtained.
   let fallbacks = 0;
   let multiRange = 0;
+  // Every Enter whose open composition was committed first: its span is the live selection the
+  // commit wrote, not the browser's target ranges, and it is not a fallback.
+  let flushedEnters = 0;
   // Every state built at the live selection for a command to read: what a keystroke no keymap
   // binds must not pay.
   let states = 0;
@@ -2070,15 +2087,21 @@ export const mount = (
       // Enter is refused, as the `!intent` and no-plan arms below refuse, since a split planned
       // on that model, or the browser's own, loses the composed text at the next reconcile; the
       // composition stays open for compositionend. A Shift+Enter the surface refuses anyway
-      // commits nothing and leaves the composition open.
+      // commits nothing and leaves the composition open. Each declined Enter counts its decline;
+      // compositionend does not count that decline again.
       const enterKey = inputType === "insertParagraph" ? "Enter" : inputType === "insertLineBreak" ? "Shift-Enter" : undefined;
-      const flushes = enterKey !== undefined && gate.composing() && (enterKey === "Enter" || !caretInProse());
-      const flushed = flushes && flushComposition();
-      if (flushes && !flushed) {
+      const flush = enterKey !== undefined && gate.composing() && (enterKey === "Enter" || !caretInProse()) ? flushComposition() : undefined;
+      if (flush !== undefined && flush !== true) {
+        countDecline(flush);
+        enterDeclines.add(flush);
         e.preventDefault();
         return;
       }
-      if (flushed) endComposition();
+      const flushed = flush === true;
+      if (flushed) {
+        endComposition();
+        flushedEnters++;
+      }
       const doc = ctx.getDoc();
       // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
       // source -- it's the browser's own account of what DOM span this edit
@@ -2089,12 +2112,13 @@ export const mount = (
       // fallback below -- that's expected, not a gap: the real getTargetRanges
       // plumbing is proven against a real browser in the e2e suite.
       // After a flush the target ranges name DOM the flush's reconcile may have replaced, so
-      // the live selection (which the flush wrote) is the span.
+      // the live selection (which the flush wrote) is the span: counted as `flushedEnters`,
+      // not as a fallback, since the browser did not fail to give ranges.
       const targetRanges: readonly StaticRangeLike[] =
         !flushed && typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
       const selRange = readSelectionRange();
       const { range, source } = chooseRange(targetRanges, selRange);
-      if (source === "fallback") fallbacks++;
+      if (source === "fallback" && !flushed) fallbacks++;
       else if (source === "multi-first") multiRange++;
       if (range === null) return; // no target range and no live selection -> no-op, not an escape
       let lo: number;
@@ -2629,20 +2653,23 @@ export const mount = (
     // it, so it can never poison a session after itself.
     const endComposition = (): void => {
       dirtiedDuringComposition = new Set();
+      enterDeclines = new Set();
       gate.end();
     };
     const onCompositionEnd = (event: CompositionEvent): void => {
       if (isViewOwnedEvent(event.target)) return;
-      flushComposition();
+      const flush = flushComposition();
+      if (flush !== true && !enterDeclines.has(flush)) countDecline(flush);
       endComposition();
     };
     // Commits the composed text, for compositionend and for an Enter that will split or take a
     // line while a composition is open (onInput), so it lands on a model that holds the text. True
-    // when the model and the DOM now agree (committed, or nothing to commit); false when it
-    // declined, and the model is still behind the DOM. It never ends the composition:
-    // compositionend always does, the Enter only on true, so a declined (and refused) Enter
-    // leaves the composition, and the evidence gathered for it, to compositionend.
-    const flushComposition = (): boolean => {
+    // when the model and the DOM now agree (committed, or nothing to commit); else why it
+    // declined, and the model is still behind the DOM: the caller counts it (`countDecline`). It
+    // never ends the composition: compositionend always does, the Enter only on true, so a
+    // declined (and refused) Enter leaves the composition, and the evidence gathered for it, to
+    // compositionend.
+    const flushComposition = (): true | Decline => {
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
       // so any composition mutation still pending when our commit reconciles would be wiped
@@ -2703,17 +2730,16 @@ export const mount = (
         // browser wrote them, for the next reconcile to resolve against the (unchanged)
         // model -- the same harmless decline behaviour every other guard in this function
         // uses, not a partial commit.
-        crossBlockDeclines++;
-        return false;
+        return "crossBlock";
       }
 
       const sel = readSelectionRange();
       // No `e`/`e.data` parameter at all -- "e.data is not an input to the
       // edit" is structural (nothing to read it from), not merely a convention nobody
-      // reaches for by accident. `bailed++` here: "no resolvable
+      // reaches for by accident. Counted as `bailed`: "no resolvable
       // selection at compositionend" is exactly as much an unobserved decline as every other
       // `bailed++` site in this file -- it should not read as a silently-handled zero.
-      if (sel === null) { bailed++; return false; }
+      if (sel === null) return "bailed";
 
       // Resolve the composing block via `findBlock` (selection.ts) -- the SAME DOM-node ->
       // block-element walk `domPointToOffset`/`targetRangeToModel` already use internally, not
@@ -2736,10 +2762,7 @@ export const mount = (
       } catch {
         resolved = null;
       }
-      if (resolved === null) {
-        crossBlockDeclines++;
-        return false;
-      }
+      if (resolved === null) return "crossBlock";
       const { el, entry } = resolved;
 
       // COMPANION GUARD. `dirtiedDuringComposition.size > 1` is
@@ -2757,10 +2780,7 @@ export const mount = (
       // checking only for the multi-block symptom. `el.getAttribute("data-z")` is safe
       // unchecked: `el` is a block element `findBlock` resolved, and data-z is the SAME
       // invariant `dataZKeyOf` reads (every block-child element carries it).
-      if (dirtiedDuringComposition.size === 1 && !dirtiedDuringComposition.has(el.getAttribute("data-z") ?? "")) {
-        crossBlockDeclines++;
-        return false;
-      }
+      if (dirtiedDuringComposition.size === 1 && !dirtiedDuringComposition.has(el.getAttribute("data-z") ?? "")) return "crossBlock";
 
       // STALE-MAP GUARD (a data-loss regression without it). See mapIsStaleFor's
       // own comment for the predicate and its honest limits. Declining leaves the composed
@@ -2770,10 +2790,7 @@ export const mount = (
       // nothing beats diffing a map that no longer describes the live DOM: that diff reads a
       // real deletion out of a mutation that never happened, and syncDom then erases the
       // composed text from the DOM too, on top of losing it from the model.
-      if (mapIsStaleFor(el, entry)) {
-        staleMapDeclines++;
-        return false;
-      }
+      if (mapIsStaleFor(el, entry)) return "staleMap";
 
       // THE CARET COMES FROM domPointToOffset (selection.ts), never a second walker. It sums
       // the SAME entry.inlines[].len accounting blockTextOf (below) uses -- the same offset
@@ -2788,8 +2805,7 @@ export const mount = (
       try {
         caretOffset = domPointToOffset(ctx.getDoc(), map, sel.startContainer, sel.startOffset);
       } catch {
-        bailed++;
-        return false;
+        return "bailed";
       }
 
       const domText = blockTextOf(entry);
@@ -2803,8 +2819,7 @@ export const mount = (
       if (span === null || modelText === null) {
         // No resolvable block content -- refuse rather than guess. A guessed offset is the
         // caret-teleport failure.
-        bailed++;
-        return false;
+        return "bailed";
       }
       const ops = invertBlockText(ctx.getDoc(), alloc, span.contentStart, modelText, domText);
       if (ops !== null) {
@@ -3275,6 +3290,7 @@ export const mount = (
     staleMapDeclines: () => staleMapDeclines,
     bailed: () => bailed,
     fallbacks: () => fallbacks,
+    flushedEnters: () => flushedEnters,
     multiRange: () => multiRange,
     states: () => states,
     touched: () => rootBinding.touched(),

@@ -13,5 +13,14 @@ export const islandNode = (run: IslandRun, attrs: Readonly<Record<string, unknow
   return node;
 };
 
-/** The stored slot documents of a node a reader produced; undefined for a node built by hand. */
+/** The stored slot documents of a node a reader produced, or a copy `islandNodeWith` made of one;
+ *  undefined for a node built by hand. */
 export const islandSlotDocs = (node: IslandNode): Readonly<Record<string, Doc>> | undefined => slotDocs.get(node);
+
+/** `node` with `attrs` and `props` in place of its own, holding the same slot documents. */
+export const islandNodeWith = <A extends IslandNode["attrs"], P extends IslandNode["props"]>(node: IslandNode, attrs: A, props: P): Omit<IslandNode, "attrs" | "props"> & { readonly attrs: A; readonly props: P } => {
+  const copy = { ...node, attrs, props };
+  const docs = slotDocs.get(node);
+  if (docs !== undefined) slotDocs.set(copy, docs);
+  return copy;
+};
