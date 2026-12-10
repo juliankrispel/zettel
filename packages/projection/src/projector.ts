@@ -798,18 +798,39 @@ export const projector = (schema: Schema): Projector => {
   const projectBase = (doc: Doc): ProjTree => {
     if (phasesOn) phaseAcc.calls++;
     currentDeadTypeOf = deadMarkerTypeIn(doc);
-    // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
-    // for splice-dirty (version diff) and for mark-dirty (interval-overlap test).
-    // O(chunks); replaces the old O(chunks) loop that ALSO paid for a fingerprint.
-    const t0Pass1 = _t();
-    const chunks: { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number }[] = [];
-    let lo = 0;
-    for (const chunk of doc.store.chunks()) {
-      const hi = lo + chunk.liveLength;
-      chunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
-      lo = hi;
-    }
-    _acc("pass1_chunklist", t0Pass1);
+    // Pass 1: the chunk list with live-offset bounds [lo, hi), O(chunks), built only for a pass
+    // that needs every chunk: the version diff of an unverified store, mark-dirty for new mark
+    // ops, and the structural fallback. A verified successor with no new mark ops reads only its
+    // changed chunks (`chunkList` below).
+    type ChunkAt = { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number };
+    let builtChunks: ChunkAt[] | undefined;
+    const allChunks = (): ChunkAt[] => {
+      if (builtChunks) return builtChunks;
+      const t0Pass1 = _t();
+      builtChunks = [];
+      let lo = 0;
+      for (const chunk of doc.store.chunks()) {
+        const hi = lo + chunk.liveLength;
+        builtChunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
+        lo = hi;
+      }
+      _acc("pass1_chunklist", t0Pass1);
+      return builtChunks;
+    };
+    // The chunks with these ids, in document order. Without the full list, each is looked up and
+    // placed by its first run's live offset (a dead run's is its collapse point: the same `lo`).
+    const chunkList = (ids: ReadonlySet<ChunkId>): ChunkAt[] => {
+      if (builtChunks) return builtChunks.filter((c) => ids.has(c.id));
+      const out: ChunkAt[] = [];
+      for (const id of ids) {
+        const chunk = doc.store.chunk(id);
+        const first = chunk?.runs[0];
+        const lo = first && doc.store.offsetOf(first.kind === "text" ? first.startId : first.id);
+        if (!chunk || lo === undefined || lo === null) return allChunks().filter((c) => ids.has(c.id));
+        out.push({ id, runs: chunk.runs, version: chunk.version, lo, hi: lo + chunk.liveLength });
+      }
+      return out.sort((a, b) => a.lo - b.lo);
+    };
 
     // Splice-dirty: new chunk id, or version bumped vs the cached entry. Tracked
     // separately from mark-dirty below — the mark index's sync (Mechanism 2) only
@@ -871,7 +892,7 @@ export const projector = (schema: Schema): Projector => {
       // still happily on its fast path. Two fast paths, two fallbacks, two reports.
       fallbackSink({ layer: "projector", reason: "unverified-successor" });
       spliceDirty = new Set<ChunkId>();
-      for (const c of chunks) {
+      for (const c of allChunks()) {
         const cached = cache.get(c.id);
         if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
       }
@@ -889,6 +910,7 @@ export const projector = (schema: Schema): Projector => {
     const t0Mark = _t();
     const newOps = doc.markOps.slice(prevMarkOpCount);
     for (const op of newOps) {
+      const chunks = allChunks();
       const s = resolveAnchor(doc, op.start);
       const e = resolveAnchor(doc, op.end);
       let i = firstChunkIndexAfter(chunks, s); // first chunk with hi > s
@@ -918,9 +940,9 @@ export const projector = (schema: Schema): Projector => {
     _acc("addops", t0Addops);
 
     // Pass 2: rebuild dirty chunks' SegItem[] (and their local block decomposition —
-    // Mechanism 3), reuse cached entries for clean chunks. O(dirty chunks' content).
+    // Mechanism 3) in `cache`, in place; clean chunks keep their entries. O(dirty chunks'
+    // content). An id that left the store is evicted below, where its absence is found.
     const t0Pass2 = _t();
-    const nextCache = new Map<ChunkId, CacheEntry>();
     let recomputeCount = 0;
     // `structureDirtyReason` (the pass-3 valve): non-null iff the block SEQUENCE could
     // have changed this pass — a dirty chunk's boundary shape changed, the chunk-id
@@ -943,26 +965,19 @@ export const projector = (schema: Schema): Projector => {
     // is why, and the emptiness is its symptom.
     let structureDirtyReason: string | null = resetReason ?? (blockIndexByKey.size === 0 ? "cold-start" : null);
     const markStructureDirty = (reason: string): void => { structureDirtyReason ??= reason; };
-    for (const c of chunks) {
-      const isDirty = dirty.has(c.id);
-      if (isDirty) {
-        const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot, schema);
-        const segments = segmentChunkItems(items);
-        const shape = chunkShape(segments);
-        // Compare to the OLD cached shape (read from `cache` BEFORE it's overwritten
-        // by `nextCache` below). A missing old entry means a brand-new chunk id — a
-        // structural change by itself.
-        const oldShape = cache.get(c.id)?.shape;
-        if (!oldShape) markStructureDirty("new-chunk-id"); // a brand-new chunk id: a leaf split
-        else if (!shapeEqual(oldShape, shape)) markStructureDirty("chunk-shape-changed");
-        nextCache.set(c.id, { version: c.version, items, segments, shape });
-        recomputeCount++;
-      } else {
-        nextCache.set(c.id, cache.get(c.id)!);
-      }
+    for (const c of chunkList(dirty)) {
+      const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot, schema);
+      const segments = segmentChunkItems(items);
+      const shape = chunkShape(segments);
+      // Compare to the OLD cached shape (read BEFORE it's overwritten below). A missing old
+      // entry means a brand-new chunk id — a structural change by itself.
+      const oldShape = cache.get(c.id)?.shape;
+      if (!oldShape) markStructureDirty("new-chunk-id"); // a brand-new chunk id: a leaf split
+      else if (!shapeEqual(oldShape, shape)) markStructureDirty("chunk-shape-changed");
+      cache.set(c.id, { version: c.version, items, segments, shape });
+      recomputeCount++;
     }
     _acc("pass2_total", t0Pass2);
-    cache = nextCache; // evicts any chunk id absent from this pass
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
 
@@ -980,8 +995,12 @@ export const projector = (schema: Schema): Projector => {
     // anyway, and it carries a positive control — unit-level, through a chunk-omitting store
     // double, which is the level at which one can be constructed. Being deliberate does not buy
     // silence.
-    const currentChunkIds = new Set(chunks.map((c) => c.id));
+    //
+    // With pass 1's list built lazily, this set is now the one O(chunks) walk a text pass still
+    // pays (it reads ids only). `removedChunks()` on the store would retire it.
+    const currentChunkIds = new Set(builtChunks ? builtChunks.map((c) => c.id) : Array.from(doc.store.chunks(), (c) => c.id));
     if (structureDirtyReason === null) for (const id of prevChunkIds) if (!currentChunkIds.has(id)) { markStructureDirty("chunk-id-removed"); break; }
+    if (cache.size > currentChunkIds.size) for (const id of cache.keys()) if (!currentChunkIds.has(id)) cache.delete(id);
     prevChunkIds = currentChunkIds;
 
     // Pass 3 (Mechanism 3 — block-incremental assembly): walk chunks in doc order,
@@ -1015,7 +1034,7 @@ export const projector = (schema: Schema): Projector => {
         current = agg;
         return agg;
       };
-      for (const c of chunks) {
+      for (const c of allChunks()) {
         const entry = cache.get(c.id)!;
         const isChunkDirty = dirty.has(c.id);
         // A dirty chunk's OWN decomposition (leading vs. pieces) may itself have
