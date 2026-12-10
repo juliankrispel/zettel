@@ -60,13 +60,15 @@ export interface InlineObjectDef<P extends AttrTypes = AttrTypes> {
   readonly props: P;
 }
 /** An island type, as `defineIsland` makes it. `IslandDef` alone holds any. */
-export interface IslandDef<A extends AttrTypes = AttrTypes> {
+export interface IslandDef<A extends AttrTypes = AttrTypes, P extends AttrTypes = AttrTypes> {
   /** Tells it from the other definitions. */
   readonly kind: "island";
   /** The type's name, as documents store it. */
   readonly name: string;
   /** The attributes it declares, and their types. */
   readonly attrs: A;
+  /** The props it declares, and their types: what its view is handed of an island's props. */
+  readonly props: P;
 }
 /** Any one definition: a block, mark, inline object or island type. */
 export type Definition = BlockDef | MarkDef | InlineObjectDef | IslandDef;
@@ -117,11 +119,14 @@ export const defineInlineObject = <const P extends AttrTypes = {}>(name: string,
   name,
   props: copyTypes(spec.props),
 });
-/** An island type named `name`, declaring what `spec` says; frozen, and copied from `spec`. */
-export const defineIsland = <const A extends AttrTypes = {}>(name: string, spec: { readonly attrs?: A } = {}): IslandDef<A> => deepFreeze({
+/** An island type named `name`, declaring what `spec` says; frozen, and copied from `spec`. A prop
+ *  may share an attribute's name: the stored prop is then the attribute's value until a change
+ *  sets it, and the view is handed both. */
+export const defineIsland = <const A extends AttrTypes = {}, const P extends AttrTypes = {}>(name: string, spec: { readonly attrs?: A; readonly props?: P } = {}): IslandDef<A, P> => deepFreeze({
   kind: "island",
   name,
   attrs: copyTypes(spec.attrs),
+  props: copyTypes(spec.props),
 });
 
 // Names the model itself writes; a host vocabulary may not reuse them.
@@ -137,7 +142,7 @@ export interface SchemaData {
   readonly blocks: Readonly<Record<string, BlockSpec>>;
   readonly marks: Readonly<Record<string, { expands: boolean; value?: string }>>;
   readonly inlineObjects: Readonly<Record<string, { props: Readonly<Record<string, AttrType>> }>>;
-  readonly islands: Readonly<Record<string, { attrs: Readonly<Record<string, AttrType>> }>>;
+  readonly islands: Readonly<Record<string, { attrs: Readonly<Record<string, AttrType>>; props: Readonly<Record<string, AttrType>> }>>;
 }
 /** The rules a document is read and edited by: its block, mark, inline object and island types,
  *  and which blocks may hold which. A host gets one from `schemaOf` or `editor.schema` and passes
@@ -190,7 +195,7 @@ const isDefinition = (d: unknown): d is Definition => {
 const copyDefinition = (d: Definition): Definition =>
   d.kind === "block" ? { ...d, contains: [...d.contains], attrs: copyTypes(d.attrs) }
   : d.kind === "mark" ? { ...d }
-  : d.kind === "island" ? { ...d, attrs: copyTypes(d.attrs) }
+  : d.kind === "island" ? { ...d, attrs: copyTypes(d.attrs), props: copyTypes(d.props) }
   : { ...d, props: copyTypes(d.props) };
 
 const sameType = (a: AttrType, b: AttrType): boolean =>
@@ -305,8 +310,8 @@ export const createSchema = (spec: {
   for (const m of marks.values()) dataMarks[m.name] = { expands: m.expands, ...(m.value !== undefined ? { value: m.value } : {}) };
   const dataObjects = record<{ props: Readonly<Record<string, AttrType>> }>();
   for (const o of objects.values()) dataObjects[o.name] = { props: o.props };
-  const dataIslands = record<{ attrs: Readonly<Record<string, AttrType>> }>();
-  for (const i of islands.values()) dataIslands[i.name] = { attrs: i.attrs };
+  const dataIslands = record<{ attrs: Readonly<Record<string, AttrType>>; props: Readonly<Record<string, AttrType>> }>();
+  for (const i of islands.values()) dataIslands[i.name] = { attrs: i.attrs, props: i.props };
 
   const data: SchemaData = {
     name: spec.name, version: spec.version, textBlock: spec.textBlock,

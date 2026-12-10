@@ -3,7 +3,7 @@
 // typechecker (`node scripts/typecheck-all.mjs`) is what fails them, each `@ts-expect-error` line
 // included.
 import { expectTypeOf, test } from "vitest";
-import { defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type MarkDef } from "@zettel/model";
+import { defineBlock, defineInlineObject, defineIsland, defineMark, type AttrValues, type IslandDef, type MarkDef } from "@zettel/model";
 import { kit } from "@zettel/kit";
 // That the kit's link mark view is handed a string is in packages/kit/src/view-types.test.ts.
 import { view, type Block, type BlockCtx, type InlineObject, type Island, type Mark, type View } from "./islands/island-view.js";
@@ -66,8 +66,30 @@ test("a block's view is handed its declared attributes and a ctx whose setAttr t
   expectTypeOf(plain).toEqualTypeOf<Block>();
 });
 
+// A figure-like island: its view reads its declared props typed, and nothing else.
+const picture = view(defineIsland("picture", { attrs: { width: "number" }, props: { src: "string", alt: "string" } }), (node) => {
+  expectTypeOf(node.props.src).toEqualTypeOf<string | undefined>();
+  expectTypeOf(node.props.alt).toEqualTypeOf<string | undefined>();
+  expectTypeOf(node.attrs.width).toEqualTypeOf<number | undefined>();
+  // @ts-expect-error a prop the definition does not declare
+  void node.props.asset;
+  return document.createElement("figure");
+});
+
 test("an island's view is handed its declared attributes, and its ctx.setAttr takes only those", () => {
-  expectTypeOf(callout).toEqualTypeOf<Island<{ readonly tone: readonly ["info", "warn"]; readonly collapsed: "boolean"; readonly width: "number" }>>();
+  expectTypeOf(callout).toEqualTypeOf<Island<{ readonly tone: readonly ["info", "warn"]; readonly collapsed: "boolean"; readonly width: "number" }, {}>>();
+});
+
+test("an island's view is handed its declared props; one that declares none is handed no prop", () => {
+  expectTypeOf(picture).toEqualTypeOf<Island<{ readonly width: "number" }, { readonly src: "string"; readonly alt: "string" }>>();
+  expectTypeOf(defineIsland("bare")).toEqualTypeOf<IslandDef<{}, {}>>();
+  view(defineIsland("bare"), (node) => {
+    // @ts-expect-error an island that declares no props is handed none
+    void node.props.src;
+    return document.createElement("div");
+  });
+  const any: Island = picture;
+  expectTypeOf(any.definition).toEqualTypeOf<IslandDef>();
 });
 
 test("a mark that declares nothing is handed exactly true; a valued mark its value's type", () => {
@@ -81,8 +103,8 @@ test("an inline object's view is handed its declared props", () => {
 });
 
 test("one list holds typed entries of every kind beside the defaults, with no cast", () => {
-  const views: readonly View[] = [...kit.views, panel, { definition: defineBlock("plain") }, callout, comment, highlight, date];
-  const islands: readonly Island[] = [callout];
+  const views: readonly View[] = [...kit.views, panel, { definition: defineBlock("plain") }, callout, picture, comment, highlight, date];
+  const islands: readonly Island[] = [callout, picture];
   const marks: readonly Mark[] = [comment, highlight];
   expectTypeOf(views).toEqualTypeOf<readonly View[]>();
   expectTypeOf(islands).toEqualTypeOf<readonly Island[]>();

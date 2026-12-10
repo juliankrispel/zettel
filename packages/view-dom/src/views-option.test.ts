@@ -113,14 +113,13 @@ test("bare render hands an island view an attribute that does not fit its entry'
   expect(got).toEqual([{}]);
 });
 
-test("bare render hands an island view the very node when every attribute it carries fits its entry's declaration", () => {
+test("bare render hands an island view a node equal to the projected one when every attribute it carries fits its entry's declaration", () => {
   const got: unknown[] = [];
-  const entry: Island = { definition: stringWidth, view: (node) => { got.push(node); return document.createElement("aside"); } };
+  const entry: Island = { definition: defineIsland("x-note", { attrs: { width: "string" }, props: { width: "string" } }), view: (node) => { got.push(node); return document.createElement("aside"); } };
   const tree = project(wideDoc(), undefined, { schema: wideNote });
   render(tree, { views: [entry] });
   const node = tree.children.flatMap((c) => (c.kind === "block" ? c.inline : [])).find((i) => i.kind === "island");
   expect(got).toEqual([node]);
-  expect(got[0]).toBe(node);
 });
 
 test("mount accepts a listed island when the schema declares it with one more attribute", () => {

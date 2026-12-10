@@ -26,8 +26,6 @@ export const fitting = (values: Readonly<Record<string, unknown>>, declared: Att
     const value = fit(values[name], type);
     return value === undefined ? [] : [[name, value] as const];
   }));
-const carriesOnly = (node: IslandNode, shown: AttrValues<AttrTypes>): node is IslandNode & { readonly attrs: AttrValues<AttrTypes> } =>
-  Object.keys(node.attrs).length === Object.keys(shown).length;
 export const viewsByType = (views: readonly View[] = [], setAttr?: SetAttr, editable = true): ViewsByType => {
   const blocks = new Map<string, Block>();
   const islands = new Map<string, Island>();
@@ -339,7 +337,11 @@ export const captureInline = (
         const key = zid(inl.id);
         usedIslandKeys.add(key);
         const cached = existingIslands?.get(key);
-        const propsAttrsJson = `${canonicalJson(inl.props)}|${canonicalJson(inl.attrs)}`;
+        // What the view is handed: the declared attributes and props whose values fit. The shell
+        // is kept while those hold; a stored prop the view cannot see changes nothing it drew.
+        const attrs = fitting(inl.attrs, listed.definition.attrs);
+        const props = fitting(inl.props, listed.definition.props);
+        const propsAttrsJson = `${canonicalJson(props)}|${canonicalJson(attrs)}`;
         const seen = cached === undefined ? undefined : islandSeen.get(cached);
         const reusable = seen !== undefined && seen.json === propsAttrsJson
           && [...seen.answers].every(([k, a]) => {
@@ -358,10 +360,7 @@ export const captureInline = (
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: Drawn = { done: false };
           try {
-            // The view is handed the node itself when it carries only what its entry declares and
-            // fits, else a copy with just those attributes.
-            const shown = fitting(inl.attrs, listed.definition.attrs);
-            islandEl = listed.view(carriesOnly(inl, shown) ? inl : { ...inl, attrs: shown }, islandRenderCtx(byType, inl, memo, drawn));
+            islandEl = listed.view({ ...inl, attrs, props }, islandRenderCtx(byType, inl, memo, drawn));
           } finally {
             drawn.done = true;
           }

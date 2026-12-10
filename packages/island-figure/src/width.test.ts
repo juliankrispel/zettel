@@ -18,8 +18,8 @@ const write = (peer: string, counter: number, width: number | undefined, clock?:
   tx({ peer, origin: "test", ...(clock === undefined ? {} : { clock }) }, setIslandAttr(ID, "width", width, pid(peer, counter)));
 
 describe("the figure's width", () => {
-  test("the figure's definition declares one numeric attribute, width", () => {
-    expect(figure.definition).toEqual(defineIsland("figure", { attrs: { width: "number" } }));
+  test("the figure's definition declares one numeric attribute, width, and two string props, src and alt", () => {
+    expect(figure.definition).toEqual(defineIsland("figure", { attrs: { width: "number" }, props: { src: "string", alt: "string" } }));
   });
 
   test("a width of 240 reads on the node, and a later clear leaves none", () => {

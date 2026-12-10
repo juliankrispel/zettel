@@ -41,8 +41,8 @@ export const figureIsland = (id: PositionId, media: Doc, caption: Doc): IslandRu
 //       still accepts media edits).
 //   (b) a `<figcaption>` holding the caption slot tree — the single region the view
 //       declares (`ctx.slot`).
-const definition = defineIsland("figure", { attrs: { width: "number" } });
-const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
+const definition = defineIsland("figure", { attrs: { width: "number" }, props: { src: "string", alt: "string" } });
+const renderFigure: IslandView<typeof definition.attrs, typeof definition.props> = (node, ctx) => {
   const el = document.createElement("figure");
   const islandZid = ctx.zid(node.id);
   if (ctx.editable) el.tabIndex = 0;
@@ -52,11 +52,11 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   const media = document.createElement("div");
   media.className = "fig-media";
   media.setAttribute("contenteditable", "false");
-  const src = node.props["src"];
-  if (typeof src === "string" && src !== "") {
+  const { src, alt } = node.props;
+  if (src) {
     const image = document.createElement("img");
     image.src = src;
-    image.alt = typeof node.props["alt"] === "string" ? node.props["alt"] : "";
+    image.alt = alt ?? "";
     image.loading = "lazy";
     image.style.cssText = "display:block;max-width:100%;height:auto";
     media.style.cssText = "position:relative;width:fit-content;max-width:100%";

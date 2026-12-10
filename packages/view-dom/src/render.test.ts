@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid, applyOp, island, offsetOf, attributesAt, type PositionId } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, island, offsetOf, attributesAt, defineIsland, type PositionId } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-islands";
-import { addMark, project, render, renderInert } from "@zettel/test-islands/bound";
+import { addMark, project, reconcile, render, renderInert } from "@zettel/test-islands/bound";
+import { view } from "./islands/island-view.js";
 import type { ProjTree } from "@zettel/projection";
 // How the kit's views draw a heading, details, <u>/<s> and links is in packages/kit/src/render.test.ts.
 
@@ -310,6 +311,33 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
   expect(cells[0]!.textContent).toBe("A");
   expect(cells[1]!.getAttribute("data-z-slot")).toBe(`${T.peer}:${T.counter}|${cellKey(R, C1)}`);
   expect(cells[1]!.textContent).toBe("B");
+});
+
+// An island view is handed the props its definition declares whose values fit, as an inline
+// object's view is; the shell is redrawn only when those (or its attributes) change.
+const seenProps: unknown[] = [];
+const picture = view(defineIsland("picture", { props: { src: "string", n: "number" } }), (node) => {
+  seenProps.push(node.props);
+  return document.createElement("figure");
+});
+const pictureDoc = (props: Record<string, unknown>) => doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "picture", props, {}));
+
+test("an island view is handed only the declared props whose values fit, drawn for an editor or as output", () => {
+  seenProps.length = 0;
+  const props = { src: "a.png", n: "not a number", extra: 1 };
+  render(project(pictureDoc(props)), { views: [picture] });
+  renderInert(project(pictureDoc(props)), { views: [picture] });
+  expect(seenProps).toEqual([{ src: "a.png" }, { src: "a.png" }]);
+});
+
+test("an island is redrawn when a prop its view is handed changes, and not for one it is not", () => {
+  seenProps.length = 0;
+  const { root } = render(project(pictureDoc({ src: "a.png" })), { views: [picture] });
+  reconcile(root, project(pictureDoc({ src: "a.png", extra: 1 })), undefined, { views: [picture] });
+  reconcile(root, project(pictureDoc({ src: "a.png", extra: 1, n: "x" })), undefined, { views: [picture] });
+  expect(seenProps).toHaveLength(1);
+  reconcile(root, project(pictureDoc({ src: "b.png", extra: 1 })), undefined, { views: [picture] });
+  expect(seenProps).toEqual([{ src: "a.png" }, { src: "b.png" }]);
 });
 
 test("an island type with no view passed in renders the ￼ placeholder", () => {

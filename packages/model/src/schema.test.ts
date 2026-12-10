@@ -316,21 +316,26 @@ test("a non-definition in use is refused", () => {
 
 describe("island definitions", () => {
   const p = defineBlock("paragraph");
-  const figure = defineIsland("figure", { attrs: { width: "number" } });
+  const figure = defineIsland("figure", { attrs: { width: "number" }, props: { src: "string" } });
 
-  test("defineIsland returns frozen data built from copies", () => {
+  test("defineIsland returns frozen data built from copies, its props included", () => {
     const attrs: Record<string, "number"> = { width: "number" };
-    const d = defineIsland("figure", { attrs });
+    const props: Record<string, "string" | string[]> = { src: "string", fit: ["cover"] };
+    const d = defineIsland("figure", { attrs, props });
     attrs["height"] = "number";
-    expect(d).toEqual({ kind: "island", name: "figure", attrs: { width: "number" } });
+    props["alt"] = "string";
+    (props["fit"] as string[]).push("contain");
+    expect(d).toEqual({ kind: "island", name: "figure", attrs: { width: "number" }, props: { src: "string", fit: ["cover"] } });
     expect(Object.isFrozen(d)).toBe(true);
     expect(Object.isFrozen(d.attrs)).toBe(true);
-    expect(defineIsland("card").attrs).toEqual({});
+    expect(Object.isFrozen(d.props) && Object.isFrozen(d.props["fit"])).toBe(true);
+    expect([defineIsland("card").attrs, defineIsland("card").props]).toEqual([{}, {}]);
   });
 
-  test("data.islands describes an island's attributes", () => {
+  test("data.islands describes an island's attributes and props", () => {
     const s = createSchema({ ...base, use: [p, figure] });
-    expect(s.data.islands).toEqual({ figure: { attrs: { width: "number" } } });
+    expect(s.data.islands).toEqual({ figure: { attrs: { width: "number" }, props: { src: "string" } } });
+    expect(Object.isFrozen(s.data.islands["figure"]!.props)).toBe(true);
     expect(Object.isFrozen(s.data.islands)).toBe(true);
     expect(createSchema({ ...base, use: p }).data.islands).toEqual({});
   });
@@ -350,6 +355,10 @@ describe("island definitions", () => {
       .toThrow('"blockType" is a reserved name');
     expect(() => createSchema({ ...base, use: [defineBlock("paragraph", { attrs: { width: "string" } }), figure] }))
       .toThrow('attribute "width" is declared with different types by');
+  });
+
+  test("a prop named like an attribute is not a clash: the stored prop is the attribute's first value", () => {
+    expect(() => createSchema({ ...base, use: [p, defineIsland("figure", { attrs: { width: "number" }, props: { width: "number" } })] })).not.toThrow();
   });
 
   test("a block and an island may declare one attribute name with the same type", () => {

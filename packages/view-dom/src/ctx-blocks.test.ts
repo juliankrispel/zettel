@@ -46,7 +46,7 @@ const listView: IslandView = (_node, ctx) => {
   return shell;
 };
 // The "bare" island drawn by `view`.
-const bare = (view: IslandView): Island[] => [{ definition: defineIsland("bare"), view }];
+const bare = (view: IslandView): Island[] => [{ definition: defineIsland("bare", { props: { list: "boolean" } }), view }];
 const islands = bare(listView);
 const lis = (root: HTMLElement): string[] => [...root.querySelectorAll("li")].map((li) => li.getAttribute("data-id")!);
 const shellOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>(`[data-z-island="${iZid}"]`)!;

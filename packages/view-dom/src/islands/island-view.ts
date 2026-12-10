@@ -51,20 +51,22 @@ export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
 
 /** What an island package exports and a host lists in `views` for `mount`, `render`, `renderInert`
  *  or `reconcile`: the definition a schema declares and the view that draws it, found by the
- *  definition's name. The view returns the DOM shell, given the node with the attributes its
- *  definition declares. An island type with no listed view is drawn as the one-character `￼`
- *  placeholder, silently. `mount` refuses a listed island its schema does not declare. */
-export interface Island<A extends AttrTypes = AttrTypes> {
+ *  definition's name. The view returns the DOM shell, given the node with the attributes and props
+ *  its definition declares, each where its value fits. An island type with no listed view is drawn
+ *  as the one-character `￼` placeholder, silently. `mount` refuses a listed island its schema does
+ *  not declare. */
+export interface Island<A extends AttrTypes = AttrTypes, P extends AttrTypes = AttrTypes> {
   /** The island type it draws. */
-  readonly definition: IslandDef<A>;
-  /** Draws the island: its element, given the node with its attributes typed by `definition`. */
-  view(node: Omit<IslandNode, "attrs"> & { readonly attrs: AttrValues<A> }, ctx: IslandRenderCtx<A>): HTMLElement;
+  readonly definition: IslandDef<A, P>;
+  /** Draws the island: its element, given the node with its attributes and props typed by
+   *  `definition`. */
+  view(node: Omit<IslandNode, "attrs" | "props"> & { readonly attrs: AttrValues<A>; readonly props: AttrValues<P> }, ctx: IslandRenderCtx<A>): HTMLElement;
   /** Asked by paste, in list order, for each pasted element at block level. Return null to pass,
    *  or a function that builds the island; only the builder may allocate. */
   readonly fromHtml?: (el: HTMLElement) => ((ctx: PasteCtx) => IslandRun) | null;
 }
 /** An island's draw function, as `view` takes it for an island definition. */
-export type IslandView<A extends AttrTypes = AttrTypes> = Island<A>["view"];
+export type IslandView<A extends AttrTypes = AttrTypes, P extends AttrTypes = AttrTypes> = Island<A, P>["view"];
 
 /** A mark's view: the element that wraps text carrying the mark. A mark that declares a value is
  *  handed it, once per element shared by adjacent runs carrying that value; one that declares none
@@ -134,9 +136,9 @@ export function view<A extends AttrTypes>(definition: BlockDef<A>, draw: (attrs:
 export function view<V extends MarkDef["value"]>(definition: MarkDef<V>, draw: Mark<V>["view"], more?: Pick<Mark<V>, "fromHtml">): Mark<V>;
 /** An inline object's entry for `views`: `draw` gets the props `definition` declares, typed by it. */
 export function view<P extends AttrTypes>(definition: InlineObjectDef<P>, draw: InlineObject<P>["view"]): InlineObject<P>;
-/** An island's entry for `views`: `draw` gets the island, its attributes typed by `definition`,
- *  and `more.fromHtml` builds the island from pasted HTML. */
-export function view<A extends AttrTypes>(definition: IslandDef<A>, draw: Island<A>["view"], more?: Pick<Island<A>, "fromHtml">): Island<A>;
+/** An island's entry for `views`: `draw` gets the island, its attributes and props typed by
+ *  `definition`, and `more.fromHtml` builds the island from pasted HTML. */
+export function view<A extends AttrTypes, P extends AttrTypes>(definition: IslandDef<A, P>, draw: Island<A, P>["view"], more?: Pick<Island<A, P>, "fromHtml">): Island<A, P>;
 export function view(definition: View["definition"], draw: NonNullable<View["view"]>, more?: object): View {
   return { definition, view: draw, ...more } as View;
 }
