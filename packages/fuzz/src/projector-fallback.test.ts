@@ -25,7 +25,7 @@ import {
 } from "@zettel/model";
 import { fallbackCollector } from "@zettel/model/testing";
 import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
-import { projector } from "@zettel/test-islands/bound";
+import { project, projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 
@@ -341,17 +341,26 @@ test("chunk-id removal: a successor whose removedChunks() names a chunk is not a
   expect(live, "fixture check: the dropped chunk's text left the reading").toBe(kept.reduce((n, c) => n + c.liveLength, 0) - 1);
 });
 
-test("marker deleted: a vanished block key reports block-removed", () => {
+test("marker deleted: a vanished block key, orphaning its child, is not a fallback", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]), markOps: [] };
+  const M = pid("m", 0);
+  let d: Doc = {
+    store: sumTree([
+      marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(M, "list"), text(pid("m", 1), "world"),
+      marker(pid("c", 0), "list-item", {}, M), text(pid("c", 1), "child"),
+    ]),
+    markOps: [],
+  };
   p.project(d);
-  expect(p.assembledBlocks().length).toBe(2);
+  expect(p.assembledBlocks().length).toBe(3);
   d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0
   const reported = collectFallbacks(() => { p.project(d); });
-  expect(p.assembledBlocks().length, "fixture check: the two blocks really did merge").toBe(1);
-  // Pass 3 re-walks only the changed region (no report); pass 4 still re-derives every corrected
-  // parent, since a block key vanished, which can orphan whatever named it as parent.
-  expect(reasonsOf(reported)).toEqual(["block-removed"]);
+  expect(p.assembledBlocks().length, "fixture check: the two blocks really did merge").toBe(2);
+  // Pass 3 re-walks only the changed region, and pass 4 re-resolves only the removed block's raw
+  // children: the list item it held becomes a root, enclosed in a list.
+  expect(reasonsOf(reported)).toEqual([]);
+  expect(JSON.stringify(p.project(d)), "the orphan re-rooted as a fresh projection does").toBe(JSON.stringify(project(d)));
+  expect(project(d).children[1]!.kind, "fixture check: the orphan is enclosed").toBe("shadow");
 });
 
 // `indent` is a MARK op: it reuses the store, so pass 1 and pass 3 both stay on their fast paths

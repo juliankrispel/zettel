@@ -114,8 +114,9 @@ test("a text keystroke reads the contents of the chunks it rebuilds and no other
 
 // Enter, join and a leaf-splitting insert add, remove or re-chunk blocks. Each of them used to send
 // pass 3 to a walk of every chunk (`chunk-shape-changed`, or `new-chunk-id` for the split, since
-// every leaf of `buildAgedRecord` is full) and pass 4 to a rebuild of the whole forest; now each
-// re-walks only the changed region. The measured counts are the same at every size.
+// every leaf of `buildAgedRecord` is full) and pass 4 to a rebuild of the whole forest (a join's
+// `block-removed`, or a structural rebuild of every node); now each re-walks only the changed
+// region and patches the forest where it changed. The measured counts are the same at every size.
 const STRUCTURAL_EDITS = {
   enter: (d: Doc, mid: number) => apply(d, tx(meta, spliceAt(d, agedRecordBlockOffset(mid) + 10, 0, [marker(pid("enter", 1_000_000_000), "paragraph")]))),
   join: (d: Doc, mid: number) => apply(d, tx(meta, spliceAt(d, agedRecordBlockOffset(mid) - 1, 1, undefined, undefined, undefined, pid("del", 1_000_000_000)))),
@@ -124,33 +125,39 @@ const STRUCTURAL_EDITS = {
 
 const structuralPass = (n: number, edit: (d: Doc, mid: number) => Doc) => {
   const reads = { n: 0, yielded: 0 };
-  const p = projector();
+  let asked = 0;
+  const p = projector({ ...kitSchema, canContain: (parent, child) => { asked++; return kitSchema.canContain(parent, child); } });
   let d = buildAgedRecord(n);
   p.project({ ...d, store: countingChunks(d.store, reads) });
   const blocks = p.assembledBlocks().length;
   d = edit(d, n >> 1);
-  reads.n = 0; reads.yielded = 0;
+  reads.n = 0; reads.yielded = 0; asked = 0;
   const collected = fallbackCollector();
   const restore = debugSetFallbackSinkForTest(collected.sink);
   try { p.project({ ...d, store: countingChunks(d.store, reads) }); } finally { restore(); }
   return {
     reasons: collected.all().map((f) => f.reason), yielded: reads.yielded, reads: reads.n,
     blockDelta: p.assembledBlocks().length - blocks, blockRecomputes: p.blockRecomputes(),
-    forestVisits: p.forestVisits(), forestRecomputes: p.forestRecomputes(),
+    forestVisits: p.forestVisits(), forestRecomputes: p.forestRecomputes(), asked,
   };
 };
 
 for (const [name, edit] of Object.entries(STRUCTURAL_EDITS)) {
-  test(`${name}: no fallback, no chunk walk, and the same chunk reads and block rebuilds at every size`, () => {
+  test(`${name}: no fallback, no chunk walk, and the same chunk reads, block rebuilds and forest work at every size`, () => {
     const passes = SIZES.map((n) => structuralPass(n, edit));
     for (const [i, pass] of passes.entries()) {
-      // A join's removed block still sends pass 4 to its full recompute (pass 3 no longer falls back).
-      expect(pass.reasons, `n=${SIZES[i]}`).toEqual(name === "join" ? ["block-removed"] : []);
+      expect(pass.reasons, `n=${SIZES[i]}`).toEqual([]);
       expect(pass.yielded, `n=${SIZES[i]}: chunks yielded by the whole-document walk`).toBe(0);
     }
     expect(passes[0]!.blockDelta, "fixture check: the edit adds, removes or keeps a block as named").toBe(name === "enter" ? 1 : name === "join" ? -1 : 0);
-    expect(new Set(passes.map((p) => p.reads)).size, `chunk-content reads ${passes.map((p) => p.reads).join(",")}`).toBe(1);
-    expect(new Set(passes.map((p) => p.blockRecomputes)).size, `blocks rebuilt ${passes.map((p) => p.blockRecomputes).join(",")}`).toBe(1);
+    const same = (label: string, of: (p: (typeof passes)[number]) => number): void => {
+      expect(new Set(passes.map(of)).size, `${label} ${passes.map(of).join(",")}`).toBe(1);
+    };
+    same("chunk-content reads", (p) => p.reads);
+    same("blocks rebuilt", (p) => p.blockRecomputes);
+    same("forest nodes visited", (p) => p.forestVisits);
+    same("corrected parents resolved", (p) => p.forestRecomputes);
+    same("containment asks", (p) => p.asked);
   });
 }
 

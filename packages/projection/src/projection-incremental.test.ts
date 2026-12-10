@@ -486,13 +486,13 @@ test("route-C turnInto on a parent WITH children, containment HOLDS ⇒ fast AND
   expect(findNode(tree1, C)).toBe(cBefore); // C's clean node reused by reference (only fast path can)
 });
 
-test("route-C turnInto that REPARENTS a child (containment FLIPS) ⇒ structural + correct", () => {
+test("route-C turnInto that REPARENTS a child (containment FLIPS) ⇒ patched + correct", () => {
   const p = projector();
   const P = pid("p", 0), C = pid("c", 0);
   const S0 = pid("s", 0), S1 = pid("s", 1), S2 = pid("s", 2);
   // P(list) contains C(list-item). Retyping P list→paragraph makes C invalidly nested
-  // (paragraph contains nothing) ⇒ C reparents to root ⇒ parentMapChanged=true ⇒
-  // structural. The S subtree stays clean; a structural rebuild visits it anyway.
+  // (paragraph contains nothing) ⇒ C reparents to root. The forest is patched where C moved:
+  // the clean S subtree is neither rebuilt nor walked.
   const runs = mkRuns([
     { id: P, type: "list", tid: pid("pt", 0), txt: "p".repeat(63) },
     { id: C, type: "list-item", tid: pid("ct", 0), txt: "c".repeat(63) },
@@ -512,12 +512,13 @@ test("route-C turnInto that REPARENTS a child (containment FLIPS) ⇒ structural
   d = apply(d, tx(meta, turnInto(d, P, "paragraph", pid("m", 0)))); // paragraph can't contain list-item
   const tree1 = p.project(d);
   eq(tree1, project(d)); // bit-identical to pure — C reparented to root
-  const totalBlocks = runs.length / 2; // 5
-  // Structural: parentMapChanged routed here, which disables route-B's skip, so EVERY
-  // block is visited (the clean S subtree is NOT skipped). A fast path would be < 5.
-  // (forestRecomputes() here = predicted.size = |{P, C}| = 2, NOT all blocks — both
-  // local-patch branches set predicted.size, so forestVisits is the structural signal.)
-  expect(p.forestVisits()).toBe(totalBlocks);
+  // P and C are rebuilt; S0 is visited as the neighbour of the re-grouped roots (C now needs a
+  // list around it, and grouping reads the roots on either side) and comes back from the cache.
+  // Until 2026-12-10 this was a structural rebuild visiting all 5.
+  // (forestRecomputes() = predicted.size = |{P, C}| = 2.)
+  expect(p.forestVisits()).toBe(3);
+  expect(p.forestRecomputes()).toBe(2);
+  expect(findNode(tree1, S0), "the clean S subtree is last pass's").toBe(findNode(tree0, S0));
   expect(isRootChild(tree1, C)).toBe(true); // C promoted to root (reparented)
   expect(isRootChild(tree1, P)).toBe(true);
   expect(findNode(tree1, P)!.children.length).toBe(0); // P (now paragraph) has no corrected children

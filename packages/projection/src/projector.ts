@@ -59,13 +59,13 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 // | `unverified-successor` | pass 1 | O(chunks)             | any pass that cannot trust `changedChunks()`'s single-step delta — today exactly the two below, which is why it never appears alone |
 // | `cold-start`           | pass 3 | O(chunks) + O(blocks) | the first `project()` on a fresh projector |
 // | `foreign-lineage`      | pass 3 | O(chunks) + O(blocks) | a branch / cross-document doc; ALSO any store advanced more than ONE step since the last project — a multi-op transaction or an `applyExternal` batch |
-// | `block-removed`        | pass 4 | O(blocks)             | a marker tombstoned, so a block key present last pass is gone — an ORPHAN risk whose blast radius this cache cannot bound |
 // | `cycle-formed`         | pass 4 | O(blocks)             | an indent making a block its own ancestor |
-// | `cycle-broken`         | pass 4 | O(blocks)             | an indent re-opening a cycle that stood on a previous pass |
+// | `cycle-broken`         | pass 4 | O(blocks)             | an indent, or a removed block, re-opening a cycle that stood on a previous pass |
 //
 // A leaf split, a moved block boundary (Enter, a marker deleted) and a retired chunk id are not
-// fallbacks: pass 3 re-walks only the changed region (`runRegion`). They were `new-chunk-id`,
-// `chunk-shape-changed` and `chunk-id-removed` until 2026-12-10.
+// fallbacks: pass 3 re-walks only the changed region (`runRegion`), and pass 4 re-resolves only
+// the blocks a removed or retyped one can move and patches the forest where they moved. They were
+// `new-chunk-id`, `chunk-shape-changed`, `chunk-id-removed` and `block-removed` until 2026-12-10.
 //
 // ONE report per FALLBACK TAKEN — not per pass, and not per cause. The passes hold independent
 // fast paths, so a pass that misses two of them reports twice and has paid twice: a cold start
@@ -378,7 +378,7 @@ export const projector = (schema: Schema): Projector => {
   // stale cached corrected-parent forever. Per the same "not provably bounded"
   // argument as cycle formation, the shrinking set of formerly-promoted blocks is
   // exactly the unbounded ripple the valve must guard against — so whenever the
-  // previous forest had a cycle AND this pass moves any raw parent pointer, force
+  // previous forest had a cycle AND this pass moves any raw parent pointer or removes a block, force
   // a full rebuild rather than trust the local patch. Only updated on passes that
   // actually compute `reason` for every block (full rebuilds) — a blockType-only
   // valve patch or the fast path can't change any parent chain, so they can't
@@ -401,24 +401,23 @@ export const projector = (schema: Schema): Projector => {
   // Pass-4 route-B (O(dirty+depth) traversal). The forest STRUCTURE is
   // persisted as block KEYS (never AssembledBlocks — those swap out on a text edit;
   // the current AB for a key is resolved O(1) as `blockCache.get(k)`).
-  // Persisting keys across keystrokes that add or remove no block is sound because no key
-  // comes or goes and `blockCache` carries the swapped dirty blocks.
-  // Rebuilt (route-A's oracle-identical derivation) ONLY when `structureChanged`.
+  // Every pass patches them with the blocks that came, went or moved (`buildForestIncremental`);
+  // a full rebuild (route-A's oracle-identical derivation) runs on a cold start or a cycle.
   //  - `childrenOfKeys`: parent key -> child keys (doc order).
-  //  - `rootKeys`: root block keys (doc order).
-  //  - `presentKeys`: the set of block keys present this pass.
   // `nodeCache` (above) stays exactly as route-A. `lastForestVisits` counts buildNode
   // invocations (test-only, via `forestVisits()`) — the O(dirty+depth) traversal the
   // route-B exit bar asserts (route-A visited every block).
   let childrenOfKeys = new Map<string, string[]>();
-  let rootKeys: string[] = [];
-  let presentKeys = new Set<string>();
   let lastForestVisits = 0;
-  // The root children last pass returned (shadows included), and each root block key's index
-  // in it (a shadow's members all map to the shadow's index). A text pass copies the list and
-  // replaces only the roots it rebuilt; the index is rebuilt whenever the roots are regrouped.
+  // The root children last pass returned (shadows included), in document order. A pass copies
+  // the list and patches it; a root is found in it by binary search on its marker's offset.
   let lastChildren: readonly ChildNode[] = [];
-  let rootIndexByKey = new Map<string, number>();
+  // Raw parent key -> the keys of the blocks whose RAW parent it is, kept beside
+  // `blockRawCache`. Keyed by the raw parent even when that block is not present, so a revived
+  // marker finds the blocks that were orphaned. A corrected parent is the raw parent or root
+  // (corrections.ts), so a block's raw children are every block its type, presence or absence can
+  // move: pass 4 re-resolves exactly those.
+  let rawChildren = new Map<string, Set<string>>();
 
   // The Doc-backed tombstone type lookup for THIS pass. Refreshed at the top of every
   // projectBase call (the doc changes; the resolver must not outlive it) and consumed only
@@ -461,10 +460,8 @@ export const projector = (schema: Schema): Projector => {
     hadCycle = false;
     nodeCache = new Map();
     childrenOfKeys = new Map();
-    rootKeys = [];
-    presentKeys = new Set();
     lastChildren = [];
-    rootIndexByKey = new Map();
+    rawChildren = new Map();
     decoNodeCache = new Map();
   };
 
@@ -650,66 +647,115 @@ export const projector = (schema: Schema): Projector => {
   // BlockNodes BY REFERENCE but rebuilt the key structure and VISITED every block each
   // pass (O(blocks) traversal). Route-B keeps route-A's reuse condition + frozen-node
   // contract UNCHANGED and adds two things:
-  //   1. the key structure (`childrenOfKeys`/`rootKeys`/`presentKeys`) is PERSISTED
-  //      across fast-path keystrokes and only rebuilt when `structureChanged`; and
-  //   2. on a `!structureChanged` pass it SKIPS provably-clean subtrees without
-  //      recursing into them, via up-front dirty propagation — so the traversal is
-  //      O(dirty + ancestor depth), not O(blocks).
+  //   1. the key structure (`childrenOfKeys`, and the root list `lastChildren`) is PERSISTED
+  //      across passes and patched by the pass's changes; and
+  //   2. a patch pass SKIPS provably-clean subtrees without recursing into them, via
+  //      up-front dirty propagation — so the traversal is O(dirty + ancestor depth), not
+  //      O(blocks).
   //
   // The two modes:
-  //   • `structureChanged` (rare — marker/indent/leaf-split/cycle): rebuild the key
+  //   • the full rebuild (`changes` undefined: a cold start or a cycle): rebuild the key
   //     structure EXACTLY as the oracle does (a block whose corrected parent is
   //     present is that parent's child, else a root; doc order from iterating
   //     `assembled`), then run buildNode over the whole forest with the skip DISABLED.
   //     This IS route-A's proven-correct structural path.
-  //   • `!structureChanged` (the common text keystroke): `dirtySet` = the dirty
-  //     blocks (AssembledBlock changed this pass) ∪ their ancestors (walk up
-  //     `correctedParent`). Completeness: on a non-structural pass a node's `children`
-  //     array changes iff a DESCENDANT's AssembledBlock changed (no child was
-  //     added/removed/reordered — that would be structural), so AB-changed ∪ ancestors
-  //     is EXACTLY the set of nodes needing a rebuild; every other subtree is provably
-  //     byte-identical to last pass and is grafted forward from `nodeCache`.
+  //   • a patch (`changes`: the blocks that were added, removed, or whose corrected parent
+  //     moved, and the `predicted` set pass 4 re-resolved). Each such block leaves or enters its
+  //     parent's children list at its document position (a binary search on marker offsets,
+  //     `posOf`). `dirtySet` = the dirty blocks (AssembledBlock changed this pass) ∪ every
+  //     parent whose list changed ∪ their ancestors (walk up `correctedParent`). Completeness: a
+  //     node's `children` array changes iff its own list changed or a DESCENDANT's
+  //     AssembledBlock changed, so that set is EXACTLY the nodes needing a rebuild; every other
+  //     subtree is provably byte-identical to last pass and is grafted forward from `nodeCache`,
+  //     which a patch updates in place (a removed key's entry is evicted).
   //
   // `abOf(k)` resolves a key's CURRENT AssembledBlock in O(1) via pass 3's
-  // `blockCache` — never rebuilt here. `structureChanged` MUST be
-  // conservative (any doubt ⇒ true ⇒ the full structural path); a wrongly-false value
-  // would serve a stale skipped subtree (guarded by the non-vacuity proof).
+  // `blockCache` — never rebuilt here.
   //
-  // The root list: a pass that is neither structural nor `regroup` (no block's type or parent
-  // changed) keeps last pass's roots and their shadow grouping, which reads only those, so it
-  // copies last pass's list and rebuilds only the roots in `dirtySet`, at their index; a rebuilt
-  // root inside a shadow gets a new shadow, and every other shadow is reused. Such a pass also
-  // updates `nodeCache` in place rather than starting a new one: no key comes or goes, so the
-  // entries of the subtrees it skips stay valid.
+  // The root list: a patch copies last pass's list. Roots that left or entered it, or whose
+  // enclosure inputs changed, are re-grouped in a small window (see below); every other root in
+  // `dirtySet` is rebuilt at its index, and a rebuilt root inside a shadow gets a new shadow.
+  interface ForestChanges {
+    readonly predicted: ReadonlySet<string>;
+    readonly added: ReadonlySet<string>;
+    readonly gone: ReadonlyMap<string, PositionId | undefined>; // removed key -> its old corrected parent
+    readonly moved: ReadonlyMap<string, PositionId | undefined>; // key -> its old corrected parent
+  }
   const buildForestIncremental = (
     assembled: readonly AssembledBlock[],
     correctedParent: ReadonlyMap<string, PositionId | undefined>,
-    structureChanged: boolean,
     dirtyBlockKeys: ReadonlySet<string>,
-    regroup = structureChanged,
+    changes: ForestChanges | undefined,
+    posOf: (id: PositionId) => number,
+    removedIds: ReadonlyMap<string, PositionId>,
   ): ProjTree => {
     const abOf = (k: string): AssembledBlock => blockCache.get(k)!; // O(1) current AB
-    if (structureChanged) {
+    const structureChanged = changes === undefined;
+    const idOf = (k: string): PositionId => blockCache.get(k)?.id ?? removedIds.get(k)!;
+    // A position in a key list in document order: the first index whose block sits at or after
+    // the key's own (a removed block's dead marker reads as its collapse point, so ties are
+    // scanned for the key).
+    const lowerBoundKeys = (list: readonly string[], o: number): number => {
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (posOf(idOf(list[mid]!)) < o) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    const removeKey = (list: string[], k: string): void => {
+      let i = lowerBoundKeys(list, posOf(idOf(k)));
+      while (i < list.length && list[i] !== k) i++;
+      if (i === list.length) throw new Error(`projector: block ${k} is not among its parent's children`);
+      list.splice(i, 1);
+    };
+    // Keys whose parent's children list changed, and keys that left or entered the root list.
+    const seeds = new Set<string>(dirtyBlockKeys);
+    const rootsOut = new Set<string>();
+    const rootsIn = new Set<string>();
+    const rootKeys: string[] = [];
+    if (changes === undefined) {
       // Rebuild the persisted key structure (the oracle's membership test).
-      childrenOfKeys = new Map(); rootKeys = []; presentKeys = new Set();
-      for (const b of assembled) presentKeys.add(blockKey(b.id));
+      childrenOfKeys = new Map();
       for (const b of assembled) {
         const k = blockKey(b.id);
         const cp = correctedParent.get(k);
         const cpk = cp ? blockKey(cp) : undefined;
-        if (cpk !== undefined && presentKeys.has(cpk)) {
+        if (cpk !== undefined && blockCache.has(cpk)) {
           const a = childrenOfKeys.get(cpk);
           if (a) a.push(k); else childrenOfKeys.set(cpk, [k]);
         } else rootKeys.push(k);
       }
+    } else {
+      // Patch it: a removed block leaves its parent's list and its own goes; a moved block leaves
+      // its old parent's list and enters its new one; an added block enters its parent's. A
+      // corrected parent is always present (corrections.ts), so `undefined` means the roots. The
+      // parent a block leaves is seeded below; the one it enters needs no seed, as the walk up
+      // from a dirty block reaches it: an entering block is dirty itself, or its raw parent is
+      // (that parent changed type or came back, which is the only way an unchanged block moves).
+      const leave = (k: string, cp: PositionId | undefined): void => {
+        if (cp === undefined) { rootsOut.add(k); return; }
+        const list = childrenOfKeys.get(blockKey(cp));
+        if (list) removeKey(list, k);
+        seeds.add(blockKey(cp));
+      };
+      const enter = (k: string): void => {
+        const cp = correctedParent.get(k);
+        if (cp === undefined) { rootsIn.add(k); return; }
+        const pk = blockKey(cp);
+        const list = childrenOfKeys.get(pk) ?? [];
+        list.splice(lowerBoundKeys(list, posOf(idOf(k))), 0, k);
+        childrenOfKeys.set(pk, list);
+      };
+      for (const [k, cp] of changes.gone) leave(k, cp);
+      for (const k of changes.gone.keys()) { childrenOfKeys.delete(k); nodeCache.delete(k); }
+      for (const [k, cp] of changes.moved) { leave(k, cp); enter(k); }
+      for (const k of changes.added) enter(k);
     }
-    // Dirty propagation (text mode only; in structural mode the skip is disabled so
-    // this is unused). For each dirty key, walk up the corrected-parent chain adding
-    // each ancestor, stopping at root or an already-marked node — O(dirty × depth).
+    // Dirty propagation (patch mode only; in the full rebuild the skip is disabled so this is
+    // unused). For each seed, walk up the corrected-parent chain adding each ancestor, stopping at
+    // root or an already-marked node — O(seeds × depth).
     const dirtySet = new Set<string>();
     if (!structureChanged) {
-      for (const k of dirtyBlockKeys) {
-        let cur: string | undefined = k;
+      for (const k of seeds) {
+        let cur: string | undefined = blockCache.has(k) ? k : undefined;
         while (cur !== undefined && !dirtySet.has(cur)) {
           dirtySet.add(cur);
           const cp = correctedParent.get(cur);
@@ -722,7 +768,7 @@ export const projector = (schema: Schema): Projector => {
     const buildNode = (k: string): BlockNode => {
       visits++;
       const cached = nodeCache.get(k);
-      // SKIP a provably-clean subtree: text mode + not dirty + cached ⇒ the whole
+      // SKIP a provably-clean subtree: a patch + not dirty + cached ⇒ the whole
       // subtree (this node and all descendants) is unchanged. Carry the cached node
       // forward with NO recursion and NO `kids` array.
       // (`nextCache` is `nodeCache` itself on this path, so the subtree's descendant
@@ -757,27 +803,63 @@ export const projector = (schema: Schema): Projector => {
       nextCache.set(k, { node, ab });
       return node;
     };
+    // Shadow enclosure runs through the SAME function as the pure oracle
+    // (`encloseRootInvalid`, segment.ts) rather than a parallel implementation, so the
+    // differential harness cannot drift: identical inputs, identical code, identical tree.
+    const enclose = (keys: readonly string[]): ChildNode[] =>
+      encloseRootInvalid(keys.map((k) => ({ node: buildNode(k), ab: abOf(k) })), (k) => blockCache.get(k)?.blockType, currentDeadTypeOf, schema);
     let children: ChildNode[];
-    if (regroup) {
-      // Shadow enclosure runs through the SAME function as the pure oracle
-      // (`encloseRootInvalid`, segment.ts) rather than a parallel implementation, so the
-      // differential harness cannot drift: identical inputs, identical code, identical tree.
-      children = encloseRootInvalid(
-        rootKeys.map((k) => ({ node: buildNode(k), ab: abOf(k) })),
-        (k) => blockCache.get(k)?.blockType,
-        currentDeadTypeOf,
-        schema,
-      );
-      rootIndexByKey = new Map();
-      children.forEach((c, i) => {
-        if (c.kind === "block") rootIndexByKey.set(blockKey(c.id), i);
-        else for (const m of c.children) rootIndexByKey.set(blockKey(m.id), i);
-      });
+    if (changes === undefined) {
+      children = enclose(rootKeys);
     } else {
       children = lastChildren.slice();
+      // Root children are in document order; a shadow sits at its first member's position.
+      const childPos = (c: ChildNode): number => posOf(c.kind === "block" ? c.id : c.children[0]!.id);
+      const holds = (c: ChildNode, k: string): boolean =>
+        c.kind === "block" ? blockKey(c.id) === k : c.children.some((m) => blockKey(m.id) === k);
+      const bound = (o: number, strict: boolean): number => {
+        let lo = 0, hi = children.length;
+        while (lo < hi) { const mid = (lo + hi) >>> 1; const p = childPos(children[mid]!); if (p < o || (strict && p === o)) lo = mid + 1; else hi = mid; }
+        return lo;
+      };
+      // The index of the root child holding root block `k` (a dead marker can tie its successor).
+      const locate = (k: string): number => {
+        const o = posOf(idOf(k));
+        for (let i = Math.max(0, bound(o, false) - 1); i < bound(o, true); i++) if (holds(children[i]!, k)) return i;
+        throw new Error(`projector: root block ${k} is not in last pass's root list`);
+      };
+      // A root whose place or grouping may change: one that left or entered the root list, or a
+      // root `predicted` names (its type, or its declared parent's type or liveness, changed:
+      // enclosure reads nothing else). Grouping is maximal runs of adjacent roots with equal
+      // enclosure, so re-grouping the span from the child before the first such root to the child
+      // after the last one, whose outer boundaries are unchanged, gives the whole list's grouping.
+      const regrouped = new Set<string>();
+      const moving = new Set([...rootsOut, ...rootsIn]);
+      for (const k of changes.predicted) if (blockCache.has(k) && correctedParent.get(k) === undefined) moving.add(k);
+      if (moving.size > 0) {
+        let first = children.length, last = -1;
+        for (const k of moving) {
+          if (rootsIn.has(k)) { const i = bound(posOf(idOf(k)), false); first = Math.min(first, i - 1, i); last = Math.max(last, i - 1, i); }
+          else { const i = locate(k); first = Math.min(first, i); last = Math.max(last, i); }
+        }
+        const lo = Math.max(0, first - 1), hi = Math.min(children.length - 1, last + 1);
+        const old = children.slice(lo, hi + 1);
+        const keys = old.flatMap((c) => (c.kind === "block" ? [blockKey(c.id)] : c.children.map((m) => blockKey(m.id)))).filter((k) => !rootsOut.has(k));
+        for (const k of rootsIn) {
+          const o = posOf(idOf(k));
+          let i = 0;
+          while (i < keys.length && posOf(idOf(keys[i]!)) < o) i++;
+          keys.splice(i, 0, k);
+        }
+        for (const k of keys) regrouped.add(k);
+        // A shadow that comes out with the same members as one it replaces is that shadow.
+        const made = enclose(keys).map((c) => (c.kind === "block" ? c
+          : old.find((o) => o.kind === "shadow" && o.blockType === c.blockType && o.children.length === c.children.length && o.children.every((m, i) => m === c.children[i])) ?? c));
+        children.splice(lo, hi - lo + 1, ...made);
+      }
       for (const k of dirtySet) {
-        const i = rootIndexByKey.get(k);
-        if (i === undefined) continue;
+        if (regrouped.has(k) || correctedParent.get(k) !== undefined) continue;
+        const i = locate(k);
         const node = buildNode(k);
         const at = children[i]!;
         children[i] = at.kind === "block" ? node : { kind: "shadow", blockType: at.blockType, children: at.children.map((c) => (blockKey(c.id) === k ? node : c)) };
@@ -999,9 +1081,9 @@ export const projector = (schema: Schema): Projector => {
     // exposed to pass 4: its raw-field patch and route-B traversal read it.
     let dirtyBlockKeys = new Set<string>();
 
-    // The block keys this pass added and removed (pass 4 reads them).
+    // The block keys this pass added, and removed (with the removed block's id); pass 4 reads them.
     const addedKeys = new Set<string>();
-    const removedKeys = new Set<string>();
+    const removedKeys = new Map<string, PositionId>();
 
     // A block's position in document order: its marker's live offset (a dead marker reads as its
     // collapse point, so the order holds, with ties), and -1 for the leading IMPLICIT block.
@@ -1154,7 +1236,7 @@ export const projector = (schema: Schema): Projector => {
         }) as AssembledBlock;
       });
       const walkedKeys = new Set(walked.map((agg) => agg.key));
-      for (const k of replaced) if (!walkedKeys.has(k)) removedKeys.add(k);
+      for (const k of replaced) if (!walkedKeys.has(k)) removedKeys.set(k, blockCache.get(k)!.id);
 
       // Splice: drop the replaced blocks and put each group where its first block belongs.
       const old = assembledCache;
@@ -1173,7 +1255,7 @@ export const projector = (schema: Schema): Projector => {
       // The caches, patched in place. A dirty chunk's block list is re-derived from the walk; a
       // clean chunk in the region keeps its pieces' blocks, and only its leading segment's owner
       // (always the first entry) can change.
-      for (const k of removedKeys) { blockCache.delete(k); provenanceOfBlock.delete(k); }
+      for (const k of removedKeys.keys()) { blockCache.delete(k); provenanceOfBlock.delete(k); }
       for (const id of gone) blocksOfChunk.delete(id);
       for (const c of dirtyChunks) blocksOfChunk.set(c.id, []);
       walked.forEach((agg, i) => {
@@ -1249,22 +1331,9 @@ export const projector = (schema: Schema): Projector => {
     // corrected parent happened.
     const t0Pass4 = _t();
     // Only the blocks pass 3 rebuilt (`dirtyBlockKeys`, new ones included) can have a new raw type
-    // or parent (see below), and only `removedKeys` left, so last pass's map is patched in place
-    // for them alone.
-    const rawOf = (b: AssembledBlock): RawBlock => ({ id: b.id, blockType: b.blockType, parent: b.parent });
-    const rawChanges = new Map<string, RawBlock>();
-    for (const k of dirtyBlockKeys) rawChanges.set(k, rawOf(blockCache.get(k)!));
-    const byId = blockRawCache;
-
-    // A block's raw (uncorrected) {blockType, parent} can only differ from last pass
-    // if ITS OWN chunk was rebuilt this call with a different value than cached
-    // (clean chunks reuse byte-identical cached SegItems, so their blocks' raw info
-    // is provably unchanged) — a brand-new block (no prior cache entry) counts too.
-    // `removed` catches the dual case: a marker present last pass but tombstoned
-    // this call, which can ORPHAN whatever referenced it as parent even
-    // though no indent/turnInto op was involved at all — bounding exactly which
-    // survivors that touches needs a reverse raw-parent index this cache doesn't
-    // keep, so it's routed straight to the full recompute below rather than guessed.
+    // or parent (clean chunks reuse byte-identical cached SegItems, so their blocks' raw info is
+    // provably unchanged), and only `removedKeys` left, so last pass's raw map, and `rawChildren`
+    // beside it, are patched in place for them alone.
     // `anyParentChanged`: true iff an EXISTING block's raw `parent` field itself
     // differs from last pass (as opposed to only its `blockType`, or a brand-new
     // block with no prior cache entry to compare against). This is the specific
@@ -1272,50 +1341,63 @@ export const projector = (schema: Schema): Projector => {
     // the only kind of change that can open (or close) a cycle; a blockType-only
     // change can reparent local children via invalid-nesting but can never alter
     // any ancestor chain.
+    const byId = blockRawCache;
+    const setRaw = (k: string, now: RawBlock | undefined): void => {
+      const prev = blockRawCache.get(k);
+      if (prev?.parent) {
+        const siblings = rawChildren.get(blockKey(prev.parent));
+        siblings?.delete(k);
+        if (siblings?.size === 0) rawChildren.delete(blockKey(prev.parent));
+      }
+      if (now === undefined) { blockRawCache.delete(k); return; }
+      blockRawCache.set(k, now);
+      if (now.parent) {
+        const pk = blockKey(now.parent);
+        const siblings = rawChildren.get(pk);
+        if (siblings) siblings.add(k); else rawChildren.set(pk, new Set([k]));
+      }
+    };
     const changedOrNewRoots = new Set<string>();
     let anyParentChanged = false;
-    for (const [k, now] of rawChanges) {
+    for (const k of dirtyBlockKeys) {
+      const b = blockCache.get(k)!;
       const prev = blockRawCache.get(k);
-      if (!prev || prev.blockType !== now.blockType || !parentIdEquals(prev.parent, now.parent)) changedOrNewRoots.add(k);
-      if (prev && !parentIdEquals(prev.parent, now.parent)) anyParentChanged = true;
+      if (prev && prev.blockType === b.blockType && parentIdEquals(prev.parent, b.parent)) continue;
+      if (prev) anyParentChanged ||= !parentIdEquals(prev.parent, b.parent);
+      changedOrNewRoots.add(k);
+      setRaw(k, { id: b.id, blockType: b.blockType, parent: b.parent });
     }
-    for (const [k, now] of rawChanges) blockRawCache.set(k, now);
-    for (const k of removedKeys) blockRawCache.delete(k);
-    const removed = removedKeys.size > 0;
+    for (const k of removedKeys.keys()) setRaw(k, undefined);
 
     let tree: ProjTree;
     let forestRecomputeCount: number;
-
-    if (changedOrNewRoots.size === 0 && !removed) {
-      // Fast path: nothing that could move a corrected parent happened (plain
-      // text/mark edits never touch a block's blockType/parent) — reuse the cached
-      // corrected-parent map verbatim. NO resolveParent call this pass.
-      //
-      // This is the ONLY branch where the corrected-parent structure is
-      // provably unchanged, so `parentStructureChanged = false`. Route-B's skip-clean
-      // traversal runs iff pass 3 was ALSO non-structural
-      // (`structureChanged = structureDirty || false`); if pass 3 rebuilt the block
-      // sequence (`structureDirty`), the full structural path runs — conservative.
-      const structureChanged = structureDirty; // parentStructureChanged = false here
-      tree = buildForestIncremental(assembled, correctedParentCache, structureChanged, dirtyBlockKeys);
-      forestRecomputeCount = 0;
-    } else if (removed) {
-      fallbackSink({ layer: "projector", reason: "block-removed" });
+    // Every corrected parent re-derived and the forest rebuilt from scratch: a cold start (every
+    // block is new), or a cycle (below).
+    const rebuild = (): ProjTree => {
       const full = fullRecompute(assembled, byId, schema);
-      // parentStructureChanged = true (a block was removed / parents moved) ⇒
-      // structureChanged is necessarily true ⇒ the full route-A structural path runs.
-      tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys);
       correctedParentCache = full.correctedParent;
-      forestRecomputeCount = assembled.length;
       hadCycle = full.anyCycle;
+      return buildForestIncremental(assembled, full.correctedParent, dirtyBlockKeys, undefined, offsetOfBlock, removedKeys);
+    };
+
+    if (structureDirty) {
+      tree = rebuild(); // pass 3 already reported why
+      forestRecomputeCount = assembled.length;
+    } else if (changedOrNewRoots.size === 0 && removedKeys.size === 0) {
+      // Nothing that could move a corrected parent happened (plain text/mark edits never touch a
+      // block's blockType/parent): reuse the cached corrected-parent map verbatim, with NO
+      // resolveParent call this pass, and rebuild only the dirty blocks' chains.
+      tree = buildForestIncremental(assembled, correctedParentCache, dirtyBlockKeys, { predicted: new Set(), added: addedKeys, gone: new Map(), moved: new Map() }, offsetOfBlock, removedKeys);
+      forestRecomputeCount = 0;
     } else {
-      // Valve: some block's blockType/parent changed (indent/turnInto, or a brand
-      // new block). Predicted set = the changed/new blocks themselves + every block
-      // whose CURRENT raw parent is one of them — containment validity depends on
-      // the parent's blockType, so a type change can reparent its direct children
-      // (design spec Piece 3). Recompute resolveParent for exactly that set.
+      // Valve: some block's blockType/parent changed (indent/turnInto, or a brand new block),
+      // or a block was removed. Predicted set = the changed/new blocks themselves + every block
+      // whose CURRENT raw parent is one of them or a removed one — containment validity depends
+      // on the parent's blockType and presence, so a type change can reparent its direct
+      // children and a removal orphans them (design spec Piece 3). Recompute resolveParent for
+      // exactly that set, found through `rawChildren`.
       const predicted = new Set(changedOrNewRoots);
-      for (const [k, raw] of byId) if (raw.parent && changedOrNewRoots.has(blockKey(raw.parent))) predicted.add(k);
+      for (const k of [...changedOrNewRoots, ...removedKeys.keys()]) for (const c of rawChildren.get(k) ?? []) predicted.add(c);
 
       let cycleDetected = false;
       const patched = new Map<string, PositionId | undefined>();
@@ -1328,14 +1410,15 @@ export const projector = (schema: Schema): Projector => {
 
       // Force a full rebuild either when THIS pass just formed a cycle
       // (`cycleDetected`), or when the PREVIOUS forest had one and this pass moved
-      // a raw parent pointer (`hadCycle && anyParentChanged`) — the latter is the
-      // cycle-BREAK case: redirecting a cycle member's parent so the loop opens
+      // a raw parent pointer or removed a block (`hadCycle && …`) — the latter is the
+      // cycle-BREAK case: redirecting (or removing) a cycle member so the loop opens
       // makes every block in `predicted` resolve cleanly again (no "cycle" reason
       // this pass), but a block OUTSIDE `predicted` that was cycle-promoted to
       // root last pass (its ancestor chain merely passed through the cyclic pair)
       // is never revisited by the local patch below and would keep its stale
-      // cached corrected-parent forever.
-      if (cycleDetected || (hadCycle && anyParentChanged)) {
+      // cached corrected-parent forever. Rare: `hadCycle` is false on every document
+      // that has never had a cycle, and the rebuild clears it once the cycle is gone.
+      if (cycleDetected || (hadCycle && (anyParentChanged || removedKeys.size > 0))) {
         // `cycleDetected` is the flag the loop above SET while resolving; reading it here is
         // reading the gate's own disjunct, not re-deriving a discarded fact — the two arms of
         // the `||` are exactly the two clients, so they get exactly two reasons.
@@ -1346,13 +1429,8 @@ export const projector = (schema: Schema): Projector => {
         // up from it re-enters the same cycle and re-triggers the "revisit" check)
         // — not provably bounded, so verify by falling back to a full rebuild
         // rather than trust the local patch. Correctness first.
-        const full = fullRecompute(assembled, byId, schema);
-        // parentStructureChanged = true (a cycle formed/broke) ⇒ structureChanged
-        // true ⇒ full route-A structural path (the skip is disabled, W not stranded).
-        tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys);
-        correctedParentCache = full.correctedParent;
+        tree = rebuild();
         forestRecomputeCount = assembled.length;
-        hadCycle = full.anyCycle;
       } else {
         // orphaned-parent and invalid-nesting (the only other two reasons) are both
         // provably local: neither reads nor changes any OTHER block's raw info, and
@@ -1363,37 +1441,21 @@ export const projector = (schema: Schema): Projector => {
         // (either `anyParentChanged` is false, or `hadCycle` was already false —
         // either way no cycle could have opened or closed anywhere else), so
         // `hadCycle` is left exactly as it was.
-        // Route-C: did any recomputed corrected-parent ACTUALLY differ from the cache? Domain = the full
-        // `predicted` set (the branch has already proven nothing outside it can move). `.has(k)` is
-        // load-bearing — Map.get aliases absent (a NEW block ⇒ structural) with present-as-undefined (root);
-        // parentIdEquals handles PositionId↔undefined (had-a-parent ↔ root) transitions.
-        let parentMapChanged = false;
-        for (const k of predicted) {
-          if (!correctedParentCache.has(k) || !parentIdEquals(correctedParentCache.get(k), patched.get(k))) { parentMapChanged = true; break; }
+        // The map is patched in place: a removed block's entry goes, and each re-resolved one is set.
+        // `moved` is every existing block whose corrected parent ACTUALLY differs (`.has(k)` is
+        // load-bearing: a NEW block is `added`, not moved; parentIdEquals handles
+        // PositionId↔undefined, had-a-parent ↔ root).
+        const gone = new Map<string, PositionId | undefined>();
+        for (const k of removedKeys.keys()) { gone.set(k, correctedParentCache.get(k)); correctedParentCache.delete(k); }
+        const moved = new Map<string, PositionId | undefined>();
+        for (const [k, v] of patched) {
+          if (correctedParentCache.has(k) && !parentIdEquals(correctedParentCache.get(k), v)) moved.set(k, correctedParentCache.get(k));
+          correctedParentCache.set(k, v);
         }
-        if (!parentMapChanged) {
-          // INVARIANT: the corrected-parent map is byte-identical to the cache ⇒ no reparent, no orphan flip,
-          // and no cycle (a cycle-forming patch is a difference AND is caught by `cycleDetected` above, which
-          // routes structural before this code). So route-B's persisted childrenOfKeys/rootKeys/presentKeys are
-          // valid and structural-ness is driven only by pass 3. Reuse the cache VERBATIM — no O(blocks) copy
-          // (this is a leaf-`turnInto`: blockType changed, no parent moved; the retyped block's new blockType is
-          // in `dirtyBlockKeys` from pass 3, so route-B rebuilds its node and reuses its children by reference).
-          // A type changed, so the roots are regrouped (shadow enclosure reads types).
-          tree = buildForestIncremental(assembled, correctedParentCache, structureDirty, dirtyBlockKeys, true);
-          forestRecomputeCount = predicted.size; // resolveParent still ran for `predicted`
-          // correctedParentCache unchanged (values identical); hadCycle untouched (as in this branch today).
-        } else {
-          // A corrected-parent moved (indent, or a containment-flipping turnInto) — patch the map, rebuild
-          // structurally (`structureChanged = true`), exactly as before route-C.
-          const nextCorrectedParent = new Map(correctedParentCache);
-          for (const [k, v] of patched) nextCorrectedParent.set(k, v);
-          tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys);
-          correctedParentCache = nextCorrectedParent;
-          forestRecomputeCount = predicted.size;
-        }
+        tree = buildForestIncremental(assembled, correctedParentCache, dirtyBlockKeys, { predicted, added: addedKeys, gone, moved }, offsetOfBlock, removedKeys);
+        forestRecomputeCount = predicted.size;
       }
     }
-    blockRawCache = byId;
     lastForestRecomputes = forestRecomputeCount;
     _acc("pass4_forest", t0Pass4);
 

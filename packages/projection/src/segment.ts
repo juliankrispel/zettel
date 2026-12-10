@@ -306,9 +306,10 @@ export type DeadTypeResolver = (id: PositionId) => string | undefined;
 //     failure that sank the "re-type root-invalid blocks to paragraph" design: a
 //     list-item retyped to paragraph illegally contains its own sub-list).
 //   • Grouping is neighbour-dependent, but ONLY here in tree construction — never in
-//     `resolveParent`, whose per-block locality the projector's cycle valve depends on. Adding
-//     or removing a root block is a STRUCTURAL change, which already forces a full
-//     forest rebuild in the incremental projector, so the grouping cannot go stale.
+//     `resolveParent`, whose per-block locality the projector's cycle valve depends on. Groups
+//     are maximal runs, so a root that comes, goes or changes can only change the groups it
+//     touches: the incremental projector re-groups the span from the root before the first
+//     such root to the root after the last, and keeps every other group.
 //
 // `liveTypeOf` answers a live block's type by key (undefined for a block not live).
 export const encloseRootInvalid = (
