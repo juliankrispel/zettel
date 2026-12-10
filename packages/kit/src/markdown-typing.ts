@@ -10,10 +10,11 @@ const TYPES = new Map([["#", blocks.heading], ["##", blocks["heading-2"]], ["###
 const BULLETS = ["-", "*", "+"];
 const CHECKED = new Map([["[ ]", false], ["[x]", true], ["[X]", true]]);
 
-// The caret's block and its text before the caret; null over a range or an island, and in code.
+// The caret's block and its text before the caret; null over a range or an island, and in any
+// block declared multiline (code among them), whose text is lines, not Markdown.
 const typing = (state: EditorState): { readonly block: BlockHandle; readonly before: string } | null => {
   const s = state.selection;
-  return s.kind === "cursor" && s.block.type !== code.name ? { block: s.block, before: s.block.text.slice(0, s.offset) } : null;
+  return s.kind === "cursor" && state.schema.block(s.block.type)?.multiline !== true ? { block: s.block, before: s.block.text.slice(0, s.offset) } : null;
 };
 
 // Whether `block` may become a `type` where it stands: not a list item, no children, and a parent
@@ -79,6 +80,6 @@ const blockTrigger: Command = (state) => {
 };
 
 /** Markdown typed at the start of a block, or a fence and Enter, converts it; one undo gives the
- *  typed characters back, without the space. Inside code nothing converts. `kit.keys` lists it
+ *  typed characters back, without the space. Inside a block declared multiline (code) nothing converts. `kit.keys` lists it
  *  before the kit's bindings. */
 export const markdownTyping: Keymap = keymap({ "text: ": [fence, inlineCode, blockTrigger], Enter: [fence] });

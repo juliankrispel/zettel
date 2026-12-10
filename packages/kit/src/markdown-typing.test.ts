@@ -2,7 +2,7 @@
 // The markdown typing rules, typed with real beforeinput events into a `createEditor(kit)` surface
 // with the island views listed: the document after, the caret after, and after one undo.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, doc, docAtPath, marker, materialize, pid, setIslandAttr, text, turnInto, type Doc, type PositionId } from "@zettel/model";
+import { applyOp, attributesAt, defineBlock, doc, docAtPath, marker, materialize, pid, setIslandAttr, text, turnInto, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
 import { figure, figureIsland } from "@zettel/island-figure";
@@ -318,6 +318,25 @@ test("Enter in a code block on a fence adds a line", () => {
   enter();
   expect(materialize(ed().doc)).toBe(" ```\n");
   expect(shape().startsWith("code")).toBe(true);
+});
+
+// ── Inside any block declared multiline, not only code, nothing converts ──
+
+const verse = (s: string): Editor =>
+  start(doc(...block(P, "verse", s)), { definitions: [defineBlock("verse", { multiline: true })] });
+
+test("Enter in a host multiline block on a fence and a line adds a newline and converts nothing", () => {
+  verse("```js\nfoo");
+  caret(9);
+  enter();
+  expect(shape()).toBe('verse "```js\nfoo\n"');
+});
+
+test.each(["```js", "#", "-", ">", "1.", "[ ]"])("%j and a space in a host multiline block is typed as it is", (trigger) => {
+  verse(trigger);
+  caret(trigger.length);
+  input("insertText", " ");
+  expect(shape()).toBe(`verse "${trigger} "`);
 });
 
 // ── Inline code ──
