@@ -92,12 +92,13 @@ const markdownContent = (
         return;
       }
       case "image": {
-        // Asked as the `<img>` it would be in HTML; unclaimed, it is its alt text.
+        // Asked as the `<img>` it would be in HTML; unclaimed, it is its line as written, which
+        // the parser reads only when the whole line is `![alt](src)`, so this rebuilds it exactly.
         const img = document.implementation.createHTMLDocument("").createElement("img");
         img.setAttribute("src", block.src);
         img.setAttribute("alt", block.alt);
         const found = claimed(img, views, alloc, schema);
-        if (found === null) emit(schema.textBlock, { text: block.alt, spans: [] }, parent);
+        if (found === null) emit(schema.textBlock, { text: `![${block.alt}](${block.src})`, spans: [] }, parent);
         else { content.push(marker(found.host, schema.textBlock, {}, parent), found.run); inserted += 2; }
         return;
       }

@@ -6,7 +6,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { apply, defineMark, doc, marker, materialize, pid, setIslandAttr, text, tx, type Doc, type IslandRun } from "@zettel/model";
 import { rootBlocks, type BlockNode } from "@zettel/projection";
 import { project } from "@zettel/test-islands/bound";
-import { blocks, kit, markdownPaste, toMarkdown } from "./index.js";
+import { blocks, fromMarkdown, kit, markdownPaste, toMarkdown } from "./index.js";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
 import { figure } from "@zettel/island-figure";
 import { view } from "@zettel/view-dom";
@@ -213,7 +213,7 @@ test("Markdown paste converts syntax into rich blocks instead of inserting delim
   expect(root.querySelector("p")!.innerHTML).toBe("<br>");
 });
 
-test("a Markdown image pastes as the figure the HTML paste stores with figure listed, and as its alt text without", () => {
+test("a Markdown image pastes as the figure the HTML paste stores with figure listed, and as its source line without", () => {
   open(emptyParaDoc());
   caretIn(root.querySelector("p")!, 0);
   firePaste(`![diagram](${ASSET})`);
@@ -225,11 +225,27 @@ test("a Markdown image pastes as the figure the HTML paste stores with figure li
   open(emptyParaDoc(), { views: kit.views });
   caretIn(root.querySelector("p")!, 0);
   firePaste(`![diagram](${ASSET})`);
-  expect(shapeOf(editor!.doc)).toEqual(["paragraph diagram"]);
+  expect(shapeOf(editor!.doc)).toEqual([`paragraph ![diagram](${ASSET})`]);
   expect(islandRuns(editor!.doc)).toEqual([]);
 });
 
-test("a Markdown image pasted into a list item is the same figure with figure listed, and its alt text without", () => {
+test("an unclaimed Markdown image keeps its source as written, a web address and an empty alt too, pasted or read", () => {
+  const lines = ["![logo](https://example.com/logo.png)", "![](https://example.com/a.png)"];
+  for (const line of lines) {
+    open(emptyParaDoc(), { views: kit.views });
+    caretIn(root.querySelector("p")!, 0);
+    firePaste(line);
+    expect(shapeOf(editor!.doc)).toEqual([`paragraph ${line}`]);
+    expect(shapeOf(fromMarkdown(line))).toEqual([`paragraph ${line}`]);
+  }
+  // Among other lines, the image line is kept as its own paragraph.
+  open(emptyParaDoc(), { views: kit.views });
+  caretIn(root.querySelector("p")!, 0);
+  firePaste(`# Title\n\n${lines[0]}`);
+  expect(shapeOf(editor!.doc)).toEqual(["heading Title", `paragraph ${lines[0]}`]);
+});
+
+test("a Markdown image pasted into a list item is the same figure with figure listed, and its source line without", () => {
   open(listDoc());
   caretIn(root.querySelector("li")!, 3);
   firePaste(`![diagram](${ASSET})`);
@@ -239,12 +255,12 @@ test("a Markdown image pasted into a list item is the same figure with figure li
   // The island's host is an item of the list, never joining the caret's item.
   expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaa", "  list-item [figure]"]);
 
-  // Slice 4c: the alt text is a block the list cannot hold, so it joins the caret's item.
+  // Slice 4c: the source line is a block the list cannot hold, so it joins the caret's item.
   open(listDoc(), { views: kit.views });
   caretIn(root.querySelector("li")!, 3);
   firePaste(`![diagram](${ASSET})`);
   expect(islandRuns(editor!.doc)).toEqual([]);
-  expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaadiagram"]);
+  expect(shapeOf(editor!.doc)).toEqual(["list", `  list-item aaa![diagram](${ASSET})`]);
 });
 
 test("a pasted Markdown image exports back as the same Markdown line", () => {

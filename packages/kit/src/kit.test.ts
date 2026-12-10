@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The kit is one value every host shares: it cannot be changed. And what it draws without the
-// island views: a Markdown image is its alt text unless the host lists the figure.
+// island views: a Markdown image is its line as written unless the host lists the figure.
 import { expect, test } from "vitest";
 import type { IslandRun } from "@zettel/model";
 import { createEditor, type Doc } from "@zettel/editor";
@@ -22,10 +22,10 @@ test("the kit and its lists cannot be changed", () => {
 const IMAGE = `![diagram](assets/${"a".repeat(64)}.png)`;
 const islands = (d: Doc): IslandRun[] => [...d.store.runs()].filter((r): r is IslandRun => r.kind === "island" && !r.deleted);
 
-test("a Markdown image reads as its alt text when the figure is not listed", () => {
+test("a Markdown image reads as its line, as written, when the figure is not listed", () => {
   const d = fromMarkdown(IMAGE);
   expect(islands(d)).toEqual([]);
-  expect(outline(createEditor({ ...kit, doc: d }))).toBe('paragraph "diagram"');
+  expect(outline(createEditor({ ...kit, doc: d }))).toBe(`paragraph "${IMAGE}"`);
 });
 
 test("a Markdown image reads as a figure when the host lists the figure's view", () => {

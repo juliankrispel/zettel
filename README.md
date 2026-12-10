@@ -428,7 +428,7 @@ Known not to work:
 - A host mark that crosses bold or a link is written with the delimiters interleaved, as `==ab**c==de**f`.
 - `toMarkdown` throws for a paragraph that starts with inline code holding two backticks in a row.
 - `toHtml` draws a table or a figure inside its paragraph's `<p>`, so reading that HTML back adds an empty paragraph before and after it. A figure with no image comes back as its caption, and review's mention as its text.
-- `fromMarkdown` and `createEditor(kit)` read and draw no images or tables unless the host lists the island views, as `{ ...kit, views: [...kit.views, figure] }`: without the figure, an image in Markdown reads as its alt text.
+- `fromMarkdown` and `createEditor(kit)` read and draw no images or tables unless the host lists the island views, as `{ ...kit, views: [...kit.views, figure] }`: without the figure, an image in Markdown reads, and pastes, as a paragraph holding its line as written.
 - The kit's Markdown reads and writes an image only as a line of its own, `![alt](src)`, with a `src` that has no whitespace and no parenthesis; a figure with any other `src` is skipped on export and reported.
 - The kit's list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
 - Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
