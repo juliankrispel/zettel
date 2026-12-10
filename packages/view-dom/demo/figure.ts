@@ -3,6 +3,7 @@ import {
   type Doc, type SlotId,
 } from "@zettel/model";
 import { mount, defaultPaste, keymap } from "../src/index.js";
+import { probe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
 import { figureIsland, figure } from "@zettel/island-figure";
@@ -74,8 +75,8 @@ const dumpDoc = (d: Doc): string => {
     undo(): void;
   };
 }).__editor = {
-  escapes: () => handle.escapes(),
-  bailed: () => handle.bailed(),
+  escapes: () => probe(handle).escapes(),
+  bailed: () => probe(handle).bailed(),
   getDoc: () => dumpDoc(handle.getDoc()),
   undo: () => handle.undo(),
 };

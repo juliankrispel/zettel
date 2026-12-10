@@ -3,6 +3,7 @@
 // `keys: []`, a code block's lines, and undo. The kit's Enter in lists, quotes and details is in
 // packages/kit/src/split.test.ts.
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import { attributesAt, createSchema, defineBlock, docAtPath, doc, island, marker, pid, readingOf, text, type Doc, type Run, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, kitDefinitions, tableIsland, testSchema } from "@zettel/test-islands";
@@ -28,7 +29,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const select = (lo: number, hi = lo): void => h().debugWriteSelection({ lo, hi });
+const select = (lo: number, hi = lo): void => probe(h()).debugWriteSelection({ lo, hi });
 const input = (inputType: string, data: string | null = null, on: Element = root): InputEvent => {
   const e = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
   on.dispatchEvent(e);
@@ -197,7 +198,7 @@ test("split returns null when the new block cannot hold the children", () => {
 test("a backward range reaches an Enter command as backward", () => {
   let seen: EditorSelection | undefined;
   start(twoItems(), { keys: [keymap({ Enter: [(s) => { seen = s.selection; return null; }] })] });
-  h().debugWriteSelection({ lo: 2, hi: 4, backward: true });
+  probe(h()).debugWriteSelection({ lo: 2, hi: 4, backward: true });
   enter();
   expect(seen?.kind === "range" ? [seen.anchor.offset, seen.focus.offset] : seen).toEqual([2, 0]);
 });
@@ -241,7 +242,7 @@ test("a host keymap listed first takes Enter in a list item", () => {
   const mine = keymap({ Enter: [() => { calls++; return {}; }] });
   start(twoItems(), { keys: [mine, ...defaultKeys] });
   select(3);
-  expect([enter().defaultPrevented, calls, shape(), h().bailed()]).toEqual([true, 1, 'list\n  list-item "abc"\n  list-item "de"', 1]);
+  expect([enter().defaultPrevented, calls, shape(), probe(h()).bailed()]).toEqual([true, 1, 'list\n  list-item "abc"\n  list-item "de"', 1]);
 });
 
 test("a bound Enter does not run on keydown", () => {

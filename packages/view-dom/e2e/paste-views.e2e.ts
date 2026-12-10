@@ -6,7 +6,7 @@ import { test, expect, type Page } from "@playwright/test";
 // The callout's view reads `aside.callout` and its `data-tone`; the highlight's reads `<mark>`.
 
 interface Hooks {
-  __editor: { escapes(): number };
+  __probe: { escapes(): number };
   __skips: unknown[];
 }
 
@@ -15,7 +15,7 @@ const blocks = (page: Page) => page.locator("#editor > [data-z]");
 // Nothing escaped the model, and nothing was refused or thrown (the demo's skip sink: on paste,
 // every refusal mount's `bailed()` counts is reported there too).
 const clean = async (page: Page): Promise<void> => {
-  expect(await page.evaluate(() => (window as unknown as Hooks).__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as Hooks).__probe.escapes())).toBe(0);
   expect(await page.evaluate(() => (window as unknown as Hooks).__skips.length)).toBe(0);
 };
 

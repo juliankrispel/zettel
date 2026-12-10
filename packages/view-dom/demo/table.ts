@@ -4,6 +4,7 @@ import {
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
 import { mount, defaultPaste, keymap } from "../src/index.js";
+import { probe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
 import { tableIsland, table, cellKey } from "@zettel/island-table";
@@ -103,8 +104,8 @@ const converge = (sameCell: boolean, localFirst: boolean): string => {
     undo(): void;
   };
 }).__editor = {
-  escapes: () => handle.escapes(),
-  bailed: () => handle.bailed(),
+  escapes: () => probe(handle).escapes(),
+  bailed: () => probe(handle).bailed(),
   getDoc: () => dumpDoc(handle.getDoc()),
   undo: () => handle.undo(),
 };

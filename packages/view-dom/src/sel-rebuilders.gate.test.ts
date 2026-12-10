@@ -40,6 +40,7 @@
 // run through `handle.run`. A command names its selection by block id and offset (`kept`),
 // and `applyEdit` writes it back with its direction. The rows below name the commands.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { blocks as defaultBlocks, marks as defaultMarks, setBlockType, toggleList } from "@zettel/kit";
@@ -88,7 +89,7 @@ const isBackward = (): boolean => {
   if (s.anchorNode !== s.focusNode) {
     const h = handle;
     if (h === undefined) throw new Error("isBackward: no handle mounted");
-    return h.debugResolveDomPoint(s.anchorNode!, s.anchorOffset) > h.debugResolveDomPoint(s.focusNode!, s.focusOffset);
+    return probe(h).debugResolveDomPoint(s.anchorNode!, s.anchorOffset) > probe(h).debugResolveDomPoint(s.focusNode!, s.focusOffset);
   }
   return s.anchorOffset > s.focusOffset;
 };
@@ -102,7 +103,7 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // Brief defect: the sketch used `h.doc`, which does not exist on MountHandle (the doc
     // accessor is `getDoc()`) -- would have failed with "h.doc is undefined" before ever
     // reaching restoreCaretFromAnchor, for a reason unrelated to direction.
-    drive: (h) => { h.debugRestoreCaretFromAnchor(h.debugSnapshotCaretAsAnchor()!, h.getDoc()); },
+    drive: (h) => { probe(h).debugRestoreCaretFromAnchor(probe(h).debugSnapshotCaretAsAnchor()!, h.getDoc()); },
   },
   {
     site: "mount.ts insertText() -> commitInsertAt: undo restores selBefore",

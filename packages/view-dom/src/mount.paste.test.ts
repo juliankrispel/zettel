@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach, vi } from "vitest";
+import { probe } from "./testing.js";
 import { createSchema, defineIsland, doc, island, marker, text, pid, materialize, liveBlockIds, type Doc, type IslandRun } from "@zettel/model";
 import { rootBlocks, type BlockNode } from "@zettel/projection";
 import { mount, project } from "@zettel/test-islands/bound";
@@ -113,8 +114,8 @@ test("single-line paste at a caret lands in the model and the DOM, and is not an
   expect(materialize(handle.getDoc())).toBe(" hello world");
   expect(root.querySelector("p")!.textContent).toBe("hello world");
   // The whole point: the event was intercepted, so nothing slipped past us.
-  expect(handle.escapes()).toBe(0);
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
 });
 
 test("paste over a selection replaces it", () => {
@@ -123,7 +124,7 @@ test("paste over a selection replaces it", () => {
   firePaste("y");
 
   expect(materialize(handle.getDoc())).toBe(" yo");
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // Bare `mount` reads no Markdown: `@zettel/kit`'s `markdownPaste` does (markdown-paste.test.ts there).
@@ -370,7 +371,7 @@ test("multi-line paste in a paragraph makes one paragraph per line", () => {
   const ps = root.querySelectorAll("p");
   expect([...ps].map((p) => p.textContent)).toEqual(["hello", "one", "two"]);
   expect(materialize(handle.getDoc())).toBe(" hello one two");
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("CRLF and a lone CR split the same way LF does", () => {
@@ -407,7 +408,7 @@ test("multi-line paste inside details stays inside the disclosure", () => {
 
   expect([...root.querySelectorAll("details > p")].map((p) => p.textContent)).toEqual(["inside", "one", "two"]);
   expect(root.querySelectorAll(":scope > p")).toHaveLength(0);
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("paste is a single undo unit -- one undo removes the whole pasted block run", () => {
@@ -427,7 +428,7 @@ test("an empty clipboard is a genuine no-op, not a phantom edit", () => {
   firePaste("");
 
   expect(materialize(handle.getDoc())).toBe(" hello");
-  expect(handle.bailed()).toBe(1); // declined, and the browser has nothing to paste either
+  expect(probe(handle).bailed()).toBe(1); // declined, and the browser has nothing to paste either
 });
 
 test("cut deletes the selected range through the model", () => {
@@ -436,6 +437,6 @@ test("cut deletes the selected range through the model", () => {
   fireCut();
 
   expect(materialize(handle.getDoc())).toBe(" o");
-  expect(handle.escapes()).toBe(0);
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
 });

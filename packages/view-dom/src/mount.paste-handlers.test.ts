@@ -2,6 +2,7 @@
 // The `paste` list: handlers asked in order as a key's commands are, `defaultPaste()`
 // the default, and core's own plain text when none claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { addMark, apply, createSchema, defineBlock, defineIsland, defineMark, doc, highClock, island, marker, offsetOf, pid, setIslandAttr, text, tx, materialize, type Doc, type MarkChange, type Op, type Skip } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import { cellKey, figure, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
@@ -138,7 +139,7 @@ test("a handler returning {} claims the paste, changes nothing, and counts a bai
   caretIn(root.querySelector("p")!, 5);
   expect(firePaste("x")).toBe(false);
   expect(materialize(handle.getDoc())).toBe(" hello");
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 test("an empty clipboard asks no handler: an unsupported-input skip that says so, and a bail", () => {
@@ -149,7 +150,7 @@ test("an empty clipboard asks no handler: an unsupported-input skip that says so
   expect(asked).toEqual([]);
   expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
   expect(skips[0]!.detail).toContain("clipboard");
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 test("HTML with no text and a view that throws reading it: the throw is reported, then the empty text", () => {
@@ -162,7 +163,7 @@ test("HTML with no text and a view that throws reading it: the throw is reported
   expect(skips.map((s) => s.code)).toEqual(["hook-threw", "unsupported-input"]);
   expect(skips[0]!.detail).toContain("view threw");
   expect(materialize(handle.getDoc())).toBe(" hello");
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 test("empty text beside rich HTML that builds nothing lands nothing: an unsupported-input skip and a bail", () => {
@@ -171,7 +172,7 @@ test("empty text beside rich HTML that builds nothing lands nothing: an unsuppor
   expect(firePaste("", "<b></b>")).toBe(false);
   expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
   expect(materialize(handle.getDoc())).toBe(" hello");
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 // The base landed these lines as text blocks at the top level, out of the deck.
@@ -264,7 +265,7 @@ const figureDoc = (): Doc => doc(
 const liveIslands = (d: Doc): number => [...d.store.runs()].filter((r) => r.kind === "island" && !r.deleted).length;
 const selectFigure = (): void => {
   const at = offsetOf(handle!.getDoc(), pid("f", 0))!;
-  handle!.debugWriteSelection({ lo: at, hi: at + 1 });
+  probe(handle!).debugWriteSelection({ lo: at, hi: at + 1 });
 };
 
 test("a rich paste over a selected island replaces it", () => {

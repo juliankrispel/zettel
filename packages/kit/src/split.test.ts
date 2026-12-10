@@ -6,6 +6,7 @@ import { applyOp, attributesAt, createSchema, defineBlock, doc, island, marker, 
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, kitDefinitions, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
 import { bindings, kit, leaveContainer, splitListItem } from "./index.js";
 import { keymap } from "@zettel/editor";
@@ -24,7 +25,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const select = (lo: number, hi = lo): void => h().debugWriteSelection({ lo, hi });
+const select = (lo: number, hi = lo): void => probe(h()).debugWriteSelection({ lo, hi });
 const input = (inputType: string, data: string | null = null, on: Element = root): InputEvent => {
   const e = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
   on.dispatchEvent(e);

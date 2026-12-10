@@ -5,6 +5,7 @@
 // add NO History entry (no undo unit, `onCommit` does NOT fire -- no echo). `subscribe`'s bare
 // change-ping DOES fire (the UI must repaint).
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import {
   doc, marker, text, pid, spliceAt, tx, apply, materialize, positionCount, pidCompare, attributesAt, offsetOf,
   type Doc, type Transaction, type MarkChange,
@@ -105,7 +106,7 @@ test("caret preserved: a remote insert strictly before the local caret shifts th
   handle.applyExternal(remoteTxn);
 
   const sel = window.getSelection()!;
-  const resolved = handle.debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset);
+  const resolved = probe(handle).debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset);
   expect(resolved).toBe(7); // shifted by the insert length, same char ('e')
 });
 

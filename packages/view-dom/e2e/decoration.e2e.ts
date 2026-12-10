@@ -19,9 +19,11 @@ import { test, expect } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: {
+    __probe: {
       escapes(): number;
       bailed(): number;
+    };
+    __editor: {
       // How many blocks the playground's tokenizer has re-run (its `editorHandle`).
       retokenized(): number;
     };
@@ -87,8 +89,8 @@ test("syntax highlight: typing a keyword renders a colored <span class=\"tok-kw\
   await expect(host.locator(".tok-kw")).toHaveCount(1);
 
   // --- nothing escaped preventDefault control ---
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -122,7 +124,7 @@ test("syntax highlight: an edit to an UNDECORATED-text block (no keyword before 
   await expect.poll(() => block0.locator("span.tok-kw").innerText()).toBe("return");
   await expect(block0.locator(".tok-kw")).toHaveCount(1);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });

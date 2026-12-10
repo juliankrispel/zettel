@@ -1,6 +1,7 @@
 import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, positionCount, type Doc } from "@zettel/model";
 import { authorship } from "@zettel/review";
 import { defaultPaste, keymap, markAt, mount, render, toggleMark } from "../src/index.js";
+import { probe, type MountProbe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, marks as defaultMarks, promptLink, todoSiblings, toggleList, toggleTodoList } from "../../kit/src/index.js";
 import { project, type Decoration } from "@zettel/projection";
@@ -180,6 +181,7 @@ const toolbar = (): { bold: boolean; italic: boolean; link: string | undefined; 
 // page script cannot be handed a command or `markAt`.
 const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount, todoList: (): void => { handle.run(toggleTodoList); }, toolbar });
 (window as unknown as { __editor: typeof editorHandle }).__editor = editorHandle; // for the e2e
+(window as unknown as { __probe: MountProbe }).__probe = probe(handle);
 
 // Model-side legs of the nested-selection e2e's DOM/model agreement check
 // (mirrors ../demo/entry.ts's tracer hooks) -- materialize() renders the

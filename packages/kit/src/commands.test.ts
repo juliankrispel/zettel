@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { createSchema, defineBlock, doc, marker, offsetOf, pid, text, type Doc } from "@zettel/model";
 import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
 import { keymap, type Keymap } from "@zettel/editor";
 import { bindings, kit, promptLink } from "./index.js";
@@ -71,7 +72,7 @@ test("Tab on a selected island in a list item nests the item and keeps the islan
     marker(ITEM_B, "list-item", {}, LIST), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph"))), text(pid("b", 1), "bb"),
   ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, keys: defaultKeys });
   const at = offsetOf(h().getDoc(), FIG)!;
-  h().debugWriteSelection({ lo: at, hi: at + 1 });
+  probe(h()).debugWriteSelection({ lo: at, hi: at + 1 });
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true }));
   const moved = offsetOf(h().getDoc(), FIG)!;
   expect([moved > at, h().selectionOffsets()]).toEqual([true, { from: moved, to: moved + 1 }]);

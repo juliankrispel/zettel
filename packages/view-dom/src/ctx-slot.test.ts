@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe as probeOf } from "./testing.js";
 import { doc, marker, text, island, pid, tx, setIslandAttr, materialize, docAtPath, spliceAt, positionCount, defineIsland, type Doc, type IslandDef, type Transaction } from "@zettel/model";
 import { project } from "@zettel/test-islands/bound";
 import { probeDefinition, probeIsland, tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
@@ -64,13 +65,13 @@ test("bound region: the mount binds the declared element, and typing in it commi
   handle = mount(root, probeDoc(), { views: [...kit.views, ...islands], schema: testSchema });
   handle.onCommit((txn) => commits.push(txn));
   const div = root.querySelector<HTMLElement>("aside div")!;
-  expect(handle.debugCell!(bodyKey)?.host).toBe(div);
+  expect(probeOf(handle).debugCell(bodyKey)?.host).toBe(div);
 
   typeAtEnd(div, "X");
 
   expect(commits.flatMap((t) => t.ops).map((op) => op.path)).toEqual([[{ islandId: P, slotId: "body" }]]);
   expect(div.textContent).toBe("hiX");
-  expect(handle.escapes()).toBe(0);
+  expect(probeOf(handle).escapes()).toBe(0);
 });
 
 test("reused element: three commits in a row keep the same <aside>, and the third still lands in the bound region", () => {
@@ -81,7 +82,7 @@ test("reused element: three commits in a row keep the same <aside>, and the thir
     expect(root.querySelector("aside")).toBe(aside);
   }
   expect(aside.querySelector("div")!.textContent).toBe("hiXYZ");
-  expect(handle.debugCell!(bodyKey)?.host).toBe(aside.querySelector("div"));
+  expect(probeOf(handle).debugCell(bodyKey)?.host).toBe(aside.querySelector("div"));
 });
 
 test("nested: a figure in a table cell, resized by a path-addressed change, is redrawn with its regions recorded but never bound", () => {
@@ -104,8 +105,8 @@ test("nested: a figure in a table cell, resized by a path-addressed change, is r
   // Recorded on the nested figure's element, but the mount reads only top-level islands.
   const figcaption = after.querySelector<HTMLElement>("figcaption")!;
   expect(islandRegions(after)).toEqual([{ slotId: "caption", host: figcaption }]);
-  expect(handle.debugCell!(`${fZid}|caption`)).toBeUndefined();
-  expect(handle.debugCell!(`${T.peer}:${T.counter}|${slotId}`)).toBeDefined();
+  expect(probeOf(handle).debugCell(`${fZid}|caption`)).toBeUndefined();
+  expect(probeOf(handle).debugCell(`${T.peer}:${T.counter}|${slotId}`)).toBeDefined();
 });
 
 test("twice: a second ctx.slot with the same key replaces the first, and the mount binds the second element", () => {
@@ -125,7 +126,7 @@ test("twice: a second ctx.slot with the same key replaces the first, and the mou
   const aside = root.querySelector<HTMLElement>("aside")!;
   const b = aside.querySelector<HTMLElement>(".b")!;
   expect(islandRegions(aside)).toEqual([{ slotId: "body", host: b }]);
-  expect(handle.debugCell!(bodyKey)?.host).toBe(b);
+  expect(probeOf(handle).debugCell(bodyKey)?.host).toBe(b);
   // The replaced element stops being an editable region: it carries neither attribute.
   const a = aside.querySelector<HTMLElement>(".a")!;
   expect(a.hasAttribute("contenteditable")).toBe(false);
@@ -162,7 +163,7 @@ test("outside: an element declared but never attached to the island's element ge
     return aside;
   };
   expect(() => { handle = mount(root, probeDoc(), { views: probe(outside), schema: testSchema }); }).not.toThrow();
-  expect(handle!.debugCell!(bodyKey)).toBeUndefined();
+  expect(probeOf(handle!).debugCell(bodyKey)).toBeUndefined();
   expect(islandRegions(root.querySelector<HTMLElement>("aside")!).map((r) => r.host)).toEqual([detached]);
 });
 
@@ -197,7 +198,7 @@ test("ctx.slot with editable:false paints without declaring a region", () => {
   expect(islandRegions(out.querySelector<HTMLElement>("aside")!)).toEqual([]);
 
   handle = mount(root, d, { views: [...kit.views, only("body", { editable: false })], schema: testSchema });
-  expect(handle.debugCell!(bodyKey)).toBeUndefined();
+  expect(probeOf(handle).debugCell(bodyKey)).toBeUndefined();
   const commits: Transaction[] = [];
   handle.onCommit((t) => commits.push(t));
   typeAtEnd(root.querySelector<HTMLElement>("aside > div")!, "X");

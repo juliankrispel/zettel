@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, sumTree, attributesAt, attrsEqual, type Attrs } from "@zettel/model";
 import type { Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
@@ -266,7 +267,7 @@ const sumTreeDoc = () => ({ store: sumTree(flatRuns("base")), markOps: [] });
 
 test("Gate 3 -- sumTree multi-block doc, single-block format toggle: touched===1, other blocks' elements reference-stable", () => {
   handle = mount(root, sumTreeDoc());
-  expect(handle.touched()).toBe(BLOCK_COUNT); // initial mount: every block is "new"
+  expect(probe(handle).touched()).toBe(BLOCK_COUNT); // initial mount: every block is "new"
   expect(root.children.length).toBe(BLOCK_COUNT);
 
   const elsBefore = Array.from(root.children); // per-block element identity, captured before the toggle
@@ -281,8 +282,8 @@ test("Gate 3 -- sumTree multi-block doc, single-block format toggle: touched===1
   fireFormatBeforeInput("formatBold");
 
   expect(attributesAt(handle.getDoc(), EDIT_BLOCK * LEAF + 1 + 10).bold).toBe(true); // the toggle landed
-  expect(handle.touched()).toBe(1); // THE headline number: block-level reference-skip holds
-  expect(handle.removed()).toBe(0);
+  expect(probe(handle).touched()).toBe(1); // THE headline number: block-level reference-skip holds
+  expect(probe(handle).removed()).toBe(0);
 
   expect(root.children.length).toBe(BLOCK_COUNT);
   for (let i = 0; i < BLOCK_COUNT; i++) {

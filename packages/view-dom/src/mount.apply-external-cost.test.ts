@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import { marker, materialize, pid, sumTree, text, tx, type Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -22,7 +23,7 @@ test("one peer character through applyExternal reconciles exactly one block", ()
   handle.applyExternal(tx({ origin: "z", peer: "z" }, { op: "splice", deleteIds: [pid("base", 4 * LEAF + 10)], livenessId: pid("z", 10_000) }));
 
   expect(materialize(handle.getDoc()).length).toBe(BLOCKS * LEAF - 1);
-  expect(handle.touched()).toBe(1);
-  expect(handle.removed()).toBe(0);
+  expect(probe(handle).touched()).toBe(1);
+  expect(probe(handle).removed()).toBe(0);
   for (let i = 0; i < BLOCKS; i++) if (i !== 4) expect(root.children[i]).toBe(elsBefore[i]);
 });

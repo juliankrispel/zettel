@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import {
   apply, createAllocator, createSchema, defineBlock, doc, docAtPath, island, marker, pid, text,
   type Doc,
@@ -45,7 +46,7 @@ test("a plain multi-line paste makes its new blocks of the schema's text block",
   Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? "\none" : "" } });
   root.dispatchEvent(event);
   expect(liveMarkerTypes(handle.getDoc())).toEqual(["line", "line"]);
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("a mount over a doc with no block repairs it with the schema's text block", () => {

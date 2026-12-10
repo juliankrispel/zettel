@@ -58,6 +58,7 @@
 //     intent directly to a bare Doc (no mount(), no DOM), so there is no divergence() to call
 //     and nothing to "fix" by adding one -- see that test's own header.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, spliceAt, apply, tx, type Doc } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -395,7 +396,7 @@ test("REQUIRED (not in the archive): a composition spanning TWO blocks, ACROSS a
     p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
 
     expect(materialize(h.getDoc())).toBe(before); // declined -- nothing committed at all
-    expect(h.crossBlockDeclines()).toBe(1);
+    expect(probe(h).crossBlockDeclines()).toBe(1);
 
     // The oracle sees exactly what was declined: both blocks' DOM (mutated by the browser)
     // disagreeing with their untouched model text. This is NEW coverage -- the first

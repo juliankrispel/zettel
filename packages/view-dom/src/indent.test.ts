@@ -2,6 +2,7 @@
 // Core's side of Tab: what mount asks the keymaps. The kit's Tab, Shift-Tab, Backspace and Enter on
 // lists are in packages/kit/src/indent.test.ts.
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, pid, text, type Doc } from "@zettel/model";
 import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
@@ -22,7 +23,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const select = (lo: number, hi = lo, backward = false): void => h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
+const select = (lo: number, hi = lo, backward = false): void => probe(h()).debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
 const key = (k: string, init: KeyboardEventInit = {}): KeyboardEvent => {
   const e = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true, ...init });
   root.dispatchEvent(e);
@@ -39,5 +40,5 @@ test("Tab while composing asks no command and is not prevented", () => {
   const d = fourItems();
   start(d);
   select(6);
-  expect([key("Tab", { isComposing: true }).defaultPrevented, h().getDoc(), h().bailed()]).toEqual([false, d, 0]);
+  expect([key("Tab", { isComposing: true }).defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([false, d, 0]);
 });

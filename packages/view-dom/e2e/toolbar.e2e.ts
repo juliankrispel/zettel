@@ -15,9 +15,11 @@ import { test, expect, type Page } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: {
+    __probe: {
       escapes(): number;
       bailed(): number;
+    };
+    __editor: {
       toolbar(): { bold: boolean; italic: boolean; link: string | undefined };
       subscribe(listener: () => void): () => void;
     };
@@ -71,7 +73,7 @@ test("bold: click #tb-bold on a selected word -> <strong> renders, markAt/aria-p
   await expect.poll(() => page.evaluate(() => window.getSelection()?.getRangeAt(0).collapsed)).toBe(false);
 
   // --- nothing escaped preventDefault control ---
-  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("bold: moving the caret out of the bold run flips #tb-bold back to inactive (selectionchange-driven refresh)", async ({
@@ -100,7 +102,7 @@ test("bold: moving the caret out of the bold run flips #tb-bold back to inactive
   await expect.poll(() => tbBold.getAttribute("aria-pressed")).toBe("false");
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(false);
 
-  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("link: click #tb-link with a prompted URL -> sanitized <a href> renders, #tb-link reflects active", async ({
@@ -137,7 +139,7 @@ test("link: click #tb-link with a prompted URL -> sanitized <a href> renders, #t
   await expect(tbLink).toHaveAttribute("aria-pressed", "true");
   await expect(tbLink).toHaveClass(/active/);
 
-  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 // M3.2b Task 3: pending format (stored marks) end to end in a REAL Chromium.
@@ -207,8 +209,8 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
   await expect.poll(() => block.innerText()).toBe("X" + START_TEXT + "bold");
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -227,7 +229,7 @@ test("bold off inside bold text (Control+b): the typed character is not bold, re
   await page.keyboard.type("x");
   await expect.poll(() => block.innerText()).toBe("Selxect" + START_TEXT.slice(6));
   await expect.poll(() => block.locator("strong").allInnerTexts()).toEqual(["Sel", "ect"]);
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collapsed caret arms the pending mark EXACTLY ONCE -> doc unchanged -> typed run renders <strong>, real Chromium, 0 escapes", async ({
@@ -266,7 +268,7 @@ test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collaps
   await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(true);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });

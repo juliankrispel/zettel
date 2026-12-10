@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
@@ -186,7 +187,7 @@ test("collapsed selection + formatBold stores a pending mark -- not a bail, doc 
   // A collapsed format gesture sets a transient, view-only
   // pending mark (see mount.pending.test.ts) -- the gesture is "handled"
   // (preventDefault, no bailed() increment), but the Doc itself is untouched.
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
   expect(carriedMarks(handle.state())).toEqual({ bold: true });
   expect(materialize(handle.getDoc())).toBe(before);
 });

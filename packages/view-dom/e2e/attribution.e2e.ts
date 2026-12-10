@@ -17,7 +17,7 @@ import { test, expect } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: {
+    __probe: {
       escapes(): number;
       bailed(): number;
     };
@@ -56,8 +56,8 @@ test('per-author coloring: text authored by different peers renders in different
   await expect(block0.locator(".author-a, .author-b")).toHaveCount(0);
   await expect(host.locator("ul .author-a, ul .author-b")).toHaveCount(0);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -98,7 +98,7 @@ test("per-author coloring: typing as the local peer colors the NEW text in that 
     .poll(() => authorPara.locator("span.author-b").evaluate((el) => el.textContent))
     .toBe("Remote wrote this.");
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });

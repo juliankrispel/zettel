@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { apply, createSchema, defineBlock, defineIsland, defineMark, doc, island, marker, pid, text, tx, type Doc, type Skip } from "@zettel/model";
 import { rootBlocks } from "@zettel/projection";
 import { addMark, mount, project } from "@zettel/test-islands/bound";
@@ -142,8 +143,8 @@ test("the across-blocks capture pasted at the end of \"after\": a second callout
   firePaste("fore\nnote text\naft", ACROSS);
 
   expect(drawn()).toBe(`${PAGE}<p>fore</p><aside class="callout" data-tone="warn">note <mark>text</mark></aside><p>aft</p>`);
-  expect(handle.escapes()).toBe(0);
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
   expect(skips).toEqual([]);
 });
 
@@ -294,7 +295,7 @@ for (const [what, thrower, plain, html, lands] of throwers) {
     expect(drawn()).toBe(lands);
     expect(skips.map((skip) => skip.code)).toEqual(["hook-threw"]);
     expect(skips[0]!.detail).toContain("threw");
-    expect(handle.escapes()).toBe(0);
+    expect(probe(handle).escapes()).toBe(0);
 
     handle.undo();
     expect(drawn()).toBe("<p>x</p>");

@@ -124,14 +124,78 @@ export type DivergenceEntry =
   | { readonly kind: "diverged"; readonly blockId: string; readonly domText: string; readonly modelText: string }
   | { readonly kind: "unchecked"; readonly blockId: string; readonly modelText: string };
 
-export interface MountHandle {
-  getDoc(): Doc;
+/** What a test reads of a mount: its counters and debug hooks, reached through
+ *  `@zettel/view-dom/testing`'s `probe(handle)`, never through the handle a host holds. */
+export interface MountProbe {
   escapes(): number;
   composedMutations(): number;
   crossBlockDeclines(): number;
   staleMapDeclines(): number;
+  bailed(): number;
+  fallbacks(): number;
+  flushedEnters(): number;
+  multiRange(): number;
+  /** How many states have been built at the live selection for commands to read. */
+  states(): number;
+  touched(): number;
+  removed(): number;
+  // Real Chromium
+  // beforeinput's getTargetRanges() self-normalizes a container-addressed
+  // (element, k) selection down to an equivalent text-node range BEFORE
+  // mount ever sees it (verified empirically: typing at a live (ul,1)
+  // Selection dispatches beforeinput with getTargetRanges()[0].startContainer
+  // already a #text node, even though window.getSelection() itself still
+  // reports the raw (ul,1) point) -- so no real keystroke can exercise
+  // selection.ts's container-addressed child-descent branch end-to-end
+  // through the normal event path in an e2e test. This accessor calls the
+  // SAME domPointToOffset mount.ts's own onInput/resolveRange use, against
+  // this instance's live `doc`/`map`, so an e2e test can drive the real
+  // descent logic directly with a genuine container-addressed DOM point
+  // (e.g. the `<ul>` element itself at a child index) without needing a
+  // browser code path that normalizes it away first. See
+  // ../e2e/nested.e2e.ts's container-addressed regression-guard test.
+  debugResolveDomPoint(node: Node, offset: number): number;
+  // Returns the
+  // per-cell reconcile diagnostics for the nested-host binding whose slot-Path key
+  // equals `key` (mount's `pathKey`, which for a table cell is `islandZid|rowZid|colZid`
+  // -- the same string `ctx.slot` stamps as the region's `data-z-slot`), or undefined if no
+  // such live binding exists. Lets a test assert a cell edit's incremental discipline
+  // (touched/removed) and the host element it owns without exposing the mount-owned
+  // nested-host binding map itself.
+  debugCell(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
+  // Exercises the
+  // module-internal snapshotCaretAsAnchor/restoreCaretFromAnchor pair
+  // directly, so a test can drive the three-row gate (an edit landing
+  // before/inside/after the caret/selection) without going through
+  // `applyExternal` (which is what actually calls these in production).
+  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null;
+  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel;
+  // Drives `writeSelection` directly with a caller-built `Sel`, bypassing
+  // every rebuilder between a gesture and the write seam. Without this seam a test proving
+  // "writeSelection preserves direction" would have to route through a rebuilder that might
+  // drop the `backward` flag -- conflating two different defects into one test. This
+  // isolates the write seam itself.
+  debugWriteSelection(sel: Sel): void;
+  // Exposes the
+  // composition gate's own state (composition.ts) so mount.composition.test.ts can
+  // assert the buffered/drained counts directly, separately from the doc content.
+  compositionState: { composing(): boolean; drained(): number };
+}
+
+// Each handle `mount` made, and its probe. Module-private: the handle carries no path to it.
+const probes = new WeakMap<MountHandle, MountProbe>();
+/** The probe of a handle `mount` made; throws for any other object. It still answers after
+ *  `destroy()`: the counters keep their last values. */
+export const probeOf = (handle: MountHandle): MountProbe => {
+  const found = probes.get(handle);
+  if (found === undefined) throw new Error("probe: not a handle mount made");
+  return found;
+};
+
+export interface MountHandle {
+  getDoc(): Doc;
   // THE DIVERGENCE ORACLE: does the DOM still say what the model says, per block?
-  // The four counters above answer "did something happen"; this answers "did we end up
+  // The probe's counters (`@zettel/view-dom/testing`) answer "did something happen"; this answers "did we end up
   // right" -- the question the composition inverter actually has to get correct. Empty
   // means EVERY block was checked and every one agreed -- see DivergenceEntry's own comment
   // for why that is now a REQUIRED discriminant rather than an assumption: a stale-map block
@@ -150,14 +214,6 @@ export interface MountHandle {
   // consumer that inherits this oracle for a nested host's blocks does not yet have that
   // scope -- this is disclosed, not silently narrowed.
   divergence(): DivergenceEntry[];
-  bailed(): number;
-  fallbacks(): number;
-  flushedEnters(): number;
-  multiRange(): number;
-  /** TEST/DEBUG ONLY: how many states have been built at the live selection for commands to read. */
-  states(): number;
-  touched(): number;
-  removed(): number;
   undo(): void;
   redo(): void;
   /** Applies `command` to the live selection; whether it returned an edit. Called from inside
@@ -204,7 +260,7 @@ export interface MountHandle {
   // the ONE authoritative doc, accumulating all of them before a SINGLE re-render at the
   // end (a client catching up on hundreds of queued txns after reconnect must not pay
   // hundreds of renders). Preserves the local caret/selection across the
-  // integration via the anchor snapshot/restore pair above (debugSnapshotCaretAsAnchor/
+  // integration via the anchor snapshot/restore pair (the probe's debugSnapshotCaretAsAnchor/
   // debugRestoreCaretFromAnchor -- a remote edit must not clobber the caret).
   // Fires `subscribe`'s bare change-ping (the UI must repaint) but deliberately NOT
   // `onCommit` (echoing a remote txn back onto that channel would loop it back onto the
@@ -224,7 +280,7 @@ export interface MountHandle {
   observeIds(txn: Transaction | readonly Transaction[]): void;
   // The ONE authority on "is a composition open
   // right now" -- reads the SAME composition gate (composition.ts) `applyExternal` already
-  // buffers behind, promoted from the TEST/DEBUG-ONLY `compositionState` below to a real,
+  // buffers behind, promoted from the probe's `compositionState` to a real,
   // production-facing query. Composition state is readable in many places (this is one of
   // them) and writable in exactly one -- this gate's own compositionstart/compositionend
   // listeners, private to mount.ts. A consumer that needs to know whether it is safe to
@@ -237,7 +293,7 @@ export interface MountHandle {
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
   // resolvable selection (the production selection->model-offset seam). Runs
   // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
-  // the TEST/DEBUG-ONLY debugResolveDomPoint below. A collapsed caret resolves to
+  // the probe's debugResolveDomPoint. A collapsed caret resolves to
   // from === to (never null). A selection inside a nested editing host (a table cell) is
   // foreign to the root binding and returns null -- the same Minor nested-host limitation as
   // applyExternal's root-binding-only caret snapshot; cell-interior selections aren't mapped
@@ -250,48 +306,6 @@ export interface MountHandle {
   activeSelection(): ActiveSelection | null;
   subscribe(listener: () => void): () => void;
   destroy(): void;
-  // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
-  // beforeinput's getTargetRanges() self-normalizes a container-addressed
-  // (element, k) selection down to an equivalent text-node range BEFORE
-  // mount ever sees it (verified empirically: typing at a live (ul,1)
-  // Selection dispatches beforeinput with getTargetRanges()[0].startContainer
-  // already a #text node, even though window.getSelection() itself still
-  // reports the raw (ul,1) point) -- so no real keystroke can exercise
-  // selection.ts's container-addressed child-descent branch end-to-end
-  // through the normal event path in an e2e test. This accessor calls the
-  // SAME domPointToOffset mount.ts's own onInput/resolveRange use, against
-  // this instance's live `doc`/`map`, so an e2e test can drive the real
-  // descent logic directly with a genuine container-addressed DOM point
-  // (e.g. the `<ul>` element itself at a child index) without needing a
-  // browser code path that normalizes it away first. See
-  // ../e2e/nested.e2e.ts's container-addressed regression-guard test.
-  debugResolveDomPoint(node: Node, offset: number): number;
-  // TEST/DEBUG ONLY -- not part of the editing API surface. Returns the
-  // per-cell reconcile diagnostics for the nested-host binding whose slot-Path key
-  // equals `key` (mount's `pathKey`, which for a table cell is `islandZid|rowZid|colZid`
-  // -- the same string `ctx.slot` stamps as the region's `data-z-slot`), or undefined if no
-  // such live binding exists. Lets a test assert a cell edit's incremental discipline
-  // (touched/removed) and the host element it owns without exposing the mount-owned
-  // nested-host binding map itself.
-  debugCell?(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
-  // TEST/DEBUG ONLY -- not part of the editing API surface. Exercises the
-  // module-internal snapshotCaretAsAnchor/restoreCaretFromAnchor pair
-  // directly, so a test can drive the three-row gate (an edit landing
-  // before/inside/after the caret/selection) without going through
-  // `applyExternal` (which is what actually calls these in production).
-  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null;
-  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel;
-  // TEST/DEBUG ONLY. Drives `writeSelection` directly with a caller-built `Sel`, bypassing
-  // every rebuilder between a gesture and the write seam. Without this seam a test proving
-  // "writeSelection preserves direction" would have to route through a rebuilder that might
-  // drop the `backward` flag -- conflating two different defects into one test. This
-  // isolates the write seam itself.
-  debugWriteSelection(sel: Sel): void;
-  // TEST/DEBUG ONLY -- not part of the editing API surface. Exposes the
-  // composition gate's own state (composition.ts) so mount.composition.test.ts can
-  // assert the buffered/drained counts directly, separately from the doc content --
-  // same discipline as debugCell/escapes/bailed/fallbacks above.
-  compositionState?: { composing(): boolean; drained(): number };
 }
 
 // The per-host binding's doc-view + commit seam. `createBinding` (below) owns
@@ -3291,19 +3305,8 @@ export const mount = (
     return had;
   };
 
-  return {
+  const handle: MountHandle = {
     getDoc: () => loop.getDoc(),
-    escapes: () => escapes,
-    composedMutations: () => composedMutations,
-    crossBlockDeclines: () => crossBlockDeclines,
-    staleMapDeclines: () => staleMapDeclines,
-    bailed: () => bailed,
-    fallbacks: () => fallbacks,
-    flushedEnters: () => flushedEnters,
-    multiRange: () => multiRange,
-    states: () => states,
-    touched: () => rootBinding.touched(),
-    removed: () => rootBinding.removed(),
     // Every mutating MountHandle entry point below routes through `loop.runExclusive`
     // (re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
     // Cmd+Z, Tab/Backspace/Delete structural edits, etc.) call the binding's own
@@ -3358,8 +3361,8 @@ export const mount = (
     // so it cannot re-enter anything a listener could observe.
     observeIds: (txn) => loop.observeIds(txn),
     // The production `isComposing` query -- see the
-    // interface doc comment. Same underlying read as `compositionState.composing()` below,
-    // which stays TEST/DEBUG ONLY (it also exposes `drained()`, which this does not).
+    // interface doc comment. Same underlying read as the probe's `compositionState.composing()`,
+    // which also exposes `drained()`, which this does not.
     isComposing: () => gate.composing(),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
@@ -3372,19 +3375,6 @@ export const mount = (
     },
     divergence: () => rootBinding.divergence(),
     subscribe: (listener) => subscribe(listener),
-    debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
-    debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
-    debugRestoreCaretFromAnchor: (snap, doc) => rootBinding.debugRestoreCaretFromAnchor(snap, doc),
-    debugWriteSelection: (sel) => rootBinding.debugWriteSelection(sel),
-    debugCell: (key) => {
-      const entry = cellBindings.get(key);
-      return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
-    },
-    // TEST/DEBUG ONLY -- see the MountHandle interface doc comment above.
-    compositionState: {
-      composing: () => gate.composing(),
-      drained: () => gate.drainedCount(),
-    },
     destroy: () => {
       observer.disconnect();
       for (const entry of cellBindings.values()) {
@@ -3396,4 +3386,30 @@ export const mount = (
       listeners.clear();
     },
   };
+  probes.set(handle, {
+    escapes: () => escapes,
+    composedMutations: () => composedMutations,
+    crossBlockDeclines: () => crossBlockDeclines,
+    staleMapDeclines: () => staleMapDeclines,
+    bailed: () => bailed,
+    fallbacks: () => fallbacks,
+    flushedEnters: () => flushedEnters,
+    multiRange: () => multiRange,
+    states: () => states,
+    touched: () => rootBinding.touched(),
+    removed: () => rootBinding.removed(),
+    debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
+    debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
+    debugRestoreCaretFromAnchor: (snap, doc) => rootBinding.debugRestoreCaretFromAnchor(snap, doc),
+    debugWriteSelection: (sel) => rootBinding.debugWriteSelection(sel),
+    debugCell: (key) => {
+      const entry = cellBindings.get(key);
+      return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
+    },
+    compositionState: {
+      composing: () => gate.composing(),
+      drained: () => gate.drainedCount(),
+    },
+  });
+  return handle;
 };

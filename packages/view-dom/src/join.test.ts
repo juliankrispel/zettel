@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import { applyOp, createSchema, defineBlock, doc, inlineObject, marker, offsetOf, pid, spliceAt, text, type Doc, type PositionId, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, kitDefinitions, tableIsland, testSchema } from "@zettel/test-islands";
@@ -25,7 +26,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const caretAt = (lo: number): void => h().debugWriteSelection({ lo, hi: lo });
+const caretAt = (lo: number): void => probe(h()).debugWriteSelection({ lo, hi: lo });
 const key = (k: string, on: Element = root, shiftKey = false): KeyboardEvent => {
   const e = new KeyboardEvent("keydown", { key: k, shiftKey, cancelable: true, bubbles: true });
   on.dispatchEvent(e);
@@ -307,7 +308,7 @@ test("keys: [] and Backspace at a list's first item: core refuses to join its te
   start(d, { keys: [] });
   caretAt(2);
   expect([key("Backspace").defaultPrevented, h().getDoc()]).toEqual([false, d]);
-  expect([deleteBackward().defaultPrevented, h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([true, d, { from: 2, to: 2 }, 1]);
+  expect([deleteBackward().defaultPrevented, h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([true, d, { from: 2, to: 2 }, 1]);
 });
 
 test("keys: [] and Delete at the end of a paragraph before a list", () => {
@@ -320,7 +321,7 @@ test("keys: [] and Delete at the end of a paragraph before a list", () => {
   caretAt(2);
   expect([key("Delete").defaultPrevented, deleteForward().defaultPrevented]).toEqual([false, true]);
   // Core refuses: deleting the list's marker alone would orphan its items.
-  expect([h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
+  expect([h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
 });
 
 test("Backspace at a first list item while composing outdents nothing", () => {
@@ -362,5 +363,5 @@ test("keys: [] and Delete at the end of a list item before a nested list", () =>
   expect(key("Delete").defaultPrevented).toBe(false);
   expect(deleteForward().defaultPrevented).toBe(true);
   // Core refuses: deleting the nested list's marker alone would orphan its item.
-  expect([h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([d, { from: 3, to: 3 }, 1]);
+  expect([h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([d, { from: 3, to: 3 }, 1]);
 });

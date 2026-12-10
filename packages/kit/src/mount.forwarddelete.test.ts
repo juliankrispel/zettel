@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { toggleList } from "./index.js";
 
 // Slice: forward Delete at a list-item's content END pulls the NEXT content
@@ -160,13 +161,13 @@ test("container-next is a CONTROLLED no-op (deferred): item owns a sub-list", ()
     'root\n  list\n    list-item "one"\n      list\n        list-item "child"'
   );
   const before = materialize(handle.getDoc());
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
   const oneLi = [...root.querySelectorAll("li")].find((el) => el.firstChild && el.firstChild.textContent === "one")!;
   selectIn(oneLi, oneLi.firstChild!.textContent!.length); // caret at END of "one" (next marker = child's sub-list container)
   const e = fireDelete();
   expect(e.defaultPrevented).toBe(true); // controlled
   expect(materialize(handle.getDoc())).toBe(before); // no-op: did not strand the sub-list
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
 });
 
 test("blockquote-next is a CONTROLLED no-op (deferred): a container, not a leaf, per the schema's nesting rule", () => {
@@ -192,7 +193,7 @@ test("blockquote-next is a CONTROLLED no-op (deferred): a container, not a leaf,
   );
 
   const before = materialize(handle.getDoc());
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   const oneLi = [...root.querySelectorAll("li")].find((el) => el.firstChild && el.firstChild.textContent === "one")!;
   selectIn(oneLi, oneLi.firstChild!.textContent!.length); // caret at END of "one" (next marker = the blockquote container)
@@ -200,7 +201,7 @@ test("blockquote-next is a CONTROLLED no-op (deferred): a container, not a leaf,
 
   expect(e.defaultPrevented).toBe(true); // controlled
   expect(materialize(handle.getDoc())).toBe(before); // no-op: did not demolish the blockquote wrapper
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
 });
 
 test("top-level paragraph-next STILL merges (guards against over-broadening the whitelist)", () => {

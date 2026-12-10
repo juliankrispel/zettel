@@ -2,6 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, materialize, type Doc, type PositionId } from "@zettel/model";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
 import { toggleList } from "./index.js";
 
@@ -216,12 +217,12 @@ test("Tab on the FIRST item of a list bails (no previous sibling to indent under
   selectIn(items[0]!, 1); // caret in item1, the first item
 
   const docBefore = handle.getDoc();
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   fireTab();
 
   expect(handle.getDoc()).toBe(docBefore); // unchanged
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
   // DOM unchanged: still one <ul> with two flat items.
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect(root.querySelectorAll("li")).toHaveLength(2);
@@ -233,12 +234,12 @@ test("Tab in a non-list paragraph bails", () => {
   selectIn(p, 1);
 
   const docBefore = handle.getDoc();
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   fireTab();
 
   expect(handle.getDoc()).toBe(docBefore);
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
   // Focus/caret preserved -- still resolvable inside the paragraph.
   const sel = window.getSelection()!;
   expect(p.contains(sel.anchorNode)).toBe(true);
@@ -382,12 +383,12 @@ test("Shift+Tab in a non-list paragraph bails", () => {
   selectIn(p, 1);
 
   const docBefore = handle.getDoc();
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   fireTab(true); // Shift+Tab
 
   expect(handle.getDoc()).toBe(docBefore);
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
   const sel = window.getSelection()!;
   expect(p.contains(sel.anchorNode)).toBe(true);
 });
@@ -405,13 +406,13 @@ test("Ctrl+Tab is NOT captured by the Tab branch -- not preventDefaulted, doc un
   selectIn(items[1]!, 1); // caret in item2
 
   const docBefore = handle.getDoc();
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   const event = fireTab(false, { ctrlKey: true });
 
   expect(event.defaultPrevented).toBe(false);
   expect(handle.getDoc()).toBe(docBefore);
-  expect(handle.bailed()).toBe(bailedBefore); // not even routed to the bail counter -- an ordinary un-handled key
+  expect(probe(handle).bailed()).toBe(bailedBefore); // not even routed to the bail counter -- an ordinary un-handled key
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect(root.querySelectorAll("li")).toHaveLength(2);
 });

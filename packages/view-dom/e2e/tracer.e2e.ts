@@ -15,13 +15,21 @@ import { test, expect, type Page } from "@playwright/test";
 //      into view-dom's own internal caret-reading code -- so it is a
 //      genuine independent check, not a self-consistency tautology.
 //
-// Finally we assert window.__editor.escapes() === 0: zero DOM mutations
+// Finally we assert window.__probe.escapes() === 0: zero DOM mutations
 // slipped past our preventDefault() control for the whole scenario.
 
 declare global {
   interface Window {
     __editor: {
       getDoc(): unknown;
+      // Task 3's session undo/redo, routed here via keydown (Cmd/Ctrl+Z) --
+      // exposed directly too so a test can drive it without relying solely on
+      // the real keyboard gesture.
+      undo(): void;
+      redo(): void;
+    };
+    // The mount's probe (@zettel/view-dom/testing): its counters.
+    __probe: {
       escapes(): number;
       bailed(): number;
       touched(): number;
@@ -36,11 +44,6 @@ declare global {
       // unit test is confined to.
       fallbacks(): number;
       multiRange(): number;
-      // Task 3's session undo/redo, routed here via keydown (Cmd/Ctrl+Z) --
-      // exposed directly too so a test can drive it without relying solely on
-      // the real keyboard gesture.
-      undo(): void;
-      redo(): void;
     };
     __materialize(): string;
     __offsetOf(peer: string, counter: number): number | null;
@@ -165,8 +168,8 @@ test("co-ownership loop: type, split, merge, type across the join — DOM/model/
   await expect.poll(() => readModelCaret(page)).toBe(7);
 
   // --- the whole point: nothing escaped our preventDefault control ---
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -221,14 +224,14 @@ test("incremental loop: a same-length edit inside the MIDDLE block touches exact
   await expect.poll(() => readModelCaret(page)).toBe(caretBefore - 1);
 
   // --- THE headline: exactly one block's DOM was patched, none removed ---
-  const touched = await page.evaluate(() => window.__editor.touched());
-  const removed = await page.evaluate(() => window.__editor.removed());
+  const touched = await page.evaluate(() => window.__probe.touched());
+  const removed = await page.evaluate(() => window.__probe.removed());
   expect(touched).toBe(1);
   expect(removed).toBe(0);
 
   // --- still fully controlled: nothing escaped our preventDefault ---
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -248,8 +251,8 @@ test("incremental loop: a same-length edit inside the MIDDLE block touches exact
 // framing is that a nonzero value here is a REAL FINDING to surface, not a
 // bug to paper over by weakening the assertion.
 const reportValveCounters = async (page: Page, label: string): Promise<void> => {
-  const fallbacks = await page.evaluate(() => window.__editor.fallbacks());
-  const multiRange = await page.evaluate(() => window.__editor.multiRange());
+  const fallbacks = await page.evaluate(() => window.__probe.fallbacks());
+  const multiRange = await page.evaluate(() => window.__probe.multiRange());
   // eslint-disable-next-line no-console
   console.log(`[valve:${label}] fallbacks=${fallbacks} multiRange=${multiRange}`);
 };
@@ -286,8 +289,8 @@ test("range selection: select a word (Shift+Arrow) + type over it REPLACES the s
   await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" X" + TAIL_MATERIALIZE);
   await expect.poll(() => readModelCaret(page)).toBe(2); // marker(1) + "X"(1)
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "type-over-selection");
 });
@@ -321,8 +324,8 @@ test("range selection: select a span inside a block + Backspace removes exactly 
     .toBe(" hello " + expectedMid + " third paragraph");
   await expect.poll(() => readModelCaret(page)).toBe(7 + 10); // block2 start (7) + the span's start domOffset
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "delete-selection");
 });
@@ -362,8 +365,8 @@ test("range selection: a CROSS-BLOCK selection + Backspace merges the two blocks
     .toBe(" " + expectedMerged + " third paragraph");
   await expect.poll(() => readModelCaret(page)).toBe(6); // caret lands at the join point
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "cross-block-delete");
 });
@@ -458,8 +461,8 @@ test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exac
   await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
 
   // --- nothing escaped our preventDefault control across the whole scenario ---
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "link-toggle-add-remove-undo-sanitize");
 });
@@ -498,8 +501,8 @@ test("the undo gesture: select a word, type over it, Cmd/Ctrl+Z REVIVES the orig
   await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "Y" }, ...TAIL_BLOCKS]);
   await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" Y" + TAIL_MATERIALIZE);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "undo-gesture");
 });
@@ -588,8 +591,8 @@ test("format toggle: select a word, Ctrl+B bolds it, Ctrl+I nests <em> inside <s
     .toEqual({ bold: undefined, italic: undefined });
 
   // --- nothing escaped our preventDefault control across the whole scenario ---
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "format-toggle-bold-italic-undo");
 });
@@ -610,7 +613,7 @@ test("within-burst coalescing: typing 3 chars + ONE Cmd/Ctrl+Z removes all 3 as 
   await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
   await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" hello" + TAIL_MATERIALIZE);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 const bundle = buildSync({
   stdin: { contents: `
     import { mount } from '@zettel/test-islands/bound';
+    import { probe } from '@zettel/view-dom/testing';
     import { doc, marker, text, pid, materialize } from '@zettel/model';
     window.setup = (nested, body = "quoted", after = "after", kind = "blockquote") => {
       window.quoteEditor?.destroy();
@@ -17,6 +18,7 @@ const bundle = buildSync({
         ...(body ? [text(pid('base', 110), body)] : []),
         marker(pid('base', 200), 'paragraph'), ...(after ? [text(pid('base', 201), after)] : [])
       ));
+      window.quoteProbe = probe(window.quoteEditor);
       window.modelText = () => materialize(window.quoteEditor.getDoc());
     };
   `, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
@@ -77,7 +79,7 @@ for (const nested of [false, true]) {
     await expect(page.locator('blockquote')).toContainText('Headline');
     await expect(page.locator('#editor > h2')).toHaveText('Headline');
     expect(await page.evaluate(() => (window as any).modelText())).toContain('Headline');
-    expect(await page.evaluate(() => (window as any).quoteEditor.escapes())).toBe(0);
+    expect(await page.evaluate(() => (window as any).quoteProbe.escapes())).toBe(0);
   });
 }
 
@@ -99,7 +101,7 @@ for (const kind of ["paragraph", "heading-2", "blockquote", "code"] as const) {
         expect(await page.evaluate(() => (window as any).modelText())).toBe(afterDelete);
         await page.keyboard.type('X');
         expect(await page.evaluate(() => (window as any).modelText())).toContain('X');
-        expect(await page.evaluate(() => (window as any).quoteEditor.escapes())).toBe(0);
+        expect(await page.evaluate(() => (window as any).quoteProbe.escapes())).toBe(0);
       });
     }
   }

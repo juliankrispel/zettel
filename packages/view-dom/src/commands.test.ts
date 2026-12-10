@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import {
   addMark, applyOp, attributesAt, createSchema, defineBlock, defineMark, doc, docAtPath, indent, marker, materialize, offsetOf, pid, spliceAt, text, turnInto,
   type Doc, type Skip,
@@ -344,11 +345,11 @@ test("an unclaimed formatBold over a selected island is prevented and changes no
   range.selectNode(root.querySelector("table[data-z-island]")!);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
-  const before = h().getDoc(), bailed = h().bailed();
+  const before = h().getDoc(), bailed = probe(h()).bailed();
   expect(press("b").defaultPrevented).toBe(false);
   expect(input("formatBold").defaultPrevented).toBe(true);
   expect(h().getDoc()).toBe(before);
-  expect(h().bailed()).toBe(bailed + 1);
+  expect(probe(h()).bailed()).toBe(bailed + 1);
   expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
 });
 
@@ -356,7 +357,7 @@ const withMark = (d: Doc, lo: number, hi: number, name: string, n: number): Doc 
 // Arms bold at the model offset `at` and types one character there.
 const boldThenType = async (d: Doc, at: number): Promise<void> => {
   start(d);
-  h().debugWriteSelection({ lo: at, hi: at });
+  probe(h()).debugWriteSelection({ lo: at, hi: at });
   press("b");
   await tick();
   input("insertText", "x");
@@ -376,7 +377,7 @@ test("a toggle inside a proposal, then typing, writes bold and no proposal mark 
   start(withMark(oneBlock("abcdef"), 3, 6, "suggest-insert", 0));
   const written: string[] = [];
   h().onCommit((txn) => { for (const op of txn.ops) if (op.op === "mark") written.push(op.markOp.type); });
-  h().debugWriteSelection({ lo: 4, hi: 4 });
+  probe(h()).debugWriteSelection({ lo: 4, hi: 4 });
   press("b");
   await tick();
   input("insertText", "x");
@@ -487,7 +488,7 @@ test("an edit with only a selection moves the caret", () => {
 // The state a command is handed at the selection `lo`..`hi`.
 const stateAt = (lo: number, hi = lo, backward = false): EditorState => {
   let state: EditorState | undefined;
-  h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
+  probe(h()).debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
   h().run((s) => { state = s; return null; });
   if (state === undefined) throw new Error("no state");
   return state;
@@ -596,7 +597,7 @@ test("a text: key claimed with {} is prevented, typed nothing, and counts as a b
   const d = oneBlock("ab");
   start(d, { keys: [keymap({ "text: ": [stay] })] });
   select(2);
-  expect([input("insertText", " ").defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+  expect([input("insertText", " ").defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([true, d, 1]);
 });
 
 test("a text: command that throws is skipped and reported, and the text is typed", () => {
@@ -631,7 +632,7 @@ test("stay claims a key and changes nothing", () => {
   const d = oneBlock("hello");
   start(d, { keys: [keymap({ "Mod-j": [stay] })] });
   select(1);
-  expect([press("j").defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+  expect([press("j").defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([true, d, 1]);
 });
 
 // ── insertText ──

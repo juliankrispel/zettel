@@ -20,9 +20,11 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: {
+    __probe: {
       escapes(): number;
       bailed(): number;
+    };
+    __editor: {
       undo(): void;
       toolbar(): { bold: boolean; italic: boolean; link: string | undefined; blockType: string | undefined };
     };
@@ -76,8 +78,8 @@ test("List: click #tb-list on a paragraph turns it into a bullet list -- <ul><li
   // --- model agrees with the DOM ---
   await expect.poll(() => page.evaluate(() => window.__materialize())).toContain(START_TEXT);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -117,8 +119,8 @@ test("List: typing after toggle lands in the <li>; Enter at the item's end grows
 
   await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("Y");
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -173,8 +175,8 @@ test("List: Enter in an EMPTY list item EXITS the list to a root paragraph -- on
   });
   expect(caretInP).toBe(true);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -213,8 +215,8 @@ test("List: toggling the first item of a coalesced list off returns it to a plai
   await expect(tbList).not.toHaveClass(/active/);
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -275,7 +277,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   // --- selection-only: no edit ever happened ---
-  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 // M3.1c Task 3 (list depth): Tab/Shift+Tab driven by a REAL keydown in
@@ -379,8 +381,8 @@ test("List depth: Tab in a NON-first fixture item nests it under its previous si
   });
   expect(caretInNested).toBe(true);
 
-  const escapesAfterTab = await page.evaluate(() => window.__editor.escapes());
-  const bailedAfterTab = await page.evaluate(() => window.__editor.bailed());
+  const escapesAfterTab = await page.evaluate(() => window.__probe.escapes());
+  const bailedAfterTab = await page.evaluate(() => window.__probe.bailed());
   expect(escapesAfterTab, `bailed=${bailedAfterTab}`).toBe(0);
 
   // --- Shift+Tab: outdents straight back to a flat, 3-item list -- the
@@ -412,8 +414,8 @@ test("List depth: Tab in a NON-first fixture item nests it under its previous si
   });
   expect(caretInFlat).toBe(true);
 
-  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
-  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  const escapesFinal = await page.evaluate(() => window.__probe.escapes());
+  const bailedFinal = await page.evaluate(() => window.__probe.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 
   expect(pageErrors).toEqual([]);
@@ -440,7 +442,7 @@ test("List depth: Tab in the FIRST fixture item (no previous sibling to indent u
     )
     .toBe(true);
 
-  const bailedBefore = await page.evaluate(() => window.__editor.bailed());
+  const bailedBefore = await page.evaluate(() => window.__probe.bailed());
   const activeElementBefore = await page.evaluate(() => document.activeElement?.id);
   expect(activeElementBefore).toBe("editor"); // #editor itself is the contenteditable (mount.ts's rootEl)
 
@@ -449,7 +451,7 @@ test("List depth: Tab in the FIRST fixture item (no previous sibling to indent u
   // --- doc/DOM unchanged: no bailed indent leaves ANY trace ---
   await expect(host.locator("ul")).toHaveCount(1);
   await expect(host.locator("ul li")).toHaveCount(3);
-  await expect.poll(() => page.evaluate(() => window.__editor.bailed())).toBe(bailedBefore + 1);
+  await expect.poll(() => page.evaluate(() => window.__probe.bailed())).toBe(bailedBefore + 1);
   await expect.poll(() => host.locator("ul li").nth(0).textContent()).toBe("first item");
 
   // --- THE real-browser check: focus did NOT leave #editor. A bare Tab
@@ -469,8 +471,8 @@ test("List depth: Tab in the FIRST fixture item (no previous sibling to indent u
   await expect.poll(() => host.locator("ul li").nth(0).textContent()).toBe("first itemZ");
   await expect.poll(() => host.locator("ul li").nth(1).textContent()).toBe("second item"); // sibling untouched
 
-  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
-  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  const escapesFinal = await page.evaluate(() => window.__probe.escapes());
+  const bailedFinal = await page.evaluate(() => window.__probe.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
 
@@ -483,7 +485,7 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
 
   await clickBlock0End(page, host);
 
-  const bailedBefore = await page.evaluate(() => window.__editor.bailed());
+  const bailedBefore = await page.evaluate(() => window.__probe.bailed());
   const activeElementBefore = await page.evaluate(() => document.activeElement?.id);
   expect(activeElementBefore).toBe("editor");
 
@@ -495,7 +497,7 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
   await expect(host.locator("ul")).toHaveCount(1);
   await expect(host.locator("p")).toHaveCount(1); // block 0 itself -- unchanged, still the only <p>
   await expect(block0).toHaveText(START_TEXT);
-  await expect.poll(() => page.evaluate(() => window.__editor.bailed())).toBe(bailedBefore + 1);
+  await expect.poll(() => page.evaluate(() => window.__probe.bailed())).toBe(bailedBefore + 1);
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
   // --- focus NOT lost to the next focusable element ---
@@ -506,8 +508,8 @@ test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- d
   await page.keyboard.type("Z");
   await expect(block0).toHaveText(START_TEXT + "Z");
 
-  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
-  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  const escapesFinal = await page.evaluate(() => window.__probe.escapes());
+  const bailedFinal = await page.evaluate(() => window.__probe.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
 
@@ -608,8 +610,8 @@ test("List: Shift+Tab on the FIRST fixture item un-lists it IN PLACE as a paragr
   });
   expect(caretInP).toBe(true);
 
-  const escapesAfter = await page.evaluate(() => window.__editor.escapes());
-  const bailedAfter = await page.evaluate(() => window.__editor.bailed());
+  const escapesAfter = await page.evaluate(() => window.__probe.escapes());
+  const bailedAfter = await page.evaluate(() => window.__probe.bailed());
   expect(escapesAfter, `bailed=${bailedAfter}`).toBe(0);
 
   // --- reversibility: a single undo() restores the original flat 3-item
@@ -623,8 +625,8 @@ test("List: Shift+Tab on the FIRST fixture item un-lists it IN PLACE as a paragr
   await expect.poll(() => host.locator("ul li").nth(1).textContent()).toBe("second item");
   await expect.poll(() => host.locator("ul li").nth(2).textContent()).toBe("");
 
-  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
-  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  const escapesFinal = await page.evaluate(() => window.__probe.escapes());
+  const bailedFinal = await page.evaluate(() => window.__probe.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
 
@@ -705,8 +707,8 @@ test("List: Backspace at the START of a LATER fixture item merges it into the it
   });
   expect(caretInMerged).toBe(true);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -788,8 +790,8 @@ test("List: Backspace at the START of the FIRST fixture item outdents it to a pa
   });
   expect(caretInP).toBe(true);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
@@ -858,8 +860,8 @@ test("List: Backspace at the START of a LATER item that OWNS a nested sub-list r
   expect(before.childStillNested).toBe(true);
   expect(before.totalUlCount).toBe(2); // outer <ul> + the new nested <ul>
 
-  const escapesAfterTab = await page.evaluate(() => window.__editor.escapes());
-  const bailedAfterTab = await page.evaluate(() => window.__editor.bailed());
+  const escapesAfterTab = await page.evaluate(() => window.__probe.escapes());
+  const bailedAfterTab = await page.evaluate(() => window.__probe.bailed());
   expect(escapesAfterTab, `bailed=${bailedAfterTab}`).toBe(0);
 
   // --- place the caret at the START of "second item" -- the LATER top-level
@@ -942,8 +944,8 @@ test("List: Backspace at the START of a LATER item that OWNS a nested sub-list r
   expect(caretInMerged).toBe(true);
 
   // --- (c) 0 escapes ---
-  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
-  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  const escapesFinal = await page.evaluate(() => window.__probe.escapes());
+  const bailedFinal = await page.evaluate(() => window.__probe.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
 
@@ -1033,7 +1035,7 @@ test("List: Delete at the END of an EARLIER fixture item pulls the NEXT item up 
   });
   expect(caretInMerged).toBe(true);
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });

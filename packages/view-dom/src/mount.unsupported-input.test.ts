@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, type Skip } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { carriedMarks, mount } from "@zettel/test-islands/bound";
@@ -82,9 +83,9 @@ for (const inputType of UNSUPPORTED) {
     // THE claim: the browser is not allowed to proceed.
     expect(event.defaultPrevented).toBe(true);
     expect(materialize(handle.getDoc())).toBe(" hello");
-    expect(handle.bailed()).toBe(1);
+    expect(probe(handle).bailed()).toBe(1);
     // Refused, so nothing slipped past -- the counter that was climbing before.
-    expect(handle.escapes()).toBe(0);
+    expect(probe(handle).escapes()).toBe(0);
     // And it SAID so, on a real channel, naming what it could not do.
     expect(skips).toHaveLength(1);
     expect(skips[0]!.code).toBe("unsupported-input");
@@ -105,7 +106,7 @@ for (const [inputType, mark] of [
     expect(event.defaultPrevented).toBe(true);
     expect(carriedMarks(handle.state())).toEqual({ [mark]: true });
     expect(materialize(handle.getDoc())).toBe(" hello");
-    expect(handle.bailed()).toBe(0);
+    expect(probe(handle).bailed()).toBe(0);
     expect(skips).toEqual([]);
   });
 }
@@ -131,7 +132,7 @@ test("a non-cancelable event is left alone (it cannot be prevented) and reports 
 
   expect(event.defaultPrevented).toBe(false);
   expect(skips).toHaveLength(0);
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 test("supported input is unaffected -- the refusal did not swallow real editing", () => {
@@ -142,7 +143,7 @@ test("supported input is unaffected -- the refusal did not swallow real editing"
 
   expect(materialize(handle.getDoc())).toBe(" hello!");
   expect(skips).toHaveLength(0);
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
 });
 
 test("mounting without an onSkip sink still refuses -- reporting is optional, the refusal is not", () => {

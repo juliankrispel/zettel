@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -107,10 +108,10 @@ test("Enter (insertParagraph) via a real dispatched beforeinput splits the block
 test("fallbacks() counts every event routed through the getSelection fallback (jsdom never reports target ranges)", () => {
   handle = mount(root, oneBlockDoc());
   fireBeforeInput(1, "insertText", "X");
-  expect(handle.fallbacks()).toBe(1);
-  expect(handle.multiRange()).toBe(0);
+  expect(probe(handle).fallbacks()).toBe(1);
+  expect(probe(handle).multiRange()).toBe(0);
   fireBeforeInput(2, "deleteContentBackward");
-  expect(handle.fallbacks()).toBe(2);
+  expect(probe(handle).fallbacks()).toBe(2);
 });
 
 // Places a real, NON-collapsed DOM Selection spanning [startOffset, endOffset) in
@@ -148,7 +149,7 @@ test("non-collapsed selection: deleteContentBackward removes the entire selected
   handle = mount(root, oneBlockDoc()); // " ab" -- marker + "ab"
   fireBeforeInputWithSelection(0, 2, "deleteContentBackward"); // select "ab" entirely
   expect(materialize(handle.getDoc())).toBe(" "); // just the marker's literal space left
-  expect(handle.fallbacks()).toBe(1); // still routed through the fallback arm (jsdom)
+  expect(probe(handle).fallbacks()).toBe(1); // still routed through the fallback arm (jsdom)
 });
 
 // Same non-collapsed-selection path, but for plain typing: a selected span gets

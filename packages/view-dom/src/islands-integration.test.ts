@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
 import { project } from "@zettel/test-islands/bound";
 import { tableIsland, cellKey, figureIsland, table, figure, testSchema } from "@zettel/test-islands";
@@ -129,7 +130,7 @@ test("sibling table + figure through ONE mount: both interiors editable, correct
   expect(positionCount(handle.getDoc())).toBe(topBefore);
 
   // no browser mutation slipped past preventDefault on either host.
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // ============================================================================
@@ -194,7 +195,7 @@ test("CHARACTERIZATION: mount binds the table's own cell but NOT the nested figu
   const nestedCaptionPathKey = `${NFIGURE_ID.peer}:${NFIGURE_ID.counter}|caption`;
 
   // Positive control: the table's OWN top-level cell got a live binding.
-  expect(handle.debugCell!(cellPathKey)).toBeTruthy();
+  expect(probe(handle).debugCell(cellPathKey)).toBeTruthy();
 
   // DOCUMENTED DEFERRAL (soft assertion, not a feature gate): the nested figure's caption
   // has NO live mount-level binding -- mount binds the regions of the OUTER doc's top-level
@@ -204,5 +205,5 @@ test("CHARACTERIZATION: mount binds the table's own cell but NOT the nested figu
   // slice does not lift; it is recorded here as the current, correct-by-omission shape -- NOT a
   // cross-capture bug (Test 1 above proves the table's element does not declare the caption
   // among its own regions).
-  expect(handle.debugCell!(nestedCaptionPathKey)).toBeUndefined();
+  expect(probe(handle).debugCell(nestedCaptionPathKey)).toBeUndefined();
 });

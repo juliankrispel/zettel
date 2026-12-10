@@ -5,6 +5,7 @@
 // destroy()+remount. Two op families are gated: a plain text splice, and a path
 // splice that changes a table's structure (addColumn).
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import type { PositionId } from "@zettel/model";
 import { tableIsland, cellKey, addColumn, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
@@ -165,7 +166,7 @@ test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps 
 
   // The cell's binding must still exist -- keyed by the SAME slot key K0 as
   // before the rebuild, but rebound to the shell rebuild's fresh <td> host.
-  expect(handle.debugCell!(keyA)).toBeDefined();
+  expect(probe(handle).debugCell(keyA)).toBeDefined();
 
   const topBefore = positionCount(handle.getDoc());
   selectInCell(td, 2); // caret after "AA"
@@ -181,7 +182,7 @@ test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps 
 
   // No browser mutation escaped preventDefault (the tell-tale of mis-routing to the
   // outer doc: isForeign(selAnchor()) fails to recognize the new host as owned).
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table without the column and rebinds its cells", () => {
@@ -194,12 +195,12 @@ test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table wi
   handle.dispatchRoot(addColumn(ISLAND, pid("zz", 0), COL1));
   expect(root.querySelectorAll("td")).toHaveLength(tdCount + 1);
   expect(root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)).not.toBe(tdBefore);
-  expect(handle.debugCell!(keyA)).toBeDefined();
+  expect(probe(handle).debugCell(keyA)).toBeDefined();
 
   handle.undo();
   expect(root.querySelectorAll("td")).toHaveLength(tdCount);
-  expect(handle.debugCell!(keyA)).toBeDefined();
-  expect(handle.debugCell!(keyB)).toBeDefined();
+  expect(probe(handle).debugCell(keyA)).toBeDefined();
+  expect(probe(handle).debugCell(keyB)).toBeDefined();
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
   expect(root.contains(td)).toBe(true);
 

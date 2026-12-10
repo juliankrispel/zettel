@@ -12,7 +12,7 @@ import { test, expect } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: { escapes(): number; bailed(): number };
+    __probe: { escapes(): number; bailed(): number };
     __materialize(): string;
   }
 }
@@ -35,7 +35,7 @@ test("a real drag-drop into the editor is refused: DOM and model both untouched,
   await page.locator("#dragsrc").dragTo(page.locator("#editor [data-z]").first());
 
   const state = await page.evaluate(() => ({
-    escapes: window.__editor.escapes(),
+    escapes: window.__probe.escapes(),
     domHasDropped: document.querySelector("#editor")!.textContent!.includes("DROPPED"),
     modelHasDropped: window.__materialize().includes("DROPPED"),
   }));
@@ -62,11 +62,11 @@ test("a real Shift+Enter is refused rather than leaving a phantom line break", a
   // left a literal "\n\n" inside the block that no model op had authored.
   await expect(block0).toHaveText(START_TEXT);
   expect(await page.evaluate(() => document.querySelector("#editor [data-z]")!.innerHTML)).not.toContain("\n");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
   // Declined-and-cancelled is still counted as a decline -- the counters keep
   // their separate meanings (bailed = we did not handle it; escapes = the DOM
   // changed without us).
-  expect(await page.evaluate(() => window.__editor.bailed())).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.__probe.bailed())).toBeGreaterThan(0);
 });
 
 test("refusing does not break ordinary editing in the same session", async ({ page }) => {
@@ -79,5 +79,5 @@ test("refusing does not break ordinary editing in the same session", async ({ pa
 
   await expect(page.locator("#editor [data-z]").first()).toHaveText(`${START_TEXT} still typing`);
   expect(await page.evaluate(() => window.__materialize())).toContain(`${START_TEXT} still typing`);
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });

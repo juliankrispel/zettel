@@ -4,7 +4,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: { escapes(): number };
+    __probe: { escapes(): number };
     __materialize(): string;
   }
 }
@@ -22,7 +22,7 @@ test("'# Title' makes a heading reading Title", async ({ page }) => {
   await expect(page.locator("#editor h1")).toHaveText("Title");
   await expect(page.locator("#editor p")).toHaveCount(0);
   expect(await page.evaluate(() => window.__materialize())).toBe(" Title");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("'- a', Enter, 'b' makes one list of two items", async ({ page }) => {
@@ -32,7 +32,7 @@ test("'- a', Enter, 'b' makes one list of two items", async ({ page }) => {
   await page.keyboard.type("b");
   await expect(page.locator("#editor ul")).toHaveCount(1);
   await expect(page.locator("#editor ul > li")).toHaveText(["a", "b"]);
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("'# ' then the undo key gives back a paragraph reading #", async ({ page }) => {

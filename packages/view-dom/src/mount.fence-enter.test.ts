@@ -3,6 +3,7 @@
 // means "let me out". A fence is one block holding its own
 // newlines, so a split here would cut one code block into two.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { attributesAt, createSchema, defineBlock, doc, marker, text, pid, materialize, materializeRange, type BlockDef, type Doc, type Schema } from "@zettel/model";
 import { builtinIslandsForTest, figureIsland, kitDefinitions, testSchema } from "@zettel/test-islands";
 import { kit } from "@zettel/kit";
@@ -134,7 +135,7 @@ const fire = (inputType: string, init: Partial<InputEventInit> = {}): InputEvent
 // gesture, and the document and selection after the undo.
 const gesture = (d: Doc, lo: number, hi: number, inputType: string) => {
   handle = mount(root, d, { peer: "v" });
-  handle.debugWriteSelection({ lo, hi });
+  probe(handle).debugWriteSelection({ lo, hi });
   fire(inputType);
   const after = [materialize(handle.getDoc()), shape(handle.getDoc()), handle.selectionOffsets()];
   handle.undo();
@@ -181,7 +182,7 @@ test("Enter on the empty last line of a fence inside a list item: a paragraph af
 
 test("typing, Enter and typing again in a fence are one undo step: the newline joins the typing", () => {
   handle = mount(root, fenceDoc("x", "after"), { peer: "v" });
-  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  probe(handle).debugWriteSelection({ lo: 2, hi: 2 });
   fire("insertText", { data: "a" });
   fire("insertParagraph");
   fire("insertText", { data: "b" });
@@ -193,7 +194,7 @@ test("typing, Enter and typing again in a fence are one undo step: the newline j
 
 test("a bold toggle at a caret in a fence holds over Enter: the newline and the text typed after it are bold", async () => {
   handle = mount(root, fenceDoc("x", "after"), { peer: "v" });
-  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  probe(handle).debugWriteSelection({ lo: 2, hi: 2 });
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true }));
   await Promise.resolve();
   fire("insertParagraph");
@@ -204,7 +205,7 @@ test("a bold toggle at a caret in a fence holds over Enter: the newline and the 
 
 test("Shift+Enter as a keydown and then its beforeinput adds one newline", () => {
   handle = mount(root, fenceDoc("ab", "after"), { peer: "v" });
-  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  probe(handle).debugWriteSelection({ lo: 2, hi: 2 });
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, cancelable: true, bubbles: true }));
   fire("insertLineBreak");
   expect(materialize(handle.getDoc())).toBe(" a\nb after");
@@ -212,7 +213,7 @@ test("Shift+Enter as a keydown and then its beforeinput adds one newline", () =>
 
 test("a plain Enter the engine reports as insertLineBreak adds a newline in a fence", () => {
   handle = mount(root, fenceDoc("ab", "after"), { peer: "v" });
-  handle.debugWriteSelection({ lo: 2, hi: 2 });
+  probe(handle).debugWriteSelection({ lo: 2, hi: 2 });
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
   fire("insertLineBreak");
   expect(materialize(handle.getDoc())).toBe(" a\nb after");
@@ -222,7 +223,7 @@ test("Enter and Shift+Enter in a fence during a composition add a newline; on th
   const during = (d: Doc, at: number, inputType: string): unknown[] => {
     handle?.destroy();
     handle = mount(root, d, { peer: "v" });
-    handle.debugWriteSelection({ lo: at, hi: at });
+    probe(handle).debugWriteSelection({ lo: at, hi: at });
     const e = fire(inputType, { isComposing: true });
     return [materialize(handle.getDoc()), shape(handle.getDoc()), e.defaultPrevented];
   };
@@ -242,7 +243,7 @@ const withBlock = (block: BlockDef): Schema => createSchema({
 const on = (schema: Schema, type: string, body: string, lo: number, inputType: string): unknown[] => {
   handle?.destroy();
   handle = mount(root, doc(marker(pid("a", 0), type), text(pid("a", 1), body), marker(pid("a", 500), "paragraph"), text(pid("a", 501), "after")), { peer: "v", schema });
-  handle.debugWriteSelection({ lo, hi: lo });
+  probe(handle).debugWriteSelection({ lo, hi: lo });
   const e = fire(inputType);
   const d = handle.getDoc();
   const out = [materialize(d), project(d, undefined, { schema }).children.map((b) => b.blockType), handle.selectionOffsets(), e.defaultPrevented];
@@ -275,7 +276,7 @@ test("Enter after a fence's line break with a figure after the caret adds a line
   // code 0, "ab\n" 1..3, figure 4, paragraph 5: the caret after the "\n" is 4.
   const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "ab\n"), figureIsland(pid("f", 0), doc(marker(pid("m", 0), "paragraph")), doc(marker(pid("c", 0), "paragraph"))), marker(pid("a", 500), "paragraph"), text(pid("a", 501), "after"));
   handle = mount(root, d, { peer: "v", schema: testSchema, views: [...kit.views, ...builtinIslandsForTest] });
-  handle.debugWriteSelection({ lo: 4, hi: 4 });
+  probe(handle).debugWriteSelection({ lo: 4, hi: 4 });
   fire("insertParagraph");
   const after = handle.getDoc();
   expect([materializeRange(after, 1, 5), project(after, undefined, { schema: testSchema }).children.map((b) => b.blockType), handle.selectionOffsets()])
@@ -286,7 +287,7 @@ test("Shift+Enter on the empty last line of a fence leaves it, alone or as a key
   expect(gesture(fenceDoc("a\n", "after"), 3, 3, "insertLineBreak")).toEqual([" a  after", ["code", "paragraph", "paragraph"], { from: 3, to: 3 }, " a\n after", { from: 3, to: 3 }]);
   handle?.destroy();
   handle = mount(root, fenceDoc("a\n", "after"), { peer: "v" });
-  handle.debugWriteSelection({ lo: 3, hi: 3 });
+  probe(handle).debugWriteSelection({ lo: 3, hi: 3 });
   const down = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, cancelable: true, bubbles: true });
   root.dispatchEvent(down);
   const e = fire("insertLineBreak");
@@ -297,7 +298,7 @@ test("Shift+Enter on the empty last line of a fence leaves it, alone or as a key
 // leaveMultiline). With no keys, Enter there is a newline like any other in the block.
 test("with no keys, Enter on the empty last line of a fence adds a newline and the fence stays one block", () => {
   handle = mount(root, fenceDoc("a\n", "after"), { peer: "v", keys: [] });
-  handle.debugWriteSelection({ lo: 3, hi: 3 });
+  probe(handle).debugWriteSelection({ lo: 3, hi: 3 });
   const e = fire("insertParagraph");
   expect([materialize(handle.getDoc()), shape(handle.getDoc()), handle.selectionOffsets(), e.defaultPrevented])
     .toEqual([" a\n\n after", ["code", "paragraph"], { from: 4, to: 4 }, true]);

@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project as proj } from "@zettel/test-islands/bound";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { toggleList } from "./index.js";
 
 // CHARACTERIZATION (not a bug report): the outdent-split slice's final review
@@ -66,7 +67,7 @@ test("Shift+Tab outdent of a top-level item that owns a sub-list: item -> root p
   expect(forestShape(handle.getDoc())).toBe(
     'root\n  paragraph "one"\n  list\n    list-item "sub-b"'
   );
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
   // no content lost: both "one" and "sub-b" survive
   expect(materialize(handle.getDoc())).toContain("one");
   expect(materialize(handle.getDoc())).toContain("sub-b");

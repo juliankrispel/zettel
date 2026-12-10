@@ -2,6 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
 import { keymap } from "@zettel/editor";
 import { bindings, promptLink } from "./index.js";
@@ -150,7 +151,7 @@ test("collapsed selection + Ctrl+K is a no-op and bailed() increments", () => {
   const before = materialize(handle.getDoc());
   fireLinkKeydown();
 
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
   expect(materialize(handle.getDoc())).toBe(before);
   expect(called).toBe(false);
 });
@@ -180,7 +181,7 @@ test("Ctrl+K followed synchronously by a residual native deleteHardLineForward b
   const d = handle.getDoc();
   expect(materialize(d)).toBe(" hello world"); // nothing deleted (leading char is the block marker)
   expect(attributesAt(d, 1)["link"]).toBe("https://x"); // link WAS applied
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("COLLAPSED Ctrl+K + residual native deleteHardLineForward (macOS kill-line) does NOT delete a char", () => {
@@ -198,8 +199,8 @@ test("COLLAPSED Ctrl+K + residual native deleteHardLineForward (macOS kill-line)
   const d = handle.getDoc();
   expect(materialize(d)).toBe(" hello world"); // nothing deleted
   expect(attributesAt(d, 1)["link"]).toBeUndefined(); // no link (collapsed bailed)
-  expect(handle.bailed()).toBe(1); // the collapsed Ctrl+K counted as a bail
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).bailed()).toBe(1); // the collapsed Ctrl+K counted as a bail
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("add link then undo -- link gone (value-exact)", () => {

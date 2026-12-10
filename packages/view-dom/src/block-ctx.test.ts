@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import { kit } from "@zettel/kit";
 import { applyOp, attributesAt, createSchema, defineBlock, doc, docAtPath, marker, offsetOf, pid, setIslandAttr, text, tx, type Doc, type Path, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
@@ -166,7 +167,7 @@ test("an empty block with a nested text host: the caret lands in the text host, 
   handle = mount(root, doc(marker(C, "callout")), { schema, views: [...kit.views, nested] });
   const section = root.querySelector("section")!;
   expect(section.querySelector(".text")!.innerHTML).toBe("<br>");
-  handle.debugWriteSelection({ lo: 1, hi: 1 });
+  probe(handle).debugWriteSelection({ lo: 1, hi: 1 });
   const s = window.getSelection()!;
   expect([s.anchorNode, s.anchorOffset]).toEqual([section.querySelector(".text"), 0]);
   handle.insertText("a");

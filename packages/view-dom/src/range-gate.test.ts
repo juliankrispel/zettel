@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
+import { probe } from "./testing.js";
 import {
   sumTree,
   marker,
@@ -325,8 +326,8 @@ test("Gate 4 -- a genuine multi-range beforeinput increments multiRange(), not f
 
   root.dispatchEvent(event);
 
-  expect(handle.multiRange()).toBe(1);
-  expect(handle.fallbacks()).toBe(0); // NOT routed through the fallback arm -- getTargetRanges reported real ranges
+  expect(probe(handle).multiRange()).toBe(1);
+  expect(probe(handle).fallbacks()).toBe(0); // NOT routed through the fallback arm -- getTargetRanges reported real ranges
   // The edit used range0 ("ab"), not range1 ("ef") -- deleteContentBackward over [0,2)
   // removes "ab", leaving "cdef".
   expect(materialize(handle.getDoc())).toBe(" cdef");

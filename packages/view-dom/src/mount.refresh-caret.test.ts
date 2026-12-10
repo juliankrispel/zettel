@@ -12,6 +12,7 @@
 // them. Without the same snapshot/restore, a peer's cursor drifting through the paragraph
 // you are typing in silently drops your caret.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import type { MountHandle } from "./mount.js";
@@ -74,7 +75,7 @@ test("caret preserved: a remote cursor frame repainting decorations leaves the l
 
   const sel = window.getSelection()!;
   expect(sel.rangeCount, "the local selection must survive a presence repaint").toBe(1);
-  expect(handle.debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(5);
+  expect(probe(handle).debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(5);
 });
 
 test("caret preserved: a remote selection frame clearing again leaves the local caret where it was", () => {
@@ -89,7 +90,7 @@ test("caret preserved: a remote selection frame clearing again leaves the local 
 
   const sel = window.getSelection()!;
   expect(sel.rangeCount, "the local selection must survive a presence repaint").toBe(1);
-  expect(handle.debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(5);
+  expect(probe(handle).debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(5);
 });
 
 test("range selection preserved: a presence repaint under a live non-collapsed selection keeps both edges", () => {
@@ -103,8 +104,8 @@ test("range selection preserved: a presence repaint under a live non-collapsed s
 
   const sel = window.getSelection()!;
   expect(sel.rangeCount).toBe(1);
-  expect(handle.debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(4);
-  expect(handle.debugResolveDomPoint(sel.focusNode!, sel.focusOffset)).toBe(7);
+  expect(probe(handle).debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(4);
+  expect(probe(handle).debugResolveDomPoint(sel.focusNode!, sel.focusOffset)).toBe(7);
 });
 
 test("a presence repaint with no local selection does not manufacture one", () => {

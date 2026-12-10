@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { toggleList } from "./index.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text,
@@ -130,14 +131,14 @@ test("BUG A: Tab on an item whose previous sibling owns a sub-list nests it unde
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n    list-item "c"'
   );
-  const bailedBefore = handle!.bailed();
+  const bailedBefore = probe(handle!).bailed();
 
   const items = root.querySelectorAll("li");
   const cLi = [...items].find((li) => li.textContent === "c")!;
   selectIn(cLi, 1); // caret in "c"
   fireTab(); // Tab on "c" -- its previous SIBLING is "a", but the immediately-preceding BLOCK is "b"
 
-  expect(handle!.bailed()).toBe(bailedBefore); // did NOT bail
+  expect(probe(handle!).bailed()).toBe(bailedBefore); // did NOT bail
   // After the fix, "c" joins "a"'s sub-list as "b"'s sibling.
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n        list-item "c"'

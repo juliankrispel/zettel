@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "./mount.js";
@@ -52,8 +53,8 @@ const mountOneParaWith = (str: string): { host: HTMLElement; handle: MountHandle
 // Sanity: composing() is false by default.
 test("mount exposes composition state, initially not composing", () => {
   handle = mount(root, twoParas(), { peer: "v" });
-  // MountHandle.compositionState is test-only surface.
-  expect(handle.compositionState?.composing()).toBe(false);
+  // compositionState is the probe's, test-only surface.
+  expect(probe(handle).compositionState.composing()).toBe(false);
 });
 
 // G-A3 wiring half: an applyExternal fired between compositionstart and
@@ -70,13 +71,13 @@ test("applyExternal mid-composition buffers, then applies at compositionend", ()
   );
   handle.applyExternal(remote);
   expect(materialize(handle.getDoc())).toBe(before);         // buffered, not applied
-  expect(handle.compositionState?.composing()).toBe(true);
-  expect(handle.compositionState?.drained()).toBe(0);
+  expect(probe(handle).compositionState.composing()).toBe(true);
+  expect(probe(handle).compositionState.drained()).toBe(0);
 
   root.dispatchEvent(new Event("compositionend"));
   expect(materialize(handle.getDoc())).not.toBe(before);     // drained
-  expect(handle.compositionState?.drained()).toBe(1);
-  expect(handle.compositionState?.composing()).toBe(false);
+  expect(probe(handle).compositionState.drained()).toBe(1);
+  expect(probe(handle).compositionState.composing()).toBe(false);
   // block-2 now reads "twoX"
   const paras = Array.from(root.querySelectorAll("p")).map((p) => p.textContent);
   expect(paras).toEqual(["one", "twoX"]);
@@ -202,7 +203,7 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
     expect(mat(h.getDoc())).toBe(" oneあ twoX");
     expect(Array.from(root2.querySelectorAll("p")).map((p) => p.textContent))
       .toEqual(["oneあ", "twoX"]);
-    expect(h.compositionState?.drained()).toBe(1);
+    expect(probe(h).compositionState.drained()).toBe(1);
     // One undo restores the composition; another undo does NOT retract the remote
     // (external txns don't enter local History).
     h.undo();
@@ -228,8 +229,8 @@ test("composition-window mutations are counted separately from escapes", () => {
 
   // The window's mutation is counted, and NOT as an escape: the composing window is
   // deliberately un-intercepted, so a mutation there is expected, not an anomaly.
-  expect(handle.composedMutations()).toBeGreaterThan(0);
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).composedMutations()).toBeGreaterThan(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // ============================================================================
@@ -291,11 +292,11 @@ test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoi
 
   // Declined: nothing committed at all, not "block1's edit committed, block2 dropped".
   expect(materialize(handle.getDoc())).toBe(before);
-  expect(handle.crossBlockDeclines()).toBe(1);
+  expect(probe(handle).crossBlockDeclines()).toBe(1);
   // composedMutations still counts BOTH records -- inspecting them for cross-block evidence
   // (whether via the running accumulator or the final drain) must not change what gets
   // counted as composing-window traffic.
-  expect(handle.composedMutations()).toBe(2);
+  expect(probe(handle).composedMutations()).toBe(2);
 });
 
 // The companion silent outcome the SAME code path can still produce.
@@ -323,8 +324,8 @@ test("a composition that dirtied exactly ONE block, but NOT the caret's resolved
 
   // Declined: nothing committed, block2's edit not silently absorbed into a no-op.
   expect(materialize(handle.getDoc())).toBe(before);
-  expect(handle.crossBlockDeclines()).toBe(1);
-  expect(handle.composedMutations()).toBe(1);
+  expect(probe(handle).crossBlockDeclines()).toBe(1);
+  expect(probe(handle).composedMutations()).toBe(1);
 });
 
 // An Enter with commands bound commits the composed text before asking them. When that commit
@@ -341,9 +342,9 @@ test("an Enter whose composition flush declines asks no command and leaves the c
   putCaret(p0.firstChild!, 3);
   const enter = (): void => { p0.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true })); };
   enter();
-  const first = [calls, handle.compositionState?.composing()];
+  const first = [calls, probe(handle).compositionState.composing()];
   enter();
-  expect([first, [calls, handle.compositionState?.composing()]]).toEqual([[0, true], [0, true]]);
+  expect([first, [calls, probe(handle).compositionState.composing()]]).toEqual([[0, true], [0, true]]);
 });
 
 // The same declined flush, in core with no keys: the model is behind the DOM, so the Enter is
@@ -359,7 +360,7 @@ test("an Enter whose composition flush declines is refused: prevented, the docum
   putCaret(p0.firstChild!, 3);
   const e = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
   p0.dispatchEvent(e);
-  expect([e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()]).toEqual([true, before, true]);
+  expect([e.defaultPrevented, materialize(handle.getDoc()), probe(handle).compositionState.composing()]).toEqual([true, before, true]);
 });
 
 // One count per declined Enter, and compositionend does not count the same decline again for the
@@ -374,9 +375,9 @@ test("a declined flush counts once per Enter; compositionend does not count it a
   const enter = (): void => { p0.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true })); };
   enter();
   enter();
-  const atEnters = [handle.crossBlockDeclines(), handle.bailed()];
+  const atEnters = [probe(handle).crossBlockDeclines(), probe(handle).bailed()];
   p0.dispatchEvent(new CompositionEvent("compositionend", { data: "X", bubbles: true }));
-  expect([atEnters, [handle.crossBlockDeclines(), handle.bailed()]]).toEqual([[2, 0], [2, 0]]);
+  expect([atEnters, [probe(handle).crossBlockDeclines(), probe(handle).bailed()]]).toEqual([[2, 0], [2, 0]]);
 });
 
 // An Enter whose composition was flushed reads the live selection the flush wrote, not the
@@ -393,7 +394,7 @@ test("a flushed Enter is counted as flushedEnters, not as a fallback, though the
   const t = para.firstChild!;
   Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: 3, endContainer: t, endOffset: 3, collapsed: true }] });
   para.dispatchEvent(e);
-  expect([materialize(handle.getDoc()), handle.fallbacks(), handle.flushedEnters()]).toEqual([" hiあ ", 0, 1]);
+  expect([materialize(handle.getDoc()), probe(handle).fallbacks(), probe(handle).flushedEnters()]).toEqual([" hiあ ", 0, 1]);
 });
 
 // Core with no keys, an Enter while a composition is open: the composed text is committed first,
@@ -412,7 +413,7 @@ for (const [where, at, composed, after] of [
     putCaret(para.firstChild!, at + 1);
     const e = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
     para.dispatchEvent(e);
-    const during = [e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()];
+    const during = [e.defaultPrevented, materialize(handle.getDoc()), probe(handle).compositionState.composing()];
     para.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
     expect([during, materialize(handle.getDoc())]).toEqual([[true, after, false], after]);
   });
@@ -430,7 +431,7 @@ test("core with no keys: Shift+Enter mid-composition in a code block keeps the c
   putCaret(t, 2);
   const e = new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true, bubbles: true });
   block.dispatchEvent(e);
-  const during = [e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()];
+  const during = [e.defaultPrevented, materialize(handle.getDoc()), probe(handle).compositionState.composing()];
   block.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
   expect([during, materialize(handle.getDoc())]).toEqual([[true, " hあ\ni", false], " hあ\ni"]);
 });
@@ -447,7 +448,7 @@ test("Shift+Enter at the end of a composing paragraph, before a code block, chan
   putCaret(para.firstChild!, 3);
   const e = new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true, bubbles: true });
   para.dispatchEvent(e);
-  expect([e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()]).toEqual([true, before, true]);
+  expect([e.defaultPrevented, materialize(handle.getDoc()), probe(handle).compositionState.composing()]).toEqual([true, before, true]);
 });
 
 // A Shift+Enter the surface refuses (a paragraph holds no line break) commits nothing and leaves
@@ -462,7 +463,7 @@ test("Shift+Enter in a paragraph mid-composition neither commits nor ends the co
   putCaret(para.firstChild!, 2);
   const e = new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true, bubbles: true });
   para.dispatchEvent(e);
-  const during = [e.defaultPrevented, calls, materialize(handle.getDoc()), handle.compositionState?.composing()];
+  const during = [e.defaultPrevented, calls, materialize(handle.getDoc()), probe(handle).compositionState.composing()];
   para.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
   expect([during, materialize(handle.getDoc())]).toEqual([[true, 0, " hi", true], " hあi"]);
 });
@@ -493,7 +494,7 @@ test("a DUPLICATE compositionstart mid-composition does not wipe the cross-block
   // Declined: nothing committed at all -- not "block1's edit committed, block2 dropped",
   // the exact stomp signature the accumulator prevents, reproduced through the duplicate-start door.
   expect(materialize(handle.getDoc())).toBe(before);
-  expect(handle.crossBlockDeclines()).toBe(1);
+  expect(probe(handle).crossBlockDeclines()).toBe(1);
 });
 
 // A stray compositionend must not read STALE leftover
@@ -523,7 +524,7 @@ test("a stray compositionend does not re-decline on an earlier session's stale l
   p1.firstChild!.textContent = "twoX";
   putCaret(p0.firstChild!, 3);
   p0.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
-  expect(handle.crossBlockDeclines()).toBe(1);
+  expect(probe(handle).crossBlockDeclines()).toBe(1);
 
   // A STRAY compositionend, no compositionstart, no new mutations, caret still in the
   // SAME untouched block1. Nothing new for this call's own drain to find.
@@ -531,7 +532,7 @@ test("a stray compositionend does not re-decline on an earlier session's stale l
   p0.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
 
   expect(materialize(handle.getDoc())).toBe(before); // block1 was never touched either way
-  expect(handle.crossBlockDeclines()).toBe(1); // NOT 2 -- no false re-decline on stale state
+  expect(probe(handle).crossBlockDeclines()).toBe(1); // NOT 2 -- no false re-decline on stale state
 });
 
 // A gate for the ACCUMULATOR specifically. Both other
@@ -570,7 +571,7 @@ test("the RUNNING ACCUMULATOR specifically (not the companion guard, not the fin
   // Declined: nothing committed at all. If this reads " onea two" instead, the accumulator
   // is not supplying block2's evidence and only block1's own (committable) diff was seen.
   expect(materialize(handle.getDoc())).toBe(before);
-  expect(handle.crossBlockDeclines()).toBe(1);
+  expect(probe(handle).crossBlockDeclines()).toBe(1);
 });
 
 // ============================================================================
@@ -637,7 +638,7 @@ test("a composition that SPLITS the block's recorded text node does not destroy 
     // against the full modelText, then syncDom" produces with no guard.
     expect(materialize(h.getDoc())).toBe(" Say helo"); // model UNCHANGED -- declined, not corrupted
     expect(p.textContent).toContain("hello"); // DOM still shows the composed word
-    expect(h.staleMapDeclines()).toBe(1);
+    expect(probe(h).staleMapDeclines()).toBe(1);
   } finally {
     h.destroy();
     host.remove();
@@ -670,7 +671,7 @@ test("divergence() reports a stale-map block as UNCHECKED, not diverged and not 
     putCaret(newNode, 5);
     p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
 
-    expect(h.staleMapDeclines()).toBe(1); // sanity: this IS the stale-map path.
+    expect(probe(h).staleMapDeclines()).toBe(1); // sanity: this IS the stale-map path.
 
     const d = h.divergence();
     expect(d.length).toBe(1);
@@ -700,7 +701,7 @@ test("divergence() ALONE, with no staleMapDeclines() poll, still reports the unc
     putCaret(newNode, 5);
     p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
 
-    // Deliberately NOT calling h.staleMapDeclines() anywhere in this test.
+    // Deliberately NOT calling probe(h).staleMapDeclines() anywhere in this test.
     const d = h.divergence();
     expect(d).not.toEqual([]);
     expect(d).toEqual([{ kind: "unchecked", blockId: expect.any(String), modelText: "Say helo" }]);
@@ -898,7 +899,7 @@ test("composition after a REGISTERED island in the same block does not misfire t
     // island-opacity branch were missing, liveInlineLeaves would descend into the table's
     // rendered interior and find far more leaves than entry.inlines recorded, which would
     // flip this to a (wrong) decline instead.
-    expect(h.staleMapDeclines()).toBe(0);
+    expect(probe(h).staleMapDeclines()).toBe(0);
   } finally {
     h.destroy();
     host.remove();

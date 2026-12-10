@@ -12,6 +12,7 @@
 // kit's keymaps with a door closed, and their default-key controls, are in
 // packages/kit/src/mount.doors.test.ts.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
@@ -114,8 +115,8 @@ test("an unbound Tab is NOT preventDefault()ed -- absence refuses, it never subs
   // swallowing the keystroke would trap focus in an editor that offers Tab no meaning at all.
   expect(fireTab().defaultPrevented, "a declined Tab must reach the browser").toBe(false);
   expect(fireTab(true).defaultPrevented, "and so must a declined Shift+Tab").toBe(false);
-  expect(handle.escapes()).toBe(0);
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
 });
 
 // ---------------------------------------------------------------- door 2: paste context

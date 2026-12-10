@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, materialize, pid, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { mount } from "@zettel/test-islands/bound";
@@ -29,5 +30,5 @@ test("a caret inside a decorated run resolves correctly: typing lands the char, 
   expect(el.querySelector("span.kw")?.textContent).toBe("fn");
   handle.insertText(" ok"); // caret sits right after the decorated "fn" span when this lands
   expect(el.textContent).toBe("fn ok");
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });

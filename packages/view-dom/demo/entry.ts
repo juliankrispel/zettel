@@ -1,5 +1,6 @@
 import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
 import { defaultPaste, keymap, mount } from "../src/index.js";
+import { probe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, promptLink, todoSiblings } from "../../kit/src/index.js";
 
@@ -80,6 +81,7 @@ const handle = mount(host as HTMLElement, start, {
 });
 
 (window as any).__editor = handle;
+(window as any).__probe = probe(handle); // the counters and debug hooks the e2e reads
 
 // materialize() over the CURRENT doc -- the model side of the e2e's
 // three-way (DOM / model / caret) agreement check.

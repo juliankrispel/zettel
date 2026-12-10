@@ -7,6 +7,7 @@ import { doc, docAtPath, marker, pid, text, type Doc, type Schema } from "@zette
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "./index.js";
 
@@ -24,7 +25,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const caretAt = (lo: number): void => h().debugWriteSelection({ lo, hi: lo });
+const caretAt = (lo: number): void => probe(h()).debugWriteSelection({ lo, hi: lo });
 const key = (k: string, on: Element = root, shiftKey = false): KeyboardEvent => {
   const e = new KeyboardEvent("keydown", { key: k, shiftKey, cancelable: true, bubbles: true });
   on.dispatchEvent(e);
@@ -97,7 +98,7 @@ test("default keys and Delete at the end of a paragraph before a two-item list",
   // No default command claims it, so the plain delete is asked, and core refuses it as with
   // `keys: []`: deleting the list's marker alone would orphan its items.
   expect([key("Delete").defaultPrevented, deleteForward().defaultPrevented]).toEqual([false, true]);
-  expect([h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
+  expect([h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
 });
 
 test("Backspace in a list inside a table cell joins in that cell", () => {
@@ -131,7 +132,7 @@ test("a list item stored before its list's marker: Backspace is claimed by exact
   start(d);
   caretAt(1);
   expect(key("Backspace").defaultPrevented).toBe(true);
-  expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
+  expect([h().getDoc(), probe(h()).bailed()]).toEqual([d, 1]);
 
   // Drawn in a shadow list, an item has no parent a command can name, so it is never "first":
   // it joins the paragraph before it.
@@ -161,7 +162,7 @@ test("Delete at the end of a list item before a nested list changes nothing and 
   for (const shift of [false, true]) {
     expect(deleteAtEnd(d, 3, shift).defaultPrevented).toBe(true);
     expect(deleteForward().defaultPrevented).toBe(true);
-    expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
+    expect([h().getDoc(), probe(h()).bailed()]).toEqual([d, 1]);
   }
 });
 
@@ -193,7 +194,7 @@ test("Delete at the end of a list item before a level-2 heading changes nothing 
     marker(pid("h", 0), "heading-2"), text(pid("h", 1), "h"),
   );
   expect(deleteAtEnd(d, 3).defaultPrevented).toBe(true);
-  expect([h().getDoc(), h().bailed()]).toEqual([d, 1]);
+  expect([h().getDoc(), probe(h()).bailed()]).toEqual([d, 1]);
   const heading = doc(
     marker(pid("l", 0), "list"),
     marker(pid("a", 0), "list-item", {}, pid("l", 0)), text(pid("a", 1), "a"),

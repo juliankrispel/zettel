@@ -4,6 +4,7 @@ import { doc, marker, text, pid, materialize } from "@zettel/model";
 import type { Doc } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { toggleList } from "./index.js";
 
 // Multi-item list indent/outdent: Tab/Shift+Tab on a selection spanning
@@ -212,7 +213,7 @@ test("descendants follow: a selection covering an item AND its child indents the
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "w"\n    list-item "x"\n      list\n        list-item "y"'
   );
-  const bailedBefore = handle!.bailed();
+  const bailedBefore = probe(handle!).bailed();
 
   const items = root.querySelectorAll("li");
   const xLi = [...items].find((li) => li.firstChild && li.firstChild.textContent === "x")!;
@@ -220,7 +221,7 @@ test("descendants follow: a selection covering an item AND its child indents the
   selectRange(xLi, 0, yLi, yLi.textContent!.length); // span "x".."y" (x AND its child y)
   fireTab();
 
-  expect(handle!.bailed()).toBe(bailedBefore); // did NOT bail
+  expect(probe(handle!).bailed()).toBe(bailedBefore); // did NOT bail
   // "x" indents exactly ONE level (under "w"); "y" keeps its relative nesting
   // under "x" -- it did NOT move a second time.
   expect(forestShape(handle!.getDoc())).toBe(
@@ -244,10 +245,10 @@ test("repeated Tab keeps indenting the same selected blocks (selection restorati
   // -> can't indent further (skipped); "c" still can (nests under "b") --
   // exactly the batch's skip-and-proceed edge, driven by the restored
   // selection alone.
-  const bailedBefore = handle!.bailed();
+  const bailedBefore = probe(handle!).bailed();
   fireTab();
 
-  expect(handle!.bailed()).toBe(bailedBefore); // "c" moved -> not a full bail
+  expect(probe(handle!).bailed()).toBe(bailedBefore); // "c" moved -> not a full bail
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n          list\n            list-item "c"'
   );
@@ -310,7 +311,7 @@ test("multi-root full-bail: selecting two items that are each first-in-their-own
     'root\n  list\n    list-item "a"\n  paragraph "b"\n  list\n    list-item "c"'
   );
   const before = materialize(handle!.getDoc());
-  const bailedBefore = handle!.bailed();
+  const bailedBefore = probe(handle!).bailed();
 
   const items = root.querySelectorAll("li"); // [a, c]
   selectRange(items[0]!, 0, items[1]!, items[1]!.textContent!.length); // span "a".."c"
@@ -318,7 +319,7 @@ test("multi-root full-bail: selecting two items that are each first-in-their-own
 
   // Neither root could indent (both are first-in-their-list) -> a FULL bail,
   // not a partial skip-and-proceed -- forest is byte-identical, no undo unit pushed.
-  expect(handle!.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle!).bailed()).toBe(bailedBefore + 1);
   expect(materialize(handle!.getDoc())).toBe(before);
   expect(forestShape(handle!.getDoc())).toBe(
     'root\n  list\n    list-item "a"\n  paragraph "b"\n  list\n    list-item "c"'

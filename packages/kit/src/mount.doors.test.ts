@@ -15,6 +15,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { keymap, type Keymap } from "@zettel/editor";
 import { bindings as defaultBindings, leaveContainer, splitListItem } from "./index.js";
 
@@ -163,7 +164,7 @@ test("a keymap that leaves quotes flat: Enter in a LEAF blockquote does not buil
   // Here every block is top level.
   expect(forestShape(handle.getDoc())).toBe('root\n  blockquote "quoted"\n  paragraph "more"');
   expect(root.querySelectorAll("blockquote > p")).toHaveLength(0);
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("a keymap that leaves quotes flat: a quoted PARAGRAPH does not get a quoted sibling either", () => {

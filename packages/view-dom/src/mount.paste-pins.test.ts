@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // What paste does at the places the `paste` list touches, pinned. Each test says what it pins.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { createSchema, doc, marker, pid, text, materialize, type Doc, type Skip } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import { cellKey, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
@@ -106,7 +107,7 @@ test("PIN: an empty clipboard is an unsupported-input skip and a bail", () => {
   firePaste("");
   expect(materialize(handle.getDoc())).toBe(" hello");
   expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 test("PIN: empty text beside HTML that is not rich is the same skip and bail", () => {
@@ -115,7 +116,7 @@ test("PIN: empty text beside HTML that is not rich is the same skip and bail", (
   firePaste("", "<span></span>");
   expect(materialize(handle.getDoc())).toBe(" hello");
   expect(skips.map((s) => s.code)).toEqual(["unsupported-input"]);
-  expect(handle.bailed()).toBe(1);
+  expect(probe(handle).bailed()).toBe(1);
 });
 
 // ---------------------------------------------------------------- plain lines in other blocks

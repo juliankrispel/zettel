@@ -40,8 +40,8 @@ import { test, expect } from "@playwright/test";
 //      throw) were present, i.e. exactly the same vacuousness this fix is
 //      correcting, just relocated. Given that, this test uses the debug
 //      accessor mount.ts exposes for exactly this situation
-//      (MountHandle.debugResolveDomPoint, wired through as
-//      window.__editor.debugResolveDomPoint) to call the REAL, live
+//      (the probe's debugResolveDomPoint, wired through as
+//      window.__probe.debugResolveDomPoint) to call the REAL, live
 //      domPointToOffset directly against a REAL container-addressed DOM
 //      point from this mount's actual rendered tree -- proving the descent
 //      itself, even though no ordinary keystroke can reach it end-to-end.
@@ -56,10 +56,10 @@ import { test, expect } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: {
+    __probe: {
       escapes(): number;
       bailed(): number;
-      // TEST/DEBUG ONLY hook, see ../src/mount.ts's MountHandle -- calls the
+      // TEST/DEBUG ONLY hook, see ../src/mount.ts's MountProbe -- calls the
       // real domPointToOffset against this instance's live doc/map.
       debugResolveDomPoint(node: Node, offset: number): number;
     };
@@ -126,8 +126,8 @@ test("type inside a nested <li>: a real click places the caret in that item's te
   await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("XYZsecond item");
 
   // --- nothing escaped preventDefault control ---
-  const escapes1 = await page.evaluate(() => window.__editor.escapes());
-  const bailed1 = await page.evaluate(() => window.__editor.bailed());
+  const escapes1 = await page.evaluate(() => window.__probe.escapes());
+  const bailed1 = await page.evaluate(() => window.__probe.bailed());
   expect(escapes1, `bailed=${bailed1}`).toBe(0);
 
   // --- no uncaught error slipped out either ---
@@ -194,8 +194,8 @@ test("empty nested <li>: clicking an EMPTY item (no text node, just a <br> fille
   // --- model agrees ---
   await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("Q");
 
-  const escapes2 = await page.evaluate(() => window.__editor.escapes());
-  const bailed2 = await page.evaluate(() => window.__editor.bailed());
+  const escapes2 = await page.evaluate(() => window.__probe.escapes());
+  const bailed2 = await page.evaluate(() => window.__probe.bailed());
   expect(escapes2, `bailed=${bailed2}`).toBe(0);
 
   // --- no uncaught error slipped out either ---
@@ -214,7 +214,7 @@ test("container-addressed caret (THE regression guard): domPointToOffset resolve
   await expect(items.nth(1)).toHaveText("second item");
 
   // --- call the REAL, live domPointToOffset (via mount's debug accessor,
-  // see mount.ts's MountHandle.debugResolveDomPoint) with a REAL
+  // see mount.ts's MountProbe.debugResolveDomPoint) with a REAL
   // container-addressed DOM point from this mount's actual rendered tree:
   // (ulElement, 1) -- "before item 1", addressed against the <ul> itself,
   // not any <li> or text descendant. This is exactly the shape pre-Task-1's
@@ -230,8 +230,8 @@ test("container-addressed caret (THE regression guard): domPointToOffset resolve
     const li1 = document.querySelectorAll("#editor ul li")[1]!;
     const li1Text = li1.firstChild!; // "second item" text node
     try {
-      const viaContainer = window.__editor.debugResolveDomPoint(ul, 1);
-      const viaLeaf = window.__editor.debugResolveDomPoint(li1Text, 0);
+      const viaContainer = window.__probe.debugResolveDomPoint(ul, 1);
+      const viaLeaf = window.__probe.debugResolveDomPoint(li1Text, 0);
       return { threw: false as const, viaContainer, viaLeaf };
     } catch (e) {
       return { threw: true as const, message: String(e) };

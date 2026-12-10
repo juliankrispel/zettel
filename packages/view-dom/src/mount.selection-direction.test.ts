@@ -4,6 +4,7 @@
 // anything downstream can see it. jsdom 25 models this faithfully:
 //   s.setBaseAndExtent(t,5,t,2) -> anchorOffset=5 focusOffset=2, range start=2 end=5
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -62,7 +63,7 @@ test("a BACKWARD Sel round-trips through writeSelection backward", () => {
   const read = handle.selectionOffsets();
   expect(read).toEqual({ from: 3, to: 6, backward: true });
   window.getSelection()!.removeAllRanges();
-  handle.debugWriteSelection({ lo: read!.from, hi: read!.to, backward: true });
+  probe(handle).debugWriteSelection({ lo: read!.from, hi: read!.to, backward: true });
   const s = window.getSelection()!;
   // The assertion that can tell the two apart. lo/hi CANNOT.
   expect(s.anchorOffset).toBeGreaterThan(s.focusOffset);
@@ -71,7 +72,7 @@ test("a BACKWARD Sel round-trips through writeSelection backward", () => {
 test("a Sel with NO flag writes forward", () => {
   handle = mount(root, baseDoc(), { peer: "a" });
   window.getSelection()!.removeAllRanges();
-  handle.debugWriteSelection({ lo: 3, hi: 6 });
+  probe(handle).debugWriteSelection({ lo: 3, hi: 6 });
   const s = window.getSelection()!;
   expect(s.anchorOffset).toBeLessThan(s.focusOffset);
 });
@@ -92,7 +93,7 @@ test("direction survives a snapshot/restore across an edit (Pin 2)", () => {
   handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 5, t, 2); // anchor right, focus left: BACKWARD over "cde"
-  const snap = handle.debugSnapshotCaretAsAnchor()!;
+  const snap = probe(handle).debugSnapshotCaretAsAnchor()!;
   expect(snap.backward).toBe(true);
 
   // An edit strictly BEFORE the selection (model offset 1, < the selection's lo of 3): anchors
@@ -103,7 +104,7 @@ test("direction survives a snapshot/restore across an edit (Pin 2)", () => {
   handle.dispatch(op);
   const after = handle.getDoc();
 
-  handle.debugRestoreCaretFromAnchor(snap, after);
+  probe(handle).debugRestoreCaretFromAnchor(snap, after);
   const s = window.getSelection()!;
   // The assertion that can tell backward from forward. lo/hi CANNOT.
   expect(s.anchorOffset).toBeGreaterThan(s.focusOffset);
@@ -113,9 +114,9 @@ test("a forward snapshot restores forward", () => {
   handle = mount(root, baseDoc(), { peer: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 2, t, 5);
-  const snap = handle.debugSnapshotCaretAsAnchor()!;
+  const snap = probe(handle).debugSnapshotCaretAsAnchor()!;
   expect(snap.backward).toBeUndefined(); // exactOptionalPropertyTypes: absent, not false
-  handle.debugRestoreCaretFromAnchor(snap, handle.getDoc());
+  probe(handle).debugRestoreCaretFromAnchor(snap, handle.getDoc());
   const s = window.getSelection()!;
   expect(s.anchorOffset).toBeLessThan(s.focusOffset);
 });

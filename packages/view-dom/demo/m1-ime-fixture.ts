@@ -1,5 +1,6 @@
 import { doc, marker, text, pid, materialize, type Doc } from "@zettel/model";
 import { defaultPaste, keymap, mount } from "../src/index.js";
+import { probe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
 
@@ -64,9 +65,9 @@ const handle = mount(host as HTMLElement, start, {
   )[];
 } }).__zettel = {
   materialize: () => materialize(handle.getDoc()),
-  escapes: () => handle.escapes(),
-  composedMutations: () => handle.composedMutations(),
-  crossBlockDeclines: () => handle.crossBlockDeclines(),
-  staleMapDeclines: () => handle.staleMapDeclines(),
+  escapes: () => probe(handle).escapes(),
+  composedMutations: () => probe(handle).composedMutations(),
+  crossBlockDeclines: () => probe(handle).crossBlockDeclines(),
+  staleMapDeclines: () => probe(handle).staleMapDeclines(),
   divergence: () => handle.divergence(),
 };

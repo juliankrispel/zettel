@@ -5,7 +5,8 @@ import { test, expect, type Page } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: { escapes(): number; todoList(): void; undo(): void };
+    __probe: { escapes(): number };
+    __editor: { todoList(): void; undo(): void };
     __materialize(): string;
   }
 }
@@ -41,7 +42,7 @@ test("checking a task by click checks the box, and typing straight after lands i
   expect(state).toEqual({ active: "DIV#editor", inEditor: true, caretInFirstItem: true });
   await page.keyboard.type("!");
   await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("!");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("checking a task by click, then the undo key, unchecks it", async ({ page }) => {

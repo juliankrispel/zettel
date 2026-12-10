@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc, type Op, type PositionId } from "@zettel/model";
 import {
   tableIsland, cellKey, addRow, addColumn, removeRow, removeColumn, builtinIslandsForTest, testSchema,
@@ -99,7 +100,7 @@ test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top
   expect(td.textContent).toBe("AX");
 
   // (d) no browser mutation slipped past preventDefault
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 
   // caret survives inside the edited cell, right after the inserted char
   const sel = window.getSelection()!;
@@ -130,7 +131,7 @@ test("per-cell incremental: editing one cell touches only its own dirty blocks, 
   expect(materialize(slotB)).toContain("BB");
 
   // the edited cell binding touched only its own dirty blocks (its single <p>)
-  const cellA = handle.debugCell!(cellDataZ(cellKey(ROW0, COL0)))!;
+  const cellA = probe(handle).debugCell(cellDataZ(cellKey(ROW0, COL0)))!;
   expect(cellA.touched()).toBeLessThanOrEqual(1);
   expect(cellA.removed()).toBe(0);
 
@@ -148,7 +149,7 @@ test("per-cell incremental: editing one cell touches only its own dirty blocks, 
   expect(r.startContainer.textContent).toBe("AZA");
   expect(r.startOffset).toBe(2); // between the inserted 'Z' and the trailing 'A'
 
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // Part 0 (cross-host undo caret restoration): a 1x2 table (cell A "AA", cell B
@@ -210,7 +211,7 @@ test("Mod-b over a range in a cell, dispatched at the cell host, bolds the text 
   // The event bubbles to the root host too; it still makes one mark op, not an add and a remove.
   // Not red-proven: it stays green with the root's `handled`, `isForeign` and view-owned guards
   // each disabled, so what keeps the root from acting a second time is not yet named.
-  expect([e.defaultPrevented, slot.markOps.map((m) => [m.action, m.type]), [...td.querySelectorAll("strong")].map((s) => s.textContent), handle.bailed()])
+  expect([e.defaultPrevented, slot.markOps.map((m) => [m.action, m.type]), [...td.querySelectorAll("strong")].map((s) => s.textContent), probe(handle).bailed()])
     .toEqual([true, [["add", "bold"]], ["AA"], 0]);
 });
 
@@ -292,7 +293,7 @@ test("cross-host undo restores the caret into the OWNING host: type in cell A, o
     expect(c.offset).toBe(2); // caret after "AA", where the "a" was removed
   }
 
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // Cross-cell burst-continue guard: the per-binding
@@ -380,7 +381,7 @@ test("burst-continue is gated on the undo tail: type B, type A, return to END of
     expect(c.offset).toBe(2); // caret where the "x" was removed, after "BB"
   }
 
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // A 2x2 table, every cell written: cell (ri, cj) holds "ij".
@@ -403,7 +404,7 @@ const typeAtEnd = (row: PositionId, col: PositionId, ch: string): void => {
   expect(tdAt(row, col).textContent).toBe(was + ch);
   expect(slotText(handle!, cellKey(row, col))).toBe(` ${was}${ch}`);
   expect(materialize(handle!.getDoc())).toBe(top);
-  expect(handle!.escapes()).toBe(0);
+  expect(probe(handle!).escapes()).toBe(0);
 };
 // The change is one undo unit; after undo and after redo the table matches the document and its
 // cells take keystrokes.
@@ -498,7 +499,7 @@ test("focusing a never-written cell is not an undo step", () => {
   expect(handle.getDoc()).toBe(seeded);
   fireInsertTextOn(tdAt(ROW0, COL1), "Z");
   expect(slotText(handle, cellKey(ROW0, COL1))).toBe(" Z");
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("add row, focus a cell of the new row, undo: the row is gone in one undo", () => {
@@ -515,7 +516,7 @@ test("add row, focus a cell of the new row, undo: the row is gone in one undo", 
   caretAtStartOf(tdAt(ROW2, COL0));
   fireInsertTextOn(tdAt(ROW2, COL0), "q");
   expect(slotText(handle, cellKey(ROW2, COL0))).toBe(" q");
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("typing in a seeded cell then undo removes the text and keeps the caret in the cell", () => {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, emptyHistory, commit, spliceAt, tx } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -360,7 +361,7 @@ test("collapsed formatBold stores a pending mark -- no bail, no doc change (M3.2
   // A collapsed format gesture sets a transient, view-only
   // pending mark (see mount.pending.test.ts): the event is "handled"
   // (preventDefault, no bailed() increment) even though the Doc is untouched.
-  expect(handle.bailed()).toBe(0);
+  expect(probe(handle).bailed()).toBe(0);
   expect(materialize(handle.getDoc())).toBe(before);
 });
 

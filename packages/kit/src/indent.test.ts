@@ -4,6 +4,7 @@ import { doc, marker, pid, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "./index.js";
 import { keymap, type Command, type EditorState } from "@zettel/editor";
@@ -23,7 +24,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const select = (lo: number, hi = lo, backward = false): void => h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
+const select = (lo: number, hi = lo, backward = false): void => probe(h()).debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
 const key = (k: string, init: KeyboardEventInit = {}): KeyboardEvent => {
   const e = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true, ...init });
   root.dispatchEvent(e);
@@ -73,21 +74,21 @@ test("Tab in a paragraph is prevented and changes nothing", () => {
   const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
   start(d);
   select(1);
-  expect([tab().defaultPrevented, h().getDoc(), h().selectionOffsets(), h().bailed()]).toEqual([true, d, { from: 1, to: 1 }, 1]);
+  expect([tab().defaultPrevented, h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([true, d, { from: 1, to: 1 }, 1]);
 });
 
 test("Shift-Tab in a paragraph is prevented and changes nothing", () => {
   const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
   start(d);
   select(1);
-  expect([shiftTab().defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+  expect([shiftTab().defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([true, d, 1]);
 });
 
 test("Tab on a first list item is prevented and changes nothing", () => {
   const d = fourItems();
   start(d);
   select(3);
-  expect([tab().defaultPrevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+  expect([tab().defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([true, d, 1]);
 });
 
 test("Backspace at the start of a list's first item outdents it", () => {
@@ -130,7 +131,7 @@ test("Enter at a cursor in an empty list item in a made-up list", () => {
   select(4);
   let prevented: boolean | undefined;
   expect(errorsDuring(() => { prevented = enter().defaultPrevented; })).toEqual([]);
-  expect([prevented, h().getDoc() === d, shape(), h().bailed()]).toEqual([true, false, 'list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', 0]);
+  expect([prevented, h().getDoc() === d, shape(), probe(h()).bailed()]).toEqual([true, false, 'list\n  list-item "aa"\nparagraph\nlist\n  list-item "cc"', 0]);
   // Exactly: no run is added or removed, and the item alone becomes a top-level paragraph, so
   // "cc" stays in the made-up list (at cbd82bf it moved into a new list of its own).
   const after = h().getDoc();
@@ -249,7 +250,7 @@ test("Tab on a list item in a made-up list changes nothing", () => {
   select(5);
   let prevented: boolean | undefined;
   expect(errorsDuring(() => { prevented = tab().defaultPrevented; })).toEqual([]);
-  expect([prevented, h().getDoc(), h().bailed()]).toEqual([true, d, 1]);
+  expect([prevented, h().getDoc(), probe(h()).bailed()]).toEqual([true, d, 1]);
 });
 
 test("Shift-Tab on a list item in a made-up list makes it a paragraph where it stands", () => {
@@ -258,7 +259,7 @@ test("Shift-Tab on a list item in a made-up list makes it a paragraph where it s
   select(2);
   let prevented: boolean | undefined;
   expect(errorsDuring(() => { prevented = shiftTab().defaultPrevented; })).toEqual([]);
-  expect([prevented, shape(), h().selectionOffsets(), h().bailed()]).toEqual([true, 'paragraph "aa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
+  expect([prevented, shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([true, 'paragraph "aa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
 });
 
 test("Backspace at the start of a made-up list's first item", () => {
@@ -269,7 +270,7 @@ test("Backspace at the start of a made-up list's first item", () => {
   let prevented: boolean | undefined;
   expect(errorsDuring(() => { prevented = key("Backspace").defaultPrevented; })).toEqual([]);
   // joinListItem takes it: the item's text joins the paragraph before it.
-  expect([prevented, shape(), h().selectionOffsets(), h().bailed()]).toEqual([true, 'paragraph "xaa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
+  expect([prevented, shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([true, 'paragraph "xaa"\nlist\n  list-item "bb"', { from: 2, to: 2 }, 0]);
 });
 
 test("Shift-Tab on an item of a list in a blockquote makes it a paragraph in the quote", () => {
@@ -328,7 +329,7 @@ test("two Tabs in one tick are two presses", () => {
   tab();
   tab();
   // The second finds "cc" first in its new list, and is asked: it moves nothing and bails.
-  expect([shape(), h().bailed()]).toEqual(['list\n  list-item "aa"\n  list-item "bb"\n    list\n      list-item "cc"\n  list-item "dd"', 1]);
+  expect([shape(), probe(h()).bailed()]).toEqual(['list\n  list-item "aa"\n  list-item "bb"\n    list\n      list-item "cc"\n  list-item "dd"', 1]);
 });
 
 test("the selection after a one-item Tab and Shift-Tab", () => {

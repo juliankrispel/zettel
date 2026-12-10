@@ -11,6 +11,7 @@
 // below by checking the DOC each firing observes, which would show the reentrant edit
 // PREMATURELY if the guard were broken (a naive synchronous recursion).
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, apply, type Doc, type Transaction } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -167,7 +168,7 @@ test("an onCommit listener that synchronously calls dispatch during a NATIVE edi
   // caret the native gesture types at (the doc END, "hello"'s 5th char).
   selectIn(p, 5);
   const preEditSel = window.getSelection()!;
-  const preEditOffset = handle.debugResolveDomPoint(preEditSel.anchorNode!, preEditSel.anchorOffset);
+  const preEditOffset = probe(handle).debugResolveDomPoint(preEditSel.anchorNode!, preEditSel.anchorOffset);
 
   const seenOrigins: string[] = [];
   let reentered = false;
@@ -214,10 +215,10 @@ test("an onCommit listener that synchronously calls dispatch during a NATIVE edi
   const selAfterUndo1 = window.getSelection()!;
   // The queued (fixed) dispatch ran AFTER the native edit's own writeCaret,
   // one position past `preEditOffset` (the single typed "X").
-  expect(handle.debugResolveDomPoint(selAfterUndo1.anchorNode!, selAfterUndo1.anchorOffset)).toBe(preEditOffset + 1);
+  expect(probe(handle).debugResolveDomPoint(selAfterUndo1.anchorNode!, selAfterUndo1.anchorOffset)).toBe(preEditOffset + 1);
 
   handle.undo();
   expect(materialize(handle.getDoc())).toBe(" hello");
   const selAfterUndo2 = window.getSelection()!;
-  expect(handle.debugResolveDomPoint(selAfterUndo2.anchorNode!, selAfterUndo2.anchorOffset)).toBe(preEditOffset);
+  expect(probe(handle).debugResolveDomPoint(selAfterUndo2.anchorNode!, selAfterUndo2.anchorOffset)).toBe(preEditOffset);
 });

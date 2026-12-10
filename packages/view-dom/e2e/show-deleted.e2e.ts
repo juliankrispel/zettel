@@ -10,7 +10,7 @@ import { test, expect } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: { escapes(): number; bailed(): number };
+    __probe: { escapes(): number; bailed(): number };
   }
 }
 
@@ -49,8 +49,8 @@ test("deleting live text surfaces it struck-through & deleter-coloured in the re
   // and the live editor's blockquote no longer shows "Local".
   await expect.poll(() => para.evaluate((el) => el.textContent)).toBe(" wrote this. Remote wrote this.");
 
-  const escapes = await page.evaluate(() => window.__editor.escapes());
-  const bailed = await page.evaluate(() => window.__editor.bailed());
+  const escapes = await page.evaluate(() => window.__probe.escapes());
+  const bailed = await page.evaluate(() => window.__probe.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 

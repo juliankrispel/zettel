@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, positionCount, spliceAt, tx, type Doc, type Skip } from "@zettel/model";
 import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
@@ -153,5 +154,5 @@ test("deleting a placed island via an external splice: no throw, host cardinalit
   // not just "no longer the first querySelector hit".
   expect(root.querySelectorAll(`[data-z-island="${tableZid}"]`).length).toBe(0);
   expect(root.querySelectorAll(`[data-z-slot="${tableZid}|${cellSlotId}"]`).length).toBe(0);
-  expect(handle.debugCell!(`${tableZid}|${cellSlotId}`)).toBeUndefined(); // the cell binding itself is gone too
+  expect(probe(handle).debugCell(`${tableZid}|${cellSlotId}`)).toBeUndefined(); // the cell binding itself is gone too
 });

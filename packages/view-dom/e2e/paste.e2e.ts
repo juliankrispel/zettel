@@ -24,7 +24,8 @@ import { test, expect, type Page } from "@playwright/test";
 
 declare global {
   interface Window {
-    __editor: { escapes(): number; bailed(): number; undo(): void };
+    __probe: { escapes(): number; bailed(): number };
+    __editor: { undo(): void };
     __materialize(): string;
   }
 }
@@ -64,8 +65,8 @@ test("a real Cmd/Ctrl+V inserts the clipboard text through the MODEL: text lands
   // 0 escapes is the claim that we intercepted it: nothing was written to the
   // DOM by anyone but our own reconcile. 0 bails is the claim that we did not
   // decline the event -- the exact counter that was 1 before this fix.
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
-  expect(await page.evaluate(() => window.__editor.bailed())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.bailed())).toBe(0);
 });
 
 test("a real copy and paste round-trip keeps inline formatting", async ({ page }) => {
@@ -89,7 +90,7 @@ test("a real copy and paste round-trip keeps inline formatting", async ({ page }
   await expect(block0).toHaveText(`${START_TEXT} Select`);
   await expect(block0.locator("strong")).toHaveCount(2);
   await expect(block0.locator("strong").nth(1)).toHaveText("Select");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("a real copy and paste round-trip keeps block structure", async ({ page }) => {
@@ -112,7 +113,7 @@ test("a real copy and paste round-trip keeps block structure", async ({ page }) 
   await expect(lists.first().locator("li").nth(0)).toHaveText("first item");
   await expect(lists.first().locator("li").nth(1)).toHaveText("second item");
   await expect(lists.first().locator("li").nth(2)).toHaveText("");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("a real multi-line paste makes real blocks, and the whole paste is ONE undo", async ({ page }) => {
@@ -130,7 +131,7 @@ test("a real multi-line paste makes real blocks, and the whole paste is ONE undo
   await expect(paras).toHaveCount(3);
   await expect(paras.nth(1)).toHaveText("second line");
   await expect(paras.nth(2)).toHaveText("third line");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 
   // One splice, one transaction, one undo unit -- not one per line.
   await page.evaluate(() => window.__editor.undo());
@@ -153,7 +154,7 @@ test("a real multi-line paste inside a list item makes sibling ITEMS, not paragr
   await expect(list.locator("li").nth(1)).toHaveText("from clipboard");
   // No paragraph was wedged into the list by the paste.
   await expect(list.locator("p")).toHaveCount(0);
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 test("a real Cmd/Ctrl+X deletes through the model AND still writes the clipboard", async ({ page }) => {
@@ -174,8 +175,8 @@ test("a real Cmd/Ctrl+X deletes through the model AND still writes the clipboard
   // claim only a controlled delete can satisfy. (Verified by disabling the
   // deleteByCut case and watching this line, not just the counter, go red.)
   expect(await page.evaluate(() => window.__materialize())).not.toContain("toolbar.");
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
-  expect(await page.evaluate(() => window.__editor.bailed())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.bailed())).toBe(0);
   // The claim this test exists for: our preventDefault did not eat the copy.
   expect(await readClipboard(page)).toBe("toolbar.");
 });
@@ -197,5 +198,5 @@ test("what was cut can be pasted back, restoring the text", async ({ page }) => 
   // discriminating signal here is the counter: an uncontrolled round trip writes
   // to the DOM behind the model's back, and the observer counts every one of
   // those. This assertion is the test.
-  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });

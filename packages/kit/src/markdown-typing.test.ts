@@ -7,6 +7,7 @@ import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
 import { figure, figureIsland } from "@zettel/island-figure";
 import { mount } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { carriedMarks } from "@zettel/test-islands/bound";
 import { bindings, kit, markdownTyping } from "./index.js";
 import { createEditor, keymap, schemaOf, type Editor, type Keymap, type Vocabulary } from "@zettel/editor";
@@ -506,11 +507,11 @@ test("on the kit's keys a typed letter builds no state for a command; a typed sp
   const handle = mount(el, para("ab"), { peer: "me", schema: schemaOf(withIslands), views: builtinViews, keys: kit.keys });
   try {
     caret(2);
-    const before = handle.states();
+    const before = probe(handle).states();
     input("insertText", "c");
-    const letter = handle.states() - before;
+    const letter = probe(handle).states() - before;
     input("insertText", " ");
-    expect([letter, handle.states() - before, materialize(handle.getDoc())]).toEqual([0, 1, " abc "]);
+    expect([letter, probe(handle).states() - before, materialize(handle.getDoc())]).toEqual([0, 1, " abc "]);
   } finally {
     handle.destroy();
   }

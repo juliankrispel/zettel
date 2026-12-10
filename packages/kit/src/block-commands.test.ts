@@ -5,6 +5,7 @@ import { bindings, blocks as defaultBlocks, kit, leftOutOfListItem, marks as def
 import { project } from "@zettel/projection";
 import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import { keymap, setMark, type Command, type EditorState } from "@zettel/editor";
 
@@ -25,7 +26,7 @@ const start = (d: Doc, opts: Parameters<typeof mount>[2] = {}): MountHandle => {
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, ...opts });
   return handle;
 };
-const select = (lo: number, hi = lo, backward = false): void => h().debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
+const select = (lo: number, hi = lo, backward = false): void => probe(h()).debugWriteSelection(backward ? { lo, hi, backward } : { lo, hi });
 const cmdK = (): KeyboardEvent => {
   const e = new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true, bubbles: true });
   root.dispatchEvent(e);
@@ -63,7 +64,7 @@ test("toggleList over a paragraph, two list items and a heading", () => {
   h().run(toggleList);
   // Only the block at the selection's start becomes an item; the list after it folds in. The
   // selection is the one the person had (it used to end one position into "hh").
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['list\n  list-item "pp"\n  list-item "aa"\n  list-item "bb"\nheading "hh"', { from: 3, to: 12 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['list\n  list-item "pp"\n  list-item "aa"\n  list-item "bb"\nheading "hh"', { from: 3, to: 12 }, 0]);
   h().undo();
   expect([shape(), h().selectionOffsets()]).toEqual([shape(mixed()), { from: 2, to: 12 }]);
 });
@@ -73,7 +74,7 @@ test("setBlockType(heading) over a paragraph, two list items and a heading", () 
   select(2, 12);
   h().run(setBlockType(defaultBlocks.heading));
   // The selection is the one the person had (it used to grow to the whole of every block).
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['heading "pp"\nheading "aa"\nheading "bb"\nheading "hh"', { from: 2, to: 11 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['heading "pp"\nheading "aa"\nheading "bb"\nheading "hh"', { from: 2, to: 11 }, 0]);
   h().undo();
   expect([shape(), h().selectionOffsets()]).toEqual([shape(mixed()), { from: 2, to: 12 }]);
 });
@@ -82,7 +83,7 @@ test("setBlockType(list-item) over a paragraph, two list items and a heading", (
   start(mixed());
   select(2, 12);
   h().run(setBlockType(defaultBlocks["list-item"]));
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['list\n  list-item "pp"\n  list-item "aa"\n  list-item "bb"\n  list-item "hh"', { from: 3, to: 12 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['list\n  list-item "pp"\n  list-item "aa"\n  list-item "bb"\n  list-item "hh"', { from: 3, to: 12 }, 0]);
 });
 
 test("todoList over a paragraph, two list items and a heading", () => {
@@ -91,7 +92,7 @@ test("todoList over a paragraph, two list items and a heading", () => {
   h().run(toggleTodoList);
   // "pp" starts a list of its own: the list after it holds bullets, not todos, until "aa" and
   // "bb" are checked; then "hh" joins it.
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['list\n  list-item ☐ "pp"\nlist\n  list-item ☐ "aa"\n  list-item ☐ "bb"\n  list-item ☐ "hh"', { from: 3, to: 13 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['list\n  list-item ☐ "pp"\nlist\n  list-item ☐ "aa"\n  list-item ☐ "bb"\n  list-item ☐ "hh"', { from: 3, to: 13 }, 0]);
   h().undo();
   expect([shape(), h().selectionOffsets()]).toEqual([shape(mixed()), { from: 2, to: 12 }]);
 });
@@ -100,7 +101,7 @@ test("details over a paragraph, two list items and a heading", () => {
   start(mixed());
   select(2, 12);
   h().run(wrapInDetails);
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['details "Details"\n  paragraph "pp"\n  list\n    list-item "aa"\n    list-item "bb"\n  heading "hh"', { from: 1, to: 8 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['details "Details"\n  paragraph "pp"\n  list\n    list-item "aa"\n    list-item "bb"\n  heading "hh"', { from: 1, to: 8 }, 0]);
   h().undo();
   expect([shape(), h().selectionOffsets()]).toEqual([shape(mixed()), { from: 2, to: 12 }]);
 });
@@ -200,7 +201,7 @@ test("toggleList on a nested list item with siblings after it and children under
   // "bb" leaves every list for the top level, "cc" goes to a top-level list of its own, and the
   // emptied sub-list goes. "xx" stays its child, drawn after it in a list of its own, and "dd",
   // still in the outer list, is drawn before it.
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['list\n  list-item "aa"\n  list-item "dd"\nparagraph "bb"\nlist\n  list-item "xx"\nlist\n  list-item "cc"', { from: 6, to: 6 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['list\n  list-item "aa"\n  list-item "dd"\nparagraph "bb"\nlist\n  list-item "xx"\nlist\n  list-item "cc"', { from: 6, to: 6 }, 0]);
   h().undo();
   expect(h().selectionOffsets()).toEqual({ from: 7, to: 7 });
 });
@@ -239,7 +240,7 @@ test("todoList on a block between two todo lists makes one list", () => {
   start(check(check(doc(marker(L, "list"), ...item(A, "aa"), ...para(P, "pp"), marker(L2, "list"), ...item(C, "cc", L2)), 1, false), 8, true));
   select(6);
   h().run(toggleTodoList);
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['list\n  list-item ☐ "aa"\n  list-item ☐ "pp"\n  list-item ✓ "cc"', { from: 6, to: 6 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['list\n  list-item ☐ "aa"\n  list-item ☐ "pp"\n  list-item ✓ "cc"', { from: 6, to: 6 }, 0]);
   h().undo();
   expect(h().selectionOffsets()).toEqual({ from: 6, to: 6 });
 });
@@ -249,7 +250,7 @@ test("todoList on a checked item changes nothing and does not bail", () => {
   start(d);
   select(3);
   h().run(toggleTodoList);
-  expect([h().getDoc() === d, h().bailed()]).toEqual([true, 0]);
+  expect([h().getDoc() === d, probe(h()).bailed()]).toEqual([true, 0]);
 });
 
 test("todoList on a bullet item adds an unchecked box where it stands", () => {
@@ -273,7 +274,7 @@ test("setBlockType(heading) on a list's only item removes the emptied list", () 
   start(doc(...para(P, "pp"), marker(L, "list"), ...item(A, "aa")));
   select(6);
   h().run(setBlockType(defaultBlocks.heading));
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['paragraph "pp"\nheading "aa"', { from: 5, to: 5 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['paragraph "pp"\nheading "aa"', { from: 5, to: 5 }, 0]);
   h().undo();
   expect(h().selectionOffsets()).toEqual({ from: 6, to: 6 });
 });
@@ -283,7 +284,7 @@ test("setBlockType to the type a block has changes nothing and does not bail", (
   start(d);
   select(12);
   h().run(setBlockType(defaultBlocks.heading));
-  expect([h().getDoc() === d, h().bailed()]).toEqual([true, 0]);
+  expect([h().getDoc() === d, probe(h()).bailed()]).toEqual([true, 0]);
 });
 
 test("setBlockType(heading) over a blockquote holding a paragraph", () => {
@@ -301,7 +302,7 @@ test("setBlockType on a schema without the block changes nothing and does not ba
   const d = doc(...para(P, "pp"));
   start(d, { schema: bare, views: kit.views.filter((v) => v.definition.name === "paragraph") });
   select(1, 3);
-  expect([h().run(setBlockType(defaultBlocks.heading)), h().getDoc() === d, h().bailed()]).toEqual([false, true, 0]);
+  expect([h().run(setBlockType(defaultBlocks.heading)), h().getDoc() === d, probe(h()).bailed()]).toEqual([false, true, 0]);
 });
 
 // The number of `after` calls `command` makes, run over [lo, hi) of `d`.
@@ -331,7 +332,7 @@ test("details over blocks with different parents wraps their common ancestor's c
   start(mixed());
   select(2, 6);
   h().run(wrapInDetails);
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['details "Details"\n  paragraph "pp"\n  list\n    list-item "aa"\n    list-item "bb"\nheading "hh"', { from: 1, to: 8 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['details "Details"\n  paragraph "pp"\n  list\n    list-item "aa"\n    list-item "bb"\nheading "hh"', { from: 1, to: 8 }, 0]);
 });
 
 test("details where the schema refuses it changes nothing and bails", () => {
@@ -339,7 +340,7 @@ test("details where the schema refuses it changes nothing and bails", () => {
   start(d);
   select(6, 9);
   h().run(wrapInDetails);
-  expect([h().getDoc() === d, h().bailed()]).toEqual([true, 1]);
+  expect([h().getDoc() === d, probe(h()).bailed()]).toEqual([true, 1]);
 });
 
 test("details at a caret changes nothing and bails", () => {
@@ -347,7 +348,7 @@ test("details at a caret changes nothing and bails", () => {
   start(d);
   select(2);
   h().run(wrapInDetails);
-  expect([h().getDoc() === d, h().bailed()]).toEqual([true, 1]);
+  expect([h().getDoc() === d, probe(h()).bailed()]).toEqual([true, 1]);
 });
 
 test("details over a selected island wraps its block", () => {
@@ -356,7 +357,7 @@ test("details over a selected island wraps its block", () => {
   start(doc(marker(P, "paragraph"), text(pid("p", 1), "p"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))));
   select(2, 3);
   h().run(wrapInDetails);
-  expect([shape(), h().selectionOffsets(), h().bailed()]).toEqual(['details "Details"\n  paragraph "p[island]"', { from: 1, to: 8 }, 0]);
+  expect([shape(), h().selectionOffsets(), probe(h()).bailed()]).toEqual(['details "Details"\n  paragraph "p[island]"', { from: 1, to: 8 }, 0]);
 });
 
 test("details commits with the origin edit, as every command does", () => {
@@ -379,7 +380,7 @@ test("each method with no selection", () => {
     window.getSelection()?.removeAllRanges();
     (document.activeElement as HTMLElement | null)?.blur();
     run(h());
-    counts.push([h().getDoc() === d, h().bailed()]);
+    counts.push([h().getDoc() === d, probe(h()).bailed()]);
   }
   // No command is asked, and nothing is counted (todoList, details and setBlockType used to count
   // a bail).
@@ -400,7 +401,7 @@ const inCell = (run: (h: MountHandle) => void, anchor: number, focus = anchor): 
   window.getSelection()!.setBaseAndExtent(...at(anchor), ...at(focus));
   run(h());
   const slot = docAtPath(h().getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW, COL) }]);
-  return `${shape(slot)} | outer: ${shape().split("\n").length} | bailed ${h().bailed()}`;
+  return `${shape(slot)} | outer: ${shape().split("\n").length} | bailed ${probe(h()).bailed()}`;
 };
 
 test("each method with the selection in a table cell acts in that cell", () => {
@@ -426,7 +427,7 @@ test("Cmd+K at a caret is prevented, asks nothing, and counts a bail", () => {
   const d = linkDoc();
   start(d, asking((current) => { asked.push(current); return "https://x"; }));
   select(3);
-  expect([cmdK().defaultPrevented, asked, h().getDoc() === d, h().bailed()]).toEqual([true, [], true, 1]);
+  expect([cmdK().defaultPrevented, asked, h().getDoc() === d, probe(h()).bailed()]).toEqual([true, [], true, 1]);
 });
 
 test("a residual beforeinput after Cmd+K at a caret is swallowed", () => {
@@ -443,7 +444,7 @@ test("Cmd+K cancelled over a range changes nothing and counts a bail", () => {
   start(d, asking(() => null));
   select(1, 6);
   // It used to count nothing.
-  expect([cmdK().defaultPrevented, h().getDoc() === d, h().selectionOffsets(), h().bailed()]).toEqual([true, true, { from: 1, to: 6 }, 1]);
+  expect([cmdK().defaultPrevented, h().getDoc() === d, h().selectionOffsets(), probe(h()).bailed()]).toEqual([true, true, { from: 1, to: 6 }, 1]);
 });
 
 test("Cmd+K with an empty answer removes the link, and the prompt shows the range's URL", () => {
@@ -452,7 +453,7 @@ test("Cmd+K with an empty answer removes the link, and the prompt shows the rang
   select(1, 6);
   h().run(setMark(defaultMarks.link, "https://x"));
   cmdK();
-  expect([asked, attributesAt(h().getDoc(), 1)["link"], h().selectionOffsets(), h().bailed()]).toEqual([["https://x"], undefined, { from: 1, to: 6 }, 0]);
+  expect([asked, attributesAt(h().getDoc(), 1)["link"], h().selectionOffsets(), probe(h()).bailed()]).toEqual([["https://x"], undefined, { from: 1, to: 6 }, 0]);
 });
 
 test("Cmd+K shows the range's URL only when every position of it carries that one URL", () => {
@@ -489,7 +490,7 @@ test("Shift+Cmd+K and Alt+Cmd+K over a range are not claimed, not prevented, and
     root.dispatchEvent(e);
     return e.defaultPrevented;
   };
-  expect([press({ shiftKey: true }), press({ altKey: true }), asked, h().getDoc() === d, h().bailed()]).toEqual([false, false, 0, true, 0]);
+  expect([press({ shiftKey: true }), press({ altKey: true }), asked, h().getDoc() === d, probe(h()).bailed()]).toEqual([false, false, 0, true, 0]);
 });
 
 test("Cmd+K during a composition is not claimed and not prevented", () => {
@@ -499,7 +500,7 @@ test("Cmd+K during a composition is not claimed and not prevented", () => {
   select(1, 6);
   const e = new KeyboardEvent("keydown", { key: "k", metaKey: true, isComposing: true, cancelable: true, bubbles: true });
   root.dispatchEvent(e);
-  expect([e.defaultPrevented, asked, h().getDoc() === d, h().bailed()]).toEqual([false, 0, true, 0]);
+  expect([e.defaultPrevented, asked, h().getDoc() === d, probe(h()).bailed()]).toEqual([false, 0, true, 0]);
 });
 
 test("Cmd+K over a selected island asks nothing and counts a bail", () => {
@@ -508,7 +509,7 @@ test("Cmd+K over a selected island asks nothing and counts a bail", () => {
   start(doc(marker(P, "paragraph"), text(pid("p", 1), "p"), figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph")))), asking(() => { asked++; return "https://x"; }));
   select(2, 3);
   // It used to ask, then link nothing and count nothing.
-  expect([cmdK().defaultPrevented, asked, attributesAt(h().getDoc(), 2)["link"], h().bailed()]).toEqual([true, 0, undefined, 1]);
+  expect([cmdK().defaultPrevented, asked, attributesAt(h().getDoc(), 2)["link"], probe(h()).bailed()]).toEqual([true, 0, undefined, 1]);
 });
 
 // ── ArrowLeft at the start of a list item ──
@@ -560,7 +561,7 @@ test("ArrowLeft at the start of a list item adds no undo step and counts no bail
   root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "x", cancelable: true, bubbles: true }));
   select(8);
   left();
-  expect([h().selectionOffsets(), h().bailed()]).toEqual([{ from: 7, to: 7 }, 0]);
+  expect([h().selectionOffsets(), probe(h()).bailed()]).toEqual([{ from: 7, to: 7 }, 0]);
   h().undo();
   expect(shape()).toEqual(shape(mixed()));
 });

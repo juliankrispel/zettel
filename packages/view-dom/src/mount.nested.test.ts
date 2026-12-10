@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import { doc, marker, text, pid, materialize, sumTree, type Doc } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -116,7 +117,7 @@ test("type inside a nested item: char lands in item 2 only, other items unchange
   expect(r.startContainer.textContent).toBe("bXbb");
   expect(r.startOffset).toBe(2); // between the inserted 'X' and the second 'b'
 
-  expect(handle.escapes()).toBe(0); // no browser mutation slipped past preventDefault
+  expect(probe(handle).escapes()).toBe(0); // no browser mutation slipped past preventDefault
 });
 
 test("reconcile bounded: the insert reaches every block's BlockNode (arrayStore's known over-approximation, see the file-header FINDING), but the untouched <li> DOM elements are reference-stable, and nothing is removed", () => {
@@ -133,8 +134,8 @@ test("reconcile bounded: the insert reaches every block's BlockNode (arrayStore'
   // non-vacuity behavior for arrayStore -- NOT the sumTree-backed touched===1
   // one would predict for a locality-aware store. Recorded here
   // rather than papered over.
-  expect(handle.touched()).toBe(4);
-  expect(handle.removed()).toBe(0); // no element structurally left the tree
+  expect(probe(handle).touched()).toBe(4);
+  expect(probe(handle).removed()).toBe(0); // no element structurally left the tree
 
   // The signal that actually proves reconcile did NOT rebuild every item:
   // the two untouched <li> elements kept their DOM identity across the edit
@@ -169,7 +170,7 @@ test("caret in an empty item: typing lands the char in that item, <br> filler is
   expect(r.startContainer.textContent).toBe("Q");
   expect(r.startOffset).toBe(1); // right after the inserted char
 
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("backspace within an item stays within the item: only that item's text shortens, sibling items are unaffected and reference-stable, caret stays inside", () => {
@@ -202,7 +203,7 @@ test("backspace within an item stays within the item: only that item's text shor
   expect(r.startContainer.textContent).toBe("bb");
   expect(r.startOffset).toBe(0); // caret sits where the deleted 'b' was
 
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 // MEASUREMENT: the tests above use
@@ -315,8 +316,8 @@ test("MEASUREMENT -- nested sumTree locality: touched()/removed() for two sequen
   // records descendants as it builds them, so item 0 and item 2 are skipped on this edit exactly as
   // they are on the next one. The cold/warm gap this test was written to measure has closed; both
   // halves are kept because the EQUALITY is now the thing worth guarding.
-  expect(handle.touched()).toBe(2); // container wrapper + item 1 -- the O(dirty) number, cold
-  expect(handle.removed()).toBe(0);
+  expect(probe(handle).touched()).toBe(2); // container wrapper + item 1 -- the O(dirty) number, cold
+  expect(probe(handle).removed()).toBe(0);
   // Their DOM elements survive by reference, as they always did -- but now they are not even
   // revisited, which is the stronger claim the warm half below has always made.
   expect(ulAfter1.children[0]).toBe(item0AtMount);
@@ -335,12 +336,12 @@ test("MEASUREMENT -- nested sumTree locality: touched()/removed() for two sequen
   expect(ulAfter2.children[1]!.textContent).toBe("BBBb" + "b".repeat(57)); // a second char deleted
   expect(materialize(handle.getDoc())).toContain("BBBb" + "b".repeat(57));
 
-  expect(handle.touched()).toBe(2); // warm cache: the SAME number as cold, above
-  expect(handle.removed()).toBe(0);
+  expect(probe(handle).touched()).toBe(2); // warm cache: the SAME number as cold, above
+  expect(probe(handle).removed()).toBe(0);
   // Reconcile genuinely skipped item 0/item 2 -- as it also did on edit 1 since Gate 1d. Kept as a
   // pair: if the cold number ever drifts above this one again, the nodeMap recording regressed.
   expect(ulAfter2.children[0]).toBe(item0AfterEdit1);
   expect(ulAfter2.children[2]).toBe(item2AfterEdit1);
 
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });

@@ -4,6 +4,7 @@
 // throw, and a selection across blocks deletes all it covers, an island included. And the start: a
 // synthesized Backspace there deletes nothing.
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import {
   doc, marker, text, pid, island, spliceAt, tx, apply, positionCount, materialize,
   type Doc,
@@ -44,7 +45,7 @@ const caretAtEndOf = (el: Element): void => {
 const liveCaretOffset = (h: MountHandle): number => {
   const s = window.getSelection();
   if (!s || s.anchorNode === null) throw new Error("no live selection");
-  return h.debugResolveDomPoint(s.anchorNode, s.anchorOffset);
+  return probe(h).debugResolveDomPoint(s.anchorNode, s.anchorOffset);
 };
 
 test("a caret at the doc end follows the model to the new doc end after a peer's append", () => {
@@ -68,7 +69,7 @@ test("a caret at the doc end follows the model to the new doc end after a peer's
 test("an offset no drawn block reaches stays a loud throw rather than a silent clamp", () => {
   handle = mount(root, bodyOnly, { peer: "user" });
   caretAtEndOf(root.querySelector("p")!);
-  const snap = handle.debugSnapshotCaretAsAnchor();
+  const snap = probe(handle).debugSnapshotCaretAsAnchor();
   expect(snap).not.toBeNull();
 
   // A doc the mount has NOT rendered: the doc-end anchor resolves to 12; the rendered map still
@@ -79,7 +80,7 @@ test("an offset no drawn block reaches stays a loud throw rather than a silent c
     spliceAt(d, positionCount(d), 0, [text(pid("peer", 0), " there")]),
   ));
 
-  expect(() => handle!.debugRestoreCaretFromAnchor(snap!, ahead)).toThrow(/offset 12 maps to no block/);
+  expect(() => probe(handle!).debugRestoreCaretFromAnchor(snap!, ahead)).toThrow(/offset 12 maps to no block/);
 });
 
 test("with no selection, insertText lands at the doc end", () => {
@@ -119,7 +120,7 @@ test("a Backspace with no target range at the document's start deletes nothing",
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "world"),
   );
   handle = mount(root, d);
-  handle.debugWriteSelection({ lo: 1, hi: 1 });
+  probe(handle).debugWriteSelection({ lo: 1, hi: 1 });
   root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
   expect(handle.getDoc()).toBe(d);
 });

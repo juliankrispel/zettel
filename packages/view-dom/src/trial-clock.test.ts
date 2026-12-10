@@ -5,6 +5,7 @@
 // test sets up registers the engine already stamped, so a trial at clock 0 would lose to them and
 // plan against a document the commit never produces.
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { probe } from "./testing.js";
 import {
   apply, doc, highClock, marker, materialize, offsetOf, pid, text, tx,
   type MarkChange, type Op,
@@ -109,16 +110,16 @@ test("indenting two items in one batch sees the first item's move, though that i
 
   // Tab then Shift+Tab on "b" alone: "b" is back where it was, but its parent register now holds
   // the outdent's clocked stamp.
-  handle.debugWriteSelection({ lo: bText + 1, hi: bText + 1 });
+  probe(handle).debugWriteSelection({ lo: bText + 1, hi: bText + 1 });
   fireTab();
   expect(forestShape(handle.getDoc())).not.toBe(flat);
-  handle.debugWriteSelection({ lo: offsetOf(handle.getDoc(), pid("s", 4))! + 1, hi: offsetOf(handle.getDoc(), pid("s", 4))! + 1 });
+  probe(handle).debugWriteSelection({ lo: offsetOf(handle.getDoc(), pid("s", 4))! + 1, hi: offsetOf(handle.getDoc(), pid("s", 4))! + 1 });
   fireTab(true);
   expect(forestShape(handle.getDoc())).toBe(flat);
   expect(highClock(handle.getDoc())).toBeGreaterThan(1);
 
   // Select "b" through "c" and Tab once: both become children of "a", as siblings.
-  handle.debugWriteSelection({ lo: offsetOf(handle.getDoc(), pid("s", 4))!, hi: offsetOf(handle.getDoc(), pid("s", 6))! + 1 });
+  probe(handle).debugWriteSelection({ lo: offsetOf(handle.getDoc(), pid("s", 4))!, hi: offsetOf(handle.getDoc(), pid("s", 6))! + 1 });
   fireTab();
   expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "a"\n      list\n        list-item "b"\n        list-item "c"');
 });

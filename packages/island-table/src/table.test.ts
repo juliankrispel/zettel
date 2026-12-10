@@ -6,6 +6,7 @@ import {
 } from "@zettel/model";
 import { islandSlotDocs, type BlockNode, type IslandNode } from "@zettel/projection";
 import { render, type MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { invert, mount, project } from "@zettel/test-islands/bound";
 import { kitDefinitions } from "@zettel/test-islands";
 import { addColumn, addRow, cellKey, removeColumn, removeRow, table, tableIsland } from "./index.js";
@@ -202,7 +203,7 @@ test("rows and columns are table-axis markers, and work under a schema with no p
   expect(rowsOf(back)).toEqual(rowsOf(h.getDoc()));
   expect(ids(liveBlockIds(slotOf(back, "columns")))).toEqual(["c:1", "c:2", "c:3", "a:11"]);
   expect(shape(render(project(back, undefined, { schema: lines }), { views: islands }).root)).toEqual([4, 4, 4]);
-  expect(h.escapes()).toBe(0);
+  expect(probe(h).escapes()).toBe(0);
 });
 
 test("fromHtml places each cell at its grid position, a spanning cell at its top-left, and claims only a table with a cell", () => {

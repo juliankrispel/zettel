@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { probe } from "./testing.js";
 import {
   doc, marker, text, island, pid, materialize, positionCount, docAtPath, applyOp, spliceAt,
   apply, tx, setIslandAttr, type Doc,
@@ -106,7 +107,7 @@ test("an image figure with no persisted caption slot exposes an empty editable c
 
   expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toContain("A useful caption");
   expect(root.querySelector("figcaption")?.textContent).toContain("A useful caption");
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("a figure whose caption is not stored: empty region without a mount; one empty block under a mount; typing creates the caption", () => {
@@ -177,7 +178,7 @@ test.each(["Backspace", "Delete"])("clicking an image figure's media selects it 
 
   expect(root.querySelector("figure")).toBeNull();
   expect(positionCount(handle.getDoc())).toBe(1);
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 test("pointerdown owns the figure selection and Cmd+Down places a caret after a final figure", () => {
@@ -244,7 +245,7 @@ test("a beforeinput insertText in the <figcaption> lifts a path-scoped splice on
   expect(positionCount(handle.getDoc())).toBe(topBefore);
 
   // (d) no browser mutation slipped past preventDefault
-  expect(handle.escapes()).toBe(0);
+  expect(probe(handle).escapes()).toBe(0);
 });
 
 const widthOf = (d: Doc): string => {

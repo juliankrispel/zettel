@@ -3,6 +3,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "@zettel/view-dom";
+import { probe } from "@zettel/view-dom/testing";
 import { toggleList } from "./index.js";
 
 // Id-agnostic structural dump of the projected forest: blockType + own text,
@@ -239,7 +240,7 @@ test("Backspace-merge of an item that OWNS a child sub-list reparents the child 
   fireTab(); // Tab "kid" under "two" -> "two" owns a sub-list
 
   const before = materialize(handle.getDoc());
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   items = root.querySelectorAll("li");
   const twoLi = [...items].find((li) => li.firstChild && li.firstChild.textContent === "two")!;
@@ -248,7 +249,7 @@ test("Backspace-merge of an item that OWNS a child sub-list reparents the child 
 
   expect(e.defaultPrevented).toBe(true); // controlled (structural)
   expect(materialize(handle.getDoc())).not.toBe(before); // doc CHANGED (merge, not a no-op)
-  expect(handle.bailed()).toBe(bailedBefore); // no bail -- the reparent path handled it
+  expect(probe(handle).bailed()).toBe(bailedBefore); // no bail -- the reparent path handled it
   expect(forestShape(handle.getDoc())).toBe(
     'root\n  list\n    list-item "onetwo"\n      list\n        list-item "kid"'
   );
@@ -409,7 +410,7 @@ test("Backspace-merge of an item that OWNS a child PARAGRAPH reparents the parag
   );
 
   const before = materialize(handle.getDoc());
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
 
   const items = root.querySelectorAll("li");
   expect(items).toHaveLength(2);
@@ -420,7 +421,7 @@ test("Backspace-merge of an item that OWNS a child PARAGRAPH reparents the parag
 
   expect(e.defaultPrevented).toBe(true); // controlled (structural)
   expect(materialize(handle.getDoc())).not.toBe(before); // doc CHANGED (merge, not a no-op)
-  expect(handle.bailed()).toBe(bailedBefore); // no bail -- the reparent path handled it
+  expect(probe(handle).bailed()).toBe(bailedBefore); // no bail -- the reparent path handled it
   expect(forestShape(handle.getDoc())).toBe(
     'root\n  list\n    list-item "onetwo"\n      paragraph "kid"'
   );
@@ -613,11 +614,11 @@ test("Pathological host bail (retained no-op): merge host is a paragraph, can't 
     marker(pid("a", 31), "list-item", {}, pid("a", 30)), text(pid("a", 32), "bee"),
   ));
   const before = materialize(handle.getDoc());
-  const bailedBefore = handle.bailed();
+  const bailedBefore = probe(handle).bailed();
   const twoLi = [...root.querySelectorAll("li")].find((el) => el.firstChild && el.firstChild.textContent === "two")!;
   selectIn(twoLi, 0);
   const e = fireBackspace();
   expect(e.defaultPrevented).toBe(true); // controlled
   expect(materialize(handle.getDoc())).toBe(before); // no-op: host (paragraph "p") can't contain the "bee" sub-list
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
 });
