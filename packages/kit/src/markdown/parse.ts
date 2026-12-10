@@ -273,8 +273,12 @@ const FENCE_RE = /^```(.*)$/;
 const QUOTE_RE = /^>\s?(.*)$/;
 // Deliberately block-only for the first image slice. Inline images would make a text cursor
 // carry a replaced element through every editing and selection seam; a standalone image is an
-// opaque figure island instead.
-const IMAGE_RE = /^!\[([^\]]*)\]\((assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))\)$/;
+// opaque figure island instead. Its source is any run with no whitespace and no parenthesis; the
+// export (from-doc.ts) writes an image only when `isImageSrc` holds, so what it writes reads back.
+const IMAGE_SRC = String.raw`[^\s()]+`;
+const IMAGE_RE = new RegExp(String.raw`^!\[([^\]]*)\]\((${IMAGE_SRC})\)$`);
+const IMAGE_SRC_RE = new RegExp(`^${IMAGE_SRC}$`);
+export const isImageSrc = (src: string): boolean => IMAGE_SRC_RE.test(src);
 
 // FIX ROUND 2 (review amendment): the parser's line-start dispatch table, exported as DATA
 // instead of living only in the shape of the `if`s below. Each `test` calls the SAME regex
@@ -299,7 +303,7 @@ export interface BlockStartConstruct {
 }
 
 export const BLOCK_START_CONSTRUCTS: readonly BlockStartConstruct[] = [
-  { name: "image", test: (line) => IMAGE_RE.test(line), probe: `![alt](assets/${"a".repeat(64)}.png)` },
+  { name: "image", test: (line) => IMAGE_RE.test(line), probe: "![alt](x.png)" },
   { name: "fence", test: (line) => FENCE_RE.test(line), probe: "```ts" },
   { name: "heading", test: (line) => HEADING_RE.test(line), probe: "# heading" },
   { name: "blockquote", test: (line) => QUOTE_RE.test(line), probe: "> quote" },

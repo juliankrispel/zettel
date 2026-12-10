@@ -227,7 +227,8 @@ const arbBlock: fc.Arbitrary<Block> = fc.oneof(
     arbitrary: fc.record({
       kind: fc.constant("image" as const),
       alt: arbLeaf(PROSE_CHARS.filter((c) => c !== "]"), 0, 20),
-      src: fc.constant(`assets/${"a".repeat(64)}.png`),
+      // Any source with no whitespace and no parenthesis (parse.ts's image grammar).
+      src: arbLeaf([...PROSE_CHARS, "/", ":", "!", "\\"].filter((c) => !/[\s()]/.test(c)), 1, 20),
     }),
   },
   {

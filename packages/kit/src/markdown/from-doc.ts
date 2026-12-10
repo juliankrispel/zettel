@@ -7,6 +7,7 @@
 // The prose still exports; what could not come is SAID. (G-11.)
 import { attrFits, project, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type BlockNode, type ChildNode as ProjChild, type Doc, type MarkDef, type Schema, type SkipSink } from "@zettel/editor";
 import { serialize } from "./serialize.js";
+import { isImageSrc } from "./parse.js";
 
 // The projection's index re-exports TextNode/BlockNode/IslandNode but not the InlineNode
 // union itself; deriving it from BlockNode keeps this honest to whatever `inline` holds
@@ -217,8 +218,8 @@ const blocksOf = (nodes: readonly ProjChild[], cx: Cx): Block[] => {
     // A shadow container carries no record position (no marker, no offsets), so none of the
     // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
     if (b.kind === "shadow") { out.push(listOf(b, cx)); continue; }
-    // A figure exports as an image only when its source has the one shape markdown import
-    // (parse.ts IMAGE_RE) accepts. Any other source is skipped and reported, not written as
+    // A figure exports as an image only when its source has the shape markdown import accepts
+    // (parse.ts's isImageSrc). Any other source is skipped and reported, not written as
     // something import cannot read. (The alt text is written unescaped, so an alt holding `]`
     // or a newline still does not read back.)
     const image = b.inline.length === 1 && b.inline[0]?.kind === "island" && b.inline[0].islandType === "figure"
@@ -226,7 +227,7 @@ const blocksOf = (nodes: readonly ProjChild[], cx: Cx): Block[] => {
       : null;
     const props = image?.props;
     const src = typeof props?.["src"] === "string" ? props["src"] : null;
-    if (b.blockType === "paragraph" && src !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(src)) {
+    if (b.blockType === "paragraph" && src !== null && isImageSrc(src)) {
       out.push({ kind: "image", src, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
       continue;
     }

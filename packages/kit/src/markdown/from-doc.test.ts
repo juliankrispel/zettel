@@ -11,6 +11,7 @@ import { doc, marker, text, pid, applyOp, island, inlineObject, createSchema, de
 import { addMark, fromDoc } from "@zettel/test-islands/bound";
 import { kitDefinitions } from "@zettel/test-islands";
 import { serialize } from "./serialize.js";
+import { parseMarkdown } from "./parse.js";
 import { markdownWriter, toMarkdown } from "./from-doc.js";
 
 const collect = (d: Parameters<typeof fromDoc>[0]) => {
@@ -125,7 +126,18 @@ test("a figure with no src is skipped, not exported", () => {
   expect(skips.map((s) => s.code)).toEqual(["island-not-exportable"]);
 });
 
-test.each(["https://example.test/x.png", "assets/abc.png", "x.pdf", "x y.png", "a)b", "x)\n\n# Heading"])(
+// Any source with no whitespace and no parenthesis is an image both ways: written as `![alt](src)`
+// and read back as the same image.
+test.each(["https://example.test/x.png", "assets/abc.png", "x.pdf", "/img/a.gif"])(
+  "a figure with source %j exports as a markdown image that reads back as the same image",
+  (src) => {
+    const { blocks, skips, md } = collect(figureDoc({ src, alt: "a" }));
+    expect([blocks, md, skips]).toEqual([[{ kind: "image", src, alt: "a" }], `![a](${src})\n`, []]);
+    expect(parseMarkdown(md)).toEqual([{ kind: "image", src, alt: "a" }]);
+  },
+);
+
+test.each(["x y.png", "a)b", "a(b", "x)\n\n# Heading", ""])(
   "a figure whose source import cannot read back (%j) is skipped, not exported",
   (src) => {
     const { blocks, skips } = collect(figureDoc({ src, alt: "a" }));
