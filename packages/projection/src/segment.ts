@@ -286,7 +286,8 @@ export const buildForestFromCorrectedParents = (
     const base = n.unknown === true ? { ...core, unknown: true as const } : core;
     return n.attrs === undefined ? base : { ...base, attrs: n.attrs };
   };
-  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf, schema) };
+  const liveType = new Map(blocks.map((b) => [key(b.id), b.blockType]));
+  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), (k) => liveType.get(k), deadTypeOf, schema) };
 };
 
 // Resolves the RAW markerType of a marker that is not among the live blocks — i.e. a
@@ -308,16 +309,17 @@ export type DeadTypeResolver = (id: PositionId) => string | undefined;
 //     `resolveParent`, whose per-block locality the projector's cycle valve depends on. Adding
 //     or removing a root block is a STRUCTURAL change, which already forces a full
 //     forest rebuild in the incremental projector, so the grouping cannot go stale.
+//
+// `liveTypeOf` answers a live block's type by key (undefined for a block not live).
 export const encloseRootInvalid = (
   roots: readonly { node: BlockNode; ab: AssembledBlock }[],
-  blocks: readonly AssembledBlock[],
+  liveTypeOf: (key: string) => string | undefined,
   deadTypeOf: DeadTypeResolver | undefined,
   schema: Schema,
 ): ChildNode[] => {
-  const liveType = new Map(blocks.map((b) => [key(b.id), b.blockType]));
   const groupKey = (ab: AssembledBlock): string => (ab.parent === undefined ? "$none" : key(ab.parent));
   const declaredParentType = (ab: AssembledBlock): string | undefined =>
-    ab.parent === undefined ? undefined : liveType.get(key(ab.parent)) ?? deadTypeOf?.(ab.parent);
+    ab.parent === undefined ? undefined : liveTypeOf(key(ab.parent)) ?? deadTypeOf?.(ab.parent);
 
   // The enclosure predicate is "a container is KNOWN for this block", not merely "root
   // cannot contain it". The schema's root row is a declared vocabulary, not a census:

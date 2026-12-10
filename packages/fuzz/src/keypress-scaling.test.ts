@@ -6,8 +6,8 @@
 // counters, never wall time, so a regression cannot hide
 // behind a fast machine.
 import { expect, test } from "vitest";
-import { pid, text, apply, tx, spliceAt, type Doc } from "@zettel/model";
-import { projector } from "@zettel/test-islands/bound";
+import { pid, text, apply, tx, spliceAt, type Doc, type Schema } from "@zettel/model";
+import { kitSchema, projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord, agedRecordBlockOffset } from "./aged-record.js";
 
 const meta = { origin: "t", peer: "a" } as const;
@@ -66,21 +66,13 @@ test("a BACKSPACE keystroke recomputes O(1) chunks and blocks, independent of re
   }
 });
 
-// THE DISCLOSED GAP (a recompute-from-scratch path must name its
-// known clients, not hide behind "no realistic op reaches here"). Every existing pass-4 regression
-// (projection-incremental.test.ts) fixes its ROOT COUNT at 1–2 via a nested list/list-item chain —
-// proof that `forestVisits()` is O(dirty+depth) THERE says nothing about a flat document, where
-// every block is a projection-tree root (see packages/projection/src/projector.ts's
-// `buildForestIncremental`: `rootKeys.map(buildNode)` visits every root every pass, dirty or not —
-// the route-B skip only prunes RECURSION into a clean root's children, it does not skip the root
-// visit itself). `buildAgedRecord` is exactly that flat shape — real prose with no lists/quotes,
-// e.g. thesis.zettel — so this is not a contrived worst case, it is the common one.
-//
-// This test does not assert the O(dirty+depth) bound (it does not hold here); it PINS the actual
-// O(roots) ceiling so a future regression that makes traversal worse (e.g. visiting the same root
-// more than once, or recursing into a clean root's children) goes red, and so a future fix that
-// closes the gap has a red/green target to flip rather than an unexamined assumption.
-test("KNOWN GAP: forest traversal on a flat (unindented) record is O(blocks), not O(dirty+depth)", () => {
+// On a flat document every block is a projection-tree root. Every existing pass-4 regression
+// (projection-incremental.test.ts) fixes its root count at 1–2 via a nested list/list-item chain,
+// so it says nothing about this shape, which `buildAgedRecord` is: real prose with no lists or
+// quotes, the common case. On a text pass the projector carries last pass's root list forward and
+// rebuilds only the root holding the edit, so it visits that root's chain and no other root.
+// (Until 2026-12 this was a KNOWN GAP pinned at `forestVisits() === n`.)
+test("forest traversal on a flat (unindented) record visits the edited block only, at every size", () => {
   for (const n of SIZES) {
     const p = projector();
     let d = buildAgedRecord(n);
@@ -90,9 +82,25 @@ test("KNOWN GAP: forest traversal on a flat (unindented) record is O(blocks), no
     p.project(d);
 
     expect(p.lastStructureDirty()).toBe(false);
-    expect(p.forestNodeAllocs(), "the deep allocation cost DOES stay O(dirty) — only the visit count is O(blocks)").toBe(1);
-    // Root-visit ceiling: exactly one buildNode call per root block (every root is visited once,
-    // none recursed into further since these blocks are childless) — never more.
-    expect(p.forestVisits(), `n=${n}: every root block is visited once per keystroke`).toBe(n);
+    expect(p.forestNodeAllocs()).toBe(1);
+    expect(p.forestVisits(), `n=${n}: the edited root's chain, depth 0`).toBe(1);
+  }
+});
+
+// Root enclosure (shadow containers for blocks root cannot hold) asks the schema, per root, whether
+// root can contain it. On a text pass no block's type or parent changes and no block comes or
+// goes, so the grouping is last pass's and the schema is not asked at all.
+test("a text keystroke asks the schema nothing about containment, at every size", () => {
+  for (const n of SIZES) {
+    let asked = 0;
+    const counting: Schema = { ...kitSchema, canContain: (parent, child) => { asked++; return kitSchema.canContain(parent, child); } };
+    const p = projector(counting);
+    let d = buildAgedRecord(n);
+    p.project(d);
+    asked = 0;
+    d = backspace(d, agedRecordBlockOffset(n >> 1) + 1);
+    p.project(d);
+    expect(p.lastStructureDirty()).toBe(false);
+    expect(asked, `n=${n}`).toBe(0);
   }
 });
