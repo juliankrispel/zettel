@@ -1981,6 +1981,21 @@ export const mount = (
       pendingPasteHtml = undefined;
       return html;
     };
+    // Whether the live caret is in a block that holds no line break: resolved as
+    // `flushComposition` resolves it, from the DOM node, never from an offset, which a composition
+    // has moved past the model. A caret it cannot resolve is not known to be in one.
+    const caretInProse = (): boolean => {
+      const sel = readSelectionRange();
+      if (sel === null) return false;
+      let markerId: PositionId;
+      try {
+        markerId = findBlock(map, sel.startContainer).entry.markerId;
+      } catch {
+        return false;
+      }
+      const type = infoForMarker(markerId)?.type;
+      return type !== undefined && schema.block(type)?.multiline !== true;
+    };
 
     const onInput = (e: InputEvent): void => {
       if (isViewOwnedEvent(e.target)) return;
@@ -2048,13 +2063,21 @@ export const mount = (
       // key it really was.
       const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
       plainEnterPending = false;
-      // An Enter while a composition is open, with commands to ask: the DOM is ahead of the model,
-      // so the composed text is committed first and the composition ends, and everything below
-      // reads the document after it. Declined, the model is still behind and the composition
-      // stays open: no command is asked. Unasked (no commands, or core alone) nothing is
-      // flushed, as before.
+      // An Enter while a composition is open, that will split or take a line (Enter anywhere,
+      // Shift+Enter in a block declared multiline), with commands bound or not: the DOM is ahead
+      // of the model, so the composed text is committed first and the composition ends, and
+      // everything below reads the document after it. Declined, the model is still behind: the
+      // Enter is refused, as the `!intent` and no-plan arms below refuse, since a split planned
+      // on that model, or the browser's own, loses the composed text at the next reconcile; the
+      // composition stays open for compositionend. A Shift+Enter the surface refuses anyway
+      // commits nothing and leaves the composition open.
       const enterKey = inputType === "insertParagraph" ? "Enter" : inputType === "insertLineBreak" ? "Shift-Enter" : undefined;
-      const flushed = enterKey !== undefined && gate.composing() && boundTo(enterKey).length > 0 && flushComposition();
+      const flushes = enterKey !== undefined && gate.composing() && (enterKey === "Enter" || !caretInProse());
+      const flushed = flushes && flushComposition();
+      if (flushes && !flushed) {
+        e.preventDefault();
+        return;
+      }
       if (flushed) endComposition();
       const doc = ctx.getDoc();
       // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
@@ -2193,8 +2216,8 @@ export const mount = (
       // where intentOf made it a newline, as `Enter` or (insertLineBreak) `Shift-Enter`. What an
       // Enter there means beyond a newline (leaving the block, say) is a command's to decide;
       // unclaimed, the newline lands. Enter asks during a composition too, once the flush above
-      // has brought the model level with the DOM and ended it; while it is still open (the flush
-      // declined) nothing asks. Typed text asks its `text:` keymap only outside a composition
+      // has brought the model level with the DOM and ended it (a declined flush refused the Enter
+      // above). Typed text asks its `text:` keymap only outside a composition
       // (the DOM is then ahead of the model). No second signal follows a beforeinput, so a claim
       // leaves the next keystroke alone.
       const line = multiline && intent.kind === "replace" && intent.text === "\n" ? enterKey : undefined;
@@ -2613,12 +2636,12 @@ export const mount = (
       flushComposition();
       endComposition();
     };
-    // Commits the composed text, for compositionend and for an Enter that asks its commands while
-    // a composition is open (onInput), so they read a model that holds it. True when the model
-    // and the DOM now agree (committed, or nothing to commit); false when it declined, and the
-    // model is still behind the DOM. It never ends the composition: compositionend always does,
-    // the Enter only on true, so a declined Enter leaves the composition, and the evidence
-    // gathered for it, to compositionend.
+    // Commits the composed text, for compositionend and for an Enter that will split or take a
+    // line while a composition is open (onInput), so it lands on a model that holds the text. True
+    // when the model and the DOM now agree (committed, or nothing to commit); false when it
+    // declined, and the model is still behind the DOM. It never ends the composition:
+    // compositionend always does, the Enter only on true, so a declined (and refused) Enter
+    // leaves the composition, and the evidence gathered for it, to compositionend.
     const flushComposition = (): boolean => {
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),

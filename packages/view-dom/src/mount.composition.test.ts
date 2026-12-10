@@ -346,6 +346,61 @@ test("an Enter whose composition flush declines asks no command and leaves the c
   expect([first, [calls, handle.compositionState?.composing()]]).toEqual([[0, true], [0, true]]);
 });
 
+// The same declined flush, in core with no keys: the model is behind the DOM, so the Enter is
+// refused (prevented, nothing planned) rather than split on the stale model, and the composition
+// stays open for compositionend. (Before, core split "one" at the DOM's offset.)
+test("an Enter whose composition flush declines is refused: prevented, the document unchanged, the composition open", () => {
+  handle = mount(root, twoParas(), { peer: "v", keys: [] });
+  const before = materialize(handle.getDoc());
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p1.firstChild!.textContent = "twoX";
+  putCaret(p0.firstChild!, 3);
+  const e = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
+  p0.dispatchEvent(e);
+  expect([e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()]).toEqual([true, before, true]);
+});
+
+// Core with no keys, an Enter while a composition is open: the composed text is committed first,
+// then the block splits after it -- mid-block and at the block's end. The later compositionend
+// changes nothing.
+for (const [where, at, composed, after] of [
+  ["mid-block", 1, "hあi", " hあ i"],
+  ["at the block's end", 2, "hiあ", " hiあ "],
+] as const) {
+  test(`core with no keys: Enter mid-composition ${where} keeps the composed text and splits after it`, () => {
+    handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi")), { peer: "v", keys: [] });
+    const para = root.querySelector("p")!;
+    putCaret(para.firstChild!, at);
+    para.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    para.firstChild!.textContent = composed;
+    putCaret(para.firstChild!, at + 1);
+    const e = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
+    para.dispatchEvent(e);
+    const during = [e.defaultPrevented, materialize(handle.getDoc()), handle.compositionState?.composing()];
+    para.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
+    expect([during, materialize(handle.getDoc())]).toEqual([[true, after, false], after]);
+  });
+}
+
+// A Shift+Enter the surface refuses (a paragraph holds no line break) commits nothing and leaves
+// the composition open, even with a command bound to Shift-Enter; compositionend then commits.
+test("Shift+Enter in a paragraph mid-composition neither commits nor ends the composition, nor asks Shift-Enter", () => {
+  let calls = 0;
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi")), { peer: "v", keys: [keymap({ "Shift-Enter": [() => { calls++; return {}; }] })] });
+  const para = root.querySelector("p")!;
+  putCaret(para.firstChild!, 1);
+  para.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  para.firstChild!.textContent = "hあi";
+  putCaret(para.firstChild!, 2);
+  const e = new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true, bubbles: true });
+  para.dispatchEvent(e);
+  const during = [e.defaultPrevented, calls, materialize(handle.getDoc()), handle.compositionState?.composing()];
+  para.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
+  expect([during, materialize(handle.getDoc())]).toEqual([[true, 0, " hi", true], " hあi"]);
+});
+
 // A DUPLICATE compositionstart mid-composition must not wipe the cross-block accumulator. Some IMEs fire compositionstart TWICE inside one composition
 // (composition.test.ts's own "nested start() is idempotent" gate already documents and
 // tests this for the gate itself). `onCompositionStart` used to clear

@@ -453,6 +453,16 @@ test("'```abc' composing 'ts' after the backticks, then insertParagraph while it
   expect([during, after, shape(), skips]).toEqual(['code lang=ts "abc"', 'code lang=ts "abc"', 'paragraph "```tsabc"', []]);
 });
 
+// Core with no keys commits the composed text before the Enter too, and splits after it. (Once it
+// split at the stale offset and the composed text was lost: '```ab' and 'c'.)
+test("core with no keys: '```abc' composing 'ts' after the backticks, then insertParagraph while it is open: the composed text is kept and the block splits after it", () => {
+  composeThenEnter(para("```abc"), 3, "ts", { keys: [] });
+  input("insertParagraph");
+  const during = shape();
+  compositionEnd("ts");
+  expect([during, shape()]).toEqual(['paragraph "```ts"\nparagraph "abc"', 'paragraph "```ts"\nparagraph "abc"']);
+});
+
 test("Enter with a composition open in a list item commits the composed text, then makes another item", () => {
   const skips: string[] = [];
   composeThenEnter(doc(marker(L, "list"), ...block(I, "list-item", "ab", L)), 2, "c", { onSkip: (s) => skips.push(s.detail ?? s.code) });
