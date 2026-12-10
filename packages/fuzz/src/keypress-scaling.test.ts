@@ -6,7 +6,7 @@
 // counters, never wall time, so a regression cannot hide
 // behind a fast machine.
 import { expect, test } from "vitest";
-import { pid, text, marker, apply, tx, spliceAt, type Chunk, type Doc, type RunStore, type Schema } from "@zettel/model";
+import { pid, text, marker, apply, tx, spliceAt, turnInto, indent, type Chunk, type Doc, type RunStore, type Schema } from "@zettel/model";
 import { fallbackCollector } from "@zettel/model/testing";
 import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
 import { kitSchema, projector } from "@zettel/test-islands/bound";
@@ -158,6 +158,33 @@ for (const [name, edit] of Object.entries(STRUCTURAL_EDITS)) {
     same("forest nodes visited", (p) => p.forestVisits);
     same("corrected parents resolved", (p) => p.forestRecomputes);
     same("containment asks", (p) => p.asked);
+  });
+}
+
+// A mark on one block's marker (turnInto, indent) dirties that marker's chunk, found through last
+// pass's provenance; it used to place itself among every chunk of the store. Enter that takes the
+// next block as its child is a splice and an indent in one transaction.
+const MARKER_MARK_EDITS = {
+  turnInto: (d: Doc, mid: number) => apply(d, tx(meta, turnInto(d, d.store.positionIdAt(agedRecordBlockOffset(mid) - 1), "heading", pid("ti", 1_000_000_000)))),
+  "enter taking the next block": (d: Doc, mid: number) => {
+    const E = pid("enter", 1_000_000_000);
+    const next = d.store.positionIdAt(agedRecordBlockOffset(mid + 1) - 1);
+    const split = spliceAt(d, agedRecordBlockOffset(mid) + 10, 0, [marker(E, "list-item")]);
+    const after = apply(d, tx(meta, split));
+    return apply(d, tx(meta, split, indent(after, next, E, pid("in", 1_000_000_000))));
+  },
+} as const;
+
+for (const [name, edit] of Object.entries(MARKER_MARK_EDITS)) {
+  test(`${name}: no chunk walk, and the same chunk reads and block rebuilds at every size`, () => {
+    const passes = SIZES.map((n) => structuralPass(n, edit));
+    for (const [i, pass] of passes.entries()) {
+      expect(pass.reasons, `n=${SIZES[i]}`).toEqual([]);
+      expect(pass.yielded, `n=${SIZES[i]}: chunks yielded by the whole-document walk`).toBe(0);
+    }
+    expect(new Set(passes.map((p) => p.reads)).size, `chunk-content reads ${passes.map((p) => p.reads).join(",")}`).toBe(1);
+    expect(new Set(passes.map((p) => p.blockRecomputes)).size, `blocks rebuilt ${passes.map((p) => p.blockRecomputes).join(",")}`).toBe(1);
+    expect(new Set(passes.map((p) => p.forestVisits)).size, `forest nodes visited ${passes.map((p) => p.forestVisits).join(",")}`).toBe(1);
   });
 }
 

@@ -877,8 +877,8 @@ export const projector = (schema: Schema): Projector => {
     currentDeadTypeOf = deadMarkerTypeIn(doc);
     // Pass 1: the chunk list with live-offset bounds [lo, hi), O(chunks), built only for a pass
     // that needs every chunk: the version diff of an unverified store (and the cold walk it
-    // feeds), and mark-dirty for new mark ops. A verified successor with no new mark ops reads
-    // only its changed chunks (`chunkList` below).
+    // feeds), and mark-dirty for a new mark op over a range (an op on one block's marker finds
+    // its chunk without it). Any other pass reads only its changed chunks (`chunkList` below).
     type ChunkAt = { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number };
     let builtChunks: ChunkAt[] | undefined;
     const allChunks = (): ChunkAt[] => {
@@ -989,13 +989,23 @@ export const projector = (schema: Schema): Projector => {
     // are resolved directly (resolveAnchor is O(1) dispatch + a doc.store lookup, no
     // prebuilt index needed). Chunks are visited via `firstChunkIndexAfter`'s binary
     // search + a forward walk bounded by `e`, not a full linear scan — O(log chunks +
-    // overlapped) per op instead of O(chunks).
+    // overlapped) per op, after the O(chunks) list.
+    // An op on exactly one live marker (turnInto, indent) skips the list: the marker's chunk is
+    // its block's piece in last pass's provenance, when the store is last pass's or a verified
+    // successor and that chunk was not removed. A chunk the splice did not change still holds the
+    // marker; one it changed is already dirty, as is any chunk the marker moved to.
     const t0Mark = _t();
     const newOps = doc.markOps.slice(prevMarkOpCount);
+    const markerChunk = (s: number): ChunkId | undefined => {
+      const piece = provenanceOfBlock.get(blockKey(doc.store.positionIdAt(s)))?.find((p) => p.kind === "piece");
+      return removedIds === undefined || piece === undefined || removedIds.includes(piece.chunkId) ? undefined : piece.chunkId;
+    };
     for (const op of newOps) {
-      const chunks = allChunks();
       const s = resolveAnchor(doc, op.start);
       const e = resolveAnchor(doc, op.end);
+      const own = e === s + 1 ? markerChunk(s) : undefined;
+      if (own !== undefined) { dirty.add(own); continue; }
+      const chunks = allChunks();
       let i = firstChunkIndexAfter(chunks, s); // first chunk with hi > s
       while (i < chunks.length && chunks[i]!.lo < e) { // chunks sorted by lo: lo >= e means no further overlap
         dirty.add(chunks[i]!.id);
