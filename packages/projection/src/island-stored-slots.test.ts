@@ -31,7 +31,7 @@ describe.each(readers)("%s reads every island by its stored slots", (_name, read
 
     const uncaptioned = doc(marker(pid("p", 0), "paragraph"), island(FIG, "figure", {}, { media }));
     expect(Object.keys(figureOf(read(uncaptioned)).slots)).toEqual(["media"]);
-    const bare = doc(marker(pid("p", 0), "paragraph"), island(FIG, "figure", { asset: "x" }, {}));
+    const bare = doc(marker(pid("p", 0), "paragraph"), island(FIG, "figure", { src: "x" }, {}));
     expect(figureOf(read(bare)).slots).toEqual({});
   });
 });

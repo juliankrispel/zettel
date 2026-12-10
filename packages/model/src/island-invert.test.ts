@@ -64,11 +64,11 @@ test("an attribute of a nested island inside a cell slot inverts along its path 
 });
 
 // Grep-gate (pin 7): `invert` knows no island type, so transaction.ts's source must name NO island
-// TYPE string literal (table/figure/file and the test probe are the island types in this tree;
+// TYPE string literal (table/figure and the test probe are the island types in this tree;
 // any future type must not appear here either).
 test("grep-gate: transaction.ts contains no island TYPE literal — dispatch stays type-agnostic", () => {
   const src = readFileSync(new URL("./transaction.ts", import.meta.url), "utf8");
-  for (const islandType of ["table", "figure", "file", "test-probe"]) {
+  for (const islandType of ["table", "figure", "test-probe"]) {
     expect(src.includes(`"${islandType}"`), `transaction.ts must not name island type "${islandType}"`).toBe(false);
   }
 });

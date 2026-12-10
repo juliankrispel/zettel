@@ -3,7 +3,7 @@
 // makes, read with no editor on the page.
 import { test, expect, afterEach } from "vitest";
 import { table } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { fromMarkdown, kit } from "@zettel/kit";
 import { review } from "@zettel/review";
 import { createEditor, defineMark, fromHtml as coreFromHtml, toHtml as coreToHtml, serialize, view, type Doc, type Vocabulary } from "./index.js";
@@ -11,7 +11,7 @@ import { outline, doc, marker, text, island, inlineObject, pid } from "./testing
 
 // Read and written with the kit's vocabulary, review's (for the mention) and the island views
 // unless a test names another.
-const withIslands: Vocabulary = { ...kit, views: [...kit.views, ...review.views, table, figure, file], definitions: [...review.definitions] };
+const withIslands: Vocabulary = { ...kit, views: [...kit.views, ...review.views, table, figure], definitions: [...review.definitions] };
 const fromHtml = (html: string, vocabulary: Vocabulary = withIslands): Doc => coreFromHtml(html, vocabulary);
 const toHtml = (d: Doc): string => coreToHtml(d, withIslands);
 const shape = (d: Doc): string => outline(createEditor({ ...withIslands, doc: d }));
@@ -141,7 +141,7 @@ test("GAP: a table and a figure as they draw themselves, and a mention, do not c
     marker(pid("x", 6), "paragraph"), island(pid("x", 7), "figure", {}, { media: doc(), caption: cell("caption") }),
   );
   expect(shape(d)).toBe('paragraph "A {mention}"\nparagraph "{table}"\nparagraph "{figure}"');
-  // The mention comes back as its text; the figure (with no asset image) as its caption. The table
+  // The mention comes back as its text; the figure (with no image) as its caption. The table
   // comes back, but `toHtml` draws an island inside its host `<p>`, which an HTML parser closes
   // before the `<table>` and `<figure>`, so each brings an empty paragraph before and after it.
   expect(shape(fromHtml(toHtml(d)))).toBe('paragraph "A @ada"\nparagraph\nparagraph "{table}"\nparagraph\nparagraph "caption"\nparagraph');

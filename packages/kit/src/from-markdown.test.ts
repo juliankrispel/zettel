@@ -3,13 +3,13 @@
 // no editor on the page. Core's `fromHtml` is in packages/editor/src/from-html.test.ts.
 import { test, expect, afterEach } from "vitest";
 import { table } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { createEditor, fromHtml as coreFromHtml, toHtml as coreToHtml, type Doc, type Vocabulary } from "@zettel/editor";
 import { outline } from "@zettel/editor/testing";
 import { fromMarkdown, kit, toMarkdown } from "./index.js";
 
 // Read and written with the kit's vocabulary and the island views unless a test names another.
-const withIslands: Vocabulary = { ...kit, views: [...kit.views, table, figure, file] };
+const withIslands: Vocabulary = { ...kit, views: [...kit.views, table, figure] };
 const fromHtml = (html: string, vocabulary: Vocabulary = withIslands): Doc => coreFromHtml(html, vocabulary);
 const toHtml = (d: Doc): string => coreToHtml(d, withIslands);
 const shape = (d: Doc): string => outline(createEditor({ ...withIslands, doc: d }));

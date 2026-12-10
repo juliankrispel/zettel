@@ -9,7 +9,7 @@ import { reconcile } from "./reconcile.js";
 
 const islands = [figure];
 
-const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
+const SRC = "a.png";
 
 // A reused island shell must not be DETACHED on the way to being "reused".
 //
@@ -25,7 +25,7 @@ const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
 // is what a browser reacts to -- the call that produced it is an implementation detail.
 test("reconciling a block around an unchanged figure never detaches the image", async () => {
   const para = pid("a", 0), body = pid("a", 1), fig = pid("a", 2);
-  const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
+  const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { src: SRC, alt: "a" }, {}));
   const { root } = render(project(before), { views: islands });
 
   const img = root.querySelector("img");
@@ -42,7 +42,7 @@ test("reconciling a block around an unchanged figure never detaches the image", 
 
   // The paragraph's own text changes; the figure island's props do NOT. This is the ordinary
   // "typing next to an image" case, and the shell is expected to be reused verbatim.
-  const after = doc(marker(para, "paragraph"), text(body, "hi there"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
+  const after = doc(marker(para, "paragraph"), text(body, "hi there"), island(fig, "figure", { src: SRC, alt: "a" }, {}));
   reconcile(root, project(after), undefined, { views: islands });
 
   await Promise.resolve();
@@ -58,7 +58,7 @@ test("reconciling a block around an unchanged figure never detaches the image", 
 
 test("a width mark alone rebuilds the figure's element; an unrelated edit in the same block keeps it", () => {
   const para = pid("a", 0), body = pid("b", 0), fig = pid("f", 0);
-  const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { asset: ASSET, alt: "a" }, {}));
+  const before = doc(marker(para, "paragraph"), text(body, "hi"), island(fig, "figure", { src: SRC, alt: "a" }, {}));
   const { root } = render(project(before, undefined, { schema: testSchema }), { views: islands });
   const shell = root.querySelector("[data-z-island]");
   expect(root.querySelector("img")!.style.width).toBe("");

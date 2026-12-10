@@ -127,7 +127,7 @@ test("a quote inside a details, with a keymap that builds no structure: the plai
   expect([shape(), made]).toEqual(['details "Why"\n  blockquote "quoted"\nparagraph "more"', { type: "paragraph", parent: "root" }]);
 });
 
-const figure = (): Run => island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {});
+const figure = (): Run => island(pid("f", 0), "figure", { src: "a.png", alt: "x" }, {});
 
 test("Enter over a selected island in a list item", () => {
   start(doc(

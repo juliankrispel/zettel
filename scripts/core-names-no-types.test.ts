@@ -81,10 +81,10 @@ const loadNames = () => loaded ??= (async () => {
   const { blocks, marks } = await import("../packages/kit/src/vocabulary.ts");
   const { marks: reviewMarks, inlineObjects } = await import("../packages/review/src/index.ts");
   const { table } = await import("../packages/island-table/src/index.ts");
-  const { figure, file } = await import("../packages/island-figure/src/index.ts");
+  const { figure } = await import("../packages/island-figure/src/index.ts");
   return new Set<string>([
     ...[blocks, marks, reviewMarks, inlineObjects].flatMap((defs) => Object.values(defs).map((d) => d.name)),
-    ...[table, figure, file].map((v) => v.definition.name),
+    ...[table, figure].map((v) => v.definition.name),
   ]);
 })();
 
@@ -302,7 +302,7 @@ test("judge: over, under (with the number to write) and gone", () => {
 test("the names come from the code, and include the ones this gate is anchored on", async () => {
   const names = await loadNames();
   expect(names.size).toBeGreaterThan(10);
-  for (const n of ["paragraph", "bold", "mention", "table", "figure", "file", "suggest-insert"]) expect([...names]).toContain(n);
+  for (const n of ["paragraph", "bold", "mention", "table", "figure", "suggest-insert"]) expect([...names]).toContain(n);
 });
 
 test("the scan is not vacuous: it read the core and found the anchor hits", async () => {

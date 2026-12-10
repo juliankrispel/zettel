@@ -6,14 +6,14 @@ import { test, expect } from "vitest";
 import { doc, marker, text, island, pid, requireIsland, tx, setIslandAttr, spliceAt, attributesAt, applyOp, defineBlock, defineIsland, defineMark, type Doc } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
 import { tableIsland, cellKey, table } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { blocks, kit } from "@zettel/kit";
 import { createEditor, schemaOf, view, type Island, type IslandView, type Mark, type View, type Vocabulary } from "./index.js";
 import { serialize, deserialize } from "./serialize.js";
 import { addMark } from "@zettel/test-islands/bound";
 
-// The kit's views and the three island views: what the kitchen sink hands createEditor.
-const builtinViews = [...kit.views, table, figure, file];
+// The kit's views and the two island views: what the kitchen sink hands createEditor.
+const builtinViews = [...kit.views, table, figure];
 const withIslands: Vocabulary = { ...kit, views: builtinViews };
 
 const widthAttr = (d: Doc): unknown =>
@@ -61,14 +61,13 @@ const callout: Island = {
   },
 };
 
-const asset = `assets/${"a".repeat(64)}`;
 const threeIslandsDoc = (): Doc => {
   const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
   return doc(
     marker(pid("p", 0), "paragraph"),
     tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }),
-    island(pid("f", 0), "figure", { asset: `${asset}.png` }, {}),
-    island(pid("b", 0), "file", { asset: `${asset}.bin`, name: "a.bin", bytes: 3 }, {}),
+    island(pid("f", 0), "figure", { src: "a.png" }, {}),
+    island(CALLOUT, "callout", { tone: "info" }, {}),
   );
 };
 const placeholders = (el: HTMLElement): number => [...(el.textContent ?? "")].filter((c) => c === "￼").length;
@@ -94,13 +93,13 @@ test("a host-defined island listed in views is drawn, its attribute shows, and u
   } finally { editor.destroy(); el.remove(); }
 });
 
-test("createEditor(kit) draws a table, a figure and a file card as placeholders, under a schema with no figure", () => {
+test("createEditor(kit) draws a table, a figure and a callout as placeholders, under a schema with no figure", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
   let editor: ReturnType<typeof createEditor> | undefined;
   expect(() => { editor = createEditor({ ...kit, doc: threeIslandsDoc() }).mount(el); }).not.toThrow();
   expect(placeholders(el)).toBe(3);
-  expect(el.querySelector("table, figure, .file-element")).toBeNull();
+  expect(el.querySelector("table, figure, aside")).toBeNull();
   expect(Object.hasOwn(editor!.schema.data.islands, "figure")).toBe(false);
   editor!.destroy();
   el.remove();
@@ -112,7 +111,7 @@ test("createEditor({ views: [table] }) draws an editable table and a figure as a
   const editor = createEditor({ textBlock: blocks.paragraph, doc: threeIslandsDoc(), views: [table] }).mount(el);
   try {
     expect(el.querySelector("table")).not.toBeNull();
-    expect(el.querySelector("figure, .file-element")).toBeNull();
+    expect(el.querySelector("figure, aside")).toBeNull();
     expect(placeholders(el)).toBe(2);
     const td = el.querySelector<HTMLElement>("td[data-z-slot]")!;
     const range = document.createRange();
@@ -139,11 +138,11 @@ test("the editor's schema declares exactly the listed islands", () => {
 test("a host adds an island to the built-ins", () => {
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const seed = doc(marker(pid("p", 0), "paragraph"), island(CALLOUT, "callout", { tone: "info" }, {}), island(pid("f", 0), "figure", { asset: `${asset}.png` }, {}));
+  const seed = doc(marker(pid("p", 0), "paragraph"), island(CALLOUT, "callout", { tone: "info" }, {}), island(pid("f", 0), "figure", { src: "a.png" }, {}));
   const editor = createEditor({ ...kit, doc: seed, views: [...builtinViews, callout] }).mount(el);
   expect(el.querySelector("aside")?.getAttribute("data-tone")).toBe("info");
   expect(el.querySelector("figure img")).not.toBeNull();
-  expect(Object.keys(editor.schema.data.islands).sort()).toEqual(["callout", "figure", "file", "table"]);
+  expect(Object.keys(editor.schema.data.islands).sort()).toEqual(["callout", "figure", "table"]);
   editor.destroy();
   el.remove();
 });
@@ -176,18 +175,12 @@ test("a vocabulary changed after it was first read is read as it is now", () => 
   } finally { editor.destroy(); el.remove(); }
 });
 
-test("createEditor draws a table, a figure and a file card from the island views listed beside the kit's", () => {
-  const asset = `assets/${"a".repeat(64)}`;
-  const seed = doc(
-    marker(pid("p", 0), "paragraph"),
-    island(pid("f", 0), "figure", { asset: `${asset}.png` }, {}),
-    island(pid("b", 0), "file", { asset: `${asset}.bin`, name: "a.bin", bytes: 3 }, {}),
-  );
+test("createEditor draws a table and a figure from the island views listed beside the kit's", () => {
+  const seed = doc(marker(pid("p", 0), "paragraph"), island(pid("f", 0), "figure", { src: "a.png" }, {}));
   const el = document.createElement("div");
   document.body.appendChild(el);
   const editor = createEditor({ ...withIslands, doc: seed }).mount(el);
   expect(el.querySelector("figure img")).not.toBeNull();
-  expect(el.querySelector(".file-element a.file-download")).not.toBeNull();
   editor.destroy();
   const withTable = createEditor({ ...withIslands, doc: oneByOneTableDoc() }).mount(el);
   expect(el.querySelector("table")).not.toBeNull();
@@ -195,22 +188,21 @@ test("createEditor draws a table, a figure and a file card from the island views
   el.remove();
 });
 
-test("a host view replaces a built-in one: a file card drawn by the host's view", () => {
-  const seed = doc(marker(pid("p", 0), "paragraph"), island(pid("b", 0), "file", { asset: `assets/${"a".repeat(64)}.bin`, name: "a.bin", bytes: 3 }, {}));
+test("a host view replaces a built-in one: a figure drawn by the host's view", () => {
+  const seed = doc(marker(pid("p", 0), "paragraph"), island(pid("f", 0), "figure", { src: "a.png" }, {}));
   const el = document.createElement("div");
   document.body.appendChild(el);
-  const editor = createEditor({ ...kit, doc: seed, views: [...kit.views, table, figure, { definition: file.definition, view: noteView }] }).mount(el);
+  const editor = createEditor({ ...kit, doc: seed, views: [...kit.views, table, { definition: figure.definition, view: noteView }] }).mount(el);
   expect(el.querySelector("aside")).not.toBeNull();
-  expect(el.querySelector(".file-element")).toBeNull();
+  expect(el.querySelector("figure")).toBeNull();
   editor.destroy();
   el.remove();
 });
 
 test("resizing a nested image dispatches into its caption and undo restores it", () => {
   const outer = pid("image", 1), inner = pid("image", 3);
-  const asset = `assets/${"a".repeat(64)}.png`;
-  const nested = doc(marker(pid("image", 2), "paragraph"), island(inner, "figure", { asset }, {}));
-  const seed = doc(marker(pid("image", 0), "paragraph"), island(outer, "figure", { asset }, { caption: nested }));
+  const nested = doc(marker(pid("image", 2), "paragraph"), island(inner, "figure", { src: "a.png" }, {}));
+  const seed = doc(marker(pid("image", 0), "paragraph"), island(outer, "figure", { src: "a.png" }, { caption: nested }));
   const el = document.createElement("div");
   document.body.append(el);
   const editor = createEditor({ ...withIslands, doc: seed }).mount(el);
@@ -218,7 +210,7 @@ test("resizing a nested image dispatches into its caption and undo restores it",
     const figure = el.querySelector<HTMLElement>("figcaption figure")!;
     Object.defineProperty(figure, "clientWidth", { value: 600 });
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
-    figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    figure.querySelector(".zettel-figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     const caption = () => requireIsland(editor.doc, outer).island.slots["caption"]!;
     expect(widthAttr(caption())).toBe(190);
     expect(widthAttr(editor.doc)).toBeUndefined();
@@ -273,21 +265,21 @@ test("a listed mark that redeclares one of the kit's differently is refused", ()
   expect(() => createEditor({ ...kit, views: [...kit.views, bold] })).toThrow('schema: two definitions named "bold"');
 });
 
-const assetFigureDoc =(): Doc =>
-  doc(marker(pid("image", 0), "paragraph"), island(pid("image", 1), "figure", { asset: `assets/${"a".repeat(64)}.png` }, {}));
+const imageFigureDoc = (): Doc =>
+  doc(marker(pid("image", 0), "paragraph"), island(pid("image", 1), "figure", { src: "a.png" }, {}));
 
 test("ArrowRight on a top-level figure's resize handle stores the width and draws it, keeps focus on the new handle, and one undo restores automatic width", () => {
   const el = document.createElement("div");
   document.body.append(el);
-  const editor = createEditor({ ...withIslands, doc: assetFigureDoc() }).mount(el);
+  const editor = createEditor({ ...withIslands, doc: imageFigureDoc() }).mount(el);
   try {
     const figure = el.querySelector<HTMLElement>("figure")!;
     Object.defineProperty(figure, "clientWidth", { value: 600 });
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
-    figure.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    figure.querySelector(".zettel-figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(widthAttr(editor.doc)).toBe(210);
     expect(el.querySelector("img")!.style.width).toBe("210px");
-    expect(document.activeElement === el.querySelector(".figure-resize")).toBe(true);
+    expect(document.activeElement === el.querySelector(".zettel-figure-resize")).toBe(true);
     editor.undo();
     expect(widthAttr(editor.doc)).toBeUndefined();
     expect(el.querySelector("img")!.style.width).toBe("");
@@ -297,12 +289,12 @@ test("ArrowRight on a top-level figure's resize handle stores the width and draw
 test("dragging the resize handle stores the dragged width", () => {
   const el = document.createElement("div");
   document.body.append(el);
-  const editor = createEditor({ ...withIslands, doc: assetFigureDoc() }).mount(el);
+  const editor = createEditor({ ...withIslands, doc: imageFigureDoc() }).mount(el);
   try {
     const figure = el.querySelector<HTMLElement>("figure")!;
     Object.defineProperty(figure, "clientWidth", { value: 600 });
     figure.querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
-    const handle = figure.querySelector<HTMLElement>(".figure-resize")!;
+    const handle = figure.querySelector<HTMLElement>(".zettel-figure-resize")!;
     handle.setPointerCapture = () => {};
     handle.releasePointerCapture = () => {};
     const pointer = (type: string, clientX: number): void => { handle.dispatchEvent(new MouseEvent(type, { clientX, button: 0, bubbles: true, cancelable: true })); };
@@ -318,7 +310,7 @@ test("dragging the resize handle stores the dragged width", () => {
 test("a host schema without the figure definition stores a peer's width mark and draws the figure as a placeholder", () => {
   const el = document.createElement("div");
   document.body.append(el);
-  const editor = createEditor({ ...kit, doc: assetFigureDoc() }).mount(el);
+  const editor = createEditor({ ...kit, doc: imageFigureDoc() }).mount(el);
   try {
     const peerWidth = tx({ peer: "peer", origin: "remote" }, setIslandAttr(pid("image", 1), "width", 240, pid("peer", 1)));
     expect(() => editor.applyExternal(peerWidth)).not.toThrow();

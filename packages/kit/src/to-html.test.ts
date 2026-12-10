@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { addMark, apply, createSchema, doc, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
-import { figure, file, kitDefinitions, table } from "@zettel/test-islands";
+import { figure, kitDefinitions, table } from "@zettel/test-islands";
 import { mount, renderInert, type MountHandle, type View } from "@zettel/view-dom";
 import { toHtml } from "@zettel/test-islands/bound";
 import { kit } from "./index.js";
 
-const schema = createSchema({ name: "to-html", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition, file.definition, table.definition] });
-const views: readonly View[] = [...kit.views, figure, file, table];
+const schema = createSchema({ name: "to-html", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition, table.definition] });
+const views: readonly View[] = [...kit.views, figure, table];
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;

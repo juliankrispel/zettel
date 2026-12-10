@@ -71,7 +71,7 @@ test("caret at the end of a block's text round-trips to the end of that block's 
 test("the offset after an opaque figure maps to the parent block boundary, not inside the figure", () => {
   const d = doc(
     marker(pid("fig", 0), "paragraph"),
-    island(pid("fig", 1), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Map" }, {}),
+    island(pid("fig", 1), "figure", { src: "map.png", alt: "Map" }, {}),
   );
   const { root, map } = render(project(d), { views: [...kit.views, figure] });
   const paragraph = root.querySelector("p")!;

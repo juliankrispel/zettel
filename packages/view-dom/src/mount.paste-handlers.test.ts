@@ -259,7 +259,7 @@ test("insertFromPasteAsQuotation is a paste: rich HTML is read, and plain lines 
 const figureSchema = createSchema({ name: "figures", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition] });
 const figureDoc = (): Doc => doc(
   marker(pid("p", 0), "paragraph"), text(pid("p", 1), "a"),
-  marker(pid("h", 0), "paragraph"), island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {}),
+  marker(pid("h", 0), "paragraph"), island(pid("f", 0), "figure", { src: "a.png", alt: "x" }, {}),
 );
 const liveIslands = (d: Doc): number => [...d.store.runs()].filter((r) => r.kind === "island" && !r.deleted).length;
 const selectFigure = (): void => {

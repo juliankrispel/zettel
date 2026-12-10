@@ -31,7 +31,7 @@ const mountWith = (d: Doc, islands: readonly View[], schema: Schema, el: HTMLEle
 // --- the figure ---------------------------------------------------------------------------
 
 const F = pid("fig", 0);
-const asset = `assets/${"a".repeat(64)}.png`;
+const src = "a.png";
 const fZid = `${F.peer}:${F.counter}`;
 
 // jsdom lays nothing out: give the figure a width and its image a drawn size.
@@ -41,16 +41,16 @@ const stub = (fig: HTMLElement): HTMLElement => {
   return fig;
 };
 const arrowRight = (fig: HTMLElement): void => {
-  fig.querySelector(".figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  fig.querySelector(".zettel-figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
 };
 const figureEl = (): HTMLElement => root.querySelector<HTMLElement>(`figure[data-z-island="${fZid}"]`)!;
 
 test("bare mount: an arrow key on a figure's resize handle stores its width, one undo restores it, and onCommit fires once", () => {
-  handle = mountWith(doc(marker(pid("p", 0), "paragraph"), island(F, "figure", { asset }, {})), builtinIslandsForTest, testSchema);
+  handle = mountWith(doc(marker(pid("p", 0), "paragraph"), island(F, "figure", { src }, {})), builtinIslandsForTest, testSchema);
   arrowRight(stub(figureEl()));
   expect(attrsOf(handle.getDoc(), F, testSchema)["width"]).toBe(210);
   expect(figureEl().querySelector("img")!.style.width).toBe("210px");
-  expect(document.activeElement).toBe(figureEl().querySelector(".figure-resize"));
+  expect(document.activeElement).toBe(figureEl().querySelector(".zettel-figure-resize"));
   expect(commits).toHaveLength(1);
   handle.undo();
   expect(attrsOf(handle.getDoc(), F, testSchema)["width"]).toBeUndefined();
@@ -61,7 +61,7 @@ const T = pid("tbl", 0), R = pid("row", 0), C = pid("col", 0);
 const cellPath: Path = [{ islandId: T, slotId: cellKey(R, C) }];
 const figureInCellDoc = (): Doc => doc(
   marker(pid("p", 0), "paragraph"), text(pid("a", 0), "ab"),
-  tableIsland(T, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 0), "paragraph"), island(F, "figure", { asset }, {})) }),
+  tableIsland(T, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 0), "paragraph"), island(F, "figure", { src }, {})) }),
 );
 
 test("a figure inside a table cell is resized in its cell, with the caret in the root document or with no selection at all", () => {
@@ -115,7 +115,7 @@ test("a figure's setAttr with the caret in its own cell leaves the caret in that
 test("a figure in a table in a table cell is reached by a two-step path", () => {
   const T2 = pid("tbl", 1);
   const deepPath: Path = [...cellPath, { islandId: T2, slotId: cellKey(R, C) }];
-  const inner = tableIsland(T2, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 1), "paragraph"), island(F, "figure", { asset }, {})) });
+  const inner = tableIsland(T2, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 1), "paragraph"), island(F, "figure", { src }, {})) });
   const nested = doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [R], [C], { [cellKey(R, C)]: doc(marker(pid("cm", 0), "paragraph"), inner) }));
   handle = mountWith(nested, [table, figure], testSchema);
   arrowRight(stub(figureEl()));
@@ -126,7 +126,7 @@ test("a figure in a table in a table cell is reached by a two-step path", () => 
 test("a wrong-typed value for a declared attribute throws to the caller and leaves the document and the earlier width untouched", () => {
   let ctx: IslandRenderCtx | undefined;
   const spy: Island = { ...figure, view: (node, c) => { ctx = c; return figure.view(node, c); } };
-  handle = mountWith(doc(marker(pid("p", 0), "paragraph"), island(F, "figure", { asset }, {})), [spy], testSchema);
+  handle = mountWith(doc(marker(pid("p", 0), "paragraph"), island(F, "figure", { src }, {})), [spy], testSchema);
   ctx!.setAttr("width", 300);
   expect(figureEl().querySelector("img")!.style.width).toBe("300px");
   const before = handle.getDoc();

@@ -481,10 +481,9 @@ test("a child a block view claims, inside a heading, is a block after the headin
   ]);
 });
 
-const ASSET = `assets/${"a".repeat(64)}.png`;
-test("an asset image an island claims, inside a paragraph with text, is a figure after the paragraph (the base dropped it)", () => {
+test("an image an island claims, inside a paragraph with text, is a figure after the paragraph (the base dropped it)", () => {
   const figureSchema = createSchema({ name: "fig", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition] });
-  expect(textBlocksAfterX({ schema: figureSchema, views: [...kit.views, figure] }, `<p>a<img src="${ASSET}" alt="d">b</p>`, "ab")).toEqual([
+  expect(textBlocksAfterX({ schema: figureSchema, views: [...kit.views, figure] }, `<p>a<img src="d.png" alt="d">b</p>`, "ab")).toEqual([
     { type: "paragraph", text: "x" }, { type: "paragraph", text: "ab" }, { type: "paragraph", text: "" },
   ]);
   expect([...handle!.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : [])).toEqual(["figure"]);

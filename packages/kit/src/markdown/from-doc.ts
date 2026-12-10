@@ -225,9 +225,9 @@ const blocksOf = (nodes: readonly ProjChild[], cx: Cx): Block[] => {
       ? b.inline[0]
       : null;
     const props = image?.props;
-    const asset = typeof props?.["asset"] === "string" ? props["asset"] : null;
-    if (b.blockType === "paragraph" && asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
-      out.push({ kind: "image", src: asset, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
+    const src = typeof props?.["src"] === "string" ? props["src"] : null;
+    if (b.blockType === "paragraph" && src !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(src)) {
+      out.push({ kind: "image", src, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
       continue;
     }
     switch (b.blockType) {

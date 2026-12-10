@@ -30,5 +30,5 @@ test("a Markdown image reads as its alt text when the figure is not listed", () 
 
 test("a Markdown image reads as a figure when the host lists the figure's view", () => {
   const d = fromMarkdown(IMAGE, { ...kit, views: [...kit.views, figure] });
-  expect(islands(d).map((r) => [r.islandType, r.props])).toEqual([["figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "diagram" }]]);
+  expect(islands(d).map((r) => [r.islandType, r.props])).toEqual([["figure", { src: `assets/${"a".repeat(64)}.png`, alt: "diagram" }]]);
 });

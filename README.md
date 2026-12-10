@@ -6,7 +6,7 @@ Every position in the document has an id, and changes are transactions over thos
 
 The blocks, marks and islands a document can hold are declared as data, in a vocabulary the editor is given: its text block, its views (each carrying its definition) and any definitions drawn by no view. The editor's schema is derived from it. The kit's vocabulary, `@zettel/kit`, is built with the same `defineBlock` and `defineMark` you use, and you can extend it or pass your own. Your blocks and marks live in your own package: `packages/outsider-probe` adds a callout block and a highlight mark, and its definitions, views, keys and writers import only `@zettel/editor` and `@zettel/kit`.
 
-On its own, `createEditor()` edits plain text: one block type, `text`, no marks, and no keys beyond typing, Enter, deleting and undo. `createEditor(kit)` draws paragraphs, three levels of heading, bullet, numbered and task lists, quotes, code blocks, details, bold, italic, underline, strikethrough, inline code and links. It turns Markdown typed at the start of a block into blocks, pastes HTML, Markdown and plain text, and the kit writes the document as Markdown. The table, figure and file islands are their own packages, `@zettel/island-table` and `@zettel/island-figure`, whose views you list beside the kit's.
+On its own, `createEditor()` edits plain text: one block type, `text`, no marks, and no keys beyond typing, Enter, deleting and undo. `createEditor(kit)` draws paragraphs, three levels of heading, bullet, numbered and task lists, quotes, code blocks, details, bold, italic, underline, strikethrough, inline code and links. It turns Markdown typed at the start of a block into blocks, pastes HTML, Markdown and plain text, and the kit writes the document as Markdown. The table and figure islands are their own packages, `@zettel/island-table` and `@zettel/island-figure`, whose views you list beside the kit's.
 
 ## Start
 
@@ -409,7 +409,7 @@ The packages:
 - `editor-core`: the DOM-free loop that commits transactions, keeps history and hands out commits.
 - `view-dom`: the contenteditable surface, views, generic commands, paste and HTML output.
 - `island-table`: the table island.
-- `island-figure`: the figure island (media and caption) and the file island.
+- `island-figure`: the figure island (an image or a read-only media slot, and a caption).
 - `text-diff`: the text diff `view-dom` uses to turn text the browser changed during composition back into edits.
 - `outsider-probe`: an example host package that adds a callout block and a highlight mark.
 - `kitchen-sink`: the demo page.
@@ -428,8 +428,8 @@ Known not to work:
 - A host mark that crosses bold or a link is written with the delimiters interleaved, as `==ab**c==de**f`.
 - `toMarkdown` throws for a paragraph that starts with inline code holding two backticks in a row.
 - `toHtml` draws a table or a figure inside its paragraph's `<p>`, so reading that HTML back adds an empty paragraph before and after it. A figure with no image comes back as its caption, and review's mention as its text.
-- `fromMarkdown` and `createEditor(kit)` read and draw no images, tables or files unless the host lists the island views, as `{ ...kit, views: [...kit.views, figure] }`: without the figure, an image in Markdown reads as its alt text.
-- The figure draws an image only from a path `assets/<sha256>.png` (or `.jpg`, `.gif`, `.webp`).
+- `fromMarkdown` and `createEditor(kit)` read and draw no images or tables unless the host lists the island views, as `{ ...kit, views: [...kit.views, figure] }`: without the figure, an image in Markdown reads as its alt text.
+- The figure draws any `src`, but the kit's Markdown reads and writes an image only with a path `assets/<sha256>.png` (or `.jpg`, `.gif`, `.webp`).
 - The kit's list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
 - Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
 - No relay server and no storage: `@zettel/sync` is the client, and its relay in `@zettel/sync/testing` runs in memory.

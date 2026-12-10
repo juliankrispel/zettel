@@ -33,14 +33,4 @@ describe.each(readers)("%s", (_name, reader) => {
     expect(textOf(islandOf(read(after)).slots["left"]!)).toBe("L!EFT");
     expect(requireIsland(after, ID).island.slots["right"]).toBe(requireIsland(d, ID).island.slots["right"]);
   });
-
-  test("a file card is projected with no slots when it stores none; a slot it does store is projected like any island's", () => {
-    const read = reader();
-    const props = { asset: `assets/${"a".repeat(64)}.bin`, name: "a.bin", bytes: 3 };
-    const bare = islandOf(read(withIsland("file", props, {})));
-    expect(bare.slots).toEqual({});
-    expect(bare.props).toEqual(props);
-    const stored = islandOf(read(withIsland("file", props, { note: slotDoc("n", "NOTE") })));
-    expect(Object.keys(stored.slots)).toEqual(["note"]);
-  });
 });

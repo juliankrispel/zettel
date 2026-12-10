@@ -88,9 +88,8 @@ test("nested: a figure in a table cell, resized by a path-addressed change, is r
   const T = pid("ntbl", 0), R = pid("nrow", 0), C = pid("ncol", 0), F = pid("nfig", 0);
   const fZid = `${F.peer}:${F.counter}`;
   const slotId = cellKey(R, C);
-  const asset = `assets/${"a".repeat(64)}.png`;
   const caption = doc(marker(pid("ncapm", 0), "paragraph"), text(pid("ncapx", 0), "CAP"));
-  const cell = doc(marker(pid("ncm", 0), "paragraph"), island(F, "figure", { asset }, { caption }));
+  const cell = doc(marker(pid("ncm", 0), "paragraph"), island(F, "figure", { src: "a.png" }, { caption }));
   const d = doc(marker(pid("np", 0), "paragraph"), tableIsland(T, [R], [C], { [slotId]: cell }));
   handle = mount(root, d, { views: builtinIslandsForTest, schema: testSchema });
   const before = root.querySelector<HTMLElement>(`figure[data-z-island="${fZid}"]`)!;

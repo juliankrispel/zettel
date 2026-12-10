@@ -225,7 +225,7 @@ test("split with takeChildren moves the split block's children under the new blo
   expect([shape(), h().selectionOffsets()]).toEqual(['details "a"\ndetails "b"\n  paragraph "kid"', { from: 3, to: 3 }]);
 });
 
-const figure = (): Run => island(pid("f", 0), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "x" }, {});
+const figure = (): Run => island(pid("f", 0), "figure", { src: "a.png", alt: "x" }, {});
 
 test("split over a selected island deletes it and splits there", () => {
   start(doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "ab"), figure(), text(pid("p", 10), "cd")), {

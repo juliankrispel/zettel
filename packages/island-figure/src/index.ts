@@ -12,7 +12,6 @@
 // path, never a `../` escape. Carries the `dom` lib reference so the DOM-typed view still
 // type-checks when this module is pulled into a DOM-less upstream program
 // (model/projection/fuzz) via `@zettel/test-islands`.
-import { bindImageStatus } from "./asset-status.js";
 import { defineIsland, doc, island } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun } from "@zettel/model";
 import { view, type IslandView } from "@zettel/view-dom/island-view";
@@ -53,31 +52,23 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   const media = document.createElement("div");
   media.className = "fig-media";
   media.setAttribute("contenteditable", "false");
-  const asset = typeof node.props["asset"] === "string" ? node.props["asset"] : null;
-  if (asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
+  const src = node.props["src"];
+  if (typeof src === "string" && src !== "") {
     const image = document.createElement("img");
-    image.src = asset;
+    image.src = src;
     image.alt = typeof node.props["alt"] === "string" ? node.props["alt"] : "";
     image.loading = "lazy";
-    // Containment belongs to the shared renderer, including reply and nested editors.
     image.style.cssText = "display:block;max-width:100%;height:auto";
     media.style.cssText = "position:relative;width:fit-content;max-width:100%";
     const width = node.attrs.width;
     if (isImageWidth(width)) image.style.width = `${width}px`;
-
     media.append(image);
-    if (ctx.editable) {
-      const failure = document.createElement("span");
-      failure.hidden = true;
-      failure.className = "asset-image-error";
-      media.append(failure);
-    }
   } else {
     ctx.slot(MEDIA, media, { editable: false });
   }
   el.appendChild(media);
 
-  // As output: the image, and the caption when it has text. No handle, status or listener.
+  // As output: the image, and the caption when it has text. No handle or listener.
   if (!ctx.editable) {
     const caption = document.createElement("figcaption");
     ctx.slot(CAPTION, caption);
@@ -111,12 +102,12 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   if (image !== null) {
     const resize = document.createElement("button");
     resize.type = "button";
-    resize.className = "figure-resize";
+    resize.className = "zettel-figure-resize";
     resize.setAttribute("aria-label", "Resize image");
     resize.title = "Drag to resize; arrow keys adjust width";
     resize.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown");
     resize.textContent = "↘";
-    resize.style.cssText = "position:absolute;right:0;bottom:0;width:24px;height:24px;padding:0;cursor:nwse-resize;touch-action:none;border:1px solid currentColor;border-radius:3px;background:var(--paper,white);color:var(--action,currentColor)";
+    resize.style.cssText = "position:absolute;right:0;bottom:0;width:24px;height:24px;padding:0;cursor:nwse-resize;touch-action:none;border:1px solid currentColor;border-radius:3px;background:transparent;color:currentColor";
     const commit = (width: number): void => {
       if (!el.isConnected) return;
       const root = el.parentElement;
@@ -124,7 +115,7 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
       ctx.setAttr("width", width);
       // A width change rebuilds the shell; keyboard resizing keeps its focus.
       for (const next of root?.querySelectorAll<HTMLElement>("figure[data-z-island]") ?? []) {
-        if (next.dataset["zIsland"] === islandZid) next.querySelector<HTMLElement>(".figure-resize")?.focus();
+        if (next.dataset["zIsland"] === islandZid) next.querySelector<HTMLElement>(".zettel-figure-resize")?.focus();
       }
     };
     let drag: { x: number; width: number; previous: string } | null = null;
@@ -170,26 +161,21 @@ const renderFigure: IslandView<typeof definition.attrs> = (node, ctx) => {
   caption.setAttribute("aria-label", "Figure caption");
   caption.setAttribute("aria-placeholder", "Add caption");
   el.appendChild(caption);
-
-  const assetImage = media.querySelector("img");
-  if (assetImage) bindImageStatus(assetImage);
   return el;
 };
 
-/** The figure a host lists in `views` and its schema declares. Its one attribute, `width` (in
- *  pixels), is set by dragging the view's resize handle or with its arrow keys. It claims a pasted `<img>`, or a
- *  `<figure>` holding one, whose source is an asset; the `<figcaption>` becomes its caption. */
+/** The figure a host lists in `views` and its schema declares. Its props are `src`, the image's
+ *  address as given, and `alt`; with no `src` the read-only `media` slot is drawn instead. Its one
+ *  attribute, `width` (in pixels), is set by dragging the view's resize handle or with its arrow
+ *  keys. It claims a pasted `<img>` with a `src`, or a `<figure>` holding one; the `<figcaption>`
+ *  becomes its caption. */
 export const figure = view(definition, renderFigure, {
   fromHtml: (el) => {
     const image = el.tagName === "IMG" ? el : el.tagName === "FIGURE" ? el.querySelector("img") : null;
-    const asset = /^(?:https?:\/\/[^/]+\/|\/)?(assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))(?:[?#].*)?$/i.exec(image?.getAttribute("src") ?? "")?.[1];
-    if (!asset) return null;
+    const src = image?.getAttribute("src");
+    if (!src) return null;
     const alt = image!.getAttribute("alt");
-    return (ctx) => island(ctx.alloc.alloc(1)[0]!, "figure", { asset, ...(alt ? { alt } : {}) },
+    return (ctx) => island(ctx.alloc.alloc(1)[0]!, "figure", { src, ...(alt ? { alt } : {}) },
       { [CAPTION]: ctx.slot(el.querySelector("figcaption")?.childNodes ?? []), [MEDIA]: doc() });
   },
 });
-
-export { file, isFileProps, fileCardHtml, type FileProps } from "./file.js";
-
-export { bindImageStatus, bindFileStatus, bindAttachmentStatus, retryAttachments } from "./asset-status.js";

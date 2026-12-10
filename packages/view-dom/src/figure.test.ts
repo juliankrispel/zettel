@@ -25,9 +25,9 @@ const FIG = pid("f", 0);
 const mediaDoc = () => doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
 const captionDoc = () => doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
 const figureDoc = () => doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, mediaDoc(), captionDoc()));
-const uploadedFigureDoc = () => doc(
+const imageFigureDoc = () => doc(
   marker(pid("p", 0), "paragraph"),
-  island(FIG, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Architecture map" }, {}),
+  island(FIG, "figure", { src: "map.png", alt: "Architecture map" }, {}),
 );
 
 const FIG_ZID = `${FIG.peer}:${FIG.counter}`; // "f:0"
@@ -71,20 +71,21 @@ test("a figure renders <figure ce=false> with .fig-media (ce=false, media text) 
   expect(cap.textContent).toContain("CAP");
 });
 
-test("a content-addressed figure renders its record asset as an image", () => {
-  const asset = `assets/${"a".repeat(64)}.png`;
-  const stored = { ...figureIsland(FIG, mediaDoc(), captionDoc()), props: { asset, alt: "Architecture map" } };
+test("a figure with a src renders it as given as an image, in place of its media slot", () => {
+  const src = "https://example.test/map.png?v=2";
+  const stored = { ...figureIsland(FIG, mediaDoc(), captionDoc()), props: { src, alt: "Architecture map" } };
   const d = doc(marker(pid("p", 0), "paragraph"), stored);
   const { root: out } = render(project(d), { views: islands });
   const image = out.querySelector<HTMLImageElement>(".fig-media img")!;
   expect(image).toBeTruthy();
-  expect(image.getAttribute("src")).toBe(asset);
+  expect(image.getAttribute("src")).toBe(src);
   expect(image.alt).toBe("Architecture map");
   expect(image.loading).toBe("lazy");
+  expect(out.querySelector(".fig-media")!.textContent).not.toContain("IMG");
 });
 
-test("an uploaded figure with no persisted caption slot exposes an empty editable caption", () => {
-  handle = mount(root, uploadedFigureDoc(), { views: islands, schema: testSchema });
+test("an image figure with no persisted caption slot exposes an empty editable caption", () => {
+  handle = mount(root, imageFigureDoc(), { views: islands, schema: testSchema });
   let cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
   cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
   cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
@@ -109,7 +110,7 @@ test("an uploaded figure with no persisted caption slot exposes an empty editabl
 });
 
 test("a figure whose caption is not stored: empty region without a mount; one empty block under a mount; typing creates the caption", () => {
-  const d = uploadedFigureDoc();
+  const d = imageFigureDoc();
   const { root: out } = render(project(d), { views: islands });
   const inert = out.querySelector<HTMLElement>("figcaption")!;
   expect(inert.getAttribute("data-z-slot")).toBe(`${FIG_ZID}|caption`);
@@ -136,7 +137,7 @@ test("the first pointerdown on an unpersisted caption keeps focus in the materia
   const previous = document.createElement("button");
   document.body.append(previous);
   previous.focus();
-  handle = mount(root, uploadedFigureDoc(), { views: islands, schema: testSchema });
+  handle = mount(root, imageFigureDoc(), { views: islands, schema: testSchema });
 
   const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
   const pointerdown = new MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true });
@@ -153,7 +154,7 @@ test("the first pointerdown on an unpersisted caption keeps focus in the materia
 });
 
 test("focusing a never-written caption is not an undo step", () => {
-  handle = mount(root, uploadedFigureDoc(), { views: islands, schema: testSchema });
+  handle = mount(root, imageFigureDoc(), { views: islands, schema: testSchema });
   root.querySelector<HTMLElement>("figcaption")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
   const seeded = handle.getDoc();
   expect(() => handle!.undo()).not.toThrow();
@@ -164,8 +165,8 @@ test("focusing a never-written caption is not an undo step", () => {
   expect(cap.textContent).toBe("hello");
 });
 
-test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it visibly and %s removes it", (key) => {
-  handle = mount(root, uploadedFigureDoc(), { views: islands, schema: testSchema });
+test.each(["Backspace", "Delete"])("clicking an image figure's media selects it visibly and %s removes it", (key) => {
+  handle = mount(root, imageFigureDoc(), { views: islands, schema: testSchema });
   const figure = root.querySelector<HTMLElement>("figure")!;
   root.querySelector<HTMLElement>(".fig-media")!.click();
 
@@ -180,7 +181,7 @@ test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it vi
 });
 
 test("pointerdown owns the figure selection and Cmd+Down places a caret after a final figure", () => {
-  handle = mount(root, uploadedFigureDoc(), { views: islands, schema: testSchema });
+  handle = mount(root, imageFigureDoc(), { views: islands, schema: testSchema });
   const figure = root.querySelector<HTMLElement>("figure")!;
   const media = root.querySelector<HTMLElement>(".fig-media")!;
   const pointerdown = new MouseEvent("pointerdown", { button: 0, cancelable: true, bubbles: true });
@@ -252,18 +253,18 @@ const widthOf = (d: Doc): string => {
 };
 
 test("a width mark of 240 draws the image 240px wide; with no mark it has no inline width", () => {
-  const d = uploadedFigureDoc();
+  const d = imageFigureDoc();
   expect(widthOf(d)).toBe("");
   expect(widthOf(apply(d, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", 240, pid("a", 1)))))).toBe("240px");
 });
 
 test.each([20000, 1.5])("a width mark of %s is a number the reader keeps and the view refuses to draw", (width) => {
-  const d = apply(uploadedFigureDoc(), tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", width, pid("a", 1))));
+  const d = apply(imageFigureDoc(), tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", width, pid("a", 1))));
   expect(widthOf(d)).toBe("");
 });
 
 test("a width mark of Infinity renders and reconciles without throwing, and the image has no inline width", () => {
-  const before = uploadedFigureDoc();
+  const before = imageFigureDoc();
   const wide = apply(before, tx({ peer: "a", origin: "test" }, setIslandAttr(FIG, "width", Infinity, pid("a", 1))));
   const { root: out } = render(project(before, undefined, { schema: testSchema }), { views: islands });
   expect(() => reconcile(out, project(wide, undefined, { schema: testSchema }), undefined, { views: islands })).not.toThrow();

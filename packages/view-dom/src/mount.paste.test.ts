@@ -27,7 +27,7 @@ const paraDoc = () =>
   doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
 
 const emptyParaDoc = () => doc(marker(pid("a", 0), "paragraph"));
-const ASSET = `assets/${"a".repeat(64)}.png`;
+const SRC = "https://example.test/diagram.png";
 
 const listDoc = () =>
   doc(
@@ -172,10 +172,10 @@ test("rich HTML preserves figure and table objects with their nested documents",
   firePaste(
     "Caption\nA\tB",
     root,
-    `<figure><img src="/${ASSET}" alt="diagram"><figcaption><p><em>Caption</em></p></figcaption></figure><table><tbody><tr><td><p><strong>A</strong></p></td><td><p>B</p></td></tr></tbody></table>`,
+    `<figure><img src="${SRC}" alt="diagram"><figcaption><p><em>Caption</em></p></figcaption></figure><table><tbody><tr><td><p><strong>A</strong></p></td><td><p>B</p></td></tr></tbody></table>`,
   );
 
-  expect(root.querySelector("figure img")!.getAttribute("src")).toBe(ASSET);
+  expect(root.querySelector("figure img")!.getAttribute("src")).toBe(SRC);
   expect(root.querySelector("figcaption em")!.textContent).toBe("Caption");
   expect([...root.querySelectorAll("table td")].map((cell) => cell.textContent)).toEqual(["A", "B"]);
   expect(root.querySelector("table td strong")!.textContent).toBe("A");
@@ -249,19 +249,19 @@ test("a pasted table with no island listed reads each cell's content as its own 
 test("a figure inside a pasted table cell is a figure when the table and the figure are listed", () => {
   handle = mount(root, emptyParaDoc(), { views: [...kit.views, table, figure], schema: builtinSchema(table, figure) });
   caretInEmpty("p");
-  firePaste("A", root, `<table><tr><td><img src="${ASSET}" alt="diagram"></td><td>B</td></tr></table>`);
+  firePaste("A", root, `<table><tr><td><img src="${SRC}" alt="diagram"></td><td>B</td></tr></table>`);
 
-  expect(root.querySelector("table td figure img")!.getAttribute("src")).toBe(ASSET);
+  expect(root.querySelector("table td figure img")!.getAttribute("src")).toBe(SRC);
   expect(islandRuns(handle.getDoc()).map((r) => r.islandType)).toEqual(["table"]);
 });
 
 test("a figure inside a pasted list item stays a figure", () => {
   handle = mount(root, emptyParaDoc(), { views: [...kit.views, figure], schema: builtinSchema(figure) });
   caretInEmpty("p");
-  firePaste("one", root, `<ul><li>one<img src="${ASSET}" alt="diagram"></li></ul>`);
+  firePaste("one", root, `<ul><li>one<img src="${SRC}" alt="diagram"></li></ul>`);
 
-  expect(islandRuns(handle.getDoc()).map((r) => [r.islandType, r.props])).toEqual([["figure", { asset: ASSET, alt: "diagram" }]]);
-  expect(root.querySelector("li figure img")!.getAttribute("src")).toBe(ASSET);
+  expect(islandRuns(handle.getDoc()).map((r) => [r.islandType, r.props])).toEqual([["figure", { src: SRC, alt: "diagram" }]]);
+  expect(root.querySelector("li figure img")!.getAttribute("src")).toBe(SRC);
 });
 
 test("a host island claims a pasted <aside data-tone>: a host paragraph and the island, and its content is not also pasted as text", () => {
@@ -348,16 +348,16 @@ test("when two listed islands claim the same element, the first in the list wins
   expect(vi.mocked(second.fromHtml!).mock.calls.filter(([el]) => el.tagName === "ASIDE")).toEqual([]);
 });
 
-test("a paragraph holding only an asset image pastes as one figure with figure listed, and as its alt text without", () => {
+test("a paragraph holding only an image pastes as one figure with figure listed, and as its alt text without", () => {
   handle = mount(root, emptyParaDoc(), { views: [...kit.views, figure], schema: builtinSchema(figure) });
   caretInEmpty("p");
-  firePaste("", root, `<p><img src="${ASSET}" alt="diagram"></p>`);
+  firePaste("", root, `<p><img src="${SRC}" alt="diagram"></p>`);
   expect(shapeOf(handle.getDoc())).toEqual(["paragraph [figure]"]);
   handle.destroy();
 
   handle = mount(root, emptyParaDoc());
   caretInEmpty("p");
-  firePaste("", root, `<p><img src="${ASSET}" alt="diagram"></p>`);
+  firePaste("", root, `<p><img src="${SRC}" alt="diagram"></p>`);
   expect(shapeOf(handle.getDoc())).toEqual(["paragraph diagram"]);
   expect(islandRuns(handle.getDoc())).toEqual([]);
 });

@@ -8,7 +8,7 @@ import { reconcile } from "./reconcile.js";
 
 const islands = [figure];
 
-const ASSET = `assets/${"a1b2c3d4".repeat(8)}.png`;
+const SRC = "a.png";
 
 // COMBINED CONTENT: a block with its own inline content AND block children.
 //
@@ -27,7 +27,7 @@ test("reconciling a combined-content block never detaches an unchanged island", 
   const sub = pid("a", 10), subItem = pid("a", 11), subBody = pid("a", 12);
   const build = (label: string) => doc(
     marker(list, "list"),
-    marker(item, "list-item", {}, list), text(body, label), island(fig, "figure", { asset: ASSET, alt: "a" }, {}),
+    marker(item, "list-item", {}, list), text(body, label), island(fig, "figure", { src: SRC, alt: "a" }, {}),
     marker(sub, "list", {}, item),
     marker(subItem, "list-item", {}, sub), text(subBody, "sub"),
   );

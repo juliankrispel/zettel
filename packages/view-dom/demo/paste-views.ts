@@ -3,7 +3,7 @@ import { schemaOf, view } from "../../editor/src/index.js";
 import { mount } from "../src/index.js";
 import { kit } from "../../kit/src/index.js";
 import { table } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 
 // A host's own block and mark, declared, drawn and read back from pasted HTML outside the
 // packages: what an outside developer writes. See ../e2e/paste-views.e2e.ts.
@@ -18,7 +18,7 @@ const calloutView = view(callout, ({ tone }) => {
 }, { fromHtml: (el) => el.matches("aside.callout") ? { tone: el.dataset["tone"] } : null });
 const highlightView = view(highlight, () => document.createElement("mark"), { fromHtml: (el) => el.tagName === "MARK" });
 
-const vocabulary = { ...kit, views: [calloutView, highlightView, ...kit.views, table, figure, file] };
+const vocabulary = { ...kit, views: [calloutView, highlightView, ...kit.views, table, figure] };
 const schema = schemaOf(vocabulary);
 let start = doc(
   marker(pid("base", 0), "paragraph"),

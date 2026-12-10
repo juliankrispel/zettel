@@ -2,18 +2,18 @@
 // The document as HTML: drawn by the editor's views told they draw output, less core's own
 // attributes. The oracle is the round trip: the HTML pasted into an empty surface of the same
 // schema and views reads as the same outline, and draws as the same HTML.
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { addMark, apply, createSchema, defineBlock, doc, island, marker, pid, text, tx, type Doc, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
-import { cellKey, figure, file, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
+import { cellKey, figure, kitDefinitions, table, tableIsland } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { kit } from "@zettel/kit";
 import { toHtml } from "@zettel/test-islands/bound";
 import { renderInert } from "./render.js";
 import { view, type View } from "./islands/island-view.js";
 
-const schema = createSchema({ name: "to-html", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition, file.definition, table.definition] });
-const views: readonly View[] = [...kit.views, figure, file, table];
+const schema = createSchema({ name: "to-html", version: 1, textBlock: "paragraph", use: [kitDefinitions, figure.definition, table.definition] });
+const views: readonly View[] = [...kit.views, figure, table];
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -84,7 +84,7 @@ const pasted = (html: string, s: Schema = schema, v: readonly View[] = views): D
 };
 
 const caption = doc(marker(pid("c", 0), "paragraph"), text(pid("c", 1), "A caption"));
-const ASSET = `assets/${"a".repeat(64)}.png`;
+const SRC = "https://example.test/map.png";
 
 const vocabulary = (): Doc => build([
   { type: "heading", text: "Title" },
@@ -119,37 +119,21 @@ test("an empty document and an empty paragraph", () => {
   expect(outline(pasted(html))).toBe('paragraph\nparagraph "b"');
 });
 
-const fileProps = { asset: `assets/${"b".repeat(64)}.bin`, name: "report.pdf", bytes: 2048 };
 const cell = doc(marker(pid("x", 0), "paragraph"), text(pid("x", 1), "cell"));
 const whole = (): Doc => build([
   { type: "paragraph", text: "hi " },
-  { type: "paragraph", island: island(pid("f", 0), "figure", { asset: ASSET, alt: "Map" }, { caption, media: doc() }) },
-  { type: "paragraph", island: island(pid("g", 0), "file", fileProps) },
+  { type: "paragraph", island: island(pid("f", 0), "figure", { src: SRC, alt: "Map" }, { caption, media: doc() }) },
   { type: "paragraph", island: tableIsland(pid("h", 0), [pid("r", 0)], [pid("c", 0)], { [cellKey(pid("r", 0), pid("c", 0))]: cell }) },
 ]);
 
-test("a whole vocabulary drawn as output carries no control, status or editing attribute", () => {
+test("a whole vocabulary drawn as output carries no control or editing attribute", () => {
   const html = toHtml(vocabulary(), { schema, views }) + toHtml(whole(), { schema, views });
-  for (const editing of ["<button", "tabindex", "aria-busy", "Syncing", "Retry", "contenteditable", "data-z=", "data-z-island", "data-z-slot", "data-z-shadow", ' id="']) expect(html).not.toContain(editing);
+  for (const editing of ["<button", "tabindex", "contenteditable", "data-z=", "data-z-island", "data-z-slot", "data-z-shadow", ' id="']) expect(html).not.toContain(editing);
   expect(toHtml(whole(), { schema, views })).toBe(
     "<p>hi </p>"
-    + `<p><figure style="margin-inline: 0; max-width: 100%;"><div class="fig-media" style="position: relative; width: fit-content; max-width: 100%;"><img src="${ASSET}" alt="Map" style="display: block; max-width: 100%; height: auto;"></div><figcaption><p>A caption</p></figcaption></figure></p>`
-    + `<p><div class="file-element"><a class="file-download" href="${fileProps.asset}" download="report.pdf" style="font:14px/1.4 var(--font-talk,system-ui);display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid currentColor;border-radius:6px;color:inherit;text-decoration:none;max-width:100%;box-sizing:border-box"><span aria-hidden="true">↓</span><span style="min-width:0;overflow-wrap:anywhere"><strong>report.pdf</strong><small style="display:block;opacity:.7">2.0 KB · Download</small></span></a></div></p>`
+    + `<p><figure style="margin-inline: 0; max-width: 100%;"><div class="fig-media" style="position: relative; width: fit-content; max-width: 100%;"><img src="${SRC}" alt="Map" style="display: block; max-width: 100%; height: auto;"></div><figcaption><p>A caption</p></figcaption></figure></p>`
     + "<p><table><tr><td><p>cell</p></td></tr></table></p>",
   );
-});
-
-test("drawing as output makes no request; drawing for an editor does", () => {
-  const fetch = vi.fn(async () => new Response(null));
-  vi.stubGlobal("fetch", fetch);
-  try {
-    toHtml(whole(), { schema, views });
-    expect(fetch).not.toHaveBeenCalled();
-    renderInert(project(whole(), undefined, { schema }), { views });
-    expect(fetch).toHaveBeenCalled();
-  } finally {
-    vi.unstubAllGlobals();
-  }
 });
 
 // A list item stored where a list must hold it is drawn inside a list the reading supplies (a
@@ -175,17 +159,17 @@ test("a block's leading and trailing spaces are drawn, and trimmed by paste", ()
 // inside a <p>, which HTML cannot hold. The parser closes the <p> at the <figure>, so the paste
 // reads an empty paragraph before the figure's host and one after it.
 test("a figure is drawn as its image and caption inside its host paragraph, and pastes back between two empty paragraphs", () => {
-  const d = build([{ type: "paragraph", island: island(pid("f", 0), "figure", { asset: ASSET, alt: "Map" }, { caption, media: doc() }) }]);
+  const d = build([{ type: "paragraph", island: island(pid("f", 0), "figure", { src: SRC, alt: "Map" }, { caption, media: doc() }) }]);
   const html = toHtml(d, { schema, views });
-  expect(html).toMatch(/^<p><figure style="[^"]*"><div class="fig-media" style="[^"]*"><img src="assets\/a{64}\.png" alt="Map"[^>]*><\/div><figcaption><p>A caption<\/p><\/figcaption><\/figure><\/p>$/);
+  expect(html).toMatch(/^<p><figure style="[^"]*"><div class="fig-media" style="[^"]*"><img src="https:\/\/example\.test\/map\.png" alt="Map"[^>]*><\/div><figcaption><p>A caption<\/p><\/figcaption><\/figure><\/p>$/);
   const back = pasted(html);
   expect(outline(back)).toBe('paragraph\nparagraph "{figure}"\nparagraph');
-  expect([...back.store.runs()].some((r) => r.kind === "island" && r.props["asset"] === ASSET && r.props["alt"] === "Map")).toBe(true);
+  expect([...back.store.runs()].some((r) => r.kind === "island" && r.props["src"] === SRC && r.props["alt"] === "Map")).toBe(true);
 });
 
 test("a figure with no caption text draws no figcaption", () => {
   const empty = doc(marker(pid("c", 0), "paragraph"));
-  const html = toHtml(build([{ type: "paragraph", island: island(pid("f", 0), "figure", { asset: ASSET }, { caption: empty, media: doc() }) }]), { schema, views });
+  const html = toHtml(build([{ type: "paragraph", island: island(pid("f", 0), "figure", { src: SRC }, { caption: empty, media: doc() }) }]), { schema, views });
   expect(html).not.toContain("figcaption");
 });
 

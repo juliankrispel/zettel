@@ -5,13 +5,13 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, attributesAt, doc, docAtPath, marker, materialize, pid, setIslandAttr, text, turnInto, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
-import { figure, figureIsland, file } from "@zettel/island-figure";
+import { figure, figureIsland } from "@zettel/island-figure";
 import { mount } from "@zettel/view-dom";
 import { carriedMarks } from "@zettel/test-islands/bound";
 import { bindings, kit, markdownTyping } from "./index.js";
 import { createEditor, keymap, schemaOf, type Editor, type Keymap, type Vocabulary } from "@zettel/editor";
 
-const builtinViews = [...kit.views, table, figure, file];
+const builtinViews = [...kit.views, table, figure];
 const withIslands: Vocabulary = { ...kit, views: builtinViews };
 // The kit's keys without its Markdown typing.
 const defaultKeys: readonly Keymap[] = [keymap(bindings)];

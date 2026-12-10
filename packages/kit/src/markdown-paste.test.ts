@@ -8,7 +8,7 @@ import { rootBlocks, type BlockNode } from "@zettel/projection";
 import { project } from "@zettel/test-islands/bound";
 import { blocks, kit, markdownPaste, toMarkdown } from "./index.js";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { view } from "@zettel/view-dom";
 import { createEditor, type Editor } from "@zettel/editor";
 
@@ -28,7 +28,7 @@ afterEach(() => {
 const open = (d: Doc, opts: Parameters<typeof createEditor>[0] = {}): Editor => {
   editor?.destroy();
   root.replaceChildren();
-  editor = createEditor({ ...kit, views: [...kit.views, table, figure, file], ...opts, doc: d }).mount(root);
+  editor = createEditor({ ...kit, views: [...kit.views, table, figure], ...opts, doc: d }).mount(root);
   return editor;
 };
 
@@ -219,7 +219,7 @@ test("a Markdown image pastes as the figure the HTML paste stores with figure li
   firePaste(`![diagram](${ASSET})`);
   const [run] = islandRuns(editor!.doc);
   expect(run!.islandType).toBe("figure");
-  expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
+  expect(run!.props).toEqual({ src: ASSET, alt: "diagram" });
   expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
 
   open(emptyParaDoc(), { views: kit.views });
@@ -234,7 +234,7 @@ test("a Markdown image pasted into a list item is the same figure with figure li
   caretIn(root.querySelector("li")!, 3);
   firePaste(`![diagram](${ASSET})`);
   const [run] = islandRuns(editor!.doc);
-  expect(run!.props).toEqual({ asset: ASSET, alt: "diagram" });
+  expect(run!.props).toEqual({ src: ASSET, alt: "diagram" });
   expect(Object.keys(run!.slots).sort()).toEqual(["caption", "media"]);
   // The island's host is an item of the list, never joining the caret's item.
   expect(shapeOf(editor!.doc)).toEqual(["list", "  list-item aaa", "  list-item [figure]"]);

@@ -11,13 +11,13 @@ import {
   blocks as defaultBlocks, kit, marks as defaultMarks, promptLink, setBlockType, todoSiblings, toggleList, toggleTodoList, toMarkdown, wrapInDetails,
 } from "@zettel/kit";
 import { table as tableView } from "@zettel/island-table";
-import { figure, file } from "@zettel/island-figure";
+import { figure } from "@zettel/island-figure";
 import { callout, calloutMd, createCalloutEditor, highlight, highlightDef, highlightMd, toggleCallout, toggleHighlight } from "@zettel/outsider-probe";
 
-// The kit, the three islands, and the probe's callout and highlight.
+// The kit, the two islands, and the probe's callout and highlight.
 // FINDING: the probe does not export the views `createCalloutEditor` draws with, and an editor
 // does not say which views it has, so `toHtml` is handed the same list again.
-const views = [...kit.views, tableView, figure, file, callout, highlight];
+const views = [...kit.views, tableView, figure, callout, highlight];
 const vocabulary: Vocabulary = { ...kit, views };
 
 // --- The starting document, read as a paste of this HTML reads it.
@@ -48,9 +48,8 @@ const sides = (["a", "b"] as const).map((peer) => {
 });
 const [a, b] = sides as [typeof sides[0], typeof sides[0]];
 
-// FINDING: the figure draws an image only from `assets/<sha256>.png|jpg|gif|webp`, and reads only
-// such an `<img>` from HTML, so neither a `data:` image nor its own HTML makes one. It is pasted
-// after the table from runs (its media slot holding text), with the last paragraph, and handed to
+// The figure has no image, so its read-only media slot (holding text) is drawn; HTML has no way to
+// say that slot, so it is pasted after the table from runs, with the last paragraph, and handed to
 // both editors as a peer's change, so it is no one's undo step.
 const para = (peer: string, s: string) => doc(marker(pid(peer, 1), "paragraph"), text(pid(peer, 2), s));
 const table = [...start.store.runs()].flatMap((r) => r.kind === "marker" && !r.deleted ? [r.id] : []).at(-1)!;
