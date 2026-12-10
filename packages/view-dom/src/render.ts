@@ -127,11 +127,26 @@ export const slotPath = (el: HTMLElement, root: HTMLElement): Path | undefined =
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
 // per-block entry shape without duplicating it structurally.
 export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
-export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
+// `byMarker` is the caret's index: each block element by its marker's `zid`, kept in step with
+// `blocks` by setEntry and dropEntry, the only writers. A mount keeps one map across reconciles.
+export interface OffsetMap { readonly blocks: Map<HTMLElement, OffsetMapEntry>; readonly byMarker: Map<string, HTMLElement> }
 
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
 export const zid = (id: PositionId): string => `${id.peer}:${id.counter}`;
+
+export const newOffsetMap = (): OffsetMap => ({ blocks: new Map(), byMarker: new Map() });
+export const setEntry = (map: OffsetMap, el: HTMLElement, entry: OffsetMapEntry): void => {
+  map.blocks.set(el, entry);
+  map.byMarker.set(zid(entry.markerId), el);
+};
+export const dropEntry = (map: OffsetMap, el: HTMLElement): void => {
+  const entry = map.blocks.get(el);
+  if (entry === undefined) return;
+  map.blocks.delete(el);
+  const key = zid(entry.markerId);
+  if (map.byMarker.get(key) === el) map.byMarker.delete(key);
+};
 
 // Blocks carry two names for two boundaries: data-z remains the view's compact internal
 // reconciliation key, while id is the canonical serialized handle a host accepts and emits.
@@ -245,7 +260,7 @@ const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo
     slotSteps.set(el, { islandId: node.id, slotId: key });
     // Index 0: a slot's children are rendered independently, so a shadow's view key is
     // scoped to its own throwaway map and never competes with the root's.
-    const map: OffsetMap = { blocks: new Map() };
+    const map = newOffsetMap();
     const tree = Object.hasOwn(node.slots, key) ? node.slots[key] : undefined;
     el.replaceChildren(...(tree?.children ?? []).map((child) => renderChild(child, map, 0, byType)));
     el.setAttribute("contenteditable", String(editable));
@@ -267,10 +282,7 @@ const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo
 // patch reuse a previous table-island's `<table>` element (and its ENTIRE interior)
 // verbatim, keyed by its `data-z-island` value -- see the table branch below.
 //
-// Deliberately does NOT touch `map` itself: callers must call `map.blocks.set(el, ...)` only
-// AFTER recursing into `b.children` (see findBlock in selection.ts, which relies on map.blocks
-// iterating in post-order — every child block's entry before its parent's — to resolve a DOM
-// node to its deepest containing block without extra depth-tracking).
+// Deliberately does NOT touch `map` itself: callers record the entry with setEntry.
 export const captureInline = (
   el: HTMLElement,
   b: BlockNode,
@@ -481,8 +493,7 @@ export const renderBlock = (
   const inlines = captureInline(hostOf(el), b, byType);
   for (const child of b.children) el.appendChild(renderBlock(child, map, byType, nodeMap));
   const entry = { markerId: b.id, inlines };
-  map.blocks.set(el, entry);
-  // AFTER the recursion, so the map fills in post-order exactly as reconcileChildren records it.
+  setEntry(map, el, entry);
   nodeMap?.set(b, { el, entry });
   return el;
 };
@@ -515,7 +526,7 @@ export const renderChild = (c: ChildNode, map: OffsetMap, index: number, byType:
 export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefined }): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
-  const map: OffsetMap = { blocks: new Map() };
+  const map = newOffsetMap();
   const byType = viewsByType(opts?.views);
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, byType)));
   return { root, map };
@@ -542,7 +553,7 @@ export const render = (tree: ProjTree, opts?: { views?: readonly View[] | undefi
 // surface; omitted, they draw as for an editor.
 export const renderInert = (tree: ProjTree, opts?: { views?: readonly View[] | undefined; editable?: boolean | undefined }): HTMLElement => {
   const root = document.createElement("div");
-  const map: OffsetMap = { blocks: new Map() };
+  const map = newOffsetMap();
   const byType = viewsByType(opts?.views, undefined, opts?.editable);
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, byType)));
   return root;

@@ -672,7 +672,7 @@ describe("differential gate: domPointToOffset agrees with the retired same-modul
       markerId,
       inlines: [{ node: abNode, len: 2 }, { node: islandShell, len: 1 }, { node: cNode, len: 1 }],
     };
-    const map: OffsetMap = { blocks: new Map([[p, entry]]) };
+    const map: OffsetMap = { blocks: new Map([[p, entry]]), byMarker: new Map([[`${markerId.peer}:${markerId.counter}`, p]]) };
 
     assertAgreesWhereOracleAnswers(d, map, entry, abNode, 0);
     assertAgreesWhereOracleAnswers(d, map, entry, abNode, 2);

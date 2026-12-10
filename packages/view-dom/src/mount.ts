@@ -1,6 +1,6 @@
 import { apply, canonicalJson, ROOT, positionCount, positionIdAt, attributesAt, addMark, removeMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
-import { reconcileWith, type NodeMap } from "./reconcile.js";
+import { redraw } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
@@ -647,7 +647,11 @@ export const mount = (
     return keys;
   };
 
+  // Counts the structural changes (childList records) made by anyone but a reconcile. A host
+  // redraws only what changed while this stays where its last pass left it (see createBinding).
+  let drift = 0;
   const observer = new MutationObserver((muts) => {
+    if (muts.some((m) => m.type === "childList")) drift++;
     if (gate.composing()) {
       composedMutations += muts.length;
       // Resolve each record's target's block key WHILE draining -- see
@@ -830,14 +834,14 @@ export const mount = (
   // `ctx` or closed over; everything PER-HOST (this host's offset/node maps,
   // its burst + pending-format state, its selection read/write) lives here.
   const createBinding = (hostEl: HTMLElement, ctx: BindingCtx) => {
-    // Two-generation NodeMap discipline (see reconcile.ts's NodeMap doc comment): `nodeMap` here
-    // is always exactly THIS generation's map. Each reconcile call below is handed the current
-    // `nodeMap` as `prev` and its return immediately REPLACES this binding -- the old generation's
-    // reference is dropped right here, never retained alongside the new one.
+    // `drawn` is what redraw keeps between passes (reconcile.ts); `map` is its offset map, which
+    // redraw updates in place and replaces only when it draws everything. `drawnAt` is the `drift`
+    // count this host last drew at: any structural change the browser made since means the DOM
+    // may not be what the last pass left, so the next pass draws everything.
     let tree = ctx.project(ctx.getDoc());
-    let gen = reconcileWith(hostEl, tree, undefined, byType);
-    let map: OffsetMap = gen.offsetMap;
-    let nodeMap: NodeMap = gen.nodeMap;
+    let gen = redraw(hostEl, tree, undefined, byType);
+    let drawnAt = drift;
+    let map: OffsetMap = gen.drawn.offsetMap;
     let lastTouched = gen.touched;
     let lastRemoved = gen.removed;
 
@@ -1418,9 +1422,12 @@ export const mount = (
     // miscounted as escapes with two (or more) bindings live.
     const reconcileHost = (): void => {
       tree = ctx.project(ctx.getDoc());
-      gen = reconcileWith(hostEl, tree, nodeMap, byType); // `nodeMap` here is still the PREVIOUS generation
-      map = gen.offsetMap;
-      nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
+      // Records not yet delivered are the browser's, and are discarded below as before; one that
+      // changed structure means this pass must not trust the last one's DOM.
+      if (observer.takeRecords().some((m) => m.type === "childList")) drift++;
+      gen = redraw(hostEl, tree, gen.drawn, byType, drawnAt !== drift);
+      drawnAt = drift;
+      map = gen.drawn.offsetMap;
       lastTouched = gen.touched;
       lastRemoved = gen.removed;
       // Drains records our own reconcile call just produced so the
@@ -2710,6 +2717,7 @@ export const mount = (
       // can never change what `composedMutations` counts.
       const records = observer.takeRecords();
       composedMutations += records.length;
+      if (records.some((m) => m.type === "childList")) drift++;
 
       // CROSS-BLOCK DETECTION. A composition whose mutations span MORE THAN ONE block must
       // decline -- commit nothing -- rather than diff the wrong region. Resolving the CARET's

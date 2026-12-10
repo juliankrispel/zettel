@@ -1,6 +1,6 @@
 import { offsetOf } from "@zettel/model";
 import type { Doc, PositionId } from "@zettel/model";
-import { hostOf, viewOwned, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { hostOf, viewOwned, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 type BlockEntry = OffsetMapEntry;
 
@@ -151,33 +151,13 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
   return acc;
 };
 
-// Each map's block elements by marker id, built on the first caret write against that map and
-// rebuilt if the map has gained entries since. A map is rebuilt by every reconcile, so this is one
-// pass over the entries per map, not one offset read per block per caret.
-const byMarker = new WeakMap<OffsetMap, { size: number; els: Map<string, Map<number, HTMLElement>> }>();
-const elementOf = (map: OffsetMap, id: PositionId): HTMLElement | undefined => {
-  let index = byMarker.get(map);
-  if (index === undefined || index.size !== map.blocks.size) {
-    const els = new Map<string, Map<number, HTMLElement>>();
-    for (const [el, entry] of map.blocks) {
-      const { peer, counter } = entry.markerId;
-      let counters = els.get(peer);
-      if (counters === undefined) els.set(peer, counters = new Map());
-      if (!counters.has(counter)) counters.set(counter, el);
-    }
-    index = { size: map.blocks.size, els };
-    byMarker.set(map, index);
-  }
-  return index.els.get(id.peer)?.get(id.counter);
-};
-
 export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { node: Node; offset: number } => {
   // The block holding `offset` is the last marker strictly before it (a block's content starts one
   // after its marker, and its end is the next marker's own offset). Found through the store and the
   // map's marker index; a block the map does not hold, or one that does not cover `offset`, takes
   // the walk below, which answers exactly as before.
   const markerId = doc.store.blockAt(offset);
-  const el = markerId === null ? undefined : elementOf(map, markerId);
+  const el = markerId === null ? undefined : map.byMarker.get(zid(markerId));
   const entry = el === undefined ? undefined : map.blocks.get(el);
   if (el !== undefined && entry !== undefined) {
     const point = pointIn(doc, map, el, entry, offset);

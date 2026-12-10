@@ -1,14 +1,17 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
-import { blockElement, captureInline, drawnFrom, hostOf, inlineObjectElements, renderBlock, setBlockIdentity, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
+import { blockElement, captureInline, dropEntry, drawnFrom, hostOf, inlineObjectElements, newOffsetMap, renderBlock, setBlockIdentity, setEntry, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
-// Two-generation node map: BlockNode (the projector's own object identity) -> the element +
-// offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
-// caller (mount) threads it in as next call's `prev` and drops the old reference. Nothing here
-// ever accumulates across generations -- only "previous" and "current" exist at once. A
-// persistent map would pin every historical ProjTree's BlockNodes (and their DOM elements)
-// alive forever, the History-depth retention leak reborn in the view.
+// Node map: BlockNode (the projector's own object identity) -> the element + offset entry it
+// produced, for the blocks drawn now and no others. `reconcile` builds a fresh one every call;
+// `redraw` keeps one and evicts every node it replaces (see there). Either way it never holds a
+// node that is no longer drawn: a map that did would pin every historical ProjTree's BlockNodes
+// (and their DOM elements) alive forever, the History-depth retention leak reborn in the view.
 export type NodeMap = Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>;
+
+// `gone`: every block or shadow element a pass took out of the DOM, so `redraw` can drop the
+// entries of those that did not land somewhere else.
+interface Counters { touched: number; removed: number; gone: HTMLElement[] }
 
 // Splits an element's current children into (a) keyed block-child elements, indexed by their
 // data-z, and (b) everything else (the block's own inline text/placeholder nodes plus an
@@ -107,7 +110,7 @@ const reconcileBlockInto = (
   existingBlockChildren: Map<string, HTMLElement> | undefined,
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
-  counters: { touched: number; removed: number },
+  counters: Counters,
   byType: ViewsByType,
 ): void => {
   const inlineHost = hostOf(el);
@@ -167,11 +170,8 @@ const reconcileBlockInto = (
     }
   }
 
-  // Recurse into children BEFORE recording this block's own map entry: map.blocks must
-  // iterate in post-order (children before their parent) — see the note on captureInline
-  // in render.ts and findBlock in selection.ts, which relies on that order.
   reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters, byType);
-  map.blocks.set(el, { markerId: b.id, inlines });
+  setEntry(map, el, { markerId: b.id, inlines });
 };
 
 // Reconciles `parentEl`'s block-element children against `blocks` (in projected order), given
@@ -195,6 +195,11 @@ const reconcileBlockInto = (
 // final position doesn't change. Only elements that are genuinely out of order, or newly
 // created, get moved/inserted, so untouched elements keep their node identity AND their live
 // DOM position when siblings are inserted/removed/reordered.
+//
+// `span`, given by redraw, narrows the call to a run of parentEl's children: `blocks` are the
+// run's new blocks, numbered from `base` among all of them, the cursor starts after `after`
+// (null: at the start), `end` is the first child after the run (null: none), and each placed
+// element is pushed to `placed` in order.
 const reconcileChildren = (
   parentEl: HTMLElement,
   blocks: readonly ProjChild[],
@@ -202,8 +207,9 @@ const reconcileChildren = (
   map: OffsetMap,
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
-  counters: { touched: number; removed: number },
+  counters: Counters,
   byType: ViewsByType,
+  span?: { after: ChildNode | null; end: ChildNode | null; base: number; placed: HTMLElement[] },
 ): void => {
   // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
   // cursor walk below only ever encounters block-children that are actually going to
@@ -213,15 +219,17 @@ const reconcileChildren = (
   // (e.g. retagged to `list-item`) is newly enclosed, so its element is still sitting here
   // at the parent level while the projection now nests it one deeper. Without this its
   // element would be swept as stale and the whole subtree — carets included — rebuilt.
+  const base = span?.base ?? 0;
   const used = new Set<string>();
   blocks.forEach((b, i) => {
     if (b.kind !== "shadow") { used.add(zid(b.id)); return; }
-    used.add(shadowKey(b, i));
+    used.add(shadowKey(b, base + i));
     for (const c of b.children) used.add(zid(c.id));
   });
   for (const [key, el] of existingByKey) {
     if (!used.has(key)) {
       el.remove();
+      counters.gone.push(el);
       counters.removed++;
     }
   }
@@ -231,7 +239,7 @@ const reconcileChildren = (
   // block-child (skipping any leading inline text/<br> nodes, which are this block's OWN
   // content and always precede its child blocks — see captureInline/renderBlock) and only
   // ever advances forward, since every block placed this call is finalized in order.
-  let cursor: ChildNode | null = parentEl.firstChild;
+  let cursor: ChildNode | null = span?.after ? span.after.nextSibling : parentEl.firstChild;
   while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && ((cursor as Element).hasAttribute("data-z") || (cursor as Element).hasAttribute("data-z-shadow")))) {
     cursor = cursor.nextSibling;
   }
@@ -241,13 +249,13 @@ const reconcileChildren = (
     // block children into it exactly as any other parent — so the items inside a repaired
     // list keep their element identity, and their carets, across edits.
     if (b.kind === "shadow") {
-      const skey = shadowKey(b, blockIndex);
+      const skey = shadowKey(b, base + blockIndex);
       const found = existingByKey.get(skey);
       let sel: HTMLElement;
       if (found && drawnFrom(found, b.blockType, undefined, byType)) {
         sel = found;
       } else {
-        if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); }
+        if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); counters.gone.push(found); }
         sel = blockElement(b.blockType, undefined, undefined, byType);
         sel.setAttribute("data-z-shadow", skey);
       }
@@ -267,11 +275,13 @@ const reconcileChildren = (
         cursor = cursor.nextSibling;
       } else {
         // An adopted element may have BEEN the cursor; it now lives inside `sel`, so the
-        // cursor no longer marks a position in parentEl. Fall back to appending — every
-        // later sibling appends in projected order too, so ordering stays correct.
-        if (cursor && cursor.parentNode !== parentEl) cursor = null;
+        // cursor no longer marks a position in parentEl. Fall back to appending (before the
+        // first child after a span) — every later sibling appends in projected order too,
+        // so ordering stays correct.
+        if (cursor && cursor.parentNode !== parentEl) cursor = span?.end ?? null;
         parentEl.insertBefore(sel, cursor);
       }
+      span?.placed.push(sel);
       continue;
     }
     const key = zid(b.id);
@@ -282,12 +292,12 @@ const reconcileChildren = (
       // FAST PATH: a reference-skipped LEAF block (no descendants to lose) -- reuse the exact
       // element + offset entry from last generation verbatim, and carry the cache entry forward
       // into the NEW generation's nodeMap so a later reconcile can still hit it as long as the
-      // projector keeps handing back this same BlockNode object. Safe ONLY for a leaf: `map` is
-      // a FRESH OffsetMap built from scratch every `reconcile` call (see the file header), so
-      // this is the only branch that copies an entry across generations rather than recording
-      // one afresh -- and a leaf's single entry is its ENTIRE contribution to the map.
+      // projector keeps handing back this same BlockNode object. Safe ONLY for a leaf: `map` may
+      // be a FRESH OffsetMap (reconcile builds one every call), so this is the only branch that
+      // copies an entry across generations rather than recording one afresh -- and a leaf's
+      // single entry is its ENTIRE contribution to the map.
       el = cached.el;
-      map.blocks.set(el, cached.entry);
+      setEntry(map, el, cached.entry);
       nodeMap.set(b, cached);
     } else if (cached) {
       // A reference-skipped CONTAINER (has children): the leaf-only fast path above must NOT
@@ -334,6 +344,7 @@ const reconcileChildren = (
           // to an already-detached node would throw.
           if (existing === cursor) cursor = existing.nextSibling;
           existing.remove();
+          counters.gone.push(existing);
           reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, byType);
         }
       } else {
@@ -363,6 +374,7 @@ const reconcileChildren = (
     } else {
       parentEl.insertBefore(el, cursor);
     }
+    span?.placed.push(el);
   }
 };
 
@@ -385,10 +397,70 @@ export const reconcileWith = (
   prev: NodeMap | undefined,
   byType: ViewsByType,
 ): { offsetMap: OffsetMap; nodeMap: NodeMap; touched: number; removed: number } => {
-  const map: OffsetMap = { blocks: new Map() };
+  const { drawn, touched, removed } = drawAll(root, tree, prev, byType);
+  return { offsetMap: drawn.offsetMap, nodeMap: drawn.nodeMap, touched, removed };
+};
+
+// What `redraw` keeps between passes: the last tree's root children, the element drawn for
+// each, in the same order, and the maps.
+export interface Drawn {
+  readonly children: readonly ProjChild[];
+  readonly els: readonly HTMLElement[];
+  readonly offsetMap: OffsetMap;
+  readonly nodeMap: NodeMap;
+}
+
+type Redrawn = { drawn: Drawn; touched: number; removed: number };
+
+const drawAll = (root: HTMLElement, tree: ProjTree, prev: NodeMap | undefined, byType: ViewsByType): Redrawn => {
+  const offsetMap = newOffsetMap();
   const nodeMap: NodeMap = new Map();
-  const counters = { touched: 0, removed: 0 };
-  const { blockChildren } = partitionChildren(root);
-  reconcileChildren(root, tree.children, blockChildren, map, prev, nodeMap, counters, byType);
-  return { offsetMap: map, nodeMap, touched: counters.touched, removed: counters.removed };
+  const counters: Counters = { touched: 0, removed: 0, gone: [] };
+  const placed: HTMLElement[] = [];
+  reconcileChildren(root, tree.children, partitionChildren(root).blockChildren, offsetMap, prev, nodeMap, counters, byType, { after: null, end: null, base: 0, placed });
+  return { drawn: { children: tree.children, els: placed, offsetMap, nodeMap }, touched: counters.touched, removed: counters.removed };
+};
+
+const forget = (nodeMap: NodeMap, c: ProjChild): void => {
+  if (c.kind === "block") nodeMap.delete(c);
+  for (const child of c.children) forget(nodeMap, child);
+};
+
+// `reconcile` for a host that keeps its state: redraws only the run of root children that differ
+// by reference from `last`'s, the state the previous pass left (a typed key: one; Enter: two).
+// Every root child before and after that run is the same BlockNode as last pass, drawn by the
+// same element at the same place, so its element, entries and node-map entries stand; the run is
+// reconciled by the same code as a whole pass, starting after the element before it. The run's
+// old nodes then leave the node map and its new ones enter it, and every element the pass took
+// out of the DOM, and is not back in it, leaves the offset map.
+//
+// `whole` (or no `last`) draws everything as `reconcile` does, reusing `last`'s elements: the
+// caller asks for it when the DOM may no longer be what the last pass left (the browser changed
+// its structure), since nothing outside the run is looked at here.
+export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefined, byType: ViewsByType, whole = false): Redrawn => {
+  if (last === undefined || whole) return drawAll(root, tree, last?.nodeMap, byType);
+  const { children: old, els, offsetMap, nodeMap } = last;
+  const next = tree.children;
+  const shorter = Math.min(old.length, next.length);
+  let p = 0;
+  while (p < shorter && old[p] === next[p]) p++;
+  let s = 0;
+  while (s < shorter - p && old[old.length - 1 - s] === next[next.length - 1 - s]) s++;
+  const oldEnd = old.length - s;
+  const existing = new Map<string, HTMLElement>();
+  for (let i = p; i < oldEnd; i++) existing.set(els[i]!.getAttribute("data-z") ?? els[i]!.getAttribute("data-z-shadow")!, els[i]!);
+  const counters: Counters = { touched: 0, removed: 0, gone: [] };
+  const placed: HTMLElement[] = [];
+  const fresh: NodeMap = new Map();
+  reconcileChildren(root, next.slice(p, next.length - s), existing, offsetMap, nodeMap, fresh, counters, byType, { after: els[p - 1] ?? null, end: els[oldEnd] ?? null, base: p, placed });
+  for (let i = p; i < oldEnd; i++) forget(nodeMap, old[i]!);
+  for (const [b, v] of fresh) nodeMap.set(b, v);
+  for (const el of counters.gone) {
+    for (const gone of [el, ...el.querySelectorAll<HTMLElement>("[data-z]")]) if (!root.contains(gone)) dropEntry(offsetMap, gone);
+  }
+  return {
+    drawn: { children: next, els: els.slice(0, p).concat(placed, els.slice(oldEnd)), offsetMap, nodeMap },
+    touched: counters.touched,
+    removed: counters.removed,
+  };
 };

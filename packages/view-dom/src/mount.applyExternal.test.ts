@@ -14,12 +14,13 @@ import { marks as defaultMarks } from "@zettel/kit";
 import type { MountHandle } from "./mount.js";
 import { addMark, mount } from "@zettel/test-islands/bound";
 import { toggleMark } from "./commands.js";
-import { reconcileWith } from "./reconcile.js";
+import { redraw } from "./reconcile.js";
 import { tableIsland, cellKey, probeIsland, setFlag, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 
+// A mount reconciles through `redraw`, once per pass.
 vi.mock("./reconcile.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./reconcile.js")>();
-  return { ...actual, reconcileWith: vi.fn(actual.reconcileWith) };
+  return { ...actual, redraw: vi.fn(actual.redraw) };
 });
 
 const oneBlockDoc = (str: string): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
@@ -30,7 +31,7 @@ let handle: MountHandle | undefined;
 beforeEach(() => {
   root = document.createElement("div");
   document.body.appendChild(root);
-  (reconcileWith as unknown as ReturnType<typeof vi.fn>).mockClear();
+  (redraw as unknown as ReturnType<typeof vi.fn>).mockClear();
 });
 afterEach(() => {
   handle?.destroy();
@@ -118,12 +119,12 @@ test("bulk: applyExternal([t1..tN]) integrates all N in order with exactly ONE r
   const t2: Transaction = tx({ origin: "remote", peer: "peer" }, spliceAt(d1, positionCount(d1), 0, [text(pid("peer", 1), "B")]));
   const d2 = apply(d1, t2);
 
-  (reconcileWith as unknown as ReturnType<typeof vi.fn>).mockClear();
+  (redraw as unknown as ReturnType<typeof vi.fn>).mockClear();
   handle.applyExternal([t1, t2]);
 
   expect(materialize(handle.getDoc())).toBe(materialize(d2));
   expect(materialize(handle.getDoc())).toBe(" helloAB");
-  expect((reconcileWith as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
+  expect((redraw as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
 });
 
 test("Pin 1: applyExternal advances the clock so a later local undo's counter-op dominates a same-peer remote op it overlaps", () => {

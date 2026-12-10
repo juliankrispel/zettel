@@ -392,9 +392,9 @@ test("reconcile on an empty block adds and removes the <br> filler consistently 
   expect(el.textContent).toBe("back");
 });
 
-test("reconcile's OffsetMap orders nested block entries post-order, like render's, so caret resolution still finds the deepest block", () => {
-  // Regression test: map.blocks must iterate children before their parent (see the
-  // findBlock comment in selection.ts) both when built by render AND by reconcile.
+test("reconcile's OffsetMap lets caret resolution find the deepest nested block, as render's does", () => {
+  // Regression test: findBlock (selection.ts) must resolve to the deepest block whether the map
+  // was built by render or by reconcile. It walks the node's ancestors, so the map's order is free.
   const d1 = doc(
     marker(pid("b", 0), "list"),
     marker(pid("b", 1), "list-item", {}, pid("b", 0)), text(pid("b", 2), "aa"),
