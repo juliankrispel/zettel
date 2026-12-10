@@ -1134,8 +1134,9 @@ export const projector = (schema: Schema): Projector => {
     // id retired, or a cold start, where every chunk is dirty): re-walk only the changed REGION
     // and splice its blocks into last pass's sequence.
     //
-    // The region. `replaced` is the old blocks fed by a dirty or retired chunk, plus, for each
-    // dirty chunk that now opens with continuing text, the block open at its start (`blockAt`).
+    // The region. `replaced` is the old blocks fed by a dirty or retired chunk, plus the block open
+    // at the start (`blockAt`) of each dirty chunk that opens with continuing text, has no piece,
+    // or fed no block last pass.
     // The region's segments are the dirty chunks' new segments plus every clean-chunk segment in
     // a replaced block's provenance, walked in document order (chunk `lo`, then segment index).
     //
@@ -1152,11 +1153,14 @@ export const projector = (schema: Schema): Projector => {
       const replaced = new Set<string>();
       for (const id of dirty) for (const k of blocksOfChunk.get(id) ?? []) replaced.add(k);
       for (const id of gone) for (const k of blocksOfChunk.get(id) ?? []) replaced.add(k);
-      // The block that owns a dirty chunk's start: the owner of its leading segment, or, for a
-      // chunk that fed no block last pass (one with no live content, or a new id), the block that
+      // The block open at a dirty chunk's start, unless the chunk opens with a piece, has one, and
+      // fed a block last pass. It owns the chunk's leading segment. When the chunk has no piece
+      // now, it owns the text after the chunk too (a marker deleted there gives that text to the
+      // block before). When the chunk fed no block last pass (no live content, or a new id), it
       // owned the text after it, which a marker revived or inserted there takes.
       for (const c of dirtyChunks) {
-        if (cache.get(c.id)!.segments.leading.length === 0 && (blocksOfChunk.get(c.id)?.length ?? 0) > 0) continue;
+        const s = cache.get(c.id)!.segments;
+        if (s.leading.length === 0 && s.pieces.length > 0 && (blocksOfChunk.get(c.id)?.length ?? 0) > 0) continue;
         const k = blockKey(doc.store.blockAt(c.lo) ?? IMPLICIT);
         if (blockCache.has(k)) replaced.add(k);
       }

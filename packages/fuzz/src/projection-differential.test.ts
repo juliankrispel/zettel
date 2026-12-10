@@ -214,8 +214,9 @@ const arbNestedBaseRuns: fc.Arbitrary<Run[]> = fc
 const arbNestedSpecs = fc.array(arbOpSpec(800, 60, 6, 6), { minLength: 0, maxLength: 24 });
 
 // Leaf-size base: every block is a marker and 63 characters, exactly SumTree's LEAF_TARGET of 64,
-// so any insert splits a leaf and a repack can retire chunk ids.
-const arbLeafBaseRuns: fc.Arbitrary<Run[]> = fc.integer({ min: 2, max: 30 }).map((n) => alternatingBlocks(n, 63));
+// so any insert splits a leaf and a repack can retire chunk ids; or a marker and 64 characters,
+// which do not fit together, so every marker is alone in its chunk.
+const arbLeafBaseRuns: fc.Arbitrary<Run[]> = fc.tuple(fc.integer({ min: 2, max: 30 }), fc.constantFrom(63, 64)).map(([n, len]) => alternatingBlocks(n, len));
 const arbLeafSpecs = fc.array(arbOpSpec(2000, 200, 70, 12), { minLength: 1, maxLength: 20 });
 
 test("incremental projector == fresh project after every op (sumTree, marks + splices interleaved)", () => {
@@ -726,6 +727,23 @@ test("regression: reviving a marker alone in its chunk takes the clean text afte
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
   d = applyOp(d, revive(d, [M], pid("rev", 0)));
   expect([...d.store.chunks()][0]!.liveLength, "fixture check: the revived chunk holds only the marker").toBe(1);
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
+// The dual: deleting a marker alone in its chunk leaves that chunk with no segment at all, and the
+// text after it goes to the block before, whose piece lies outside the chunks that changed. Found
+// by the typing bench's Backspace join (bench-typing-doc.ts at 2,000 blocks) on 2026-12-10.
+test("regression: deleting a marker alone in its chunk gives the clean text after it to the block before", () => {
+  const M = pid("b", 64);
+  // The first block fills a leaf, and a 64-position text run does not fit beside the next marker.
+  let d: Doc = makeDoc([
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "w".repeat(63)),
+    marker(M, "paragraph"), text(pid("b", 65), "x".repeat(64)), marker(pid("b", 129), "paragraph"), text(pid("b", 130), "y".repeat(10)),
+  ], sumTree);
+  expect([...d.store.chunks()][1]!.runs, "fixture check: the marker is alone in its chunk").toEqual([marker(M, "paragraph")]);
+  const p = projector();
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 64, 1, undefined, undefined, undefined, pid("del", 0)));
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
 });
 
