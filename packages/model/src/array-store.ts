@@ -157,6 +157,8 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
     lineage,
     prevLineage,
     changedChunks: () => changed,
+    // Always []: every arrayStore holds exactly one chunk, "root", so none can vanish.
+    removedChunks: () => [],
     applySplice: (deleteIds, reviveIds, livenessId, after, content) => arrayStore(spliceRuns(runs, deleteIds, reviveIds, livenessId, after, content), version + 1, ["root"], lineage),
     replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1, ["root"], lineage),
   };

@@ -35,6 +35,7 @@ export interface RunStore {
   readonly lineage: symbol;
   readonly prevLineage: symbol | undefined;
   changedChunks(): readonly ChunkId[];             // chunk ids whose runs changed vs the IMMEDIATE predecessor store ([] on base / no-op)
+  removedChunks(): readonly ChunkId[];             // chunk ids the IMMEDIATE predecessor store held and this one does not ([] on base / no-op); same contract as changedChunks
   // Liveness is a convergent LWW register. `deleteIds`/`reviveIds` write
   // it (dead / live respectively); `livenessId` is the op's LWW identity, REQUIRED
   // whenever either id-list is non-empty (absent only for a pure insert). `livenessId` is a

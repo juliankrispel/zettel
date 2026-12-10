@@ -395,22 +395,23 @@ test("marker inserted mid-block: a moved block boundary reports chunk-shape-chan
   expect(reasonsOf(reported)).toEqual(["chunk-shape-changed"]);
 });
 
-// INTERNAL-API control, and deliberately so. `projector.ts`'s chunk-removal arm declares itself as
-// future-proofing for a MERGING store; the current sumTree never merges leaves, so no realistic op
-// removes a chunk id. The dead-code rule is scoped to ACCIDENTAL unreachability, and
-// its exception requires a control "at whatever level can construct one" — this is that level: a
-// store double that reports the same lineage (so every surviving chunk stays clean and the pass
-// reaches the set-diff with `structureDirtyReason` still null) while omitting a chunk the previous
-// pass saw.
-test("chunk-id removal (merging-store future-proofing): a chunk-omitting store double reports chunk-id-removed", () => {
+// The chunk-removal arm, isolated: a verified successor that changes no chunk and retires one (its
+// `removedChunks()` names it), so the pass reaches the arm with `structureDirtyReason` still null.
+// A real sumTree retires ids only in its rebuild-first fallback, which also changes chunks and so
+// reports a reason first; removed-chunks.test.ts checks the store side of that.
+test("chunk-id removal: a successor whose removedChunks() names a chunk reports chunk-id-removed", () => {
   const p = projector();
   // 100 chars ⇒ more than one leaf, so there is a chunk to drop. The dropped chunk carries no
   // marker, so no BLOCK disappears with it — this control isolates the pass-3 arm from pass 4's.
   const d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(100))]), markOps: [] };
   p.project(d);
-  const kept: Chunk[] = [...d.store.chunks()].slice(0, -1);
+  const all: Chunk[] = [...d.store.chunks()];
+  const kept = all.slice(0, -1);
   expect(kept.length, "fixture check: the doc must span more than one chunk").toBeGreaterThan(0);
-  const shrunk: Doc = { ...d, store: { ...d.store, chunks: () => kept } };
+  const shrunk: Doc = {
+    ...d,
+    store: { ...d.store, lineage: Symbol("successor"), prevLineage: d.store.lineage, chunks: () => kept, changedChunks: () => [], removedChunks: () => [all.at(-1)!.id] },
+  };
   const reported = collectFallbacks(() => { p.project(shrunk); });
   expect(reasonsOf(reported)).toEqual(["chunk-id-removed"]);
 });

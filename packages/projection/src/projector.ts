@@ -61,7 +61,7 @@ const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) ph
 // | `foreign-lineage`      | pass 3 | O(chunks) + O(blocks) | a branch / cross-document doc; ALSO any store advanced more than ONE step since the last project — a multi-op transaction or an `applyExternal` batch |
 // | `new-chunk-id`         | pass 3 | O(chunks) + O(blocks) | a leaf split (an insert pushing a leaf past LEAF_TARGET — typing into a full leaf, or a paste) |
 // | `chunk-shape-changed`  | pass 3 | O(chunks) + O(blocks) | a block boundary moved inside a dirty chunk: Enter / marker insert, marker delete, or text inserted before a chunk's opening marker |
-// | `chunk-id-removed`     | pass 3 | O(chunks) + O(blocks) | NONE today, deliberately: the current sumTree never MERGES leaves. Kept as declared future-proofing for a merging store — see the note at its site, and the unit-level positive control that reaches it through a chunk-omitting store double |
+// | `chunk-id-removed`     | pass 3 | O(chunks) + O(blocks) | a sumTree rebuild-first fallback (e.g. a scattered revive) that repacks the tree into fewer leaves, retiring ids; named by the store's `removedChunks()` |
 // | `block-removed`        | pass 4 | O(blocks)             | a marker tombstoned, so a block key present last pass is gone — an ORPHAN risk whose blast radius this cache cannot bound |
 // | `cycle-formed`         | pass 4 | O(blocks)             | an indent making a block its own ancestor |
 // | `cycle-broken`         | pass 4 | O(blocks)             | an indent re-opening a cycle that stood on a previous pass |
@@ -356,7 +356,6 @@ export const projector = (schema: Schema): Projector => {
   let blocksOfChunk = new Map<ChunkId, string[]>();
   interface Provenance { readonly chunkId: ChunkId; readonly kind: "leading" | "piece"; readonly pieceIdx: number }
   let provenanceOfBlock = new Map<string, Provenance[]>();
-  let prevChunkIds = new Set<ChunkId>();
 
   // Incremental forest assembly. `blockRawCache` mirrors each block's raw
   // (uncorrected) {blockType, parent} as of the last pass; `correctedParentCache` is
@@ -459,7 +458,6 @@ export const projector = (schema: Schema): Projector => {
     blockIndexByKey = new Map();
     blocksOfChunk = new Map();
     provenanceOfBlock = new Map();
-    prevChunkIds = new Set();
     blockRawCache = new Map();
     correctedParentCache = new Map();
     hadCycle = false;
@@ -858,7 +856,12 @@ export const projector = (schema: Schema): Projector => {
       resetReason = "foreign-lineage";
     }
     let spliceDirty: Set<ChunkId>;
+    // The chunk ids last pass held that this store does not: none for the same store, the store's
+    // own single-step delta for a verified successor, and otherwise (undefined) found below by
+    // comparing every chunk id with the cache's.
+    let removedIds: readonly ChunkId[] | undefined;
     if (lastLineage !== undefined && lineage === lastLineage) {
+      removedIds = [];
       // SAME store OBJECT as our last project() (a mark-only op — addMark / removeMark /
       // turnInto / indent — appends to doc.markOps but reuses the same immutable store, so
       // its identity is unchanged). No leaf's runs can have changed, so nothing is
@@ -871,6 +874,7 @@ export const projector = (schema: Schema): Projector => {
       // the splice-dirty set — O(changed), not an O(chunks) version scan. A new chunk id
       // (leaf split) is in the delta; clean chunks are absent, so their cached entries reuse.
       spliceDirty = new Set(doc.store.changedChunks());
+      removedIds = doc.store.removedChunks();
     } else {
       // Reached ONLY with an EMPTY cache: the cold start (first call), or immediately after the
       // foreign-lineage guard above ran `resetIncrementalState()` and cleared everything. So this
@@ -981,27 +985,18 @@ export const projector = (schema: Schema): Projector => {
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
 
-    // Chunk-id REMOVAL (a vanished old id) — O(chunks) set-diff against last pass's ids.
-    // NOTE (near-unreachable today, kept as future-proofing): the current sumTree never
-    // MERGES leaves and a split keeps the left id + mints a fresh RIGHT id, so no op
-    // removes a chunk id — a leaf split is already caught by the added-id path (a new
-    // chunk id misses `cache`, is spliceDirty, has no oldShape ⇒ structureDirty above).
-    // This arm only bites for a hypothetical MERGING store; it rides the fuzz corpus
-    // rather than an isolated regression. To be replaced by the store's changedSince/
-    // Piece D in the pass-1 cascade step — the honest reason it's O(chunks), not fossil.
-    //
-    // The dead-code rule is scoped to ACCIDENTAL unreachability, so this arm is KEPT,
-    // not deleted: it declares itself as deliberate future-proofing (above), it takes the sink
-    // anyway, and it carries a positive control — unit-level, through a chunk-omitting store
-    // double, which is the level at which one can be constructed. Being deliberate does not buy
-    // silence.
-    //
-    // With pass 1's list built lazily, this set is now the one O(chunks) walk a text pass still
-    // pays (it reads ids only). `removedChunks()` on the store would retire it.
-    const currentChunkIds = new Set(builtChunks ? builtChunks.map((c) => c.id) : Array.from(doc.store.chunks(), (c) => c.id));
-    if (structureDirtyReason === null) for (const id of prevChunkIds) if (!currentChunkIds.has(id)) { markStructureDirty("chunk-id-removed"); break; }
-    if (cache.size > currentChunkIds.size) for (const id of cache.keys()) if (!currentChunkIds.has(id)) cache.delete(id);
-    prevChunkIds = currentChunkIds;
+    // Chunk-id REMOVAL (a vanished old id): structural, since blocks may have lived in it, and its
+    // cache entry is evicted. sumTree retires ids when its rebuild-first fallback repacks the tree
+    // into fewer leaves. A verified successor names them (`removedChunks()`, O(removed)); any other
+    // store is compared id by id with the cache, which holds exactly last pass's ids (O(chunks);
+    // reached only with a cache emptied by a cold start or a foreign-lineage reset).
+    let goneChunks = removedIds;
+    if (goneChunks === undefined) {
+      const ids = new Set(allChunks().map((c) => c.id));
+      goneChunks = [...cache.keys()].filter((id) => !ids.has(id));
+    }
+    if (goneChunks.length > 0) markStructureDirty("chunk-id-removed");
+    for (const id of goneChunks) cache.delete(id);
 
     // Pass 3 (Mechanism 3 — block-incremental assembly): walk chunks in doc order,
     // using each chunk's cheap `segments` decomposition (never its raw item content

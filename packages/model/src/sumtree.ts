@@ -1029,7 +1029,12 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
 // transition that produced `built`: the ids of every leaf whose runs changed vs the
 // predecessor store ([] on the base store / a no-op edit). No prev-chain retained — just
 // this one array + the int epoch.
-const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], prevLineage: symbol | undefined): RunStore => {
+//
+// `removed` is the single-step removedChunks delta: the predecessor's leaf ids this store no longer
+// holds. Only the rebuild-first fallback can produce one (it repacks every leaf, reusing the
+// predecessor's ids by position, so a repack into fewer leaves retires the trailing ids). The fast
+// paths and replaceRun never do: each replaces a leaf by a list whose first leaf keeps its id.
+const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], prevLineage: symbol | undefined, removed: readonly ChunkId[] = []): RunStore => {
   const { root, leaves, idIndex, leafIndex, leafStart, nextCounter } = built;
   const lineage = Symbol("store"); // process-unique identity for THIS store version
   const store: RunStore = {
@@ -1077,6 +1082,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     lineage,
     prevLineage,
     changedChunks: () => changed,
+    removedChunks: () => removed,
     applySplice: (deleteIds, reviveIds, livenessId, after, content) => {
       const single = tryFastSplice(built, deleteIds, reviveIds, livenessId, after, content);
       if (!isDeclined(single)) return makeStore(single.built, epoch + 1, single.changed, lineage);
@@ -1110,7 +1116,8 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       const prevVersions = new Map<ChunkId, number>();
       for (const l of leaves) prevVersions.set(l.id, l.version);
       const changed = newBuilt.leaves.filter((l) => prevVersions.get(l.id) !== l.version).map((l) => l.id);
-      return makeStore(newBuilt, epoch + 1, changed, lineage);
+      for (const l of newBuilt.leaves) prevVersions.delete(l.id);
+      return makeStore(newBuilt, epoch + 1, changed, lineage, [...prevVersions.keys()]);
     },
     replaceRun: (id, newRun) => {
       const { built: b, changed: c } = replaceRunInTree(built, id, newRun);

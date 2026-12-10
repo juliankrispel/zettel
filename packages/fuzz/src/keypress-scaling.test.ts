@@ -87,18 +87,31 @@ test("forest traversal on a flat (unindented) record visits the edited block onl
   }
 });
 
-// A store whose chunks count reads of their contents (runs, version, live length), so a pass can
-// be held to reading the chunks it rebuilds. Ids are free: the projector still lists every chunk
-// id each pass to notice one that vanished (projector.ts, "Chunk-id REMOVAL"), which is a separate,
-// disclosed cost.
-const countingChunks = (store: RunStore, reads: { n: number }): RunStore => {
+// A store that counts what a pass takes from it: chunks yielded by `chunks()` (the whole-document
+// walk), and reads of a chunk's contents (runs, version, live length), so a pass can be held to the
+// chunks it rebuilds.
+const countingChunks = (store: RunStore, reads: { n: number; yielded?: number }): RunStore => {
   const chunk = (c: Chunk): Chunk => new Proxy(c, { get: (t, p) => { if (p === "runs" || p === "version" || p === "liveLength") reads.n++; return Reflect.get(t, p); } });
   return {
     ...store, // the store is a frozen object of closures, so a copy with two members swapped is the same store
-    chunks: function* () { for (const c of store.chunks()) yield chunk(c); },
+    chunks: function* () { for (const c of store.chunks()) { reads.yielded = (reads.yielded ?? 0) + 1; yield chunk(c); } },
     chunk: (id) => { const c = store.chunk(id); return c && chunk(c); },
   };
 };
+
+test("a text keystroke walks no chunk of the store, at every size", () => {
+  for (const n of SIZES) {
+    const reads = { n: 0, yielded: 0 };
+    const p = projector();
+    let d = buildAgedRecord(n);
+    p.project({ ...d, store: countingChunks(d.store, reads) });
+    d = backspace(d, agedRecordBlockOffset(n >> 1) + 1);
+    reads.yielded = 0;
+    p.project({ ...d, store: countingChunks(d.store, reads) });
+    expect(p.lastStructureDirty()).toBe(false);
+    expect(reads.yielded, `n=${n}`).toBe(0);
+  }
+});
 
 test("a text keystroke reads the contents of the chunks it rebuilds and no others, at every size", () => {
   const counts = SIZES.map((n) => {
