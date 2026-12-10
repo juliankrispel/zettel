@@ -49,6 +49,28 @@ test("attrsAt matches attributesAt when two mark ops share the same id (LWW tie 
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
 
+// Dead anchors tie on their collapse point. Marks indexed while their anchors are dead must still
+// sit in document order, so a revive (here with text inserted between the anchors) that splits
+// the tie leaves the index sorted. Ten marks over one dead run, arriving in and against document
+// order; then every offset is checked against attributesAt.
+test.each([false, true])("position-indexed: a split tie of dead anchors keeps every mark (arrive in document order: %s)", (inOrder) => {
+  const meta = { origin: "t", peer: "a" } as const;
+  const d0 = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "xxxx"), text(pid("b", 0), "b".repeat(40)), text(pid("y", 0), "yyyy"));
+  const at = (k: number): number => d0.store.offsetOf(pid("b", k))!;
+  const marks = Array.from({ length: 10 }, (_, i) => addMark(d0, at(i * 4), at(i * 4 + 2), i % 2 ? "bold" : "italic", pid("k", i), true));
+  const bIds = Array.from({ length: 40 }, (_, i) => pid("b", i));
+  const dead = apply(d0, tx(meta, { op: "splice", deleteIds: bIds, livenessId: pid("del", 0) }));
+  const idx = createPositionIndexedMarkIndex(dead);
+  const marked = apply(dead, tx(meta, ...(inOrder ? marks : [...marks].reverse())));
+  idx.addOps(marked, marked.markOps.slice(dead.markOps.length));
+  const d = apply(marked, tx(meta, {
+    op: "splice", deleteIds: [], reviveIds: bIds, livenessId: pid("rev", 0),
+    insert: { after: pid("b", 17), content: [text(pid("z", 0), "zzzzz")] },
+  }));
+  idx.addOps(d, []);
+  for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o), `offset ${o}`).toEqual(attributesAt(d, o));
+});
+
 // --- the position-indexed structure — same
 // oracle-equivalence checks as buildMarkIndex above, but driven through
 // createPositionIndexedMarkIndex's `addOps`-then-query lifecycle instead of a

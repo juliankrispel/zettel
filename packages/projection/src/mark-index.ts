@@ -141,14 +141,45 @@ interface MarkEntry { readonly op: MarkOp; readonly seq: number; endRank: number
 // header comment) — but it is paid only when a mark op is actually added
 // (formatting ops), never on a splice (text edits), which is the case this
 // milestone optimizes for.
+//
+// An entry goes after every anchor that precedes its own in DOCUMENT order, not merely every
+// anchor with an equal or smaller `orderKey`: dead anchors share their collapse point, and a
+// revive or an insert between them later separates them. Placed in arrival order, a tie that
+// arrived against document order would leave the array unsorted once it splits, and `overlap`'s
+// binary searches would cut a mark out. Document order never changes, and `orderKey` never
+// decreases along it, so an array in document order stays sorted by `orderKey` through every
+// splice: a tie splitting, anchors dying into one, or text inserted between them.
 const insertSorted = (doc: Doc, arr: MarkEntry[], entry: MarkEntry, keyOf: (op: MarkOp) => AnchorRef): void => {
-  const target = orderKey(doc, keyOf(entry.op));
+  const ref = keyOf(entry.op);
+  const target = orderKey(doc, ref);
   let lo = 0, hi = arr.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (orderKey(doc, keyOf(arr[mid]!.op)) <= target) lo = mid + 1; else hi = mid;
+    const other = keyOf(arr[mid]!.op);
+    const k = orderKey(doc, other);
+    if (k < target || (k === target && !follows(doc, ref, other))) lo = mid + 1; else hi = mid;
   }
   arr.splice(lo, 0, entry);
+};
+
+// Whether `b` comes after `a` in document order, for two anchors that tie on `orderKey`. A live
+// id is the last of its tie (a dead id after it collapses one further on), so only two dead ids
+// need a walk: from `a` over the dead runs to the first live position. Sentinels and foreign refs
+// keep arrival order: they tie forever.
+const follows = (doc: Doc, a: AnchorRef, b: AnchorRef): boolean => {
+  if (typeof a === "string" || typeof b === "string" || doc.store.offsetOf(a) === null) return false;
+  if (!doc.store.isDeleted(a)) return false;
+  if (!doc.store.isDeleted(b)) return true;
+  let first = true;
+  for (const r of doc.store.runsFrom(a)) {
+    if (!first && r.deleted !== true) return false;
+    if (r.kind === "text") {
+      const at = r.startId.peer === b.peer ? b.counter - r.startId.counter : -1;
+      if (at >= 0 && at < r.text.length) return !first || at > a.counter - r.startId.counter;
+    } else if (!first && r.id.peer === b.peer && r.id.counter === b.counter) return true;
+    first = false;
+  }
+  return false;
 };
 
 // First index i in a document-order-sorted array with orderKey(keyOf(arr[i])) >= target.
@@ -273,10 +304,11 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   // step-4 filter re-tests `[s,e)` exactly and discards non-overlaps; an omission
   // is the bug. The named RED-first regression is a resolved-value inversion at a
   // query boundary (rank order ≠ resolved order at ties). Within a resolved-tie
-  // group, `byStart`/`byEnd` internal order is ARBITRARY — correctness never
-  // depends on it because inclusion-rounding spans the whole group (a tie group
-  // inserted in reverse document order lands wholly on one side of the query,
-  // just the same).
+  // group, `byStart`/`byEnd` are kept in DOCUMENT order (`insertSorted`), and
+  // correctness depends on it: inclusion-rounding spans a group only while it
+  // ties, and a revive or an insert can split it later. A group held in arrival
+  // order would then leave the array unsorted, and the binary searches below
+  // would cut a mark out (mark-index-ties.test.ts).
 
   // report leaves in [0, hiRank) with endRank >= thr; integer-only, prune subtree max < thr. O(log n + k).
   const reportGE = (node: number, nl: number, nr: number, hiRank: number, thr: number, out: MarkEntry[]): void => {

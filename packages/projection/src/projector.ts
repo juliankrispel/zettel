@@ -673,7 +673,8 @@ export const projector = (schema: Schema): Projector => {
   // `blockCache` — never rebuilt here.
   //
   // The root list: a patch copies last pass's list. Roots that left or entered it, or whose
-  // enclosure inputs changed, are re-grouped in a small window (see below); every other root in
+  // enclosure inputs changed, are re-grouped over one span, from the first of them to the last
+  // (see below): small for one edit, but O(roots) when two such roots are far apart. Every other root in
   // `dirtySet` is rebuilt at its index, and a rebuilt root inside a shadow gets a new shadow.
   interface ForestChanges {
     readonly predicted: ReadonlySet<string>;
@@ -833,6 +834,7 @@ export const projector = (schema: Schema): Projector => {
       // enclosure reads nothing else). Grouping is maximal runs of adjacent roots with equal
       // enclosure, so re-grouping the span from the child before the first such root to the child
       // after the last one, whose outer boundaries are unchanged, gives the whole list's grouping.
+      // The span covers every root between them, so two such roots far apart cost O(roots).
       const regrouped = new Set<string>();
       const moving = new Set([...rootsOut, ...rootsIn]);
       for (const k of changes.predicted) if (blockCache.has(k) && correctedParent.get(k) === undefined) moving.add(k);
