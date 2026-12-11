@@ -1,5 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
+import type { GroupPass } from "./groups.js";
 import { blockElement, captureInline, dropEntry, drawnFrom, hostOf, inlineObjectElements, newOffsetMap, renderBlock, setBlockIdentity, setEntry, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Node map: BlockNode (the projector's own object identity) -> the element + offset entry it
@@ -437,7 +438,7 @@ const forget = (nodeMap: NodeMap, c: ProjChild): void => {
 // `whole` (or no `last`) draws everything as `reconcile` does, reusing `last`'s elements: the
 // caller asks for it when the DOM may no longer be what the last pass left (the browser changed
 // its structure), since nothing outside the run is looked at here.
-export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefined, byType: ViewsByType, whole = false): Redrawn => {
+export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefined, byType: ViewsByType, whole = false, _groups?: GroupPass): Redrawn => {
   if (last === undefined || whole) return drawAll(root, tree, last?.nodeMap, byType);
   const { children: old, els, offsetMap, nodeMap } = last;
   const next = tree.children;

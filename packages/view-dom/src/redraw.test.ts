@@ -146,6 +146,71 @@ const expectCardinality = (root: HTMLElement, drawn: Drawn): void => {
   drawn.els.forEach((el, i) => expect(root.children[i]).toBe(el));
 };
 
+// ── Gate 3: the same random edits with the root's blocks grouped ─────────────────────────────
+
+// The blocks under a grouped root in order: each group's children, then any element left directly
+// under the root as itself.
+const blocksOf = (root: HTMLElement): Element[] => [...root.children].flatMap((g) => g.hasAttribute("data-z-group") ? [...g.children] : [g]);
+
+// The structural records a pass made on the root or on a group: an element placed, moved or taken
+// at the top level.
+const topLevelRecords = (observer: MutationObserver, root: HTMLElement): number =>
+  observer.takeRecords().filter((m) => m.type === "childList" && (m.target === root || (m.target as Element).parentNode === root)).length;
+
+test.fails("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrouped reconcile's blocks, block for block, and moves nothing at the top level that it does not", () => {
+  for (const size of [2, 3]) {
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = rng(seed);
+      const p = projector();
+      let d = paragraphs(8, "b".repeat(30));
+      const root = document.createElement("div");
+      const whole = document.createElement("div");
+      // The selection's ends: a block the pass before drew, picked at random, so a split has one to keep.
+      const end = (): Node | null => {
+        const els = root.querySelectorAll("[data-z]");
+        return els.length === 0 || r() < 0.3 ? null : els[Math.floor(r() * els.length)]!;
+      };
+      const pass = (): { size: number; focus: Node | null; anchor: Node | null } => ({ size, focus: end(), anchor: end() });
+      let drawn = redraw(root, p.project(d), undefined, byType, false, pass()).drawn;
+      let prev = reconcile(whole, p.project(d)).nodeMap;
+      const grouped = new MutationObserver(() => {});
+      const plain = new MutationObserver(() => {});
+      grouped.observe(root, { childList: true, subtree: true });
+      plain.observe(whole, { childList: true, subtree: true });
+      for (let step = 0; step < 40; step++) {
+        const at = `size ${size} seed ${seed} step ${step}`;
+        d = applyOp(d, randomOp(d, r, step));
+        const tree = p.project(d);
+        // Every seventh pass draws everything, as a pass after the browser changed structure does.
+        drawn = redraw(root, tree, drawn, byType, step % 7 === 6, pass()).drawn;
+        prev = reconcile(whole, tree, prev).nodeMap;
+        expect(blocksOf(root).map((el) => el.outerHTML), at).toEqual([...whole.children].map((el) => el.outerHTML));
+        for (const g of root.children) {
+          expect(g.hasAttribute("data-z-group"), `${at}: every root child is a group`).toBe(true);
+          expect(g.children.length, `${at}: no group is empty`).toBeGreaterThan(0);
+          expect(g.children.length, `${at}: no group holds more than twice the size`).toBeLessThanOrEqual(2 * size);
+        }
+        const moved = topLevelRecords(grouped, root);
+        if (topLevelRecords(plain, whole) === 0) expect(moved, `${at}: a pass with no top-level change makes none`).toBe(0);
+        expectBlocks(root, drawn);
+      }
+      grouped.disconnect();
+      plain.disconnect();
+    }
+  }
+});
+
+// `expectCardinality` for a grouped root: the kept elements are the blocks inside the groups.
+const expectBlocks = (root: HTMLElement, drawn: Drawn): void => {
+  const els = root.querySelectorAll("[data-z]");
+  expect(drawn.offsetMap.blocks.size).toBe(els.length);
+  expect(drawn.nodeMap.size).toBe(els.length);
+  expect(drawn.offsetMap.byMarker.size).toBe(els.length);
+  const blocks = blocksOf(root);
+  expect(drawn.els.length).toBe(blocks.length);
+  drawn.els.forEach((el, i) => expect(blocks[i]).toBe(el));
+};
+
 test("random edits: redraw draws what a whole reconcile draws, and its maps hold exactly the drawn blocks", () => {
   for (let seed = 1; seed <= 60; seed++) {
     const r = rng(seed);
