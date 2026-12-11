@@ -6,6 +6,7 @@ export { keymap, toggleMark, setMark, markAt, attrsOf, setAttr, deleteText, inse
 export { defaultPaste, landPaste, richHtml } from "./default-paste.js";
 export { claimed, type PasteMark } from "./clipboard-html.js";
 export { render, renderInert } from "./render.js";
+export type { Grouping } from "./groups.js";
 export { toHtml } from "./to-html.js";
 export { view, type Block, type BlockCtx, type Island, type IslandView, type IslandRenderCtx, type PasteCtx, type Mark, type InlineObject, type View } from "./islands/island-view.js";
 // `renderInert` (not `renderChild`/`renderBlock`/`OffsetMap`) is the public surface for a

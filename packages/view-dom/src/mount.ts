@@ -2,6 +2,7 @@ import { apply, canonicalJson, ROOT, positionCount, positionIdAt, attributesAt, 
 import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
 import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
+import { GROUP, NEAR, type Grouping, type GroupPass } from "./groups.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
@@ -350,6 +351,8 @@ interface BindingCtx {
   // `update()` (reconcile-only) on other bindings, never their syncDom, so there
   // is no notify/onCommitted cascade. Absent -> no cross-binding work.
   onCommitted?(): void;
+  // The root binding's grouping (mount's `groups`); a nested host is never grouped.
+  groups?: Grouping;
 }
 
 // `idsInRun`/`islandTypeAt`/`idsInOp` (applyExternal's clock-advance support) live
@@ -458,9 +461,14 @@ export const mount = (
     // (`@zettel/editor`'s `markdownPaste`, listed before it, does) and gives pasted siblings no
     // attributes (`defaultPaste({ siblingAttrs: todoSiblings })` makes todos beside a todo item).
     paste?: readonly PasteHandler[];
+    // Draw the top-level blocks inside `<div data-z-group>` elements of about `size` blocks, and
+    // mark the group holding the selection's focus and its two neighbours with `data-z-near`, so a
+    // host's CSS can skip rendering the groups the caret is not near. Omitted -> no groups.
+    groups?: Grouping;
   },
 ): MountHandle => {
   const { schema, keys = [], paste = [defaultPaste()] } = opts;
+  if (opts.groups !== undefined && !(Number.isInteger(opts.groups.size) && opts.groups.size >= 1)) throw new Error(`mount: groups.size must be a whole number of at least 1, not ${opts.groups.size}`);
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
@@ -641,8 +649,9 @@ export const mount = (
     for (const m of muts) {
       if (m.type !== "childList") continue;
       for (const n of Array.from(m.removedNodes)) {
-        if (n instanceof HTMLElement) {
-          const key = n.getAttribute("data-z");
+        // A removed group carries no key of its own: its blocks are its children.
+        for (const el of n instanceof HTMLElement ? (n.hasAttribute(GROUP) ? [...n.children] : [n]) : []) {
+          const key = el.getAttribute("data-z");
           if (key !== null) keys.push(key);
         }
       }
@@ -653,7 +662,10 @@ export const mount = (
   // Counts the structural changes (childList records) made by anyone but a reconcile. A host
   // redraws only what changed while this stays where its last pass left it (see createBinding).
   let drift = 0;
-  const observer = new MutationObserver((muts) => {
+  const observer = new MutationObserver((all) => {
+    // The near marker on a group (groups.ts) is this mount's own write, never the browser's.
+    const muts = all.filter((m) => m.attributeName !== NEAR);
+    if (muts.length === 0) return;
     if (muts.some((m) => m.type === "childList")) drift++;
     if (gate.composing()) {
       composedMutations += muts.length;
@@ -844,8 +856,14 @@ export const mount = (
     // redraw updates in place and replaces only when it draws everything. `drawnAt` is the `drift`
     // count this host last drew at: any structural change the browser made since means the DOM
     // may not be what the last pass left, so the next pass draws everything.
+    // A grouped pass carries the selection's ends, which a cut must not move (groups.ts).
+    const grouped = (): GroupPass | undefined => {
+      if (ctx.groups === undefined) return undefined;
+      const s = document.getSelection();
+      return { size: ctx.groups.size, focus: s?.focusNode ?? null, anchor: s?.anchorNode ?? null };
+    };
     let tree = ctx.project(ctx.getDoc());
-    let gen = redraw(hostEl, tree, undefined, byType);
+    let gen = redraw(hostEl, tree, undefined, byType, false, grouped());
     let drawnAt = drift;
     let map: OffsetMap = gen.drawn.offsetMap;
     let lastTouched = gen.touched;
@@ -1431,7 +1449,7 @@ export const mount = (
       // Records not yet delivered are the browser's, and are discarded below as before; one that
       // changed structure means this pass must not trust the last one's DOM.
       if (observer.takeRecords().some((m) => m.type === "childList")) drift++;
-      gen = redraw(hostEl, tree, gen.drawn, byType, drawnAt !== drift);
+      gen = redraw(hostEl, tree, gen.drawn, byType, drawnAt !== drift, grouped());
       drawnAt = drift;
       map = gen.drawn.offsetMap;
       lastTouched = gen.touched;
@@ -3020,6 +3038,7 @@ export const mount = (
     applyHistory: applyHistoryShared,
     takeHints: () => loop.takeHints(),
     onCommitted: () => refreshCellLayer(),
+    ...(opts.groups === undefined ? {} : { groups: opts.groups }),
   });
 
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
@@ -3308,7 +3327,7 @@ export const mount = (
     //
     // Narrow also means cheap and unambiguous: one selector, no per-key reasoning, and nothing a
     // legitimate render can trip — a reconcile that leaves zero owned blocks is already a bug.
-    if (rootEl.querySelector(":scope > [data-z]") !== null) return;
+    if (rootEl.querySelector(`:scope > [data-z], :scope > [${GROUP}] > [data-z]`) !== null) return;
     const contradicted = removedKeys;
     repairs += 1;
     for (const entry of cellBindings.values()) entry.binding.update();
