@@ -189,6 +189,7 @@ const indexLeafMaps = (
   let liveAcc = 0;
   let fullAcc = 0;
   leaves.forEach((leaf, i) => {
+    treeNodeVisits++;
     leafStart[i] = liveAcc;
     leafFullStart[i] = fullAcc;
     leafIndex.set(leaf.id, i);
@@ -253,6 +254,16 @@ let liveIslandLeafVisits = 0;
 export const debugLiveIslandLeafVisits = (): number => liveIslandLeafVisits;
 export const debugResetLiveIslandLeafVisits = (): void => {
   liveIslandLeafVisits = 0;
+};
+
+// Test-only instrumentation: every tree node (internal or leaf) entered by a walk or a descent,
+// and every leaf a flat per-leaf index visits. An edit's cost claim -- the root-to-leaf paths it
+// touches, never the whole tree -- is countable as this number staying bounded by the tree's
+// depth as the document grows (apply-scaling.test.ts).
+let treeNodeVisits = 0;
+export const debugTreeNodeVisits = (): number => treeNodeVisits;
+export const debugResetTreeNodeVisits = (): void => {
+  treeNodeVisits = 0;
 };
 
 // Incremental idIndex update: start from the
@@ -448,6 +459,7 @@ const isDeleted = (idIndex: IdMap<Leaf>, id: PositionId): boolean => {
 };
 
 function* iterLeaves(root: Node): Generator<Leaf> {
+  treeNodeVisits++;
   if (root.kind === "leaf") {
     yield root;
     return;
@@ -648,6 +660,7 @@ const rebuildAndSplit = (
   bounds: readonly (readonly [number, number])[],
   replacements: ReadonlyMap<ChunkId, readonly Leaf[]>,
 ): readonly Node[] => {
+  treeNodeVisits++;
   const nodeEnd = nodeStart + node.summary.fullLen;
   if (!bounds.some(([lo, hi]) => nodeEnd > lo && nodeStart < hi)) return [node]; // no overlap — share
   if (node.kind === "leaf") return replacements.get(node.id) ?? [node];
