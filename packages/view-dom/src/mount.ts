@@ -2,7 +2,7 @@ import { apply, canonicalJson, ROOT, positionCount, positionIdAt, attributesAt, 
 import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
 import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
-import { GROUP, NEAR, type Grouping, type GroupPass } from "./groups.js";
+import { GROUP, NEAR, markNear, type Grouping, type GroupPass } from "./groups.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
@@ -351,8 +351,9 @@ interface BindingCtx {
   // `update()` (reconcile-only) on other bindings, never their syncDom, so there
   // is no notify/onCommitted cascade. Absent -> no cross-binding work.
   onCommitted?(): void;
-  // The root binding's grouping (mount's `groups`); a nested host is never grouped.
-  groups?: Grouping;
+  // The root binding's grouping (mount's `groups`), and what to do after each pass draws: mark
+  // the groups near the caret again. A nested host is never grouped.
+  groups?: Grouping & { drawn(): void };
 }
 
 // `idsInRun`/`islandTypeAt`/`idsInOp` (applyExternal's clock-advance support) live
@@ -1454,6 +1455,7 @@ export const mount = (
       map = gen.drawn.offsetMap;
       lastTouched = gen.touched;
       lastRemoved = gen.removed;
+      ctx.groups?.drawn(); // a cut or a removed group can change which groups are near
       // Drains records our own reconcile call just produced so the
       // MutationObserver callback never sees (and never counts) them as escapes.
       observer.takeRecords();
@@ -3023,6 +3025,11 @@ export const mount = (
   // existing key contract without mount ever naming that attribute.
   const pathKey = (prefix: Path): string => prefix.map((s) => `${s.islandId.peer}:${s.islandId.counter}|${s.slotId}`).join("/");
 
+  // The groups marked near the caret (groups.ts), marked again on every selection change and after
+  // every root pass. Only a grouped mount listens.
+  let near: readonly HTMLElement[] = [];
+  const markNearFocus = (): void => { near = markNear(rootEl, document.getSelection()?.focusNode ?? null, near); };
+
   // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
   // session projector against the current decorations, commit/applyHistory via
   // the shared seams above. onCommitted refreshes the cell layer so a ROOT edit
@@ -3038,8 +3045,9 @@ export const mount = (
     applyHistory: applyHistoryShared,
     takeHints: () => loop.takeHints(),
     onCommitted: () => refreshCellLayer(),
-    ...(opts.groups === undefined ? {} : { groups: opts.groups }),
+    ...(opts.groups === undefined ? {} : { groups: { size: opts.groups.size, drawn: markNearFocus } }),
   });
+  if (opts.groups !== undefined) document.addEventListener("selectionchange", markNearFocus);
 
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
   // `prefix` (`[{ islandId, slotId }]` for a region a top-level island declared). The
@@ -3423,6 +3431,7 @@ export const mount = (
     subscribe: (listener) => subscribe(listener),
     destroy: () => {
       observer.disconnect();
+      document.removeEventListener("selectionchange", markNearFocus);
       for (const entry of cellBindings.values()) {
         entry.cleanup?.();
         entry.binding.destroy();

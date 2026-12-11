@@ -75,6 +75,29 @@ export const groupSeq = (root: HTMLElement, size: number): Seq => {
   };
 };
 
+// The group among `root`'s children that holds `node`, or null when none does.
+const groupOf = (root: HTMLElement, node: Node | null): HTMLElement | null => {
+  for (let n = node; n !== null && n !== root; n = n.parentNode) if (n.parentNode === root) return isGroup(n) ? n : null;
+  return null;
+};
+const nextGroup = (g: Element, forward: boolean): HTMLElement | null => {
+  for (let s = forward ? g.nextElementSibling : g.previousElementSibling; s !== null; s = forward ? s.nextElementSibling : s.previousElementSibling) if (isGroup(s)) return s;
+  return null;
+};
+
+// Marks the group holding `focus` and the group on each side of it near, unmarks the groups in
+// `marked` that no longer are, and returns the groups now marked. A focus outside every group
+// keeps the marks it had; a focus in the same groups as before writes nothing.
+export const markNear = (root: HTMLElement, focus: Node | null, marked: readonly HTMLElement[]): readonly HTMLElement[] => {
+  const g = groupOf(root, focus);
+  if (g === null) return marked;
+  const near = [nextGroup(g, false), g, nextGroup(g, true)].filter((n) => n !== null);
+  if (near.length === marked.length && near.every((n, i) => n === marked[i])) return marked;
+  for (const m of marked) if (!near.includes(m)) m.removeAttribute(NEAR);
+  for (const n of near) if (!n.hasAttribute(NEAR)) n.setAttribute(NEAR, "");
+  return near;
+};
+
 // After a grouped pass, over the groups from `from` to `to` (null: from the first, or to the last):
 // an empty group leaves, and a group over twice the size is cut into groups of the size. The part
 // holding the selection's focus stays in its group; a cut that would move the anchor waits for a
