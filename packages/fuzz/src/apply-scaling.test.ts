@@ -6,7 +6,7 @@
 // 800 blocks on.
 import { expect, test } from "vitest";
 import { pid, text, marker, apply, tx, spliceAt, revive, type Doc, type PositionId } from "@zettel/model";
-import { debugTreeNodeVisits, debugResetTreeNodeVisits } from "@zettel/model/testing";
+import { debugTreeNodeVisits, debugResetTreeNodeVisits, debugCheckTree } from "@zettel/model/testing";
 import { buildAgedRecord, agedRecordBlockOffset } from "./aged-record.js";
 
 const meta = { origin: "t", peer: "a" } as const;
@@ -58,6 +58,25 @@ const SHAPES: Record<string, (d: Doc, mid: number) => () => unknown> = {
     return undefined;
   },
 };
+
+// Order keys grow only when a split finds no room between two keys. Inserting at one spot splits
+// the same leaf again and again between the same two keys, the worst case for growth: with the
+// caret advancing (typing) the new text moves away from the leaf's start; with the caret held
+// (each insert lands before the last) it piles up against it. Measured 13 characters for both
+// (cold keys for 800 leaves are 3); 627 for the held caret when every split key stepped up from
+// the left key.
+const insertAtOneSpot = (chars: number, caretAdvances: boolean): number => {
+  let d = buildAgedRecord(800);
+  const at = agedRecordBlockOffset(400) + 30;
+  for (let i = 0; i < chars; i++) d = apply(d, tx(meta, spliceAt(d, caretAdvances ? at + i : at, 0, [text(pid("typist", BIG + i), "y")])));
+  return debugCheckTree(d.store)!.maxKeyLength;
+};
+
+test("20,000 inserts at one spot keep every order key at most 64 characters, caret advancing or held", () => {
+  const lengths = { advancing: insertAtOneSpot(20_000, true), held: insertAtOneSpot(20_000, false) };
+  expect(lengths.advancing, JSON.stringify(lengths)).toBeLessThanOrEqual(64);
+  expect(lengths.held, JSON.stringify(lengths)).toBeLessThanOrEqual(64);
+});
 
 for (const [name, shape] of Object.entries(SHAPES)) {
   test(`${name}: enters a bounded number of tree nodes at every size`, () => {

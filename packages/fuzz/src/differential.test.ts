@@ -22,6 +22,19 @@ test("the differential harness: ArrayStore vs SumTree is bit-identical on LARGE 
   );
 });
 
+// Every store a sequence made, kept until the sequence ends, still reads as the oracle did at its
+// own step: offsets, runsFrom, positionIdAt, blockAt, chunks through the projection, and the tree's
+// own invariants. A store reads only its own root and index, and a cache shared across stores
+// (keyed by chunk id, say) would hand an old store a successor's answer.
+test("every retained SumTree store still reads as the oracle did at its step, after all later edits", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, arbBigSpecs, (base, specs) => {
+      differential(arrayStore, sumTree, base, specs, { retained: true });
+    }),
+    { numRuns: 30 },
+  );
+});
+
 
 // Full FULL-space id enumeration for a run list, tagged with liveness — used below
 // to sample live/tombstoned/cross-peer ids for the id-space immutability check.

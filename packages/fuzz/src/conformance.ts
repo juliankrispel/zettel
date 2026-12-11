@@ -7,6 +7,7 @@ import {
   arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
   type Doc, type IslandRun, type Op, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
+import { debugCheckTree } from "@zettel/model/testing";
 import { project } from "@zettel/test-islands/bound";
 
 // A backend constructor: same shape as `arrayStore` (and the future `sumTree`).
@@ -187,6 +188,10 @@ const diff = (label: string, step: number, a: unknown, b: unknown): never => {
 // After each op: materialize, positionCount, offsetOf (every id ever seen, live or
 // tombstoned), and the projected tree must all agree bit-for-bit between docA/docB.
 const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId>, step: number): void => {
+  // A sumTree's own invariants first (order keys, summaries, the id index); other backends skip it.
+  debugCheckTree(docA.store);
+  debugCheckTree(docB.store);
+
   const mA = materialize(docA), mB = materialize(docB);
   if (mA !== mB) diff("materialize", step, mA, mB);
 
@@ -263,11 +268,14 @@ const assertIdUnique = (doc: Doc, step: number, label: string): void => {
 // ArrayStore oracle so op shape never depends on either backend under test), and
 // assert bit-identical observables after EVERY op. Throws with a labeled diff on the
 // first divergence — this is the permanent conformance gate for any RunStore backend.
+// With `retained`, every step's pair of docs is kept and, once the whole sequence has run, checked
+// again exactly as at its own step: an old store must read the same after its successors exist.
 export const differential = (
   storeA: StoreFactory,
   storeB: StoreFactory,
   base: readonly Run[],
   specs: readonly SpliceSpec[],
+  { retained = false }: { retained?: boolean } = {},
 ): void => {
   let planDoc = makeDoc(base, arrayStore);
   let docA = makeDoc(base, storeA);
@@ -277,6 +285,8 @@ export const differential = (
   for (const id of idsOf(base)) seenIds.set(idKey(id), id);
 
   checkStep(docA, docB, seenIds, 0);
+  const kept: { docA: Doc; docB: Doc; seenIds: ReadonlyMap<string, PositionId>; step: number }[] = [];
+  if (retained) kept.push({ docA, docB, seenIds: new Map(seenIds), step: 0 });
 
   specs.forEach((spec, i) => {
     const op = specToOp(planDoc, spec, i);
@@ -285,5 +295,8 @@ export const differential = (
     docB = applyOp(docB, op);
     for (const id of idsOf(insertedRuns(op))) seenIds.set(idKey(id), id);
     checkStep(docA, docB, seenIds, i + 1);
+    if (retained) kept.push({ docA, docB, seenIds: new Map(seenIds), step: i + 1 });
   });
+
+  for (const k of kept) checkStep(k.docA, k.docB, k.seenIds, k.step);
 };
