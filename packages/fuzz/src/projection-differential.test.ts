@@ -9,9 +9,11 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   arrayStore, sumTree, pid, text, marker, spliceAt, turnInto, indent, revive,
-  positionCount, applyOp, offsetOf,
+  positionCount, applyOp, offsetOf, serializePositionId,
   type Doc, type MarkerRun, type Op, type PositionId, type Run,
 } from "@zettel/model";
+import type { ChildNode, Decoration, ProjTree } from "@zettel/projection";
+import { placesOf } from "@zettel/projection/internal";
 import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
 import { fallbackCollector } from "@zettel/model/testing";
 import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
@@ -168,11 +170,42 @@ const arbBigSpecs = fc.array(arbOpSpec(5000, 500, 12, 8), { minLength: 0, maxLen
 // (`removed`), or it minted one (`split`). Those are the passes the structural-incremental path
 // exists for, so a count of zero means the corpus never reached it.
 type Hits = { blocks: number; removed: number; split: number };
+// `placesOf` must say, for every block drawn in the tree the projector returned last, exactly what
+// a walk of that tree says: the block it is drawn inside (none at the top level and inside a
+// shadow) and the blocks drawn inside it. It says nothing of an id the tree does not draw (a
+// tombstoned marker, a text atom), and nothing of any earlier tree.
+const checkPlaces = (p: ReturnType<typeof projector>, tree: ProjTree, d: Doc, earlier: ProjTree | undefined): void => {
+  const places = placesOf(p, tree);
+  expect(places, "placesOf answers for the tree the projector returned last").toBeDefined();
+  if (earlier !== undefined && earlier !== tree) expect(placesOf(p, earlier), "placesOf answers nothing for an earlier tree").toBeUndefined();
+  const drawn = new Set<string>();
+  const visit = (nodes: readonly ChildNode[], parent: PositionId | undefined): void => {
+    for (const n of nodes) {
+      if (n.kind === "block") {
+        drawn.add(serializePositionId(n.id));
+        expect(places!(n.id), `place of ${serializePositionId(n.id)}`).toEqual({ parent, children: n.children.map((c) => c.id) });
+      }
+      visit(n.children, n.kind === "block" ? n.id : parent);
+    }
+  };
+  visit(tree.children, undefined);
+  for (const r of d.store.runs()) {
+    const id = r.kind === "text" ? r.startId : r.id;
+    if (!drawn.has(serializePositionId(id))) expect(places!(id), `place of undrawn ${serializePositionId(id)}`).toBeUndefined();
+  }
+};
+
+// A decoration over the first `span` positions, or none: the places of a decorated tree are its base's.
+const decorationsFor = (d: Doc, i: number): readonly Decoration[] | undefined =>
+  i % 3 === 0 ? undefined : [{ from: 0, to: Math.min(positionCount(d), 1 + (i % 7)), className: `d${i % 2}` }];
+
 const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: readonly OpSpec[], hits?: Hits): void => {
   const p = projector();
   let plan = makeDoc(base, arrayStore); // op-generation oracle, never under test
   let d = makeDoc(base, storeFactory);
-  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  let last = p.project(d);
+  expect(stableStringify(last)).toBe(stableStringify(project(d)));
+  checkPlaces(p, last, d, undefined);
   specs.forEach((spec, i) => {
     const op = specToConcreteOp(plan, spec, i);
     plan = applyOp(plan, op);
@@ -185,6 +218,15 @@ const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: re
     let tree;
     try { tree = p.project(d); } finally { restore(); }
     expect(stableStringify(tree)).toBe(stableStringify(project(d)));
+    checkPlaces(p, tree, d, last);
+    last = tree;
+    // The same document again, decorated: a new tree, whose places are the same blocks'.
+    const decorations = decorationsFor(d, i);
+    if (decorations !== undefined) {
+      const decorated = p.project(d, decorations);
+      checkPlaces(p, decorated, d, last);
+      last = decorated;
+    }
     if (hits && reported.all().length === 0) {
       if (p.assembledBlocks().length !== blocksBefore) hits.blocks++;
       // A mark op reuses the store object, whose deltas still describe the splice that made it.

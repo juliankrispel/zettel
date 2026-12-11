@@ -1,5 +1,6 @@
 import { apply, canonicalJson, ROOT, positionCount, positionIdAt, attributesAt, addMark, removeMark, tx, offsetOf, marker, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, setIslandAttr, serializePositionId, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink, type Schema, type AttrTypes, type MarkDef } from "@zettel/model";
-import { project, projector, type Decoration, type ProjTree, type ChildNode, type BlockNode } from "@zettel/projection";
+import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
+import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
@@ -1513,20 +1514,30 @@ export const mount = (
     };
 
     // A handle for each block of `doc`, made when first asked for: `handleOf` for a block known to
-    // be drawn (the caret's), `block` for any id, undefined unless drawn. Where blocks are drawn is
-    // indexed from `drawn`, in one pass, the first time it is asked; a drawn container with no id
-    // (a shadow) is skipped.
+    // be drawn (the caret's), `block` for any id, undefined unless drawn. Where a block is drawn
+    // comes from the session projector while `drawn` is the tree it returned last (the root's
+    // tree), at the cost of the block and its children; for any other tree (a cell's, the one
+    // `after` projects, or the root's once a later edit drew another) it is indexed from `drawn`,
+    // in one walk, the first time it is asked, with a drawn container with no id (a shadow) skipped.
     const blockHandles = (doc: Doc, drawn: ProjTree) => {
       const made = new Map<string, BlockHandle | undefined>();
-      let placed: Map<string, { node: BlockNode; parent: BlockNode | undefined }> | undefined;
-      const placeOf = (id: PositionId): { node: BlockNode; parent: BlockNode | undefined } | undefined => {
+      let placed: Map<string, Place> | undefined;
+      const placeOf = (id: PositionId): Place | undefined => {
+        // Asked each time: a handle read after a later edit (a host holding `state()`) finds the
+        // projector moved on, and walks the tree it was made from.
+        const kept = placed === undefined ? placesOf(p, drawn) : undefined;
+        if (kept !== undefined) {
+          const place = kept(id);
+          placeVisits += place === undefined ? 1 : 1 + place.children.length;
+          return place;
+        }
         if (placed === undefined) {
-          const index = new Map<string, { node: BlockNode; parent: BlockNode | undefined }>();
-          const visit = (nodes: readonly ChildNode[], parent: BlockNode | undefined): void => {
+          const index = new Map<string, Place>();
+          const visit = (nodes: readonly ChildNode[], parent: PositionId | undefined): void => {
             for (const n of nodes) {
               placeVisits++;
-              if (n.kind === "block") index.set(serializePositionId(n.id), { node: n, parent });
-              visit(n.children, n.kind === "block" ? n : parent);
+              if (n.kind === "block") index.set(serializePositionId(n.id), { parent, children: n.children.map((c) => c.id) });
+              visit(n.children, n.kind === "block" ? n.id : parent);
             }
           };
           visit(drawn.children, undefined);
@@ -1543,11 +1554,11 @@ export const mount = (
             id, type: bi.type, attrs: fitting(attributesAt(doc, bi.off), schema.block(bi.type)?.attrs ?? {}),
             text, length: text.length, isEmpty: text.length === 0,
             get parent() {
-              const p = placeOf(id)?.parent;
-              return p === undefined ? undefined : handleOf(p.id);
+              const parent = placeOf(id)?.parent;
+              return parent === undefined ? undefined : handleOf(parent);
             },
             get children() {
-              return (placeOf(id)?.node.children ?? []).flatMap((n) => handleOf(n.id) ?? []);
+              return (placeOf(id)?.children ?? []).flatMap((c) => handleOf(c) ?? []);
             },
           });
         }

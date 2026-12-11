@@ -302,6 +302,18 @@ const fullRecompute = (
 // which ones a mark touches. No classes — a factory closing over mutable cache
 // state, returning a frozen object. A projector is bound to the schema it was created with:
 // every reading it returns, island slots included, corrects nesting against that schema.
+
+/** Where a block is drawn in a tree: the block it is drawn inside (undefined at the top level,
+ *  inside a shadow container too) and the blocks drawn inside it, in order, by id. */
+export interface Place { readonly parent: PositionId | undefined; readonly children: readonly PositionId[] }
+// Each projector's places, for `placesOf` (internal.ts). Module-private: nothing on a projector
+// or a tree leads here.
+const placesByProjector = new WeakMap<Projector, (tree: ProjTree) => ((id: PositionId) => Place | undefined) | undefined>();
+/** The places of the blocks drawn in `tree`, when `tree` is the tree `p` returned last; undefined
+ *  for any other tree, as the maps it reads have moved on (or never described it). */
+export const placesOf = (p: Projector, tree: ProjTree): ((id: PositionId) => Place | undefined) | undefined =>
+  placesByProjector.get(p)?.(tree);
+
 export const projector = (schema: Schema): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
@@ -1488,16 +1500,37 @@ export const projector = (schema: Schema): Projector => {
   // byte-for-byte unchanged.
   const project = (doc: Doc, decorations?: readonly Decoration[]): ProjTree => {
     lastDecorationInlineVisits = 0;
+    lastTree = undefined; // the maps are about to move: no tree is described while they do
     const base = projectBase(doc);
-    if (decorations === undefined || decorations.length === 0) return base;
-    return applyDecorations(base, doc, decorations);
+    lastTree = decorations === undefined || decorations.length === 0 ? base : applyDecorations(base, doc, decorations);
+    return lastTree;
   };
 
-  return Object.freeze({
+  // The places of the tree this projector returned last, read from the maps pass 4 keeps:
+  // `childrenOfKeys` is what `buildNode` draws as each block's children, and a block whose
+  // corrected parent is not drawn (none, or a shadow's member) is a root. Decorations change no
+  // id and no nesting, so a decorated tree's places are its base's.
+  let lastTree: ProjTree | undefined;
+  const placeOf = (id: PositionId): Place | undefined => {
+    const k = blockKey(id);
+    if (!blockCache.has(k)) return undefined;
+    const cp = correctedParentCache.get(k);
+    const parent = cp !== undefined && blockCache.has(blockKey(cp)) ? cp : undefined;
+    return { parent, children: (childrenOfKeys.get(k) ?? []).map((c) => blockCache.get(c)!.id) };
+  };
+
+  const made: Projector = Object.freeze({
     project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes,
     forestRecomputes: () => lastForestRecomputes,
     lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache.slice(), // slice: hand out a fresh container so a caster can't mutate the live cache (element identities preserved — that's what the ref-stability test checks)
     forestNodeAllocs: () => lastForestNodeAllocs, forestVisits: () => lastForestVisits,
     decorationInlineVisits: () => lastDecorationInlineVisits,
   });
+  // A lookup asked after the projector moved on would read maps that describe another tree: it
+  // throws rather than answer for the wrong one.
+  placesByProjector.set(made, (tree) => (tree !== lastTree ? undefined : (id) => {
+    if (tree !== lastTree) throw new Error("placesOf: the projector has projected since this tree; its places are gone");
+    return placeOf(id);
+  }));
+  return made;
 };

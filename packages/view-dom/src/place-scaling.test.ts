@@ -59,11 +59,25 @@ const measure = (n: number) => {
   return { "Enter in a paragraph": paragraphEnter, "Enter in a list item": listItemEnter, "Backspace at a paragraph's start": join };
 };
 
-// KNOWN GAP: the handles index every drawn block, in one walk, the first time a command asks
-// (8,000 paragraphs: 8,002, 8,003 and 8,004 blocks read). The next commit answers from the
-// projector's own maps and makes these plain tests.
+test("a state a host holds still says where its blocks were drawn after a later edit", () => {
+  root = document.body.appendChild(document.createElement("div"));
+  const h = (handle = mount(root, documentOf(8)));
+  caretAt(h, ITEM_TEXT, 3);
+  const held = h.state()!;
+  const item = held.selection.kind === "cursor" ? held.selection.block : undefined;
+  expect(item?.type).toBe("list-item");
+  expect(item!.parent?.type).toBe("list"); // asked once while its tree is the projector's last
+  caretAt(h, para(0), 5);
+  enter(root);
+  expect(item!.parent?.type).toBe("list");
+  expect(item!.parent?.children.map((c) => c.id)).toEqual([item!.id]);
+});
+
+// The handles read the root tree's places from the session projector's maps (`placesOf`), so a
+// key reads its block and the blocks it asks about. Indexing every drawn block in one walk, as
+// they did before, read 8,002, 8,003 and 8,004 blocks at 8,000 paragraphs.
 for (const name of ["Enter in a paragraph", "Enter in a list item", "Backspace at a paragraph's start"] as const) {
-  test.fails(`${name}: reads a bounded number of drawn blocks at every size`, () => {
+  test(`${name}: reads a bounded number of drawn blocks at every size`, () => {
     for (const s of sweep) s.keys ??= measure(s.n);
     const counts = sweep.map((s) => ({ n: s.n, ...s.keys![name] }));
     const line = counts.map((c) => `${c.n}:${c.visits}`).join(" ");
