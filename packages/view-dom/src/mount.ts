@@ -137,6 +137,8 @@ export interface MountProbe {
   multiRange(): number;
   /** How many states have been built at the live selection for commands to read. */
   states(): number;
+  /** How many drawn blocks commands' block handles have read to find where blocks are drawn. */
+  placeVisits(): number;
   touched(): number;
   removed(): number;
   // Real Chromium
@@ -702,6 +704,9 @@ export const mount = (
   // Every state built at the live selection for a command to read: what a keystroke no keymap
   // binds must not pay.
   let states = 0;
+  // Every drawn block a command's block handles read to answer where a block is drawn (its
+  // parent, its children, whether it is drawn at all): what a key costs in the tree's size.
+  let placeVisits = 0;
 
   // The composition gate (composition.ts): a DOM-free state machine deciding
   // whether an `applyExternal` txn applies immediately or buffers until IME composition
@@ -1519,6 +1524,7 @@ export const mount = (
           const index = new Map<string, { node: BlockNode; parent: BlockNode | undefined }>();
           const visit = (nodes: readonly ChildNode[], parent: BlockNode | undefined): void => {
             for (const n of nodes) {
+              placeVisits++;
               if (n.kind === "block") index.set(serializePositionId(n.id), { node: n, parent });
               visit(n.children, n.kind === "block" ? n : parent);
             }
@@ -3406,6 +3412,7 @@ export const mount = (
     flushedEnters: () => flushedEnters,
     multiRange: () => multiRange,
     states: () => states,
+    placeVisits: () => placeVisits,
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
