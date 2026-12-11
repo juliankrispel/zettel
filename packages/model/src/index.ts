@@ -4,8 +4,8 @@ export * from "./props.js";
 export * from "./runs.js";
 export * from "./store.js";
 export * from "./array-store.js";
-// sumtree, id-hamt, ops, reading and fallback also export counters and sinks for tests: those
-// leave through ./testing.ts, so these four are listed by name.
+// sumtree, id-hamt, ops, reading, reading-index and fallback also export counters and sinks for
+// tests: those leave through ./testing.ts, so these are listed by name.
 export { sumTree, type Summary } from "./sumtree.js";
 export { emptyIdMap, idMapFromEntries, type IdMap } from "./id-hamt.js";
 export * from "./doc.js";
@@ -13,7 +13,10 @@ export {
   islandReadingOf, recordHint, readingOf,
   type BlockSpan, type BlockInfo, type TopLevelIsland, type IslandReading, type Reading, type HintLink,
 } from "./reading.js";
-export * from "./reading-index.js";
+export {
+  effectiveOf, recomputeIndex, foldTxn,
+  type Claim, type MarkerRunFacts, type MarkerEntry, type IndexState,
+} from "./reading-index.js";
 export * from "./islands.js";
 export * from "./resolve-island.js";
 export * from "./fixtures.js";

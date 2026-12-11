@@ -125,6 +125,13 @@ const withClaim = (e: MarkerEntry, type: string, claim: Claim): MarkerEntry =>
     ? { ...e, blockType: [...e.blockType, claim] }
     : { ...e, parent: [...e.parent, claim] };
 
+// Test-only: the index entries `foldTxn` copies, derives or writes (with the oracle's derivation
+// counted too), read through `@zettel/model/testing`. A fold must cost what its transaction
+// touches, not the document's marker count.
+let foldEntryVisits = 0;
+export const debugFoldEntryVisits = (): number => foldEntryVisits;
+export const debugResetFoldEntryVisits = (): void => { foldEntryVisits = 0; };
+
 // Derived in ONE place so the incremental path and the oracle cannot disagree about it.
 //
 // DELIBERATELY RECOMPUTED from `byMarker` rather than maintained incrementally: it is O(markers)
@@ -135,6 +142,7 @@ const withClaim = (e: MarkerEntry, type: string, claim: Claim): MarkerEntry =>
 const childCounts = (byMarker: ReadonlyMap<string, MarkerEntry>): Map<string, number> => {
   const out = new Map<string, number>();
   for (const e of byMarker.values()) {
+    foldEntryVisits++;
     const eff = effectiveOf(e);
     if (eff === null || eff.parent === "root") continue;
     const k = serializePositionId(eff.parent);
@@ -227,6 +235,7 @@ const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m
     const dead = serializePositionId(m.target);
     retired.add(dead);
     for (const [key, e] of byMarker) {
+      foldEntryVisits++;
       const blockType = e.blockType.filter((c) => serializePositionId(c.opId) !== dead);
       const parent = e.parent.filter((c) => serializePositionId(c.opId) !== dead);
       if (blockType.length !== e.blockType.length || parent.length !== e.parent.length)
@@ -261,6 +270,7 @@ const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: 
  * `derive()` note in this file's header before adding a third.
  */
 export const foldTxn = (state: IndexState, txn: Transaction): IndexState => {
+  foldEntryVisits += state.byMarker.size + state.retired.size; // the copies below
   const byMarker = new Map(state.byMarker);
   const retired = new Set(state.retired);
   for (const op of txn.ops) applyOne(byMarker, retired, op, txn.meta.clock);
