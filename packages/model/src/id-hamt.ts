@@ -220,6 +220,22 @@ const makeIdMap = <V>(root: HamtNode<V> | undefined): IdMap<V> => {
 
 export const emptyIdMap = <V>(): IdMap<V> => makeIdMap<V>(undefined);
 
+// Every entry of `m`, in hash order: the order of the first 5-bit chunk where two hashes differ
+// (collisions by key), so it depends only on the keys a map holds, never on the order they were
+// set in. Not on `IdMap` itself: the sum-tree's index never iterates, and the reading index
+// (reading-index.ts) reaches it through this function.
+export function* idMapEntries<V>(m: IdMap<V>): Generator<readonly [string, V]> {
+  const stack: HamtNode<V>[] = [];
+  const root = (m as IdMapImpl<V>).root;
+  if (root !== undefined) stack.push(root);
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.kind === "leaf") yield [node.key, node.value];
+    else if (node.kind === "collision") yield* node.entries;
+    else for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
+  }
+}
+
 export const idMapFromEntries = <V>(entries: Iterable<[string, V]>): IdMap<V> =>
   emptyIdMap<V>().setAll(entries);
 

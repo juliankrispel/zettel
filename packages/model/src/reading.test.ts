@@ -232,10 +232,10 @@ test("hasChildren: true for a parent with one child, false for a leaf", () => {
   expect(r.hasChildren(pid("t", 5))).toBe(false);
 });
 
-// DECISION 2, carried here explicitly from the index task. `childCounts` keys on each child's
-// EFFECTIVE parent and never asks whether that parent is alive, so the raw map says "3" for a
-// marker with no block. Both the fold and the frozen oracle derive the map through the SAME
-// `childCounts`, so the differential gate is structurally blind to this -- it can only be
+// DECISION 2, carried here explicitly from the index task. The child counts key on each child's
+// EFFECTIVE parent and never ask whether that parent is alive, so the raw map says "3" for a
+// marker with no block. The fold and the frozen oracle both find that parent through the SAME
+// `parentKeyOf`, so the differential gate is structurally blind to this -- it can only be
 // caught here, at the read.
 //
 // The gate is built so a `false` can only come from the liveness test: the children are asserted

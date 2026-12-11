@@ -5,7 +5,8 @@ import type { IndexState } from "./reading-index.js";
 // The reading index (reading.ts) a document was read with, carried to the document each `apply`
 // makes from it when the op cannot change the index: text typed, deleted or revived, and any
 // change inside an island's slot. Without the carry every keystroke's first read folds the
-// transaction into the index, O(markers): measured at 20,000 blocks, 1.46 ms against 0.003 ms.
+// transaction into the index: measured at 20,000 blocks, 1.46 ms against 0.003 ms, when a fold
+// still copied the index (it no longer does; reading-fold-scaling.test.ts).
 // The carry holds VALUES only, never a predecessor Doc.
 const carried = new WeakMap<Doc, IndexState>();
 

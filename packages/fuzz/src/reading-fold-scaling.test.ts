@@ -30,11 +30,10 @@ const SHAPES: Record<string, (d: Doc, mid: number) => { start: Doc; txn: Transac
   },
 };
 
-// KNOWN GAP: every fold copies the marker map and the retired set and re-derives every child count
-// (8,000 paragraphs: about 16,000 entries per transaction; a retirement also sweeps every marker).
-// The next commit makes the index persistent and these plain tests.
+// Every fold used to copy the marker map and the retired set and re-derive every child count
+// (8,000 paragraphs: about 16,000 entries per transaction; a retirement also swept every marker).
 for (const [name, shape] of Object.entries(SHAPES)) {
-  test.fails(`${name}: folds a bounded number of index entries at every size`, () => {
+  test(`${name}: folds a bounded number of index entries at every size`, () => {
     const counts = SIZES.map((n) => {
       const { start, txn } = shape(buildAgedRecord(n), n >> 1);
       const state = recomputeIndex(start);

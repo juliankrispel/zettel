@@ -446,22 +446,13 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 //
 // ── WHAT THE FOLD COSTS, STATED BECAUSE NO GATE CAN SEE IT ────────────────────────────────────
 //
-// THE FOLD IS NOT BOUNDED. `foldTxn` (reading-index.ts) copies the whole `byMarker` Map and
-// re-derives `childCounts` over it -- BOTH O(markers) -- once PER FOLDED TRANSACTION. So the
-// verified-hint path is O(markers) per txn, not O(1); what it buys over the miss below is
-// O(markers) instead of O(document), which is a real and large win at 64 positions per block and
-// is NOT the same claim as "bounded".
-//
-// The fold is ON the keypress path: every `beforeinput` requests a Reading and every commit mints
-// a new store, so every keystroke folds. The fix (maintaining `children` inside `applyOne`) is
-// named at `childCounts`'s own declaration.
-//
-// IT IS NAMED HERE BECAUSE NOTHING ELSE CAN NAME IT. The migration gate
-// (`view-dom/src/reading-migration.test.ts`) counts `runs()` calls and `runsFrom()` yields; a Map
-// copy touches neither door, so the gate is green at every document size while this term grows
-// with the marker count -- a gate must be able to observe the failure mode it guards. Until a
-// counter watches it, this comment and the migration gate's exception paragraph are the whole of
-// the disclosure.
+// The fold costs the entries its transaction touches: `foldTxn` (reading-index.ts) writes
+// persistent maps, keeps the child counts as it writes, and finds a retired claim's marker by
+// name. It is ON the keypress path (every `beforeinput` requests a Reading and every commit mints
+// a new store), so its cost is gated by a counter, not by this comment: the migration gate
+// (`view-dom/src/reading-migration.test.ts`) counts `runs()` calls and `runsFrom()` yields, which
+// a fold touches neither of, and `fuzz/src/reading-fold-scaling.test.ts` counts the index entries
+// one structural transaction folds at 8 to 8,000 blocks.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const state = carriedIndex(doc) ?? indexForUncached(doc, hint);
   keepIndex(doc, state);

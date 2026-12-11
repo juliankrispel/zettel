@@ -34,6 +34,7 @@
 // claim it names still suppresses it. That is not decoration -- the convergence claim is
 // exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
 import { serializePositionId, stampCompare, type PositionId, type Stamp } from "./ids.js";
+import { emptyIdMap, idMapEntries, type IdMap } from "./id-hamt.js";
 import { txnStamp } from "./txn-stamp.js";
 import type { Doc } from "./doc.js";
 import type { Transaction } from "./transaction.js";
@@ -81,7 +82,66 @@ export interface IndexState {
   readonly children: ReadonlyMap<string, number>;
   /** The grow-only retired set, carried so retirement stays order-free. */
   readonly retired: ReadonlySet<string>;
+  /** Serialized claim op id -> the key of the marker the claim stands on, for every live claim:
+   *  how a retirement finds the one entry it changes. */
+  readonly claims: ReadonlyMap<string, string>;
 }
+
+// ── PERSISTENT MAPS ───────────────────────────────────────────────────────────────────────────
+//
+// A fold copies nothing: each field is a persistent map (`IdMap`, a hash trie) that shares every
+// entry a transaction does not write, so a state kept for an older document is never disturbed
+// and a new one costs what its transaction touches. A key leaves by holding `undefined`, which no
+// reader sees. Iteration is in hash order, which depends only on the keys held, so two states
+// with the same entries iterate alike -- and compare equal -- however they were built. The trie
+// sits in a private field: nothing reaches it but these methods.
+class Persisted<V> implements ReadonlyMap<string, V> {
+  readonly #map: IdMap<V | undefined>;
+  readonly #size: number;
+  constructor(map: IdMap<V | undefined>, size: number) { this.#map = map; this.#size = size; }
+  static of<V>(entries: Iterable<readonly [string, V]>): Persisted<V> {
+    let size = 0;
+    const map = emptyIdMap<V | undefined>().setAll([...entries].map(([k, v]) => { size++; foldEntryVisits++; return [k, v] as const; }));
+    return new Persisted(map, size);
+  }
+  get size(): number { return this.#size; }
+  get(key: string): V | undefined { return this.#map.get(key); }
+  has(key: string): boolean { return this.#map.get(key) !== undefined; }
+  /** This map with `key` holding `value`, or without `key` when `value` is undefined. */
+  with(key: string, value: V | undefined): Persisted<V> {
+    const had = this.has(key);
+    const map = this.#map.set(key, value);
+    return map === this.#map ? this : new Persisted(map, this.#size + (value === undefined ? 0 : 1) - (had ? 1 : 0));
+  }
+  *entries(): MapIterator<[string, V]> {
+    for (const [k, v] of idMapEntries(this.#map)) { foldEntryVisits++; if (v !== undefined) yield [k, v]; }
+  }
+  *keys(): MapIterator<string> { for (const [k] of this.entries()) yield k; }
+  *values(): MapIterator<V> { for (const [, v] of this.entries()) yield v; }
+  forEach(f: (value: V, key: string, map: ReadonlyMap<string, V>) => void): void { for (const [k, v] of this.entries()) f(v, k, this); }
+  [Symbol.iterator](): MapIterator<[string, V]> { return this.entries(); }
+  /** Its entries: how a test failure (and `JSON.stringify`) prints it. */
+  toJSON(): [string, V][] { return [...this.entries()]; }
+}
+// The retired set: a `Persisted` map whose values are all `true`.
+class PersistedSet implements ReadonlySet<string> {
+  readonly #map: Persisted<true>;
+  constructor(map: Persisted<true>) { this.#map = map; }
+  get size(): number { return this.#map.size; }
+  has(key: string): boolean { return this.#map.has(key); }
+  with(key: string): PersistedSet { const map = this.#map.with(key, true); return map === this.#map ? this : new PersistedSet(map); }
+  *keys(): SetIterator<string> { yield* this.#map.keys(); }
+  values(): SetIterator<string> { return this.keys(); }
+  *entries(): SetIterator<[string, string]> { for (const k of this.#map.keys()) yield [k, k]; }
+  forEach(f: (value: string, key: string, set: ReadonlySet<string>) => void): void { for (const k of this.#map.keys()) f(k, k, this); }
+  [Symbol.iterator](): SetIterator<string> { return this.keys(); }
+  toJSON(): string[] { return [...this.keys()]; }
+}
+// A state's maps as persistent ones: those `foldTxn` and `recomputeIndex` made already are; any
+// other is copied once.
+const persisted = <V>(m: ReadonlyMap<string, V>): Persisted<V> => (m instanceof Persisted ? m : Persisted.of(m));
+const persistedSet = (s: ReadonlySet<string>): PersistedSet =>
+  (s instanceof PersistedSet ? s : new PersistedSet(Persisted.of([...s].map((k) => [k, true] as const))));
 
 const EMPTY_ENTRY: MarkerEntry = Object.freeze({ blockType: [], parent: [], run: null });
 
@@ -125,28 +185,27 @@ const withClaim = (e: MarkerEntry, type: string, claim: Claim): MarkerEntry =>
     ? { ...e, blockType: [...e.blockType, claim] }
     : { ...e, parent: [...e.parent, claim] };
 
-// Test-only: the index entries `foldTxn` copies, derives or writes (with the oracle's derivation
-// counted too), read through `@zettel/model/testing`. A fold must cost what its transaction
-// touches, not the document's marker count.
+// Test-only: the index entries a fold reads or writes, plus every entry any walk over a persistent
+// map passes and every entry copied into a new one, read through `@zettel/model/testing`. A fold
+// must cost what its transaction touches, not the document's marker count.
 let foldEntryVisits = 0;
 export const debugFoldEntryVisits = (): number => foldEntryVisits;
 export const debugResetFoldEntryVisits = (): void => { foldEntryVisits = 0; };
 
-// Derived in ONE place so the incremental path and the oracle cannot disagree about it.
-//
-// DELIBERATELY RECOMPUTED from `byMarker` rather than maintained incrementally: it is O(markers)
-// per fold, which is NOT what an O(1) `hasChildren` claim needs at scale. It is left
-// derived on purpose -- maintaining `children` inside `applyOne` is the fix if a call-count gate
-// ever shows this is the bottleneck, and having exactly one derivation is what makes that change
-// safe to make later. Do not optimise it before it is measured.
+// The key of the block `e` is a live child of, or null: none, a root, or no live block at all.
+const parentKeyOf = (e: MarkerEntry | undefined): string | null => {
+  const eff = e === undefined ? null : effectiveOf(e);
+  return eff === null || eff.parent === "root" ? null : serializePositionId(eff.parent);
+};
+
+// The oracle's child counts, derived from every entry. The fold keeps them instead, as each
+// entry it writes changes its parent (`put`, below); this derivation is what that is proven
+// against, so it is the oracle's alone.
 const childCounts = (byMarker: ReadonlyMap<string, MarkerEntry>): Map<string, number> => {
   const out = new Map<string, number>();
   for (const e of byMarker.values()) {
-    foldEntryVisits++;
-    const eff = effectiveOf(e);
-    if (eff === null || eff.parent === "root") continue;
-    const k = serializePositionId(eff.parent);
-    out.set(k, (out.get(k) ?? 0) + 1);
+    const k = parentKeyOf(e);
+    if (k !== null) out.set(k, (out.get(k) ?? 0) + 1);
   }
   return out;
 };
@@ -173,31 +232,57 @@ export const recomputeIndex = (doc: Doc): IndexState => {
     });
   }
   const retired = retiredSet(doc.markOps);
+  const claims = new Map<string, string>();
   for (const op of doc.markOps) {
     if (op.type !== "blockType" && op.type !== "parent") continue;
     if (!isLiveClaim(op, retired)) continue; // retired by name, or a retirement itself
     const key = anchorMarkerKey(op);
     if (key === null) continue; // anchored on doc-start/doc-end: names no marker
     byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, op.type, { opId: op.id, value: op.value }));
+    claims.set(serializePositionId(op.id), key);
   }
-  return { byMarker, children: childCounts(byMarker), retired };
+  return {
+    byMarker: Persisted.of(byMarker), children: Persisted.of(childCounts(byMarker)),
+    retired: persistedSet(retired), claims: Persisted.of(claims),
+  };
 };
 
 // ── THE INCREMENTAL UPDATE ────────────────────────────────────────────────────────────────────
+
+// The state a fold is building: each field the persistent map the next write replaces.
+interface Draft {
+  byMarker: Persisted<MarkerEntry>;
+  children: Persisted<number>;
+  retired: PersistedSet;
+  claims: Persisted<string>;
+}
+const entryOf = (d: Draft, key: string): MarkerEntry | undefined => {
+  foldEntryVisits++;
+  return d.byMarker.get(key);
+};
+// Writes `next` as `key`'s entry, and moves one child count when that changes the block it is a
+// live child of: the counts stay what the oracle derives from every entry.
+const put = (d: Draft, key: string, next: MarkerEntry): void => {
+  foldEntryVisits++;
+  const was = parentKeyOf(d.byMarker.get(key)), is = parentKeyOf(next);
+  if (was !== is) {
+    if (was !== null) { const n = d.children.get(was)! - 1; d.children = d.children.with(was, n === 0 ? undefined : n); }
+    if (is !== null) d.children = d.children.with(is, (d.children.get(is) ?? 0) + 1);
+  }
+  d.byMarker = d.byMarker.with(key, next);
+};
 
 // The SAME rule `spliceRuns` (ops.ts) applies: liveness is a convergent LWW register, and a
 // delete or revive takes a position only when its op identity STRICTLY outranks the identity
 // currently stamped on it (an absent one is -infinity). Believing every delete instead would make
 // the fold disagree with the store the oracle reads, which is the whole failure this mirrors away.
 // Compared by `stampCompare` (clock, then name), exactly as `spliceRuns` compares.
-const setLiveness = (
-  byMarker: Map<string, MarkerEntry>, id: PositionId, deleted: boolean, opLivenessId: Stamp | undefined,
-): void => {
-  const e = byMarker.get(serializePositionId(id));
+const setLiveness = (d: Draft, id: PositionId, deleted: boolean, opLivenessId: Stamp | undefined): void => {
+  const e = entryOf(d, serializePositionId(id));
   if (e === undefined || e.run === null) return; // a text atom, or a marker this index never saw
   const current = e.run.livenessId;
   if (current !== undefined && !(opLivenessId !== undefined && stampCompare(opLivenessId, current) > 0)) return;
-  byMarker.set(serializePositionId(id), { ...e, run: { ...e.run, deleted, livenessId: opLivenessId } });
+  put(d, serializePositionId(id), { ...e, run: { ...e.run, deleted, livenessId: opLivenessId } });
 };
 
 // `clock` is the transaction's (`TxMeta.clock`): the fold sees only `(state, txn)`, so it stamps
@@ -207,72 +292,78 @@ const setLiveness = (
 // change) is refused while its deletes and revives still apply. The fold sees only markers, so an
 // insert whose only held ids are text it cannot see -- possible only when a peer name is reused --
 // is not mirrored.
-const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice, clock: number | undefined): void => {
+const applySpliceOp = (d: Draft, s: Splice, clock: number | undefined): void => {
   const content = s.insert?.content ?? [];
   if (outOfOrder(content) !== undefined) return;
   const stamp = s.livenessId === undefined ? undefined : txnStamp(s.livenessId, clock);
-  for (const id of s.deleteIds) setLiveness(byMarker, id, true, stamp);
-  for (const id of s.reviveIds ?? []) setLiveness(byMarker, id, false, stamp);
-  const held = content.some((r) => r.kind === "marker" && (byMarker.get(serializePositionId(r.id))?.run ?? null) !== null);
+  for (const id of s.deleteIds) setLiveness(d, id, true, stamp);
+  for (const id of s.reviveIds ?? []) setLiveness(d, id, false, stamp);
+  const held = content.some((r) => r.kind === "marker" && (entryOf(d, serializePositionId(r.id))?.run ?? null) !== null);
   if (held) return;
   for (const r of content) {
     if (r.kind !== "marker") continue;
     const key = serializePositionId(r.id);
     // Inserted atoms carry NO livenessId and are always live (`spliceRuns`: "creation is not a
     // liveness assertion"), so any later delete takes them regardless of its own id.
-    byMarker.set(key, {
-      ...(byMarker.get(key) ?? EMPTY_ENTRY),
+    put(d, key, {
+      ...(entryOf(d, key) ?? EMPTY_ENTRY),
       run: { type: r.markerType, parent: r.parent ?? "root", deleted: false, livenessId: undefined },
     });
   }
 };
 
-const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m: MarkOp, clock: number | undefined): void => {
+const applyMarkOp = (d: Draft, m: MarkOp, clock: number | undefined): void => {
   if (m.action === "remove" && m.target !== undefined) {
-    // Retirement BY NAME. Recording it in `retired` is what makes this order-free; the
-    // sweep below is what promotes the runner-up, and it promotes it for free precisely because
-    // the state kept the whole claim set rather than a decision about it.
+    // Retirement BY NAME. Recording it in `retired` is what makes this order-free; dropping the
+    // claim from the one entry it stands on (found through `claims`) is what promotes the
+    // runner-up, and it promotes it for free precisely because the state kept the whole claim set
+    // rather than a decision about it.
     const dead = serializePositionId(m.target);
-    retired.add(dead);
-    for (const [key, e] of byMarker) {
-      foldEntryVisits++;
-      const blockType = e.blockType.filter((c) => serializePositionId(c.opId) !== dead);
-      const parent = e.parent.filter((c) => serializePositionId(c.opId) !== dead);
-      if (blockType.length !== e.blockType.length || parent.length !== e.parent.length)
-        byMarker.set(key, { ...e, blockType, parent });
-    }
+    d.retired = d.retired.with(dead);
+    const key = d.claims.get(dead);
+    if (key === undefined) return; // no live claim by that name: a mark of another type, or not here yet
+    d.claims = d.claims.with(dead, undefined);
+    const e = entryOf(d, key)!;
+    put(d, key, {
+      ...e,
+      blockType: e.blockType.filter((c) => serializePositionId(c.opId) !== dead),
+      parent: e.parent.filter((c) => serializePositionId(c.opId) !== dead),
+    });
     return;
   }
   if (m.type !== "blockType" && m.type !== "parent") return;
-  if (retired.has(serializePositionId(m.id))) return; // named by a retirement that arrived first
+  if (d.retired.has(serializePositionId(m.id))) return; // named by a retirement that arrived first
   const key = anchorMarkerKey(m);
   if (key === null) return;
-  // `apply` refuses a mark op whose id is in the mark log, whatever its clock (`already-applied`).
-  // A re-sent claim names the same marker, so its first copy is among that marker's claims.
-  const entry = byMarker.get(key);
-  if (entry !== undefined && entry[m.type].some((c) => c.opId.peer === m.id.peer && c.opId.counter === m.id.counter)) return;
-  byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: txnStamp(m.id, clock), value: m.value }));
+  // `apply` refuses a mark op whose id is in the mark log, whatever its clock (`already-applied`):
+  // a live claim of that name is in `claims`, and a retired one in `retired`, above.
+  const id = serializePositionId(m.id);
+  if (d.claims.has(id)) return;
+  put(d, key, withClaim(entryOf(d, key) ?? EMPTY_ENTRY, m.type, { opId: txnStamp(m.id, clock), value: m.value }));
+  d.claims = d.claims.with(id, key);
 };
 
-const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op, clock: number | undefined): void => {
+const applyOne = (d: Draft, op: Op, clock: number | undefined): void => {
   // A PATH-SCOPED op edits a nested slot Doc, never this doc's runs or mark log (`applyOp`
   // recurses into the island and hands the outer doc back its OWN `markOps`). Indexing it here
   // would invent claims and markers the oracle -- which reads only `doc.store.runs()` and
   // `doc.markOps` -- can never see.
   if (op.path !== undefined && op.path.length > 0) return;
-  if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp, clock); return; }
+  if (op.op === "mark") { applyMarkOp(d, op.markOp, clock); return; }
   // `apply` skips an op of a kind this version does not know (`unknown-op`); so does the index.
-  if (op.op === "splice") applySpliceOp(byMarker, op, clock);
+  if (op.op === "splice") applySpliceOp(d, op, clock);
 };
 
 /**
  * THE PURE UPDATE. `(state, txn) => state`, and those two arguments are the whole input -- see the
- * `derive()` note in this file's header before adding a third.
+ * `derive()` note in this file's header before adding a third. Nothing is copied: `state` keeps
+ * every map it had, and the result shares every entry the transaction did not write.
  */
 export const foldTxn = (state: IndexState, txn: Transaction): IndexState => {
-  foldEntryVisits += state.byMarker.size + state.retired.size; // the copies below
-  const byMarker = new Map(state.byMarker);
-  const retired = new Set(state.retired);
-  for (const op of txn.ops) applyOne(byMarker, retired, op, txn.meta.clock);
-  return { byMarker, children: childCounts(byMarker), retired };
+  const d: Draft = {
+    byMarker: persisted(state.byMarker), children: persisted(state.children),
+    retired: persistedSet(state.retired), claims: persisted(state.claims),
+  };
+  for (const op of txn.ops) applyOne(d, op, txn.meta.clock);
+  return { byMarker: d.byMarker, children: d.children, retired: d.retired, claims: d.claims };
 };

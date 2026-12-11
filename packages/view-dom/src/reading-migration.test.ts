@@ -51,20 +51,12 @@
 // half of the keystroke, not memo misses, so no hint chain touches them. Anyone widening this gate
 // to cover them must expect red and must be holding a change that fixes them.
 //
-// ── AND A THIRD LINEAR TERM, WHICH NO WIDENING OF THIS GATE WOULD EVER REACH ──────────────────
+// ── THE FOLD, WHICH THIS GATE'S INSTRUMENT CANNOT SEE ─────────────────────────────────────────
 //
-// The two above are document walks through doors this gate CHOOSES not to watch. This one is
-// invisible to the gate's whole instrument: `foldTxn` (model/src/reading-index.ts) copies the
-// entire `byMarker` Map and re-derives `childCounts` over it -- both O(markers) -- once per
-// FOLDED transaction, and a Map copy calls neither `runs()` nor `runsFrom()`. Every counter below
-// stays at its constant while that term grows with the marker count.
-//
-// It is on the keypress path (every `beforeinput` requests a Reading; every commit
-// mints a new store; so every keystroke folds). The fix is named at `childCounts`'s declaration,
-// and an undisclosed linear term behind a gate titled after
-// boundedness is exactly the shape this file's own header warns about.
-// Disclosed here and at `indexFor`'s header (model/src/reading.ts); until a counter watches it,
-// those two comments are the whole of the disclosure.
+// `foldTxn` (model/src/reading-index.ts) is on the keypress path (every `beforeinput` requests a
+// Reading; every commit mints a new store; so every keystroke folds) and calls neither `runs()`
+// nor `runsFrom()`. It once copied the whole index per transaction while every counter below
+// stayed constant. Its own counter now watches it: `fuzz/src/reading-fold-scaling.test.ts`.
 //
 // WHAT THE HINT CHAIN DOES REMOVE, in the same harness: without it the SECOND and every
 // later keystroke costs 2 `runs()` calls and ~2,057 runs visited -- the walk above plus a

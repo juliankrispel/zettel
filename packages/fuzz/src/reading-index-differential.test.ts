@@ -19,11 +19,13 @@ import {
 import { OP_CORPUS } from "./op-corpus.js";
 import { buildAgedRecord } from "./aged-record.js";
 
-// Vitest's `toEqual` compares Maps and Sets by CONTENT, which is what these are. Compared whole
+// Each field compared as its entries: a persistent map iterates them in an order set by its keys
+// alone, so two with the same entries compare equal, and a failure prints them. Compared whole
 // rather than field-by-field on purpose: a field this gate forgot to name is a field it would
 // stop checking the day someone added one.
+const entriesOf = (s: IndexState) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, [...(v as Iterable<unknown>)]]));
 const expectEqualIndexes = (actual: IndexState, expected: IndexState, message: string): void => {
-  expect(actual, message).toEqual(expected);
+  expect(entriesOf(actual), message).toEqual(entriesOf(expected));
 };
 
 test("the incremental fold equals the frozen oracle at every corpus generation", () => {
@@ -40,6 +42,23 @@ test("the incremental fold equals the frozen oracle at every corpus generation",
         state, recomputeIndex(next),
         `corpus shape "${member.name}" generation ${i + 1} diverged from the oracle`,
       );
+    }
+  }
+});
+
+// The fold shares every entry a transaction does not write with the state it was folded from, so a
+// state kept for an older document (a memo, an undo step) must still read as that document's after
+// later folds. Each generation's state is checked again once the member has run to the end.
+test("a state kept from an earlier generation still equals its own oracle after later folds", () => {
+  for (const member of OP_CORPUS) {
+    if (member.pending !== undefined) continue;
+    const start = buildAgedRecord(8);
+    const docs = member.steps(start);
+    const txns = member.txns(start);
+    const kept: [IndexState, Doc][] = [[recomputeIndex(start), start]];
+    for (const [i, next] of docs.entries()) kept.push([foldTxn(kept[i]![0], txns[i]!), next]);
+    for (const [i, [state, doc]] of kept.entries()) {
+      expectEqualIndexes(state, recomputeIndex(doc), `corpus shape "${member.name}" generation ${i} changed after later folds`);
     }
   }
 });
@@ -120,7 +139,7 @@ test("a retirement that arrives before the claim it names still suppresses it", 
     folded = foldTxn(folded, t);
     doc = apply(doc, t);
   }
-  expect(folded, "the fold disagreed with the oracle on an out-of-order retirement").toEqual(recomputeIndex(doc));
+  expectEqualIndexes(folded, recomputeIndex(doc), "the fold disagreed with the oracle on an out-of-order retirement");
   for (const e of folded.byMarker.values()) {
     for (const c of e.blockType) expect(c.value, "the retired claim survived reordering").not.toBe("heading");
   }
@@ -131,5 +150,5 @@ test("a retirement that arrives before the claim it names still suppresses it", 
 test("an empty transaction leaves the state equal to the oracle", () => {
   const d = buildAgedRecord(4);
   const state = recomputeIndex(d);
-  expect(foldTxn(state, tx({ origin: "test", peer: "t" }))).toEqual(recomputeIndex(d));
+  expectEqualIndexes(foldTxn(state, tx({ origin: "test", peer: "t" })), recomputeIndex(d), "an empty transaction changed the state");
 });
