@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { expect, test } from "vitest";
+import { applyOp, marker, pid, spliceAt, sumTree, text, type Doc, type Run } from "@zettel/model";
+import { kit } from "@zettel/kit";
+import { projector } from "@zettel/test-islands/bound";
+import { redraw, type Drawn } from "./reconcile.js";
+import { viewsByType } from "./render.js";
+
+// What a grouped redraw does at the top level for each kind of edit: where a block lands, what
+// moves, and which part of a cut group stays. The random differential is in redraw.test.ts.
+
+const byType = viewsByType(kit.views);
+// Block i's marker is at offset 4i, its text "abc" at 4i+1 to 4i+3.
+const paragraphs = (n: number): Doc => {
+  const runs: Run[] = [];
+  for (let i = 0; i < n; i++) runs.push(marker(pid("a", i * 100), "paragraph"), text(pid("a", i * 100 + 1), "abc"));
+  return { store: sumTree(runs), markOps: [] };
+};
+
+const sizes = (root: HTMLElement): number[] => [...root.children].map((g) => g.children.length);
+
+// A grouped root, and a step that applies an op and redraws, returning the top-level records.
+const drawn = (n: number, size: number) => {
+  const p = projector();
+  let d = paragraphs(n);
+  const root = document.createElement("div");
+  let last: Drawn = redraw(root, p.project(d), undefined, byType, false, { size, focus: null, anchor: null }).drawn;
+  const observer = new MutationObserver(() => {});
+  observer.observe(root, { childList: true, subtree: true });
+  let step = 0;
+  const edit = (op: (d: Doc, id: ReturnType<typeof pid>) => ReturnType<typeof spliceAt>, focus: Node | null = null, anchor: Node | null = focus): MutationRecord[] => {
+    d = applyOp(d, op(d, pid("u", 1_000_000 + 10 * step++))); // room for an op's three ids
+    last = redraw(root, p.project(d), last, byType, false, { size, focus, anchor }).drawn;
+    return observer.takeRecords().filter((m) => m.target === root || (m.target as Element).parentNode === root);
+  };
+  const block = (i: number): HTMLElement => root.querySelector<HTMLElement>(`[data-z="a:${i * 100}"]`)!;
+  return { root, edit, block };
+};
+
+test("a first draw fills groups of the size in order, the last holding the rest", () => {
+  const { root } = drawn(250, 100);
+  expect(sizes(root)).toEqual([100, 100, 50]);
+  expect([...root.children].every((g) => g.hasAttribute("data-z-group"))).toBe(true);
+});
+
+test("a typed key makes no top-level change, Enter adds to its own group's tail, and a join takes one block", () => {
+  const { root, edit, block } = drawn(6, 3);
+  expect(sizes(root)).toEqual([3, 3]);
+  expect(edit((d, id) => spliceAt(d, 9, 0, [text(id, "x")]))).toEqual([]);
+  // Enter at the end of block 2 ("xabc"), the last of the first group: the new block joins that group.
+  const enter = edit((d, id) => spliceAt(d, 13, 0, [marker(id, "paragraph")]));
+  expect(enter.map((m) => [m.addedNodes.length, m.removedNodes.length])).toEqual([[1, 0]]);
+  expect(enter[0]!.target).toBe(root.children[0]);
+  expect(sizes(root)).toEqual([4, 3]);
+  // Join block 3 into the new block: block 3's marker goes, and only its element leaves.
+  const join = edit((d, id) => spliceAt(d, 14, 1, undefined, undefined, undefined, id));
+  expect(join.map((m) => [m.addedNodes.length, m.removedNodes.length])).toEqual([[0, 1]]);
+  expect(block(3)).toBeNull();
+  expect(sizes(root)).toEqual([4, 2]);
+});
+
+test("a group a join empties leaves", () => {
+  const { root, edit } = drawn(3, 1);
+  expect(sizes(root)).toEqual([1, 1, 1]);
+  edit((d, id) => spliceAt(d, 4, 1, undefined, undefined, undefined, id));
+  expect(sizes(root)).toEqual([1, 1]);
+});
+
+test("a cut keeps the part holding the focus in its group, and moves only the other parts", () => {
+  const { root, edit, block } = drawn(4, 2);
+  const first = root.children[0]!;
+  // Three blocks after block 0 make the first group five, over twice two.
+  edit((d, id) => spliceAt(d, 4, 0, [marker(id, "paragraph"), marker(pid(id.peer, id.counter + 1), "paragraph"), marker(pid(id.peer, id.counter + 2), "paragraph")]), block(1));
+  expect(sizes(root)).toEqual([2, 2, 1, 2]);
+  // Block 1, the fifth, is the third part: it stays in the first group's element, now third.
+  expect(block(1).parentNode).toBe(first);
+  expect(root.children[2]).toBe(first);
+});
+
+test("a cut that would move the anchor waits for a pass that would not", () => {
+  const { root, edit, block } = drawn(4, 2);
+  edit((d, id) => spliceAt(d, 4, 0, [marker(id, "paragraph"), marker(pid(id.peer, id.counter + 1), "paragraph"), marker(pid(id.peer, id.counter + 2), "paragraph")]), block(1), block(0));
+  expect(sizes(root)).toEqual([5, 2]);
+  // The next pass over that group with the selection collapsed makes the cut, a typed key's included.
+  edit((d, id) => spliceAt(d, 1, 0, [text(id, "x")]), block(1));
+  expect(sizes(root)).toEqual([2, 2, 1, 2]);
+  expect(block(1).parentNode).toBe(root.children[2]);
+});

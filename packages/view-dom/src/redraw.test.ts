@@ -157,7 +157,7 @@ const blocksOf = (root: HTMLElement): Element[] => [...root.children].flatMap((g
 const topLevelRecords = (observer: MutationObserver, root: HTMLElement): number =>
   observer.takeRecords().filter((m) => m.type === "childList" && (m.target === root || (m.target as Element).parentNode === root)).length;
 
-test.fails("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrouped reconcile's blocks, block for block, and moves nothing at the top level that it does not", () => {
+test("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrouped reconcile's blocks, block for block, and moves nothing at the top level that it does not", () => {
   for (const size of [2, 3]) {
     for (let seed = 1; seed <= 60; seed++) {
       const r = rng(seed);
@@ -165,12 +165,13 @@ test.fails("random edits with groups of 2 and 3: a grouped redraw draws a whole 
       let d = paragraphs(8, "b".repeat(30));
       const root = document.createElement("div");
       const whole = document.createElement("div");
-      // The selection's ends: a block the pass before drew, picked at random, so a split has one to keep.
-      const end = (): Node | null => {
+      // A collapsed selection in a block the pass before drew, picked at random, so a split has one
+      // to keep. (A range whose anchor would move waits; "a cut that would move the anchor" tests that.)
+      const pass = (): { size: number; focus: Node | null; anchor: Node | null } => {
         const els = root.querySelectorAll("[data-z]");
-        return els.length === 0 || r() < 0.3 ? null : els[Math.floor(r() * els.length)]!;
+        const at = els.length === 0 || r() < 0.3 ? null : els[Math.floor(r() * els.length)]!;
+        return { size, focus: at, anchor: at };
       };
-      const pass = (): { size: number; focus: Node | null; anchor: Node | null } => ({ size, focus: end(), anchor: end() });
       let drawn = redraw(root, p.project(d), undefined, byType, false, pass()).drawn;
       let prev = reconcile(whole, p.project(d)).nodeMap;
       const grouped = new MutationObserver(() => {});

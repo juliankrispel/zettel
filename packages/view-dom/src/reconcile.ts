@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
-import type { GroupPass } from "./groups.js";
+import { childSeq, groupSeq, isGroup, tidy, type GroupPass, type Seq } from "./groups.js";
 import { blockElement, captureInline, dropEntry, drawnFrom, hostOf, inlineObjectElements, newOffsetMap, renderBlock, setBlockIdentity, setEntry, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Node map: BlockNode (the projector's own object identity) -> the element + offset entry it
@@ -211,6 +211,7 @@ const reconcileChildren = (
   counters: Counters,
   byType: ViewsByType,
   span?: { after: ChildNode | null; end: ChildNode | null; base: number; placed: HTMLElement[] },
+  seq: Seq = childSeq(parentEl),
 ): void => {
   // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
   // cursor walk below only ever encounters block-children that are actually going to
@@ -240,10 +241,12 @@ const reconcileChildren = (
   // block-child (skipping any leading inline text/<br> nodes, which are this block's OWN
   // content and always precede its child blocks — see captureInline/renderBlock) and only
   // ever advances forward, since every block placed this call is finalized in order.
-  let cursor: ChildNode | null = span?.after ? span.after.nextSibling : parentEl.firstChild;
+  // `last` is the block placed before the next one: a block goes straight after it (see `Seq`).
+  let cursor: ChildNode | null = span?.after ? seq.next(span.after) : seq.first();
   while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && ((cursor as Element).hasAttribute("data-z") || (cursor as Element).hasAttribute("data-z-shadow")))) {
-    cursor = cursor.nextSibling;
+    cursor = seq.next(cursor);
   }
+  let last: ChildNode | null = span?.after ?? null;
   for (const [blockIndex, b] of blocks.entries()) {
     // SHADOW: a projection-synthesized container (no document identity, never in the
     // OffsetMap). Reuse its element while its type is unchanged, then reconcile its REAL
@@ -256,7 +259,7 @@ const reconcileChildren = (
       if (found && drawnFrom(found, b.blockType, undefined, byType)) {
         sel = found;
       } else {
-        if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); counters.gone.push(found); }
+        if (found) { if (found === cursor) cursor = seq.next(found); found.remove(); counters.gone.push(found); }
         sel = blockElement(b.blockType, undefined, undefined, byType);
         sel.setAttribute("data-z-shadow", skey);
       }
@@ -273,15 +276,16 @@ const reconcileChildren = (
       reconcileChildren(sel, b.children, pool, map, prev, nodeMap, counters, byType);
       counters.touched++;
       if (sel === cursor) {
-        cursor = cursor.nextSibling;
+        cursor = seq.next(cursor);
       } else {
         // An adopted element may have BEEN the cursor; it now lives inside `sel`, so the
         // cursor no longer marks a position in parentEl. Fall back to appending (before the
         // first child after a span) — every later sibling appends in projected order too,
         // so ordering stays correct.
-        if (cursor && cursor.parentNode !== parentEl) cursor = span?.end ?? null;
-        parentEl.insertBefore(sel, cursor);
+        if (cursor && !seq.holds(cursor)) cursor = span?.end ?? null;
+        seq.place(sel, last, cursor);
       }
+      last = sel;
       span?.placed.push(sel);
       continue;
     }
@@ -343,7 +347,7 @@ const reconcileChildren = (
           // established), so if it WAS the cursor, the cursor reference must be advanced
           // first — `.remove()` nulls out a node's sibling pointers, and inserting relative
           // to an already-detached node would throw.
-          if (existing === cursor) cursor = existing.nextSibling;
+          if (existing === cursor) cursor = seq.next(existing);
           existing.remove();
           counters.gone.push(existing);
           reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, byType);
@@ -371,10 +375,11 @@ const reconcileChildren = (
     // when `el === cursor` would still be a no-op per the DOM spec, but skipping it avoids
     // even that redundant remove-then-insert cycle.
     if (el === cursor) {
-      cursor = cursor.nextSibling;
+      cursor = seq.next(cursor);
     } else {
-      parentEl.insertBefore(el, cursor);
+      seq.place(el, last, cursor);
     }
+    last = el;
     span?.placed.push(el);
   }
 };
@@ -413,12 +418,17 @@ export interface Drawn {
 
 type Redrawn = { drawn: Drawn; touched: number; removed: number };
 
-const drawAll = (root: HTMLElement, tree: ProjTree, prev: NodeMap | undefined, byType: ViewsByType): Redrawn => {
+// Grouped, the blocks already drawn are found inside the groups as well as directly under the root
+// (where the browser may have left one), and every group is tidied after.
+const drawAll = (root: HTMLElement, tree: ProjTree, prev: NodeMap | undefined, byType: ViewsByType, groups?: GroupPass): Redrawn => {
   const offsetMap = newOffsetMap();
   const nodeMap: NodeMap = new Map();
   const counters: Counters = { touched: 0, removed: 0, gone: [] };
   const placed: HTMLElement[] = [];
-  reconcileChildren(root, tree.children, partitionChildren(root).blockChildren, offsetMap, prev, nodeMap, counters, byType, { after: null, end: null, base: 0, placed });
+  const existing = partitionChildren(root).blockChildren;
+  if (groups) for (const g of root.children) if (isGroup(g)) for (const [key, el] of partitionChildren(g).blockChildren) existing.set(key, el);
+  reconcileChildren(root, tree.children, existing, offsetMap, prev, nodeMap, counters, byType, { after: null, end: null, base: 0, placed }, groups && groupSeq(root, groups.size));
+  if (groups) tidy(root, null, null, groups);
   return { drawn: { children: tree.children, els: placed, offsetMap, nodeMap }, touched: counters.touched, removed: counters.removed };
 };
 
@@ -438,8 +448,11 @@ const forget = (nodeMap: NodeMap, c: ProjChild): void => {
 // `whole` (or no `last`) draws everything as `reconcile` does, reusing `last`'s elements: the
 // caller asks for it when the DOM may no longer be what the last pass left (the browser changed
 // its structure), since nothing outside the run is looked at here.
-export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefined, byType: ViewsByType, whole = false, _groups?: GroupPass): Redrawn => {
-  if (last === undefined || whole) return drawAll(root, tree, last?.nodeMap, byType);
+//
+// `groups` draws the root's blocks inside groups (groups.ts); a pass tidies only the groups from
+// the one before its run to the one after it.
+export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefined, byType: ViewsByType, whole = false, groups?: GroupPass): Redrawn => {
+  if (last === undefined || whole) return drawAll(root, tree, last?.nodeMap, byType, groups);
   const { children: old, els, offsetMap, nodeMap } = last;
   const next = tree.children;
   const shorter = Math.min(old.length, next.length);
@@ -453,7 +466,9 @@ export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefine
   const counters: Counters = { touched: 0, removed: 0, gone: [] };
   const placed: HTMLElement[] = [];
   const fresh: NodeMap = new Map();
-  reconcileChildren(root, next.slice(p, next.length - s), existing, offsetMap, nodeMap, fresh, counters, byType, { after: els[p - 1] ?? null, end: els[oldEnd] ?? null, base: p, placed });
+  const after = els[p - 1] ?? null, end = els[oldEnd] ?? null;
+  reconcileChildren(root, next.slice(p, next.length - s), existing, offsetMap, nodeMap, fresh, counters, byType, { after, end, base: p, placed }, groups && groupSeq(root, groups.size));
+  if (groups) tidy(root, after?.parentNode ?? null, end?.parentNode ?? null, groups);
   for (let i = p; i < oldEnd; i++) forget(nodeMap, old[i]!);
   for (const [b, v] of fresh) nodeMap.set(b, v);
   for (const el of counters.gone) {
