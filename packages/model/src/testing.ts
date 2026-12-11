@@ -7,7 +7,7 @@ export { debugLivenessKeyCount, debugResetLivenessKeyCount } from "./ops.js";
 export {
   debugIdIndexSetCount, debugResetIdIndexSetCount, debugBuildTreeCount, debugResetBuildTreeCount,
   debugRunsFromLeafVisits, debugResetRunsFromLeafVisits, debugLiveIslandLeafVisits, debugResetLiveIslandLeafVisits,
-  debugTreeNodeVisits, debugResetTreeNodeVisits,
+  debugTreeNodeVisits, debugResetTreeNodeVisits, debugCheckTree,
   debugSetFallbackSinkForTest,
 } from "./sumtree.js";
 export { debugSetReadingFallbackSinkForTest, debugMemoStateForTest, type ReadingFallbackReason } from "./reading.js";

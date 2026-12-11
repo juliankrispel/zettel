@@ -6,7 +6,9 @@ import type { Schema } from "./schema.js";
 export type EntryKind = "edit" | "undo" | "redo";
 export interface HistoryEntry {
   readonly tx: Transaction;
-  readonly base: Doc;            // snapshot tx was applied to — near-free via structural sharing
+  readonly base: Doc;            // snapshot tx was applied to. A sumTree store shares every node and index entry its
+                                  // edit did not copy, so it pins only its edit's root-to-leaf paths (plus the markOps
+                                  // array a mark op copies; a splice shares its predecessor's).
   readonly undoGroup?: string | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
   readonly kind: EntryKind;
   readonly unitId: string;      // identity of the edit unit this entry belongs to (edit entries: the

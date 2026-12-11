@@ -6,7 +6,7 @@ export * from "./store.js";
 export * from "./array-store.js";
 // sumtree, id-hamt, ops, reading and fallback also export counters and sinks for tests: those
 // leave through ./testing.ts, so these four are listed by name.
-export { sumTree, type Summary, type Built } from "./sumtree.js";
+export { sumTree, type Summary } from "./sumtree.js";
 export { emptyIdMap, idMapFromEntries, type IdMap } from "./id-hamt.js";
 export * from "./doc.js";
 export {

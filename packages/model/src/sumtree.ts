@@ -10,9 +10,12 @@ import type { FallbackSink } from "./fallback.js";
 //
 // Leaves = chunks: a contiguous slice of the run array, a stable ChunkId and a
 // version bumped when the leaf's runs change. Internal nodes carry a Summary fold
-// over their children. A secondary ID index maps every position id to its leaf so
-// offsetOf/isDeleted are O(1)+O(leaf). Reads (liveLength/fullLength O(1);
-// positionIdAt/blockAt summary-guided O(log n)) are the point of the structure.
+// over their children, and every leaf an order key (see "Order keys"). A secondary ID index
+// maps every position id and chunk id to its leaf, so isDeleted is O(1)+O(leaf) and offsetOf
+// adds an O(log n) descent by the leaf's key. Reads (liveLength/fullLength O(1);
+// positionIdAt/blockAt summary-guided O(log n)) are the point of the structure. Nothing is kept
+// per leaf outside the tree: an edit copies root-to-leaf paths and index paths, and an old store
+// pins only what its edit copied.
 //
 // applySplice is PATH-COPY for the single-leaf case (descend to the edited leaf,
 // copy only the root→leaf path, share every sibling subtree by reference, local seam
@@ -51,14 +54,19 @@ export interface Summary {
 // so leaf construction sites don't need to thread it through.
 // Reached through leafRuns() so a leaf could later become a lazy handle
 // (hydration stubbed).
+// `key` is the leaf's ORDER KEY: strings compare in document order within one store, so a
+// descent by key finds a leaf's path, and with it its offsets and neighbours (see "Order keys"
+// below). `lastKey` is the key of an internal node's rightmost leaf.
 interface Leaf extends Omit<Chunk, "liveLength"> {
   readonly kind: "leaf";
   readonly summary: Summary;
+  readonly key: string;
 }
 interface Internal {
   readonly kind: "internal";
   readonly children: readonly Node[];
   readonly summary: Summary;
+  readonly lastKey: string;
 }
 type Node = Leaf | Internal;
 
@@ -164,54 +172,176 @@ const runsEqual = (a: readonly Run[], b: readonly Run[]): boolean =>
 
 // ── Tree construction ────────────────────────────────────────────────────────
 
-export interface Built {
+// A store version is its root, its id index and its chunk-id counter: nothing per leaf. Every
+// position read finds its leaf in the index and its place by descending the tree (`locate`), so
+// an edit copies only root-to-leaf paths and an old version pins only the paths it copied.
+interface Built {
   readonly root: Node;
-  readonly leaves: readonly Leaf[];
-  readonly idIndex: IdMap<Leaf>; // persistent HAMT — path-copied, updated incrementally per edit
-  readonly leafStart: readonly number[]; // leaf position → LIVE start offset (parallel to `leaves`)
-  readonly leafFullStart: readonly number[]; // leaf position → FULL (incl. tombstones) start offset (parallel to `leaves`)
-  readonly leafIndex: ReadonlyMap<ChunkId, number>; // leaf id → position in `leaves` (left→right order) — the bridge from id to array index
+  // Persistent HAMT, path-copied per edit: every position id (`peer:counter`) and every chunk id
+  // (`c12`, never a colon) to the leaf that holds it.
+  readonly idIndex: IdMap<Leaf>;
   readonly nextCounter: number;
 }
 
-// Flat leaf-maps (leafStart/leafFullStart/leafIndex) rebuilt over the FULL new
-// leaf set every edit — O(leaves), B-lite, deliberately NOT persistent (only the tree nodes and the idIndex HAMT need genuine path-copy sharing).
-// leafStart/leafFullStart are plain number arrays indexed by leaf POSITION (not
-// ChunkId) — ~10x cheaper per entry than a string-keyed Map, which matters since
-// these are rebuilt from scratch every edit; leafIndex (ChunkId → position) is the
-// bridge every ChunkId-keyed read site uses to get from a Leaf to its array slot.
-const indexLeafMaps = (
-  leaves: readonly Leaf[],
-): Pick<Built, "leafStart" | "leafFullStart" | "leafIndex"> => {
-  const leafStart: number[] = new Array(leaves.length);
-  const leafFullStart: number[] = new Array(leaves.length);
-  const leafIndex = new Map<ChunkId, number>();
-  let liveAcc = 0;
-  let fullAcc = 0;
-  leaves.forEach((leaf, i) => {
-    treeNodeVisits++;
-    leafStart[i] = liveAcc;
-    leafFullStart[i] = fullAcc;
-    leafIndex.set(leaf.id, i);
-    liveAcc += leaf.summary.liveLen;
-    fullAcc += leaf.summary.fullLen;
-  });
-  return { leafStart, leafFullStart, leafIndex };
+const lastKeyOf = (n: Node): string => (n.kind === "leaf" ? n.key : n.lastKey);
+
+const makeLeaf = (id: ChunkId, version: number, runs: readonly Run[], key: string): Leaf =>
+  Object.freeze({ kind: "leaf", id, version, runs: Object.freeze(runs.slice()), summary: foldRuns(runs), key });
+
+const makeInternal = (children: readonly Node[]): Internal =>
+  Object.freeze({ kind: "internal", children: Object.freeze(children), summary: foldNodes(children), lastKey: lastKeyOf(children[children.length - 1]!) });
+
+// The root over a path-copy's replacement nodes: one node, or a fresh root when the old one split.
+const rootOver = (nodes: readonly Node[]): Node => (nodes.length === 1 ? nodes[0]! : makeInternal(nodes));
+
+// ── Order keys ───────────────────────────────────────────────────────────────
+//
+// A leaf's key is a string over DIGITS, which are in ASCII order, so `<` on keys is document
+// order. Within one store keys strictly increase left to right, and an internal node's `lastKey`
+// is its last child's; keys are never compared across stores. A leaf replaced in place keeps its
+// key; when a leaf splits, its first piece keeps the key and the further pieces take keys between
+// it and the old successor's (`buildLeafReplacement`). No key ends in the digit "0" (`keyBetween`
+// and `keyBelow` never return one, a cold key ends in "V"), so a key strictly between any two keys
+// always exists.
+const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const BASE = DIGITS.length;
+const digitAt = (s: string, i: number): number => {
+  if (i >= s.length) return 0;
+  const c = s.charCodeAt(i);
+  return c <= 57 ? c - 48 : c <= 90 ? c - 55 : c - 61;
 };
 
+// A key strictly between `a` and `b` (`undefined`: no upper bound), just above `a` where the gap
+// allows: typing at one spot splits the leaf before the same successor over and over, so stepping
+// up from `a` grows a key by a digit only once every ~60 splits, where halving the gap would grow
+// it every ~6.
+const keyBetween = (a: string, b: string | undefined): string => {
+  let out = "";
+  let below = b; // undefined once `out` is already below `b`
+  for (let i = 0; i <= a.length + (b?.length ?? 0); i++) {
+    const da = digitAt(a, i);
+    const db = below === undefined ? BASE : digitAt(below, i);
+    if (db - da > 1) return out + DIGITS[da + 1]!;
+    out += DIGITS[da]!;
+    if (db > da) below = undefined;
+  }
+  throw new Error(`sumtree: no order key between ${a} and ${b}`);
+};
+
+// A key strictly between `a` and `b`, just below `b` where the gap allows: `b` with its last digit
+// stepped down (or, past a last "1", a "0" and the top digit), else `keyBetween`.
+const keyBelow = (a: string, b: string | undefined): string => {
+  if (b === undefined) return keyBetween(a, b);
+  const last = digitAt(b, b.length - 1);
+  const stepped = b.slice(0, -1) + (last > 1 ? DIGITS[last - 1]! : `0${DIGITS[BASE - 1]!}`);
+  return a < stepped ? stepped : keyBetween(a, b);
+};
+
+// Evenly numbered keys for a freshly built tree: fixed width, then "V" so none ends in "0" and
+// every gap has room to step up.
+const coldKeys = (n: number): string[] => {
+  let width = 1;
+  while (BASE ** width <= n) width++;
+  return Array.from({ length: n }, (_, i) => {
+    let s = "";
+    for (let v = i + 1, j = 0; j < width; j++, v = Math.floor(v / BASE)) s = DIGITS[v % BASE]! + s;
+    return `${s}V`;
+  });
+};
+
+// ── Descent by key ───────────────────────────────────────────────────────────
+
+interface Located {
+  readonly leaf: Leaf;
+  readonly path: readonly { readonly node: Internal; readonly index: number }[]; // root first
+  readonly liveStart: number;
+  readonly fullStart: number;
+}
+
+// The path to the leaf whose key is `key`, with the live and full offsets of its start: at each
+// level, the first child whose last key is not below `key`. O(depth x FANOUT).
+const locate = (root: Node, key: string): Located => {
+  const path: { node: Internal; index: number }[] = [];
+  let node = root;
+  let liveStart = 0;
+  let fullStart = 0;
+  for (;;) {
+    treeNodeVisits++;
+    if (node.kind === "leaf") break;
+    let i = 0;
+    for (; i < node.children.length - 1; i++) {
+      const c = node.children[i]!;
+      if (lastKeyOf(c) >= key) break;
+      liveStart += c.summary.liveLen;
+      fullStart += c.summary.fullLen;
+    }
+    path.push({ node, index: i });
+    node = node.children[i]!;
+  }
+  if (node.key !== key) throw new Error(`sumtree: no leaf has order key ${key}`);
+  return { leaf: node, path, liveStart, fullStart };
+};
+
+const edgeLeaf = (from: Node, last: boolean): Leaf => {
+  let node = from;
+  for (;;) {
+    treeNodeVisits++;
+    if (node.kind === "leaf") return node;
+    node = node.children[last ? node.children.length - 1 : 0]!;
+  }
+};
+
+// The leaf just before (-1) or after (+1) a located leaf, through its path. O(depth).
+const neighbour = (at: Located, step: -1 | 1): Leaf | undefined => {
+  for (let k = at.path.length - 1; k >= 0; k--) {
+    const { node, index } = at.path[k]!;
+    const sibling = node.children[index + step];
+    if (sibling !== undefined) return edgeLeaf(sibling, step < 0);
+  }
+  return undefined;
+};
+
+// Every leaf in document order, from the leaf whose key is `key` (from the first leaf when
+// undefined), lazily: a reader that stops early pays only for the leaves it took.
+function* leavesFrom(root: Node, key?: string): Generator<Leaf> {
+  const stack: { node: Internal; index: number }[] = [];
+  let node: Node = root;
+  if (key !== undefined) {
+    const at = locate(root, key);
+    for (const { node: n, index } of at.path) stack.push({ node: n, index });
+    node = at.leaf;
+  }
+  for (;;) {
+    while (node.kind === "internal") {
+      treeNodeVisits++;
+      stack.push({ node, index: 0 });
+      node = node.children[0]!;
+    }
+    treeNodeVisits++;
+    yield node;
+    let top: { node: Internal; index: number } | undefined;
+    for (;;) {
+      top = stack[stack.length - 1];
+      if (top === undefined) return;
+      if (++top.index < top.node.children.length) break;
+      stack.pop();
+    }
+    node = top.node.children[top.index]!;
+  }
+}
+
 // Fresh (O(leaves*atoms)) idIndex build — used by buildTree (no previous version
-// to incrementalize from) and the narrow rebuild-first fallback. Per-atom entries,
-// same shape indexLeavesIncremental below produces, just built from scratch.
-const indexLeavesFresh = (
-  leaves: readonly Leaf[],
-): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
+// to incrementalize from) and the narrow rebuild-first fallback. Per-atom entries plus one per
+// chunk id, same shape indexLeavesIncremental below produces, just built from scratch.
+const indexLeavesFresh = (leaves: readonly Leaf[]): IdMap<Leaf> => {
   const entries: [string, Leaf][] = [];
   for (const leaf of leaves) {
+    entries.push([leaf.id, leaf]);
     for (const r of leafRuns(leaf)) {
       for (let j = 0; j < runLength(r); j++) entries.push([idKey(atomOrTextIdAt(r, j)), leaf]);
     }
   }
-  return { idIndex: idMapFromEntries(entries), ...indexLeafMaps(leaves) };
+  return idMapFromEntries(entries);
 };
 
 // Test-only instrumentation: counts individual IdMap `.set` calls made by
@@ -256,10 +386,10 @@ export const debugResetLiveIslandLeafVisits = (): void => {
   liveIslandLeafVisits = 0;
 };
 
-// Test-only instrumentation: every tree node (internal or leaf) entered by a walk or a descent,
-// and every leaf a flat per-leaf index visits. An edit's cost claim -- the root-to-leaf paths it
-// touches, never the whole tree -- is countable as this number staying bounded by the tree's
-// depth as the document grows (apply-scaling.test.ts).
+// Test-only instrumentation: every tree node (internal or leaf) entered by a walk or a descent.
+// An edit's cost claim -- the root-to-leaf paths it touches, never the whole tree -- is
+// countable as this number staying bounded by the tree's depth as the document grows
+// (apply-scaling.test.ts).
 let treeNodeVisits = 0;
 export const debugTreeNodeVisits = (): number => treeNodeVisits;
 export const debugResetTreeNodeVisits = (): void => {
@@ -270,21 +400,18 @@ export const debugResetTreeNodeVisits = (): void => {
 // PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
 // (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
 // split pieces, re-tombstoned range-delete leaves, or the one replaceRun leaf) to
-// their new leaf object. Every atom in an UNCHANGED leaf keeps its existing HAMT
-// entry (same Leaf reference) — untouched, shared with the previous version. Leaf
-// maps still rebuild flat over the FULL new leaf set (B-lite, see indexLeafMaps).
-const indexLeavesIncremental = (
-  prevIdIndex: IdMap<Leaf>,
-  changedLeaves: readonly Leaf[],
-  allLeaves: readonly Leaf[],
-): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
+// their new leaf object, and each changed leaf's chunk id likewise. Every atom in an UNCHANGED
+// leaf keeps its existing HAMT entry (same Leaf reference) — untouched, shared with the previous
+// version.
+const indexLeavesIncremental = (prevIdIndex: IdMap<Leaf>, changedLeaves: readonly Leaf[]): IdMap<Leaf> => {
   // ONE `setAll` for the whole edit, not one `set` per atom: a multi-leaf edit rewrites
   // thousands of entries and only the final map is ever observed, so per-atom wrapper
   // allocation is pure waste (see id-hamt.ts's `setAll`). The per-atom accounting stays
-  // exactly as it was -- `idIndexSetCount` still counts atoms, so the O(edit) gates that
-  // read it are unaffected.
+  // exactly as it was -- `idIndexSetCount` counts atoms, not chunk ids, so the O(edit) gates
+  // that read it are unaffected.
   const entries = function* (): Generator<readonly [string, Leaf]> {
     for (const leaf of changedLeaves) {
+      yield [leaf.id, leaf] as const;
       for (const r of leafRuns(leaf)) {
         for (let j = 0; j < runLength(r); j++) {
           idIndexSetCount++;
@@ -293,40 +420,30 @@ const indexLeavesIncremental = (
       }
     }
   };
-  return { idIndex: prevIdIndex.setAll(entries()), ...indexLeafMaps(allLeaves) };
+  return prevIdIndex.setAll(entries());
 };
 
 const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined, startCounter: number): Built => {
   buildTreeCount++;
   const slices = chunkRuns(runs, LEAF_TARGET);
   let counter = startCounter;
+  const keys = coldKeys(slices.length);
   const leaves: Leaf[] = slices.map((slice, i) => {
     const prev = prevLeaves?.[i];
-    let id: ChunkId;
-    let version: number;
-    if (prev) {
-      id = prev.id;
-      version = runsEqual(slice, prev.runs) ? prev.version : prev.version + 1;
-    } else {
-      id = `c${counter++}`;
-      version = 0;
-    }
-    return Object.freeze({ kind: "leaf", id, version, runs: Object.freeze(slice.slice()), summary: foldRuns(slice) } satisfies Leaf);
+    if (prev) return makeLeaf(prev.id, runsEqual(slice, prev.runs) ? prev.version : prev.version + 1, slice, keys[i]!);
+    return makeLeaf(`c${counter++}`, 0, slice, keys[i]!);
   });
 
   // Bottom-up: pack nodes into groups of FANOUT until a single root.
   let level: Node[] = leaves;
   while (level.length > 1) {
     const next: Node[] = [];
-    for (let i = 0; i < level.length; i += FANOUT) {
-      const children = level.slice(i, i + FANOUT);
-      next.push(Object.freeze({ kind: "internal", children: Object.freeze(children), summary: foldNodes(children) } satisfies Internal));
-    }
+    for (let i = 0; i < level.length; i += FANOUT) next.push(makeInternal(level.slice(i, i + FANOUT)));
     level = next;
   }
   const root = level[0]!; // chunkRuns guarantees ≥1 leaf
 
-  return { root, leaves, ...indexLeavesFresh(leaves), nextCounter: counter };
+  return { root, idIndex: indexLeavesFresh(leaves), nextCounter: counter };
 };
 
 // ── Reads ────────────────────────────────────────────────────────────────────
@@ -428,17 +545,12 @@ const liveIslands = function* (node: Node): Generator<IslandRun> {
 };
 
 // LIVE offset for a live id; collapse-point (live count before it) for a dead id.
-// O(1) id-index lookup + O(1) leafIndex bridge + O(leaf) in-leaf scan. null for
-// unknown ids.
-const offsetOf = (
-  idIndex: IdMap<Leaf>,
-  leafIndex: ReadonlyMap<ChunkId, number>,
-  leafStart: readonly number[],
-  id: PositionId,
-): number | null => {
+// Id-index lookup + the leaf's live start (`liveStartOf`, a descent by its key) + O(leaf)
+// in-leaf scan. null for unknown ids.
+const offsetOf = (idIndex: IdMap<Leaf>, liveStartOf: (leaf: Leaf) => number, id: PositionId): number | null => {
   const leaf = idIndex.get(idKey(id));
   if (!leaf) return null;
-  const base = leafStart[leafIndex.get(leaf.id)!] ?? 0;
+  const base = liveStartOf(leaf);
   let acc = 0;
   for (const r of leafRuns(leaf)) {
     const here = runContains(r, id);
@@ -457,15 +569,6 @@ const isDeleted = (idIndex: IdMap<Leaf>, id: PositionId): boolean => {
   for (const r of leafRuns(leaf)) if (runContains(r, id).found) return r.deleted === true;
   return false;
 };
-
-function* iterLeaves(root: Node): Generator<Leaf> {
-  treeNodeVisits++;
-  if (root.kind === "leaf") {
-    yield root;
-    return;
-  }
-  for (const child of root.children) yield* iterLeaves(child);
-}
 
 // ── Path-copy applySplice (single-leaf fast path) ───────────────────────────
 //
@@ -611,8 +714,7 @@ const isDeclined = <T extends object>(r: T | Declined): r is Declined => "declin
 // id, or touches nothing at all — each with its own tag, so the fallback can say
 // which of the three it was without re-deriving it.
 const resolveTargetLeaf = (
-  idIndex: IdMap<Leaf>,
-  leaves: readonly Leaf[],
+  { root, idIndex }: Built,
   deleteIds: readonly PositionId[],
   reviveIds: readonly PositionId[],
   after: InsertRef,
@@ -620,7 +722,7 @@ const resolveTargetLeaf = (
 ): Leaf | Declined => {
   let target: Leaf | undefined;
   if (hasContent) {
-    target = after === "doc-start" ? leaves[0] : idIndex.get(idKey(after));
+    target = after === "doc-start" ? edgeLeaf(root, false) : idIndex.get(idKey(after));
     if (!target) return decline("unresolvable-after");
   }
   for (const id of [...deleteIds, ...reviveIds]) {
@@ -674,9 +776,7 @@ const rebuildAndSplit = (
     newChildren.push(...nc);
   }
   if (!changed) return [node]; // share — nothing under this node moved
-  if (newChildren.length <= FANOUT) {
-    return [Object.freeze({ kind: "internal", children: Object.freeze(newChildren), summary: foldNodes(newChildren) } satisfies Internal)];
-  }
+  if (newChildren.length <= FANOUT) return [makeInternal(newChildren)];
   // Parent overflow: pack into ceil(len/FANOUT) BALANCED groups (same policy as
   // buildTree's bottom-up packing and splitBalanced's leaf split), not a fixed
   // 2-way cut — a 2-way cut alone can still exceed FANOUT per half when a single
@@ -685,10 +785,7 @@ const rebuildAndSplit = (
   const numGroups = Math.ceil(newChildren.length / FANOUT);
   const groupSize = Math.ceil(newChildren.length / numGroups);
   const groups: Node[] = [];
-  for (let i = 0; i < newChildren.length; i += groupSize) {
-    const group = newChildren.slice(i, i + groupSize);
-    groups.push(Object.freeze({ kind: "internal", children: Object.freeze(group), summary: foldNodes(group) } satisfies Internal));
-  }
+  for (let i = 0; i < newChildren.length; i += groupSize) groups.push(makeInternal(newChildren.slice(i, i + groupSize)));
   return groups;
 };
 
@@ -708,14 +805,14 @@ const tryFastSplice = (
   after: InsertRef,
   content: readonly Run[],
 ): FastEdit | Declined => {
-  const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
+  const { root, idIndex, nextCounter } = built;
   const hasContent = content.length > 0;
-  const target = resolveTargetLeaf(idIndex, leaves, deleteIds, reviveIds, after, hasContent);
+  const target = resolveTargetLeaf(built, deleteIds, reviveIds, after, hasContent);
   if (isDeclined(target)) return target;
 
-  const idx = leafIndex.get(target.id)!;
-  const prevLeaf = idx > 0 ? leaves[idx - 1] : undefined;
-  const nextLeaf = idx < leaves.length - 1 ? leaves[idx + 1] : undefined;
+  const at = locate(root, target.key);
+  const prevLeaf = neighbour(at, -1);
+  const nextLeaf = neighbour(at, 1);
   if (target.runs.length === 0 || (prevLeaf && prevLeaf.runs.length === 0) || (nextLeaf && nextLeaf.runs.length === 0)) {
     return decline("degenerate-empty-leaf"); // let rebuild-first sort it out
   }
@@ -736,54 +833,35 @@ const tryFastSplice = (
   let counter = nextCounter;
   const replacements = new Map<ChunkId, readonly Leaf[]>();
 
-  if (atomCount(newTargetRuns) > LEAF_TARGET) {
-    // Overflow: BALANCED split, not lopsided. The left/lower piece keeps the
-    // target's ChunkId (version+1) — this is why untouched downstream leaves keep
-    // their identity, only the split leaf + the new leaf(ves) change. Every further
-    // piece gets a FRESH ChunkId from the store's monotonic counter, never reissued.
-    const pieces = splitBalanced(newTargetRuns, LEAF_TARGET);
-    const newTargetLeaves = pieces.map((runs, i) => {
-      const frozenRuns = Object.freeze(runs);
-      const id: ChunkId = i === 0 ? target.id : `c${counter++}`;
-      const version = i === 0 ? target.version + 1 : 0;
-      return Object.freeze({ kind: "leaf", id, version, runs: frozenRuns, summary: foldRuns(runs) } satisfies Leaf);
-    });
-    replacements.set(target.id, newTargetLeaves);
-  } else if (!runsEqual(newTargetRuns, target.runs)) {
-    const runs = Object.freeze(newTargetRuns);
-    replacements.set(target.id, [Object.freeze({ kind: "leaf", id: target.id, version: target.version + 1, runs, summary: foldRuns(newTargetRuns) } satisfies Leaf)]);
+  // Overflow: BALANCED split, not lopsided (buildLeafReplacement). The left/lower piece keeps
+  // the target's ChunkId (version+1) and key — this is why untouched downstream leaves keep
+  // their identity, only the split leaf + the new leaf(ves) change. Every further piece gets a
+  // FRESH ChunkId from the store's monotonic counter, never reissued.
+  if (atomCount(newTargetRuns) > LEAF_TARGET || !runsEqual(newTargetRuns, target.runs)) {
+    const replaced = buildLeafReplacement(target, newTargetRuns, counter, () => nextLeaf?.key, lastInserted(content));
+    counter = replaced.counter;
+    replacements.set(target.id, replaced.leaves);
   }
   if (prevLeaf) {
     const candidate = [...prevLeaf.runs.slice(0, -1), ...newPrevTail];
-    if (!runsEqual(candidate, prevLeaf.runs)) {
-      const runs = Object.freeze(candidate);
-      replacements.set(prevLeaf.id, [Object.freeze({ kind: "leaf", id: prevLeaf.id, version: prevLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf)]);
-    }
+    if (!runsEqual(candidate, prevLeaf.runs)) replacements.set(prevLeaf.id, [makeLeaf(prevLeaf.id, prevLeaf.version + 1, candidate, prevLeaf.key)]);
   }
   if (nextLeaf) {
     const candidate = [...newNextHead, ...nextLeaf.runs.slice(1)];
-    if (!runsEqual(candidate, nextLeaf.runs)) {
-      const runs = Object.freeze(candidate);
-      replacements.set(nextLeaf.id, [Object.freeze({ kind: "leaf", id: nextLeaf.id, version: nextLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf)]);
-    }
+    if (!runsEqual(candidate, nextLeaf.runs)) replacements.set(nextLeaf.id, [makeLeaf(nextLeaf.id, nextLeaf.version + 1, candidate, nextLeaf.key)]);
   }
   if (replacements.size === 0) return { built, changed: [] }; // genuine no-op (e.g. re-deleting a tombstone) — share everything, nothing changed
 
-  const loOffset = leafFullStart[leafIndex.get((prevLeaf ?? target).id)!]!;
-  const hiLeaf = nextLeaf ?? target;
-  const hiOffset = leafFullStart[leafIndex.get(hiLeaf.id)!]! + hiLeaf.summary.fullLen;
-  const newRootNodes = rebuildAndSplit(root, 0, [[loOffset, hiOffset]], replacements);
-  const newRoot: Node = newRootNodes.length === 1
-    ? newRootNodes[0]!
-    : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
-  const newLeaves = [...iterLeaves(newRoot)];
+  const loOffset = at.fullStart - (prevLeaf?.summary.fullLen ?? 0);
+  const hiOffset = at.fullStart + target.summary.fullLen + (nextLeaf?.summary.fullLen ?? 0);
+  const newRoot = rootOver(rebuildAndSplit(root, 0, [[loOffset, hiOffset]], replacements));
   const changedLeaves = [...replacements.values()].flat();
   // changedChunks (single-step delta): the id of every leaf whose runs changed vs the
   // predecessor — the version-bumped target/seam-neighbor leaves + any fresh split-leaf
   // ids. This is EXACTLY `replacements.values().flat()`'s leaf ids, so it's complete:
   // no chunk whose runs changed is omitted (the projector's non-vacuity proof guards this).
   const changed = changedLeaves.map((l) => l.id);
-  return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
+  return { built: { root: newRoot, idIndex: indexLeavesIncremental(idIndex, changedLeaves), nextCounter: counter }, changed };
 };
 
 // ── Multi-leaf LIVENESS RANGE path-copy (+ revive fast path) ────────────────
@@ -839,28 +917,40 @@ const tryFastSplice = (
 // single leaf (same id, version+1) if it still fits LEAF_TARGET, or a BALANCED
 // split (left keeps id, rest fresh — same policy as the single-leaf path's
 // overflow handling) if inserted content pushed it over. Shared by every
-// content-receiving leaf below (inside or outside the liveness range).
+// content-receiving leaf below (inside or outside the liveness range), and by the single-leaf
+// path. The first piece keeps the leaf's order key; the further pieces take keys between it and
+// `nextKey()`, the key of the leaf's old successor (asked only on a split).
+//
+// Where in that gap: the next insert most likely lands where this one ended (`contentEnd`, the
+// last inserted position), and splits that piece again. When that is the first piece, the new
+// keys hug the successor and leave the room above the first piece's key; otherwise they step up
+// from the first piece's key and leave the room below the successor. Either way a run of inserts
+// at one spot grows a key by a digit about once every 60 splits.
 const buildLeafReplacement = (
-  originalId: ChunkId,
-  originalVersion: number,
+  original: Leaf,
   newRuns: readonly Run[],
   counter: number,
+  nextKey: () => string | undefined,
+  contentEnd: PositionId | undefined,
 ): { leaves: Leaf[]; counter: number } => {
-  if (atomCount(newRuns) > LEAF_TARGET) {
-    const pieces = splitBalanced(newRuns, LEAF_TARGET);
-    const leaves = pieces.map((runs, i) => {
-      const frozenRuns = Object.freeze(runs);
-      const id: ChunkId = i === 0 ? originalId : `c${counter++}`;
-      const version = i === 0 ? originalVersion + 1 : 0;
-      return Object.freeze({ kind: "leaf", id, version, runs: frozenRuns, summary: foldRuns(runs) } satisfies Leaf);
-    });
-    return { leaves, counter };
+  if (atomCount(newRuns) <= LEAF_TARGET) return { leaves: [makeLeaf(original.id, original.version + 1, newRuns, original.key)], counter };
+  const pieces = splitBalanced(newRuns, LEAF_TARGET);
+  const upper = nextKey();
+  const keys = [original.key];
+  if (contentEnd !== undefined && pieces[0]!.some((r) => runContains(r, contentEnd).found)) {
+    let above = upper;
+    for (let i = pieces.length - 1; i > 0; i--) keys[i] = above = keyBelow(original.key, above);
+  } else {
+    for (let i = 1; i < pieces.length; i++) keys[i] = keyBetween(keys[i - 1]!, upper);
   }
-  const runs = Object.freeze(newRuns.slice());
-  return {
-    leaves: [Object.freeze({ kind: "leaf", id: originalId, version: originalVersion + 1, runs, summary: foldRuns(newRuns) } satisfies Leaf)],
-    counter,
-  };
+  const leaves = pieces.map((runs, i) => (i === 0 ? makeLeaf(original.id, original.version + 1, runs, original.key) : makeLeaf(`c${counter++}`, 0, runs, keys[i]!)));
+  return { leaves, counter };
+};
+
+// The last position a splice inserts, if any.
+const lastInserted = (content: readonly Run[]): PositionId | undefined => {
+  const r = content[content.length - 1];
+  return r === undefined ? undefined : atomOrTextIdAt(r, runLength(r) - 1);
 };
 
 const tryFastRangeDelete = (
@@ -872,7 +962,7 @@ const tryFastRangeDelete = (
   content: readonly Run[],
 ): FastEdit | Declined => {
   if (deleteIds.length === 0 && reviveIds.length === 0) return decline("no-liveness-range"); // the single-leaf path owns pure inserts
-  const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
+  const { root, idIndex, nextCounter } = built;
   const hasContent = content.length > 0;
 
   const touchedLeaves = new Set<Leaf>();
@@ -893,16 +983,17 @@ const tryFastRangeDelete = (
   // separate case needed. When N=1 AND content (if any) lands in that same one
   // leaf, `tryFastSplice` already succeeded and this function is never reached
   // (see the `??` dispatch in `applySplice`), so there's no redundant work.
-  const indices = [...touchedLeaves].map((l) => leafIndex.get(l.id)!).sort((a, b) => a - b);
-  if (reviveIds.length > 0 && indices[indices.length - 1]! - indices[0]! + 1 !== indices.length) {
+  // In document order, by full start. Two located leaves are neighbours exactly when one starts
+  // where the other ends: only a leaf alone in an empty document has no full length.
+  const located = [...touchedLeaves].map((l) => locate(root, l.key)).sort((a, b) => a.fullStart - b.fullStart);
+  const adjacent = (a: Located, b: Located): boolean => b.fullStart === a.fullStart + a.leaf.summary.fullLen;
+  if (reviveIds.length > 0 && located.some((l, i) => i > 0 && !adjacent(located[i - 1]!, l))) {
     return decline("scattered-revive"); // keep the true fallback for shapes undo's contiguous delete cannot produce
   }
-  const loIdx = Math.min(...indices);
-  const hiIdx = Math.max(...indices);
   // Only leaves that own an explicit liveness id need splicing. Live-contiguous
   // text can be far apart in full space because old tombstones sit between it;
   // walking that untouched gap made an ordinary revise scale with document history.
-  const livenessLeaves = indices.map((i) => leaves[i]!);
+  const livenessLeaves = located.map((l) => l.leaf);
   // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`, :138),
   // and then it owns no position id for `deleteIds`/`reviveIds` to resolve to. Kept as a defensive
   // guard and declared as one -- see the reason table above on why the dead-code rule
@@ -915,7 +1006,7 @@ const tryFastRangeDelete = (
   let contentLeaf: Leaf | undefined;
   if (hasContent) {
     if (after === "doc-start") {
-      if (loIdx !== 0) return decline("doc-start-outside-range"); // doc-start means absolute position 0 — inconsistent with a range that doesn't start there
+      if (located[0]!.fullStart !== 0) return decline("doc-start-outside-range"); // doc-start means absolute position 0 — inconsistent with a range that doesn't start there
       contentLeaf = livenessLeaves[0];
     } else {
       contentLeaf = idIndex.get(idKey(after));
@@ -931,48 +1022,41 @@ const tryFastRangeDelete = (
 
   let counter = nextCounter;
   const replacements = new Map<ChunkId, readonly Leaf[]>();
+  const replaced: Located[] = []; // the located originals of `replacements`, for the bounds
+  const replace = (at: Located, newRuns: readonly Run[]): void => {
+    if (runsEqual(newRuns, at.leaf.runs)) return; // genuinely untouched (e.g. an already-tombstoned gap leaf) — share
+    const r = buildLeafReplacement(at.leaf, newRuns, counter, () => neighbour(at, 1)?.key, at.leaf === contentLeaf ? lastInserted(content) : undefined);
+    counter = r.counter;
+    replacements.set(at.leaf.id, r.leaves);
+    replaced.push(at);
+  };
 
-  livenessLeaves.forEach((leaf) => {
-    const isContentLeaf = contentLeaf === leaf;
-    const newRuns = spliceRunsWith(leaf.runs, keys, livenessId, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []);
-    if (runsEqual(newRuns, leaf.runs)) return; // genuinely untouched (e.g. an already-tombstoned gap leaf) — share
-    const replaced = buildLeafReplacement(leaf.id, leaf.version, newRuns, counter);
-    counter = replaced.counter;
-    replacements.set(leaf.id, replaced.leaves);
-  });
-
+  for (const at of located) {
+    const isContentLeaf = contentLeaf === at.leaf;
+    replace(at, spliceRunsWith(at.leaf.runs, keys, livenessId, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []));
+  }
   if (contentLeaf && !touchedLeaves.has(contentLeaf)) {
-    const newRuns = spliceRunsWith(contentLeaf.runs, keys, livenessId, after, content);
-    if (!runsEqual(newRuns, contentLeaf.runs)) {
-      const replaced = buildLeafReplacement(contentLeaf.id, contentLeaf.version, newRuns, counter);
-      counter = replaced.counter;
-      replacements.set(contentLeaf.id, replaced.leaves);
-    }
+    replace(locate(root, contentLeaf.key), spliceRunsWith(contentLeaf.runs, keys, livenessId, after, content));
   }
 
   if (replacements.size === 0) return { built, changed: [] }; // genuine no-op (e.g. re-deleting an already-fully-tombstoned range) — share everything, nothing changed
 
-  const changedIndices = [...replacements.keys()].map((id) => leafIndex.get(id)!).sort((a, b) => a - b);
-  const bounds: Array<readonly [number, number]> = [];
-  let groupStart = changedIndices[0]!, groupEnd = groupStart;
-  for (const index of changedIndices.slice(1)) {
-    if (index === groupEnd + 1) { groupEnd = index; continue; }
-    bounds.push([leafFullStart[groupStart]!, leafFullStart[groupEnd]! + leaves[groupEnd]!.summary.fullLen]);
-    groupStart = groupEnd = index;
-  }
-  bounds.push([leafFullStart[groupStart]!, leafFullStart[groupEnd]! + leaves[groupEnd]!.summary.fullLen]);
+  // One full-offset range per run of neighbouring replaced leaves.
+  replaced.sort((a, b) => a.fullStart - b.fullStart);
+  const bounds: Array<[number, number]> = [];
+  replaced.forEach((at, i) => {
+    const end = at.fullStart + at.leaf.summary.fullLen;
+    if (i > 0 && adjacent(replaced[i - 1]!, at)) bounds[bounds.length - 1]![1] = end;
+    else bounds.push([at.fullStart, end]);
+  });
 
-  const newRootNodes = rebuildAndSplit(root, 0, bounds, replacements);
-  const newRoot: Node = newRootNodes.length === 1
-    ? newRootNodes[0]!
-    : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
-  const newLeaves = [...iterLeaves(newRoot)];
+  const newRoot = rootOver(rebuildAndSplit(root, 0, bounds, replacements));
   const changedLeaves = [...replacements.values()].flat();
   // changedChunks (single-step delta): the re-tombstoned range leaves + any content-leaf
   // split pieces — the id of every leaf whose runs changed vs the predecessor. Complete
   // by construction (every touched leaf is in `replacements`).
   const changed = changedLeaves.map((l) => l.id);
-  return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
+  return { built: { root: newRoot, idIndex: indexLeavesIncremental(idIndex, changedLeaves), nextCounter: counter }, changed };
 };
 
 // ── replaceRun ───────────────────────────────────────────────────────────────
@@ -987,7 +1071,7 @@ const tryFastRangeDelete = (
 // subtree, including its immediate seam neighbors, is shared by reference,
 // untouched — the locality guarantee), and reindex.
 const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: Built; changed: readonly ChunkId[] } => {
-  const { root, idIndex, leafIndex, leafFullStart, nextCounter } = built;
+  const { root, idIndex, nextCounter } = built;
   const leaf = idIndex.get(idKey(id));
   if (!leaf) throw new Error(`replaceRun: no run found with id ${id.peer}:${id.counter}`);
 
@@ -1014,22 +1098,18 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
 
   const newRuns = runs.slice();
   newRuns[idx] = newRun;
-  const frozenRuns = Object.freeze(newRuns);
-  const newLeaf: Leaf = Object.freeze({ kind: "leaf", id: leaf.id, version: leaf.version + 1, runs: frozenRuns, summary: foldRuns(newRuns) });
+  const newLeaf = makeLeaf(leaf.id, leaf.version + 1, newRuns, leaf.key);
   const replacements = new Map<ChunkId, readonly Leaf[]>([[leaf.id, [newLeaf]]]);
 
-  const loOffset = leafFullStart[leafIndex.get(leaf.id)!]!;
+  const loOffset = locate(root, leaf.key).fullStart;
   const hiOffset = loOffset + leaf.summary.fullLen; // newRun occupies the same 1 full position — leaf width is unchanged
-  const newRootNodes = rebuildAndSplit(root, 0, [[loOffset, hiOffset]], replacements);
-  const newRoot: Node = newRootNodes.length === 1
-    ? newRootNodes[0]!
-    : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // never actually splits (no atom-count change), but stay consistent with the other path-copy call sites
-  const newLeaves = [...iterLeaves(newRoot)];
+  // never actually splits (no atom-count change), but stays consistent with the other path-copy call sites
+  const newRoot = rootOver(rebuildAndSplit(root, 0, [[loOffset, hiOffset]], replacements));
   // changedChunks: the single path-copied leaf holding `id` (version-bumped). Note this is
   // the CHUNK (leaf) id — `newLeaf.id` — NOT the position id `id`; an inline `[id]`
   // would conflate the two, but changedChunks is typed `ChunkId[]` and the projector keys
   // its cache by chunk id, so the leaf id is the correct (and only type-correct) value.
-  return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, [newLeaf], newLeaves), nextCounter }, changed: [newLeaf.id] };
+  return { built: { root: newRoot, idIndex: indexLeavesIncremental(idIndex, [newLeaf]), nextCounter }, changed: [newLeaf.id] };
 };
 
 // ── Factory ──────────────────────────────────────────────────────────────────
@@ -1048,36 +1128,45 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
 // predecessor's ids by position, so a repack into fewer leaves retires the trailing ids). The fast
 // paths and replaceRun never do: each replaces a leaf by a list whose first leaf keeps its id.
 const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], prevLineage: symbol | undefined, removed: readonly ChunkId[] = []): RunStore => {
-  const { root, leaves, idIndex, leafIndex, leafStart, nextCounter } = built;
+  const { root, idIndex, nextCounter } = built;
   const lineage = Symbol("store"); // process-unique identity for THIS store version
+  const chunkOf = (leaf: Leaf): Chunk => ({ id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen });
+  // A one-leaf memo of this (immutable) store's live starts: a bulk edit asks `offsetOf` for
+  // many ids of one leaf in a row (`placeSplice` checks every id it deletes), and pays one
+  // descent per leaf rather than one per id.
+  let memoLeaf: Leaf | undefined;
+  let memoStart = 0;
+  const liveStartOf = (leaf: Leaf): number => {
+    if (leaf !== memoLeaf) {
+      memoStart = locate(root, leaf.key).liveStart;
+      memoLeaf = leaf;
+    }
+    return memoStart;
+  };
   const store: RunStore = {
     liveLength: () => root.summary.liveLen,
     fullLength: () => root.summary.fullLen,
     chunks: function* () {
-      for (const leaf of leaves) yield { id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen } satisfies Chunk;
+      for (const leaf of leavesFrom(root)) yield chunkOf(leaf);
     },
     chunk: (id) => {
-      const idx = leafIndex.get(id);
-      if (idx === undefined) return undefined;
-      const leaf = leaves[idx]!;
-      return { id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen };
+      const leaf = idIndex.get(id);
+      return leaf?.id === id ? chunkOf(leaf) : undefined; // a position key names a leaf too, never by its chunk id
     },
     runs: function* () {
-      for (const leaf of leaves) yield* leafRuns(leaf);
+      for (const leaf of leavesFrom(root)) yield* leafRuns(leaf);
     },
-    // Bounded counterpart to `runs()`: O(log n) to the run holding `id` via the id index +
-    // leafIndex bridge, then a forward scan from there. `runContains` (above) already carries
+    // Bounded counterpart to `runs()`: the id index finds the leaf holding `id`, a descent by its
+    // key finds its path, and the walk goes forward from there. `runContains` (above) already carries
     // the "does this run hold this id" arithmetic (text peer+counter range vs atom equality),
     // so it's reused here rather than a second `runHolds` duplicating it.
     runsFrom: function* (id) {
       const leaf = idIndex.get(idKey(id));
       if (leaf === undefined) return;
-      const from = leafIndex.get(leaf.id);
-      if (from === undefined) return;
       let started = false;
-      for (let i = from; i < leaves.length; i++) {
+      for (const next of leavesFrom(root, leaf.key)) {
         runsFromLeafVisits++;
-        for (const r of leafRuns(leaves[i]!)) {
+        for (const r of leafRuns(next)) {
           if (!started) {
             if (!runContains(r, id).found) continue; // skip earlier runs inside the arrival leaf
             started = true;
@@ -1088,7 +1177,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     },
     liveIslands: () => liveIslands(root),
     positionIdAt: (o) => positionIdAt(root, o),
-    offsetOf: (id) => offsetOf(idIndex, leafIndex, leafStart, id),
+    offsetOf: (id) => offsetOf(idIndex, liveStartOf, id),
     isDeleted: (id) => isDeleted(idIndex, id),
     blockAt: (o) => blockAt(root, o),
     epoch: () => epoch,
@@ -1114,9 +1203,11 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       // composite is positional — `<tryFastSplice>+<tryFastRangeDelete>` — which is what tells
       // the two same-named tags apart. See the reason table above for the client of each pair.
       fallbackSink({ layer: "sumtree", reason: `${single.declined}+${range.declined}` });
-      const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
+      const leaves = [...leavesFrom(root)];
+      const flat = leaves.flatMap((leaf) => [...leafRuns(leaf)]);
       const newRuns = spliceRuns(flat, deleteIds, reviveIds, livenessId, after, content);
       const newBuilt = buildTree(newRuns, leaves, nextCounter);
+      const newLeaves = [...leavesFrom(newBuilt.root)];
       // changedChunks on this rare path: the ids of leaves whose runs actually changed vs
       // the predecessor. buildTree's positional reuse already encodes this — an unchanged
       // leaf keeps its (id, version); a changed leaf gets version+1; a brand-new leaf gets
@@ -1128,8 +1219,8 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       // budget — the design's "conservative all-ids superset" is correct but not bounded).
       const prevVersions = new Map<ChunkId, number>();
       for (const l of leaves) prevVersions.set(l.id, l.version);
-      const changed = newBuilt.leaves.filter((l) => prevVersions.get(l.id) !== l.version).map((l) => l.id);
-      for (const l of newBuilt.leaves) prevVersions.delete(l.id);
+      const changed = newLeaves.filter((l) => prevVersions.get(l.id) !== l.version).map((l) => l.id);
+      for (const l of newLeaves) prevVersions.delete(l.id);
       return makeStore(newBuilt, epoch + 1, changed, lineage, [...prevVersions.keys()]);
     },
     replaceRun: (id, newRun) => {
@@ -1137,7 +1228,51 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       return makeStore(b, epoch + 1, c, lineage);
     },
   };
-  return Object.freeze(store);
+  const frozen = Object.freeze(store);
+  builtOf.set(frozen, built);
+  return frozen;
+};
+
+// ── Checking a store's tree (tests) ──────────────────────────────────────────
+
+// Every sumTree store's tree, for `debugCheckTree` only; a WeakMap, so it pins nothing.
+const builtOf = new WeakMap<RunStore, Built>();
+
+/** Test-only: checks every invariant of a sumTree store's tree and index, and throws naming the
+ *  first one broken: keys strictly increase in document order, `lastKey` is the last child's key,
+ *  summaries are folds, no node has more than FANOUT children, every leaf is at the same depth,
+ *  and the index maps every chunk id to its leaf. (Position ids are the differential harness's:
+ *  it checks offsetOf and isDeleted for every id against the oracle.) Undefined for any other
+ *  store. */
+export const debugCheckTree = (store: RunStore): { leaves: number; depth: number; maxKeyLength: number } | undefined => {
+  const built = builtOf.get(store);
+  if (built === undefined) return undefined;
+  const fail = (what: string): never => { throw new Error(`sumtree invariant broken: ${what}`); };
+  const sameSummary = (a: Summary, b: Summary): boolean =>
+    a.liveLen === b.liveLen && a.fullLen === b.fullLen && a.markerCount === b.markerCount && a.islandCount === b.islandCount;
+  let leaves = 0;
+  let maxKeyLength = 0;
+  let prevKey: string | undefined;
+  const walk = (node: Node): number => {
+    if (node.kind === "leaf") {
+      leaves++;
+      maxKeyLength = Math.max(maxKeyLength, node.key.length);
+      if (prevKey !== undefined && !(prevKey < node.key)) fail(`order key ${node.key} (chunk ${node.id}) does not follow ${prevKey}`);
+      if (node.key.endsWith("0")) fail(`order key ${node.key} ends in "0"`);
+      prevKey = node.key;
+      if (!sameSummary(node.summary, foldRuns(node.runs))) fail(`chunk ${node.id}'s summary is not the fold of its runs`);
+      if (built.idIndex.get(node.id) !== node) fail(`chunk ${node.id} is not indexed to its leaf`);
+      return 0;
+    }
+    if (node.children.length === 0 || node.children.length > FANOUT) fail(`an internal node has ${node.children.length} children`);
+    const depths = new Set(node.children.map(walk));
+    if (depths.size !== 1) fail("leaves at different depths");
+    if (node.lastKey !== lastKeyOf(node.children[node.children.length - 1]!)) fail(`lastKey ${node.lastKey} is not its last child's`);
+    if (!sameSummary(node.summary, foldNodes(node.children))) fail("an internal summary is not the fold of its children");
+    return [...depths][0]! + 1;
+  };
+  const depth = walk(built.root);
+  return { leaves, depth, maxKeyLength };
 };
 
 // A SumTree-backed RunStore over `runs`. Same shape as `arrayStore` — a drop-in

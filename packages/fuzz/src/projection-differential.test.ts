@@ -562,7 +562,7 @@ test("single splice re-assembles <= 6 blocks, not the whole document (block-incr
 // physically homed at-or-after chunk index k is bounded below by the cumulative
 // live length of every chunk strictly before k (a monotonic prefix-sum invariant).
 // Confirmed three ways during investigation: (1) analytically — the collapse-point
-// formula in sumtree.ts's offsetOf is `leafStart(own chunk) + acc`, and leafStart
+// formula in sumtree.ts's offsetOf is `live start of own chunk + acc`, and that start
 // already includes every earlier chunk's full live contribution; (2) empirically — a
 // maximal single-splice deletion (annihilating everything between an earlier chunk
 // B and a dead end-ref) floors the collapse point EXACTLY at B's own boundary, never

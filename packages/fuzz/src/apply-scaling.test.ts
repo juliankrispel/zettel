@@ -59,13 +59,8 @@ const SHAPES: Record<string, (d: Doc, mid: number) => () => unknown> = {
   },
 };
 
-// KNOWN GAP, removed by the next commit: every edit rebuilds the flat leaf list and its index maps,
-// about two node visits per leaf (16,364 at 8,000 blocks for a backspace). `runs()` already reads
-// the flat list without a walk.
-const KNOWN_GAP = new Set(Object.keys(SHAPES).filter((name) => name !== "runs() to the first live marker"));
-
 for (const [name, shape] of Object.entries(SHAPES)) {
-  (KNOWN_GAP.has(name) ? test.fails : test)(`${name}: enters a bounded number of tree nodes at every size`, () => {
+  test(`${name}: enters a bounded number of tree nodes at every size`, () => {
     const counts = SIZES.map((n) => {
       const d = buildAgedRecord(n);
       let leaves = 0;
