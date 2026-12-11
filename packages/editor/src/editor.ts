@@ -1,5 +1,5 @@
 import { createAllocator, marker, sumTree, createSchema, defineBlock, apply, tx, highClock, pidEquals, type BlockDef, type Definitions, type Doc, type Op, type Transaction, type Allocator, type SkipSink, type Schema } from "@zettel/model";
-import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState } from "@zettel/view-dom";
+import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState, type Grouping } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 
 /** An editor made by `createEditor`. Every member but `peer`, `schema`, `doc`, `mount` and
@@ -153,6 +153,9 @@ export interface EditorOptions extends Vocabulary {
   readonly paste?: readonly PasteHandler[] | undefined;
   /** The keymaps, asked in order; none when omitted, which leaves typing, deleting, Enter and undo. */
   readonly keys?: readonly Keymap[] | undefined;
+  /** Draw the top-level blocks in groups of about `size`, the caret's group and its neighbours
+   *  marked `data-z-near`, for a host's CSS to skip rendering the others; no groups when omitted. */
+  readonly groups?: Grouping | undefined;
 }
 
 /** An editor of `opts`'s vocabulary, not yet drawn: call `mount`. With nothing passed, it edits
@@ -185,8 +188,10 @@ export const createEditor = (opts?: EditorOptions): Editor => {
         schema: Schema;
         views: readonly View[];
         keys: readonly Keymap[];
+        groups?: Grouping;
       } = { peer, schema, views, keys: opts?.keys ?? [], paste: opts?.paste ?? [defaultPaste()] };
       mountOpts.alloc = alloc;
+      if (opts?.groups !== undefined) mountOpts.groups = opts.groups;
       if (opts?.decorations !== undefined) mountOpts.decorations = opts.decorations;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       handle = mount(el, seed, mountOpts);

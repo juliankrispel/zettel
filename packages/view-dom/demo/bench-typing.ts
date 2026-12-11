@@ -15,7 +15,16 @@ const bench = benchDoc(n);
 const built1 = performance.now();
 const host = document.getElementById("editor")!;
 host.style.whiteSpace = "pre-wrap";
-const editor = createEditor({ ...kit, views: [...kit.views, table, figure], doc: bench.doc, peer: "user" });
+// `data-groups="100"` on the host groups its top-level blocks by 100 and skips rendering every
+// group the caret is not near. The bench spec opens `?n=` only, so a page served for a grouped run
+// says so on the host.
+const groups = Number(host.dataset["groups"] ?? "0");
+if (groups > 0) {
+  const style = document.createElement("style");
+  style.textContent = "[data-z-group]:not([data-z-near]) { content-visibility: auto; contain-intrinsic-size: auto 3000px; }";
+  document.head.append(style);
+}
+const editor = createEditor({ ...kit, views: [...kit.views, table, figure], doc: bench.doc, peer: "user", ...(groups > 0 ? { groups: { size: groups } } : {}) });
 editor.mount(host);
 const mounted = performance.now();
 
@@ -58,6 +67,16 @@ window.addEventListener("keydown", (e) => {
     });
   });
 }, { capture: true });
+
+// The top-level block after `el` (before it when `backward`), across groups: a grouped editor's
+// blocks are its groups' children.
+const sibling = (el: Element, backward: boolean): Element | null => {
+  const near = backward ? el.previousElementSibling : el.nextElementSibling;
+  const group = el.parentElement;
+  if (near !== null || group === null || !group.hasAttribute("data-z-group")) return near;
+  const next = backward ? group.previousElementSibling : group.nextElementSibling;
+  return next === null ? null : backward ? next.lastElementChild : next.firstElementChild;
+};
 
 // The block element whose data-z is `id`.
 const block = (id: string): HTMLElement => {
@@ -103,7 +122,7 @@ const paragraphsFrom = (id: string, backward: boolean, count: number): string[] 
   let el: Element | null = block(id);
   while (el !== null && out.length < count) {
     if (plainP(el)) out.push(el.getAttribute("data-z")!);
-    el = backward ? el.previousElementSibling : el.nextElementSibling;
+    el = sibling(el, backward);
   }
   return out;
 };
@@ -111,10 +130,10 @@ let enterTargets: string[] = [];
 
 // The first paragraph after `id` whose previous sibling is a paragraph too: Backspace at its start joins them.
 const joinable = (id: string): HTMLElement => {
-  let el: Element | null = block(id).nextElementSibling;
+  let el: Element | null = sibling(block(id), false);
   while (el !== null) {
-    if (plainP(el) && plainP(el.previousElementSibling)) return el as HTMLElement;
-    el = el.nextElementSibling;
+    if (plainP(el) && plainP(sibling(el, true))) return el as HTMLElement;
+    el = sibling(el, false);
   }
   throw new Error(`bench: nothing joinable after ${id}`);
 };

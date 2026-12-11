@@ -43,6 +43,14 @@ test("opts.peer overrides deterministically", () => {
   expect(e.peer).toBe("fixed-peer");
 });
 
+test("opts.groups draws the top-level blocks in groups, and typing lands in them", () => {
+  const e = createEditor({ ...kit, groups: { size: 2 } });
+  e.mount(el);
+  expect(el.querySelectorAll(":scope > [data-z-group] > p").length).toBe(1);
+  e.type("hello");
+  expect(el.querySelector("[data-z-group] > p")!.textContent).toBe("hello");
+});
+
 test("editing before mount throws a clear error", () => {
   const e = createEditor();
   expect(() => e.type("x")).toThrow(/mount/i);
