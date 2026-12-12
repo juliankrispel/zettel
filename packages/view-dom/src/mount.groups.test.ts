@@ -114,6 +114,47 @@ test("after a pass cuts the caret's group, the marks move to its new neighbour",
   expect(second!.hasAttribute("data-z-near")).toBe(false);
 });
 
+// A peer pastes into the last group while the local range runs from block 4 (anchor) to block 5
+// (focus): the cut moves the anchor's block, and the restore after the apply puts the range back.
+test.fails("a remote paste under a held range cuts the group at once and keeps the range", () => {
+  handle = mount(root, doc(...paragraphs(6)), { groups: { size: 2 } });
+  probe(handle).debugWriteSelection({ lo: 13, hi: 17 }); // "p4" to the middle of "p5"
+  const id = (c: number) => pid("peer", 1_000_000 + c);
+  const pasted = [0, 2, 4].flatMap((c) => [marker(id(c), "paragraph"), text(id(c + 1), "q")]);
+  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle.getDoc(), 15, 0, pasted)));
+  expect(groups().map((g) => g.children.length)).toEqual([2, 2, 2, 2, 1]);
+  expect(handle.selectionOffsets()).toEqual({ from: 13, to: 23 });
+});
+
+// A native split of a group the editor did not intercept clones it, attributes and all.
+test.fails("a group the browser cloned with its near mark is unmarked when the caret leaves", async () => {
+  handle = mount(root, doc(...paragraphs(10)), { groups: { size: 2 } });
+  probe(handle).debugWriteSelection({ lo: 16, hi: 16 }); // in "p5", the third group
+  selectionMoved();
+  const third = groups()[2]!;
+  const clone = third.cloneNode(false) as HTMLElement;
+  third.after(clone);
+  clone.append(root.querySelector('[data-z="a:50"]')!);
+  await Promise.resolve();
+  // The caret goes far away before any pass, a remote edit redraws, and the caret moves again.
+  probe(handle).debugWriteSelection({ lo: 28, hi: 28 }); // in "p9"
+  selectionMoved();
+  handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle.getDoc(), 1, 0, [text(pid("peer", 1_000_000), "x")])));
+  probe(handle).debugWriteSelection({ lo: 2, hi: 2 }); // in "p0"
+  selectionMoved();
+  expect(clone.isConnected).toBe(true);
+  expect(clone.hasAttribute("data-z-near")).toBe(false);
+});
+
+// jsdom fires no selectionchange, as a frame may paint before the browser's does.
+test.fails("a written selection marks its groups near before any selectionchange", () => {
+  handle = mount(root, doc(...paragraphs(10)), { groups: { size: 2 } });
+  probe(handle).debugWriteSelection({ lo: 16, hi: 16 }); // in "p5", the third group
+  expect(nearFlags()).toEqual([false, true, true, true, false]);
+  probe(handle).debugWriteSelection({ lo: 1, hi: 28 }); // a range whose focus is in "p9"
+  expect(nearFlags()).toEqual([false, false, false, true, true]);
+});
+
 // The near marker is the mount's own write, not the browser's.
 test("the near marker written on a group is not an escape", async () => {
   handle = mount(root, doc(...paragraphs(4)), { groups: { size: 2 } });
