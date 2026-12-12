@@ -920,7 +920,8 @@ const buildLeafReplacement = (
   const anchor = pieceOf(insert?.after), end = pieceOf(insert && lastInserted(insert.content));
   const held = upper !== undefined && upper.length > original.key.length;
   const room = anchor < 0 ? (end < 0 ? pieces.length - 1 : end) : end < 0 || held ? anchor : end;
-  const keys = [original.key, ...spacedKeys(original.key, upper, pieces.length - 1, room)];  const leaves = pieces.map((runs, i) => (i === 0 ? makeLeaf(original.id, original.version + 1, runs, original.key) : makeLeaf(`c${counter++}`, 0, runs, keys[i]!)));
+  const keys = [original.key, ...spacedKeys(original.key, upper, pieces.length - 1, room)];
+  const leaves =pieces.map((runs, i) => (i === 0 ? makeLeaf(original.id, original.version + 1, runs, original.key) : makeLeaf(`c${counter++}`, 0, runs, keys[i]!)));
   return { leaves, counter };
 };
 
