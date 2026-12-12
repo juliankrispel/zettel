@@ -165,12 +165,10 @@ test("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrou
       let d = paragraphs(8, "b".repeat(30));
       const root = document.createElement("div");
       const whole = document.createElement("div");
-      // A collapsed selection in a block the pass before drew, picked at random, so a split has one
-      // to keep. (A range whose anchor would move waits; "a cut that would move the anchor" tests that.)
-      const pass = (): { size: number; focus: Node | null; anchor: Node | null } => {
+      // A focus in a block the pass before drew, picked at random, so a split has a part to keep.
+      const pass = (): { size: number; focus: Node | null } => {
         const els = root.querySelectorAll("[data-z]");
-        const at = els.length === 0 || r() < 0.3 ? null : els[Math.floor(r() * els.length)]!;
-        return { size, focus: at, anchor: at };
+        return { size, focus: els.length === 0 || r() < 0.3 ? null : els[Math.floor(r() * els.length)]! };
       };
       let drawn = redraw(root, p.project(d), undefined, byType, false, pass()).drawn;
       let prev = reconcile(whole, p.project(d)).nodeMap;

@@ -4,7 +4,7 @@
 // reads off the DOM about its own blocks must see through them. Each test here is the grouped twin
 // of a rule the ungrouped mount already keeps.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, spliceAt, tx, type Run } from "@zettel/model";
+import { doc, marker, text, pid, positionCount, spliceAt, tx, type Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { probe } from "./testing.js";
@@ -116,7 +116,7 @@ test("after a pass cuts the caret's group, the marks move to its new neighbour",
 
 // A peer pastes into the last group while the local range runs from block 4 (anchor) to block 5
 // (focus): the cut moves the anchor's block, and the restore after the apply puts the range back.
-test.fails("a remote paste under a held range cuts the group at once and keeps the range", () => {
+test("a remote paste under a held range cuts the group at once and keeps the range", () => {
   handle = mount(root, doc(...paragraphs(6)), { groups: { size: 2 } });
   probe(handle).debugWriteSelection({ lo: 13, hi: 17 }); // "p4" to the middle of "p5"
   const id = (c: number) => pid("peer", 1_000_000 + c);
@@ -124,6 +124,26 @@ test.fails("a remote paste under a held range cuts the group at once and keeps t
   handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle.getDoc(), 15, 0, pasted)));
   expect(groups().map((g) => g.children.length)).toEqual([2, 2, 2, 2, 1]);
   expect(handle.selectionOffsets()).toEqual({ from: 13, to: 23 });
+});
+
+// The repair that mints a block into an empty doc is a history unit with no undo entry, so its
+// undo and redo have no selection to restore. A redo that overfills a group cuts it, which can move
+// the anchor's block; the selection is written back all the same.
+test("grouped, redoing a unit with no undo entry cuts a group and keeps the range", () => {
+  handle = mount(root, doc(), { groups: { size: 1 } }); // the repair mints the empty block
+  const paragraph = (at: number, c: number, s: string) =>
+    handle!.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle!.getDoc(), at, 0, [marker(pid("peer", c), "paragraph"), text(pid("peer", c + 1), s)])));
+  const shape = () => groups().map((g) => [...g.children].map((c) => c.textContent));
+  paragraph(0, 1_000_000, "ab");
+  paragraph(positionCount(handle.getDoc()), 1_000_020, "ef");
+  expect(shape()).toEqual([["ab", ""], ["ef"]]);
+  handle.undo(); // the repair's block goes
+  paragraph(0, 1_000_010, "cd");
+  expect(shape()).toEqual([["cd", "ab"], ["ef"]]);
+  probe(handle).debugWriteSelection({ lo: 2, hi: 5, backward: true }); // the anchor in "ab", the focus in "cd"
+  handle.redo(); // the block comes back after "ab", and the group of three is cut: "ab" moves
+  expect(shape()).toEqual([["cd"], ["ab"], [""], ["ef"]]);
+  expect(handle.selectionOffsets()).toEqual({ from: 2, to: 5, backward: true });
 });
 
 // A native split of a group the editor did not intercept clones it, attributes and all.

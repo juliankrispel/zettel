@@ -40,7 +40,7 @@ export interface Sel {
 // in the PUSHING binding's slot-local offset space, so on undo/redo the caret
 // MUST be restored through the binding that pushed it -- never the ACTING
 // binding (the one whose host currently holds the DOM selection), which after a
-// cross-host undo is a DIFFERENT host with a DIFFERENT map. See doUndo/doRedo's
+// cross-host undo is a DIFFERENT host with a DIFFERENT map. See doHistory's
 // restoreSel below. For a table-less (single-binding) doc, owner === the root
 // binding for every unit, so this is byte-identical to the pre-fix behavior.
 interface SelWriter {
@@ -745,7 +745,7 @@ export const mount = (
 
   // Doc-change subscribers (the toolbar's refresh signal): notified from the
   // single choke point every doc-changing path (onInput edit, applyEdit,
-  // doUndo, doRedo) already runs -- see notify()'s call site at the end of
+  // doHistory) already runs -- see notify()'s call site at the end of
   // syncDom(). A Set so a listener can only ever be registered once; iterated
   // via a snapshot ([...listeners]) so a listener unsubscribing itself
   // mid-notify doesn't perturb the iteration in progress.
@@ -857,12 +857,9 @@ export const mount = (
     // redraw updates in place and replaces only when it draws everything. `drawnAt` is the `drift`
     // count this host last drew at: any structural change the browser made since means the DOM
     // may not be what the last pass left, so the next pass draws everything.
-    // A grouped pass carries the selection's ends, which a cut must not move (groups.ts).
-    const grouped = (): GroupPass | undefined => {
-      if (ctx.groups === undefined) return undefined;
-      const s = document.getSelection();
-      return { size: ctx.groups.size, focus: s?.focusNode ?? null, anchor: s?.anchorNode ?? null };
-    };
+    // A grouped pass carries the selection's focus, whose part a cut keeps in place (groups.ts).
+    const grouped = (): GroupPass | undefined =>
+      ctx.groups && { size: ctx.groups.size, focus: document.getSelection()?.focusNode ?? null };
     let tree = ctx.project(ctx.getDoc());
     let gen = redraw(hostEl, tree, undefined, byType, false, grouped());
     let drawnAt = drift;
@@ -1429,7 +1426,7 @@ export const mount = (
       owner.writeSelection(sel);
     };
 
-    // Shared by onInput's edit path and doUndo/doRedo: re-project THIS host's
+    // Shared by onInput's edit path and doHistory: re-project THIS host's
     // doc-view and bring its DOM back in sync via the SAME incremental
     // reconcile + observer-drain both paths need (undo's DOM cost is O(dirty)
     // through this exact path -- see incremental-undo.test.ts at the model
@@ -1469,7 +1466,7 @@ export const mount = (
       // Runs AFTER this host's own reconcile so the editing host is already
       // current, and BEFORE notify so subscribers observe a fully-synced view.
       ctx.onCommitted?.();
-      // Every doc-changing path (onInput edit, applyEdit, doUndo, doRedo) runs
+      // Every doc-changing path (onInput edit, applyEdit, doHistory) runs
       // syncDom exactly once per edit -- this is the single choke point where
       // subscribers (a toolbar's refresh signal) get notified, always AFTER
       // doc/map/nodeMap are already the post-edit generation.
@@ -1505,32 +1502,23 @@ export const mount = (
       lastBlock = null;
     };
 
-    const doUndo = (): void => {
-      // Undo ends any pending format intent -- it isn't "typing right after the
-      // toggle" (the burst this pending mark belongs to is exactly what's about
-      // to be unwound).
+    // Undo or redo. Either ends any pending format intent -- it isn't "typing right after the
+    // toggle" (the burst this pending mark belongs to is exactly what's unwound or replayed). The
+    // unit's selection comes back through the binding that owns it. A unit with no entry (a
+    // repair's) has none; grouped, the selection is written anyway, since a cut may have moved its
+    // anchor (groups.ts).
+    const doHistory = (kind: "undo" | "redo"): void => {
       if (pendingMarks !== null) clearPending();
-      if (!ctx.applyHistory("undo")) return; // nothing to undo -- exact no-op
+      const stackOf = (k: "undo" | "redo"): UndoUnit[] => (k === "undo" ? undoStack : redoStack);
+      const snap = ctx.groups && stackOf(kind).length === 0 ? snapshotCaretAsAnchor() : null;
+      if (!ctx.applyHistory(kind)) return; // nothing to undo or redo -- exact no-op
       syncDom();
-      const entry = undoStack.pop();
+      const entry = stackOf(kind).pop();
       resetBurst();
       if (entry) {
-        redoStack.push(entry);
-        restoreSel(entry.owner, entry.selBefore);
-      }
-    };
-
-    const doRedo = (): void => {
-      // Same reasoning as doUndo above: redo ends the pending intent too.
-      if (pendingMarks !== null) clearPending();
-      if (!ctx.applyHistory("redo")) return; // nothing to redo
-      syncDom();
-      const entry = redoStack.pop();
-      resetBurst();
-      if (entry) {
-        undoStack.push(entry);
-        restoreSel(entry.owner, entry.selAfter);
-      }
+        stackOf(kind === "undo" ? "redo" : "undo").push(entry);
+        restoreSel(entry.owner, kind === "undo" ? entry.selBefore : entry.selAfter);
+      } else if (snap) restoreCaretFromAnchor(snap, ctx.getDoc());
     };
 
     // A handle for each block of `doc`, made when first asked for: `handleOf` for a block known to
@@ -2023,12 +2011,11 @@ export const mount = (
         e.preventDefault();
         if (urPaired(e)) return; // paired signal of this gesture -- consume + disarm
         // Re-entrancy guard: a NATIVE Cmd+Z/Cmd+Shift+Z
-        // reaches doUndo/doRedo directly (never through the already-wrapped
+        // reaches doHistory directly (never through the already-wrapped
         // `undo`/`redo` MountHandle entries), so this call site is the guard's
-        // own seam -- wrapping doUndo/doRedo themselves would double-wrap the
+        // own seam -- wrapping doHistory itself would double-wrap the
         // API path instead.
-        if (e.shiftKey) loop.runExclusive(doRedo);
-        else loop.runExclusive(doUndo);
+        loop.runExclusive(() => doHistory(e.shiftKey ? "redo" : "undo"));
         return;
       }
       // KeyboardEvent has no getTargetRanges() -- the live Selection is the only span source
@@ -2092,8 +2079,7 @@ export const mount = (
           // Re-entrancy guard: same reasoning as
           // onKeyDown's Cmd+Z branch above -- this is the native beforeinput
           // counterpart, also unwrapped by any MountHandle entry.
-          if (e.inputType === "historyUndo") loop.runExclusive(doUndo);
-          else loop.runExclusive(doRedo);
+          loop.runExclusive(() => doHistory(e.inputType === "historyUndo" ? "undo" : "redo"));
         }
         return;
       }
@@ -2959,8 +2945,8 @@ export const mount = (
       },
       touched: (): number => lastTouched,
       removed: (): number => lastRemoved,
-      undo: doUndo,
-      redo: doRedo,
+      undo: () => doHistory("undo"),
+      redo: () => doHistory("redo"),
       run,
       select: (s: NonNullable<Edit["selection"]>): boolean => {
         const r = selOf(s);

@@ -10,11 +10,8 @@
 /** How a mount groups its top-level blocks: about `size` to a group. */
 export interface Grouping { readonly size: number }
 
-/** One grouped pass: the size, and the selection's ends, which a split must not move. */
-export interface GroupPass extends Grouping {
-  readonly focus: Node | null;
-  readonly anchor: Node | null;
-}
+/** One grouped pass: the size, and the selection's focus, whose part a cut keeps in place. */
+export interface GroupPass extends Grouping { readonly focus: Node | null }
 
 export const GROUP = "data-z-group";
 export const NEAR = "data-z-near";
@@ -100,8 +97,9 @@ export const markNear = (root: HTMLElement, focus: Node | null, marked: readonly
 
 // After a grouped pass, over the groups from `from` to `to` (null: from the first, or to the last):
 // an empty group leaves, and a group over twice the size is cut into groups of the size. The part
-// holding the selection's focus stays in its group; a cut that would move the anchor waits for a
-// later pass, since moving it would collapse that end of the range onto the group.
+// holding the selection's focus stays in its group. A cut may move the anchor's block, which
+// collapses that end of the range onto the group: every path that redraws writes the selection
+// afterwards (mount.ts), so the range comes back whole.
 export const tidy = (root: HTMLElement, from: Node | null, to: Node | null, pass: GroupPass): void => {
   for (let g = isGroup(from) ? from : root.firstElementChild; g !== null;) {
     const next = g === to ? null : g.nextElementSibling;
@@ -119,7 +117,6 @@ const cut = (root: HTMLElement, g: HTMLElement, pass: GroupPass): void => {
   for (let i = 0; i < kids.length; i += pass.size) parts.push(kids.slice(i, i + pass.size));
   const has = (part: Element[], n: Node | null): boolean => n !== null && part.some((el) => el.contains(n));
   const keep = Math.max(0, parts.findIndex((part) => has(part, pass.focus)));
-  if (parts.some((part, i) => i !== keep && has(part, pass.anchor))) return;
   let at: Element = g;
   parts.forEach((part, i) => {
     if (i === keep) return;

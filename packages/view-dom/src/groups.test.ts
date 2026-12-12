@@ -24,13 +24,13 @@ const drawn = (n: number, size: number) => {
   const p = projector();
   let d = paragraphs(n);
   const root = document.createElement("div");
-  let last: Drawn = redraw(root, p.project(d), undefined, byType, false, { size, focus: null, anchor: null }).drawn;
+  let last: Drawn = redraw(root, p.project(d), undefined, byType, false, { size, focus: null }).drawn;
   const observer = new MutationObserver(() => {});
   observer.observe(root, { childList: true, subtree: true });
   let step = 0;
-  const edit = (op: (d: Doc, id: ReturnType<typeof pid>) => ReturnType<typeof spliceAt>, focus: Node | null = null, anchor: Node | null = focus, whole = false): MutationRecord[] => {
+  const edit = (op: (d: Doc, id: ReturnType<typeof pid>) => ReturnType<typeof spliceAt>, focus: Node | null = null, whole = false): MutationRecord[] => {
     d = applyOp(d, op(d, pid("u", 1_000_000 + 10 * step++))); // room for an op's three ids
-    last = redraw(root, p.project(d), last, byType, whole, { size, focus, anchor }).drawn;
+    last = redraw(root, p.project(d), last, byType, whole, { size, focus }).drawn;
     return observer.takeRecords().filter((m) => m.target === root || (m.target as Element).parentNode === root);
   };
   const block = (i: number): HTMLElement => root.querySelector<HTMLElement>(`[data-z="a:${i * 100}"]`)!;
@@ -80,9 +80,10 @@ test("a cut keeps the part holding the focus in its group, and moves only the ot
 // A cut put off until a pass with no anchor in the way could wait for ever: later passes tidy only
 // the groups around their own run. Moving the anchor is safe, since every path that redraws writes
 // the selection after it (mount.ts).
-test.fails("a cut is made in the pass that overfills a group, whichever part holds the anchor", () => {
+test("a cut is made in the pass that overfills a group, whichever part holds the anchor", () => {
   const { root, edit, block } = drawn(4, 2);
-  edit((d, id) => spliceAt(d, 4, 0, [marker(id, "paragraph"), marker(pid(id.peer, id.counter + 1), "paragraph"), marker(pid(id.peer, id.counter + 2), "paragraph")]), block(1), block(0));
+  // The focus is in block 1; the anchor, in block 0, is no longer the pass's to protect.
+  edit((d, id) => spliceAt(d, 4, 0, [marker(id, "paragraph"), marker(pid(id.peer, id.counter + 1), "paragraph"), marker(pid(id.peer, id.counter + 2), "paragraph")]), block(1));
   expect(sizes(root)).toEqual([2, 2, 1, 2]);
   expect(block(1).parentNode).toBe(root.children[2]);
 });
@@ -100,7 +101,7 @@ test.fails("a group the browser left holding only a <br> leaves, and no block af
   block(3).remove();
   root.children[1]!.append(document.createElement("br"));
   const later = [block(4), block(5)];
-  const records = edit((d, id) => spliceAt(d, 1, 0, [text(id, "x")]), null, null, true);
+  const records = edit((d, id) => spliceAt(d, 1, 0, [text(id, "x")]), null, true);
   expect(removedBlocks(records, later)).toEqual([]);
   expect(shape(root)).toBe("[a:0 a:100 a:200 a:300] [a:400 a:500]");
 });
@@ -109,7 +110,7 @@ test.fails("a stray text node at a group's start moves no block", () => {
   const { root, edit, block } = drawn(6, 2);
   root.children[1]!.prepend(document.createTextNode("\n"));
   const later = [block(2), block(3), block(4), block(5)];
-  const records = edit((d, id) => spliceAt(d, 1, 0, [text(id, "x")]), null, null, true);
+  const records = edit((d, id) => spliceAt(d, 1, 0, [text(id, "x")]), null, true);
   expect(removedBlocks(records, later)).toEqual([]);
   expect(shape(root)).toBe('[a:0 a:100] ["\\n" a:200 a:300] [a:400 a:500]');
 });
