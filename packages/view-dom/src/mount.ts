@@ -1311,6 +1311,7 @@ export const mount = (
       r.collapse(true);
       s.removeAllRanges();
       s.addRange(r);
+      ctx.groups?.drawn(); // the caret's groups are marked before the browser's selectionchange
       return p;
     };
 
@@ -1334,6 +1335,7 @@ export const mount = (
       // replaces the selection outright (no removeAllRanges needed).
       if (sel.backward === true) s.setBaseAndExtent(b.node, b.offset, a.node, a.offset);
       else s.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+      ctx.groups?.drawn();
     };
 
     // Anchor-based caret snapshot across an edit: Sel is
@@ -3011,8 +3013,8 @@ export const mount = (
   // existing key contract without mount ever naming that attribute.
   const pathKey = (prefix: Path): string => prefix.map((s) => `${s.islandId.peer}:${s.islandId.counter}|${s.slotId}`).join("/");
 
-  // The groups marked near the caret (groups.ts), marked again on every selection change and after
-  // every root pass. Only a grouped mount listens.
+  // The groups marked near the caret (groups.ts), marked again on every selection change, after
+  // every root pass and when the root binding writes the selection. Only a grouped mount listens.
   let near: readonly HTMLElement[] = [];
   const markNearFocus = (): void => { near = markNear(rootEl, document.getSelection()?.focusNode ?? null, near); };
 

@@ -89,15 +89,15 @@ const nextGroup = (g: Element, forward: boolean): HTMLElement | null => {
   return null;
 };
 
-// Marks the group holding `focus` and the group on each side of it near, unmarks the groups in
-// `marked` that no longer are, and returns the groups now marked. A focus outside every group
-// keeps the marks it had; a focus in the same groups as before writes nothing.
+// Marks the group holding `focus` and the group on each side of it near, unmarks every other group
+// (one the browser cloned carries the mark too), and returns the groups now marked. A focus outside
+// every group keeps the marks it had; a focus in the same groups as `marked` writes nothing.
 export const markNear = (root: HTMLElement, focus: Node | null, marked: readonly HTMLElement[]): readonly HTMLElement[] => {
   const g = groupOf(root, focus);
   if (g === null) return marked;
   const near = [nextGroup(g, false), g, nextGroup(g, true)].filter((n) => n !== null);
   if (near.length === marked.length && near.every((n, i) => n === marked[i])) return marked;
-  for (const m of marked) if (!near.includes(m)) m.removeAttribute(NEAR);
+  for (const m of root.querySelectorAll(`:scope > [${NEAR}]`)) if (!near.includes(m as HTMLElement)) m.removeAttribute(NEAR);
   for (const n of near) if (!n.hasAttribute(NEAR)) n.setAttribute(NEAR, "");
   return near;
 };

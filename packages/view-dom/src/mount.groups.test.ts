@@ -147,7 +147,7 @@ test("grouped, redoing a unit with no undo entry cuts a group and keeps the rang
 });
 
 // A native split of a group the editor did not intercept clones it, attributes and all.
-test.fails("a group the browser cloned with its near mark is unmarked when the caret leaves", async () => {
+test("a group the browser cloned with its near mark is unmarked when the caret leaves", async () => {
   handle = mount(root, doc(...paragraphs(10)), { groups: { size: 2 } });
   probe(handle).debugWriteSelection({ lo: 16, hi: 16 }); // in "p5", the third group
   selectionMoved();
@@ -167,7 +167,7 @@ test.fails("a group the browser cloned with its near mark is unmarked when the c
 });
 
 // jsdom fires no selectionchange, as a frame may paint before the browser's does.
-test.fails("a written selection marks its groups near before any selectionchange", () => {
+test("a written selection marks its groups near before any selectionchange", () => {
   handle = mount(root, doc(...paragraphs(10)), { groups: { size: 2 } });
   probe(handle).debugWriteSelection({ lo: 16, hi: 16 }); // in "p5", the third group
   expect(nearFlags()).toEqual([false, true, true, true, false]);
