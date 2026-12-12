@@ -7,6 +7,7 @@ import {
   debugIdIndexSetCount,
   debugResetBuildTreeCount,
   debugResetIdIndexSetCount,
+  debugCheckTree,
 } from "./sumtree.js";
 import { arrayStore } from "./array-store.js";
 import { debugIdMapAllocCount, debugResetIdMapAllocCount } from "./id-hamt.js";
@@ -23,6 +24,17 @@ test("sumTree reports live/full length and iterates runs", () => {
   expect([...s.runs()]).toHaveLength(2);
   expect(s.positionIdAt(2)).toEqual(pid("a", 2));
   expect(s.offsetOf(pid("a", 1))).toBe(1);
+});
+
+// The root a pass returns over more than 32 nodes is packed, not wrapped: a leaf root split into 41
+// pieces (2,560 pasted characters), and a root over two leaves whose pass returns 35 groups (a
+// 70,000-character paste makes 1,096 leaves).
+test.fails("a large paste into a one- or two-leaf document leaves no node with more than 32 children", () => {
+  const one = sumTree([text(pid("a", 0), "hello")]).applySplice([], [], undefined, pid("a", 4), [text(pid("p", 0), "x".repeat(2_560))]);
+  expect(debugCheckTree(one)).toMatchObject({ leaves: 41, depth: 2 });
+  const two = sumTree([text(pid("a", 0), "y".repeat(128))]).applySplice([], [], undefined, pid("a", 10), [text(pid("p", 0), "x".repeat(70_000))]);
+  expect(debugCheckTree(two)).toMatchObject({ leaves: 1_096, depth: 3 });
+  expect(two.offsetOf(pid("p", 69_999))).toBe(70_010);
 });
 
 test("sumTree.applySplice tombstones deletes and returns a NEW store (old unchanged)", () => {

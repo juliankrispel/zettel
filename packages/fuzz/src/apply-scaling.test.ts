@@ -78,6 +78,55 @@ test("20,000 inserts at one spot keep every order key at most 64 characters, car
   expect(lengths.held, JSON.stringify(lengths)).toBeLessThanOrEqual(64);
 });
 
+// Inserts of many characters at one spot: each splits a leaf into two or three pieces, and where
+// the next insert lands decides which gap needs room. A held anchor puts it after the anchor's
+// piece, an advancing caret after the last inserted position's piece. `next(i)` is the live offset
+// of insert i, or null to place it after the previous insert (advancing).
+const repeatedInserts = (count: number, length: number | (() => number), next: (i: number, d: Doc) => number | null): number => {
+  let d = buildAgedRecord(800);
+  let last = agedRecordBlockOffset(400) + 30;
+  for (let i = 0; i < count; i++) {
+    const at = next(i, d) ?? last;
+    const len = typeof length === "number" ? length : length();
+    d = apply(d, tx(meta, spliceAt(d, at, 0, [text(pid("paste", BIG + i * 1_000_000), "z".repeat(len))])));
+    last = at + len;
+  }
+  return debugCheckTree(d.store)!.maxKeyLength;
+};
+const HELD = agedRecordBlockOffset(400) + 30;
+
+// Measured on main, before keys were spaced: 2,002 for the held anchor and the prepends, 66 for
+// the appends, 69 for each-after-the-last, 1,002 alternating.
+test.fails("2,000 inserts of 100 characters at one spot keep every order key short, however the next insert lands", () => {
+  const lengths = {
+    held: repeatedInserts(2_000, 100, () => HELD),
+    prepend: repeatedInserts(2_000, 100, () => 0),
+    append: repeatedInserts(2_000, 100, (_, d) => d.store.liveLength()),
+    advancing: repeatedInserts(2_000, 100, () => null),
+    alternating: repeatedInserts(2_000, 100, (i) => (i % 2 === 0 ? HELD : null)),
+  };
+  const why = JSON.stringify(lengths);
+  expect(lengths.held, why).toBeLessThanOrEqual(16);
+  expect(lengths.prepend, why).toBeLessThanOrEqual(16);
+  expect(lengths.append, why).toBeLessThanOrEqual(8);
+  expect(lengths.advancing, why).toBeLessThanOrEqual(16);
+  expect(lengths.alternating, why).toBeLessThanOrEqual(16);
+});
+
+// One paste of many leaves: its pieces' keys are spaced in one gap, not stepped one from the next
+// (29 characters on main for 100,000 characters).
+test.fails("a paste of 100,000 characters keeps every order key short", () => {
+  expect(repeatedInserts(1, 100_000, () => HELD)).toBeLessThanOrEqual(8);
+});
+
+// Random inserts land in random gaps, so no rule's guess helps or hurts much: a guard against a
+// rule that does worse, not a bound it was red against (main measures 14 to 17 on a plain store).
+test("5,000 random inserts of 1 to 200 characters keep every order key at most 24 characters", () => {
+  let seed = 1;
+  const rnd = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  expect(repeatedInserts(5_000, () => 1 + rnd(200), (_, d) => rnd(d.store.liveLength() + 1))).toBeLessThanOrEqual(24);
+});
+
 for (const [name, shape] of Object.entries(SHAPES)) {
   test(`${name}: enters a bounded number of tree nodes at every size`, () => {
     const counts = SIZES.map((n) => {

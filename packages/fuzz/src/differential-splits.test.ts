@@ -59,6 +59,28 @@ test("hard-shape: large single paste (>128 atoms) overflows a leaf into 3+ piece
   );
 });
 
+// A paste of more than 32 leaves (over 2,048 characters) into a document of one or two leaves:
+// a leaf root splits into more pieces than one internal node may hold, so the new root has to be
+// packed, not wrapped. Deletes and revives in the same runs; every tree checked at every step.
+const arbSmallBase = fc.tuple(fc.integer({ min: 1, max: 64 }), fc.boolean()).map(([n, two]) =>
+  two ? [text(pid("base", 0), "a".repeat(n)), text(pid("base", 100), "b".repeat(64))] : [text(pid("base", 0), "a".repeat(n))]);
+const arbPasteSpecs = fc.array(
+  fc.oneof(
+    fc.record({ at: fc.nat(), del: fc.constant(0), insText: fc.integer({ min: 2_100, max: 3_000 }).map((n) => "P".repeat(n)) }),
+    fc.record({ at: fc.nat(), del: fc.integer({ min: 1, max: 300 }), insText: fc.constant("") }),
+    fc.record({ at: fc.nat(), del: fc.constant(0), insText: fc.constant(""), reviveCount: fc.integer({ min: 1, max: 300 }) }),
+  ),
+  { minLength: 1, maxLength: 2 },
+);
+test.fails("hard-shape: large pastes into a one- or two-leaf document keep every node at 32 children or fewer (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbSmallBase, arbPasteSpecs, (base, specs) => {
+      differential(arrayStore, sumTree, base, [{ at: 1, del: 0, insText: "P".repeat(2_600) }, ...specs], { idSpacing: 10_000 });
+    }),
+    { numRuns: 8 },
+  );
+});
+
 test("hard-shape: delete-causing-merge empties a whole leaf, forcing neighbors to re-pack (bit-identical)", () => {
   fc.assert(
     fc.property(arbBigBaseRuns, (base) => {

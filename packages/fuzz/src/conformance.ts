@@ -154,7 +154,7 @@ const idsOf = (runs: readonly Run[]): PositionId[] => {
 const deadIdsOf = (doc: Doc): PositionId[] =>
   idsOf([...doc.store.runs()].filter((r) => r.deleted === true));
 
-export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op => {
+export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number, idSpacing = 1_000): Op => {
   // Revive branch: resurrect up to `reviveCount` currently-tombstoned ids. The
   // livenessId uses peer "rev…" which sorts AFTER "del…"/"ins…"/"base" under
   // pidCompare (peer-first), so a revive always outranks the delete that killed the
@@ -170,8 +170,9 @@ export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op =>
   const n = positionCount(planDoc);
   const offset = n === 0 ? 0 : ((spec.at % (n + 1)) + (n + 1)) % (n + 1);
   const del = Math.max(0, Math.min(spec.del, n - offset));
-  // Insert ids are spaced 1,000 apart so each op outranks the last; an insert must stay under 1,000 characters.
-  const content = spec.insText.length ? [text(pid(`ins${opIndex}`, 1_000_000 + opIndex * 1_000), spec.insText)] : undefined;
+  // Insert ids are spaced `idSpacing` apart (1,000 unless asked) so each op outranks the last; an
+  // insert must stay under that many characters.
+  const content = spec.insText.length ? [text(pid(`ins${opIndex}`, 1_000_000 + opIndex * idSpacing), spec.insText)] : undefined;
   // livenessId for the delete: peer "del<opIndex>" (unique per step), so concurrent/
   // repeated deletes are distinguishable and every delete outranks a fresh insert (−∞).
   return spliceAt(planDoc, offset, del, content, undefined, undefined, pid(`del${opIndex}`, 0));
@@ -270,12 +271,13 @@ const assertIdUnique = (doc: Doc, step: number, label: string): void => {
 // first divergence — this is the permanent conformance gate for any RunStore backend.
 // With `retained`, every step's pair of docs is kept and, once the whole sequence has run, checked
 // again exactly as at its own step: an old store must read the same after its successors exist.
+// `idSpacing` is specToOp's, for inserts of 1,000 characters or more.
 export const differential = (
   storeA: StoreFactory,
   storeB: StoreFactory,
   base: readonly Run[],
   specs: readonly SpliceSpec[],
-  { retained = false }: { retained?: boolean } = {},
+  { retained = false, idSpacing }: { retained?: boolean; idSpacing?: number } = {},
 ): void => {
   let planDoc = makeDoc(base, arrayStore);
   let docA = makeDoc(base, storeA);
@@ -289,7 +291,7 @@ export const differential = (
   if (retained) kept.push({ docA, docB, seenIds: new Map(seenIds), step: 0 });
 
   specs.forEach((spec, i) => {
-    const op = specToOp(planDoc, spec, i);
+    const op = specToOp(planDoc, spec, i, idSpacing);
     planDoc = applyOp(planDoc, op);
     docA = applyOp(docA, op);
     docB = applyOp(docB, op);
