@@ -29,7 +29,7 @@ test("sumTree reports live/full length and iterates runs", () => {
 // The root a pass returns over more than 32 nodes is packed, not wrapped: a leaf root split into 41
 // pieces (2,560 pasted characters), and a root over two leaves whose pass returns 35 groups (a
 // 70,000-character paste makes 1,096 leaves).
-test.fails("a large paste into a one- or two-leaf document leaves no node with more than 32 children", () => {
+test("a large paste into a one- or two-leaf document leaves no node with more than 32 children", () => {
   const one = sumTree([text(pid("a", 0), "hello")]).applySplice([], [], undefined, pid("a", 4), [text(pid("p", 0), "x".repeat(2_560))]);
   expect(debugCheckTree(one)).toMatchObject({ leaves: 41, depth: 2 });
   const two = sumTree([text(pid("a", 0), "y".repeat(128))]).applySplice([], [], undefined, pid("a", 10), [text(pid("p", 0), "x".repeat(70_000))]);

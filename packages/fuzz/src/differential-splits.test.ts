@@ -72,12 +72,12 @@ const arbPasteSpecs = fc.array(
   ),
   { minLength: 1, maxLength: 2 },
 );
-test.fails("hard-shape: large pastes into a one- or two-leaf document keep every node at 32 children or fewer (bit-identical)", () => {
+test("hard-shape: large pastes into a one- or two-leaf document keep every node at 32 children or fewer (bit-identical)", () => {
   fc.assert(
     fc.property(arbSmallBase, arbPasteSpecs, (base, specs) => {
       differential(arrayStore, sumTree, base, [{ at: 1, del: 0, insText: "P".repeat(2_600) }, ...specs], { idSpacing: 10_000 });
     }),
-    { numRuns: 8 },
+    { numRuns: 5 }, // each run checks every id at every step: about 4 s a run
   );
 });
 

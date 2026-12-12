@@ -346,7 +346,7 @@ test("an insert at doc-start with a delete range elsewhere reports multi-leaf-sp
 // The audit's degenerate-empty-leaf row (sumtree.ts:662), CORRECTED. It predicted "an edit next to an already-fully-tombstoned
 // leaf"; that shape cannot reach this branch, because the guard tests `runs.length === 0` (NO
 // runs) and a tombstoned run is still a run — `spliceRuns` flips `deleted` and never removes an
-// atom. A zero-run leaf comes from exactly one place: `chunkRuns`'s `if (leaves.length === 0) leaves.push([])` (sumtree.ts:138) for an empty run list. So the real client is the FIRST INSERT INTO AN EMPTY
+// atom. A zero-run leaf comes from exactly one place: `chunkRuns`'s `if (leaves.length === 0) leaves.push([])` (sumtree.ts) for an empty run list. So the real client is the FIRST INSERT INTO AN EMPTY
 // DOCUMENT — a brand-new record's first keystroke, which is realistic and costs nothing, since
 // the "whole record" being rebuilt is empty.
 test("the first insert into an empty document reports degenerate-empty-leaf+no-liveness-range", () => {

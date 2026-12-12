@@ -191,8 +191,20 @@ const makeLeaf = (id: ChunkId, version: number, runs: readonly Run[], key: strin
 const makeInternal = (children: readonly Node[]): Internal =>
   Object.freeze({ kind: "internal", children: Object.freeze(children), summary: foldNodes(children), lastKey: lastKeyOf(children[children.length - 1]!) });
 
-// The root over a path-copy's replacement nodes: one node, or a fresh root when the old one split.
-const rootOver = (nodes: readonly Node[]): Node => (nodes.length === 1 ? nodes[0]! : makeInternal(nodes));
+// `nodes` in ceil(n / FANOUT) balanced groups.
+const pack = (nodes: readonly Node[]): Node[] => {
+  const size = Math.ceil(nodes.length / Math.ceil(nodes.length / FANOUT));
+  const out: Node[] = [];
+  for (let i = 0; i < nodes.length; i += size) out.push(makeInternal(nodes.slice(i, i + size)));
+  return out;
+};
+
+// The root over a pass's replacement nodes, or over a build's leaves: packed until one node is left.
+const rootOver = (nodes: readonly Node[]): Node => {
+  let level = nodes;
+  while (level.length > 1) level = pack(level);
+  return level[0]!;
+};
 
 // ── Order keys ───────────────────────────────────────────────────────────────
 //
@@ -434,16 +446,8 @@ const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined
     return makeLeaf(`c${counter++}`, 0, slice, keys[i]!);
   });
 
-  // Bottom-up: pack nodes into groups of FANOUT until a single root.
-  let level: Node[] = leaves;
-  while (level.length > 1) {
-    const next: Node[] = [];
-    for (let i = 0; i < level.length; i += FANOUT) next.push(makeInternal(level.slice(i, i + FANOUT)));
-    level = next;
-  }
-  const root = level[0]!; // chunkRuns guarantees ≥1 leaf
-
-  return { root, idIndex: indexLeavesFresh(leaves), nextCounter: counter };
+  // chunkRuns guarantees ≥1 leaf.
+  return { root: rootOver(leaves), idIndex: indexLeavesFresh(leaves), nextCounter: counter };
 };
 
 // ── Reads ────────────────────────────────────────────────────────────────────
@@ -670,7 +674,7 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 // | `unknown-id+unknown-id`                    | a delete/revive naming a position this store has never seen — corrupted or cross-document input |
 // | `multi-leaf-span+scattered-revive`         | a revive whose ids resolve to a NON-CONTIGUOUS leaf set. Undo of a contiguous delete does NOT reach here (that is the bounded window `tryFastRangeDelete` fast-paths); a selective/partial undo, or a revive assembled from several old deletes, does |
 // | `multi-leaf-span+doc-start-outside-range`  | the same shape with `after = "doc-start"`: an insert at absolute position 0 combined with a delete range that does not start in leaf 0 |
-// | `degenerate-empty-leaf+no-liveness-range`  | the FIRST insert into an EMPTY document. `chunkRuns` emits one zero-run leaf for an empty run list (:138), and that is the only way a zero-run leaf can exist — `spliceRuns` tombstones in place and never removes an atom, so no edit can empty a populated leaf. Cheap here by construction (the "whole document" being rebuilt is nothing), but real: a brand-new document's first keystroke takes it |
+// | `degenerate-empty-leaf+no-liveness-range`  | the FIRST insert into an EMPTY document. `chunkRuns` emits one zero-run leaf for an empty run list (its last line), and that is the only way a zero-run leaf can exist — `spliceRuns` tombstones in place and never removes an atom, so no edit can empty a populated leaf. Cheap here by construction (the "whole document" being rebuilt is nothing), but real: a brand-new document's first keystroke takes it |
 // | `empty-edit+no-liveness-range`             | a splice with no ids and no content — a genuine no-op, which currently pays a full rebuild to produce an identical tree. No op generator in this repo emits one (`spliceAt` always carries ids or content); recorded because it is reachable through the public `RunStore.applySplice`, not because anything calls it |
 //
 // One tag below has NO client and is kept as a defensive guard, declared rather than assumed
@@ -755,7 +759,7 @@ const resolveTargetLeaf = (
 // parent overflow, but when it does (or a single huge paste jumps straight past
 // it), this recursion handles it structurally with no special-casing — a
 // grandparent that also overflows just recurses the same way one level up, and a
-// root split is handled by the caller wrapping the returned array in a fresh root.
+// root split is handled by the caller packing the returned array until one root is left (`rootOver`).
 const rebuildAndSplit = (
   node: Node,
   nodeStart: number,
@@ -776,17 +780,10 @@ const rebuildAndSplit = (
     newChildren.push(...nc);
   }
   if (!changed) return [node]; // share — nothing under this node moved
-  if (newChildren.length <= FANOUT) return [makeInternal(newChildren)];
-  // Parent overflow: pack into ceil(len/FANOUT) BALANCED groups (same policy as
-  // buildTree's bottom-up packing and splitBalanced's leaf split), not a fixed
-  // 2-way cut — a 2-way cut alone can still exceed FANOUT per half when a single
-  // splice's split fan-out (splitBalanced, e.g. a large paste) adds many more
-  // than one extra child at once.
-  const numGroups = Math.ceil(newChildren.length / FANOUT);
-  const groupSize = Math.ceil(newChildren.length / numGroups);
-  const groups: Node[] = [];
-  for (let i = 0; i < newChildren.length; i += groupSize) groups.push(makeInternal(newChildren.slice(i, i + groupSize)));
-  return groups;
+  // One node, or on overflow ceil(len/FANOUT) BALANCED groups (`pack`), not a fixed 2-way cut: a
+  // 2-way cut alone can still exceed FANOUT per half when a single splice's split fan-out
+  // (splitBalanced, e.g. a large paste) adds many more than one extra child at once.
+  return pack(newChildren);
 };
 
 // Path-copy the single-leaf case: locate the target leaf (id index, O(1)), apply
@@ -994,7 +991,7 @@ const tryFastRangeDelete = (
   // text can be far apart in full space because old tombstones sit between it;
   // walking that untouched gap made an ordinary revise scale with document history.
   const livenessLeaves = located.map((l) => l.leaf);
-  // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`, :138),
+  // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`'s last line),
   // and then it owns no position id for `deleteIds`/`reviveIds` to resolve to. Kept as a defensive
   // guard and declared as one -- see the reason table above on why the dead-code rule
   // does not reach a decline branch inside a fast path.
