@@ -5,7 +5,7 @@
 //
 // A block stays in the group it was drawn in. A placed block goes straight after the block placed
 // before it, in that block's group, so a typed key moves nothing and Enter adds to its own group.
-// After a pass, an empty group leaves and a group over twice `size` is cut into groups of `size`.
+// After a pass, a group with no block leaves and a group over twice `size` is cut into groups of `size`.
 
 /** How a mount groups its top-level blocks: about `size` to a group. */
 export interface Grouping { readonly size: number }
@@ -41,17 +41,24 @@ const newGroup = (root: HTMLElement): HTMLElement => {
   return g;
 };
 
-// The first child of the first group at or after `g` that has one.
-const firstIn = (g: Element | null): ChildNode | null => {
-  for (; g !== null; g = g.nextElementSibling) if (isGroup(g) && g.firstChild !== null) return g.firstChild;
-  return null;
+// A block's element; anything else in a group (a `<br>`, stray text) is the browser's.
+export const isBlock = (n: Node | null): n is Element =>
+  n?.nodeType === Node.ELEMENT_NODE && ((n as Element).hasAttribute("data-z") || (n as Element).hasAttribute("data-z-shadow"));
+
+// The first block at or after `n` in its group, else the first block of a group at or after `g`.
+const blockFrom = (n: ChildNode | null, g: Element | null): ChildNode | null => {
+  for (; ; n = g!.firstChild, g = g!.nextElementSibling) {
+    for (; n !== null; n = n.nextSibling) if (isBlock(n)) return n;
+    for (; g !== null && !isGroup(g); g = g.nextElementSibling);
+    if (g === null) return null;
+  }
 };
 
 export const groupSeq = (root: HTMLElement, size: number): Seq => {
   const holds = (n: Node): boolean => isGroup(n.parentNode) && n.parentNode.parentNode === root;
   return {
-    first: () => firstIn(root.firstElementChild),
-    next: (n) => n.nextSibling ?? firstIn((n.parentNode as Element).nextElementSibling),
+    first: () => blockFrom(null, root.firstElementChild),
+    next: (n) => blockFrom(n.nextSibling, (n.parentNode as Element).nextElementSibling),
     holds,
     place: (el, prev, before) => {
       if (prev !== null && holds(prev)) {
@@ -96,7 +103,8 @@ export const markNear = (root: HTMLElement, focus: Node | null, marked: readonly
 };
 
 // After a grouped pass, over the groups from `from` to `to` (null: from the first, or to the last):
-// an empty group leaves, and a group over twice the size is cut into groups of the size. The part
+// a group holding no block leaves, with whatever the browser left in it, and a group over twice the
+// size is cut into groups of the size. The part
 // holding the selection's focus stays in its group. A cut may move the anchor's block, which
 // collapses that end of the range onto the group: every path that redraws writes the selection
 // afterwards (mount.ts), so the range comes back whole.
@@ -104,7 +112,7 @@ export const tidy = (root: HTMLElement, from: Node | null, to: Node | null, pass
   for (let g = isGroup(from) ? from : root.firstElementChild; g !== null;) {
     const next = g === to ? null : g.nextElementSibling;
     if (isGroup(g)) {
-      if (g.firstChild === null) g.remove();
+      if (![...g.children].some(isBlock)) g.remove();
       else if (g.childElementCount > 2 * pass.size) cut(root, g, pass);
     }
     g = next;

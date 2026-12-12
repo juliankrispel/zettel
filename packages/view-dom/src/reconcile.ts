@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
-import { childSeq, groupSeq, isGroup, tidy, type GroupPass, type Seq } from "./groups.js";
+import { childSeq, groupSeq, isBlock, isGroup, tidy, type GroupPass, type Seq } from "./groups.js";
 import { blockElement, captureInline, dropEntry, drawnFrom, hostOf, inlineObjectElements, newOffsetMap, renderBlock, setBlockIdentity, setEntry, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Node map: BlockNode (the projector's own object identity) -> the element + offset entry it
@@ -243,9 +243,7 @@ const reconcileChildren = (
   // ever advances forward, since every block placed this call is finalized in order.
   // `last` is the block placed before the next one: a block goes straight after it (see `Seq`).
   let cursor: ChildNode | null = span?.after ? seq.next(span.after) : seq.first();
-  while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && ((cursor as Element).hasAttribute("data-z") || (cursor as Element).hasAttribute("data-z-shadow")))) {
-    cursor = seq.next(cursor);
-  }
+  while (cursor && !isBlock(cursor)) cursor = seq.next(cursor);
   let last: ChildNode | null = span?.after ?? null;
   for (const [blockIndex, b] of blocks.entries()) {
     // SHADOW: a projection-synthesized container (no document identity, never in the

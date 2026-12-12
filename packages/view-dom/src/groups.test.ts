@@ -95,7 +95,7 @@ const removedBlocks = (records: MutationRecord[], blocks: HTMLElement[]): Node[]
 const shape = (root: HTMLElement): string => [...root.children].map((g) =>
   `[${[...g.childNodes].map((c) => c instanceof Element ? (c.getAttribute("data-z") ?? c.nodeName) : JSON.stringify(c.textContent)).join(" ")}]`).join(" ");
 
-test.fails("a group the browser left holding only a <br> leaves, and no block after it moves", () => {
+test("a group the browser left holding only a <br> leaves, and no block after it moves", () => {
   const { root, edit, block } = drawn(6, 2);
   block(2).remove();
   block(3).remove();
@@ -106,7 +106,7 @@ test.fails("a group the browser left holding only a <br> leaves, and no block af
   expect(shape(root)).toBe("[a:0 a:100 a:200 a:300] [a:400 a:500]");
 });
 
-test.fails("a stray text node at a group's start moves no block", () => {
+test("a stray text node at a group's start moves no block", () => {
   const { root, edit, block } = drawn(6, 2);
   root.children[1]!.prepend(document.createTextNode("\n"));
   const later = [block(2), block(3), block(4), block(5)];
