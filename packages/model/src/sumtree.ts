@@ -212,9 +212,10 @@ const rootOver = (nodes: readonly Node[]): Node => {
 // order. Within one store keys strictly increase left to right, and an internal node's `lastKey`
 // is its last child's; keys are never compared across stores. A leaf replaced in place keeps its
 // key; when a leaf splits, its first piece keeps the key and the further pieces take keys between
-// it and the old successor's (`buildLeafReplacement`). No key ends in the digit "0" (`keyBetween`
-// and `keyBelow` never return one, a cold key ends in "V"), so a key strictly between any two keys
-// always exists.
+// it and the old successor's (`buildLeafReplacement`). A key is read as a base-62 fraction, so "V"
+// and "V0" have the same value. No two keys share a value, which keeps `<` on keys and value order
+// the same: where neither key is a prefix of the other the first differing digit decides both, and
+// a proper prefix is the smaller in both unless the longer key's extra digits are all "0".
 const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const BASE = DIGITS.length;
 const digitAt = (s: string, i: number): number => {
@@ -222,43 +223,24 @@ const digitAt = (s: string, i: number): number => {
   const c = s.charCodeAt(i);
   return c <= 57 ? c - 48 : c <= 90 ? c - 55 : c - 61;
 };
+const B = BigInt(BASE);
+const valueAt = (s: string, len: number): bigint => { let v = 0n; for (let i = 0; i < len; i++) v = v * B + BigInt(digitAt(s, i)); return v; };
+const keyOf = (v: bigint, len: number): string => { let s = ""; for (let i = 0; i < len; i++, v /= B) s = DIGITS[Number(v % B)]! + s; return s; };
+const ROOM = 31n;
 
-// A key strictly between `a` and `b` (`undefined`: no upper bound), just above `a` where the gap
-// allows: typing at one spot splits the leaf before the same successor over and over, so stepping
-// up from `a` grows a key by a digit only once every ~60 splits, where halving the gap would grow
-// it every ~6.
-const keyBetween = (a: string, b: string | undefined): string => {
-  let out = "";
-  let below = b; // undefined once `out` is already below `b`
-  for (let i = 0; i <= a.length + (b?.length ?? 0); i++) {
-    const da = digitAt(a, i);
-    const db = below === undefined ? BASE : digitAt(below, i);
-    if (db - da > 1) return out + DIGITS[da + 1]!;
-    out += DIGITS[da]!;
-    if (db > da) below = undefined;
-  }
-  throw new Error(`sumtree: no order key between ${a} and ${b}`);
-};
-
-// A key strictly between `a` and `b`, just below `b` where the gap allows: `b` with its last digit
-// stepped down (or, past a last "1", a "0" and the top digit), else `keyBetween`.
-const keyBelow = (a: string, b: string | undefined): string => {
-  if (b === undefined) return keyBetween(a, b);
-  const last = digitAt(b, b.length - 1);
-  const stepped = b.slice(0, -1) + (last > 1 ? DIGITS[last - 1]! : `0${DIGITS[BASE - 1]!}`);
-  return a < stepped ? stepped : keyBetween(a, b);
-};
-
-// Evenly numbered keys for a freshly built tree: fixed width, then "V" so none ends in "0" and
-// every gap has room to step up.
-const coldKeys = (n: number): string[] => {
-  let width = 1;
-  while (BASE ** width <= n) width++;
-  return Array.from({ length: n }, (_, i) => {
-    let s = "";
-    for (let v = i + 1, j = 0; j < width; j++, v = Math.floor(v / BASE)) s = DIGITS[v % BASE]! + s;
-    return `${s}V`;
-  });
+// `m` keys strictly between `lo` and `hi` (undefined: above every key), all of one length, the
+// shortest that fits. Every gap between them is one unit of that length except the gap after key
+// `room` (0 is `lo`), which takes the rest and keeps at least ROOM units: the next split is expected
+// there, and stays at this length until those units run out, one per new key. Half a digit of room
+// means a split in a one-unit gap needs one more digit, never two (62 ≥ m + 31 for m up to 31).
+const spacedKeys = (lo: string, hi: string | undefined, m: number, room: number): string[] => {
+  let len = Math.max(lo.length, hi?.length ?? 0);
+  const span = (): bigint => (hi === undefined ? B ** BigInt(len) : valueAt(hi, len)) - valueAt(lo, len);
+  while (span() < BigInt(m) + ROOM) len++;
+  const big = span() - BigInt(m);
+  const keys: string[] = [];
+  for (let i = 0, v = valueAt(lo, len); i < m; i++) keys.push(keyOf((v += i === room ? big : 1n), len));
+  return keys;
 };
 
 // ── Descent by key ───────────────────────────────────────────────────────────
@@ -439,7 +421,7 @@ const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined
   buildTreeCount++;
   const slices = chunkRuns(runs, LEAF_TARGET);
   let counter = startCounter;
-  const keys = coldKeys(slices.length);
+  const keys = spacedKeys("", undefined, slices.length, slices.length); // packed low: the room is above, for appends
   const leaves: Leaf[] = slices.map((slice, i) => {
     const prev = prevLeaves?.[i];
     if (prev) return makeLeaf(prev.id, runsEqual(slice, prev.runs) ? prev.version : prev.version + 1, slice, keys[i]!);
@@ -835,7 +817,7 @@ const tryFastSplice = (
   // their identity, only the split leaf + the new leaf(ves) change. Every further piece gets a
   // FRESH ChunkId from the store's monotonic counter, never reissued.
   if (atomCount(newTargetRuns) > LEAF_TARGET || !runsEqual(newTargetRuns, target.runs)) {
-    const replaced = buildLeafReplacement(target, newTargetRuns, counter, () => nextLeaf?.key, lastInserted(content));
+    const replaced = buildLeafReplacement(target, newTargetRuns, counter, () => nextLeaf?.key, { after, content });
     counter = replaced.counter;
     replacements.set(target.id, replaced.leaves);
   }
@@ -918,29 +900,27 @@ const tryFastSplice = (
 // path. The first piece keeps the leaf's order key; the further pieces take keys between it and
 // `nextKey()`, the key of the leaf's old successor (asked only on a split).
 //
-// Where in that gap: the next insert most likely lands where this one ended (`contentEnd`, the
-// last inserted position), and splits that piece again. When that is the first piece, the new
-// keys hug the successor and leave the room above the first piece's key; otherwise they step up
-// from the first piece's key and leave the room below the successor. Either way a run of inserts
-// at one spot grows a key by a digit about once every 60 splits.
+// Where in that gap the room goes (`spacedKeys`): after the piece the next insert most likely
+// splits. That is the piece holding this insert's anchor if the caret is held, and the piece
+// holding its last position if the caret advances. When they differ, the keys' ages decide: a
+// successor longer than the leaf's own key was made after it, by an earlier split here that kept
+// the room above this leaf's key, so the caret was held; otherwise it advanced.
 const buildLeafReplacement = (
   original: Leaf,
   newRuns: readonly Run[],
   counter: number,
   nextKey: () => string | undefined,
-  contentEnd: PositionId | undefined,
+  insert: { readonly after: InsertRef; readonly content: readonly Run[] } | undefined,
 ): { leaves: Leaf[]; counter: number } => {
   if (atomCount(newRuns) <= LEAF_TARGET) return { leaves: [makeLeaf(original.id, original.version + 1, newRuns, original.key)], counter };
   const pieces = splitBalanced(newRuns, LEAF_TARGET);
   const upper = nextKey();
-  const keys = [original.key];
-  if (contentEnd !== undefined && pieces[0]!.some((r) => runContains(r, contentEnd).found)) {
-    let above = upper;
-    for (let i = pieces.length - 1; i > 0; i--) keys[i] = above = keyBelow(original.key, above);
-  } else {
-    for (let i = 1; i < pieces.length; i++) keys[i] = keyBetween(keys[i - 1]!, upper);
-  }
-  const leaves = pieces.map((runs, i) => (i === 0 ? makeLeaf(original.id, original.version + 1, runs, original.key) : makeLeaf(`c${counter++}`, 0, runs, keys[i]!)));
+  const pieceOf = (id: InsertRef | undefined): number =>
+    id === undefined ? -1 : id === "doc-start" ? 0 : pieces.findIndex((p) => p.some((r) => runContains(r, id).found));
+  const anchor = pieceOf(insert?.after), end = pieceOf(insert && lastInserted(insert.content));
+  const held = upper !== undefined && upper.length > original.key.length;
+  const room = anchor < 0 ? (end < 0 ? pieces.length - 1 : end) : end < 0 || held ? anchor : end;
+  const keys = [original.key, ...spacedKeys(original.key, upper, pieces.length - 1, room)];  const leaves = pieces.map((runs, i) => (i === 0 ? makeLeaf(original.id, original.version + 1, runs, original.key) : makeLeaf(`c${counter++}`, 0, runs, keys[i]!)));
   return { leaves, counter };
 };
 
@@ -1022,7 +1002,7 @@ const tryFastRangeDelete = (
   const replaced: Located[] = []; // the located originals of `replacements`, for the bounds
   const replace = (at: Located, newRuns: readonly Run[]): void => {
     if (runsEqual(newRuns, at.leaf.runs)) return; // genuinely untouched (e.g. an already-tombstoned gap leaf) — share
-    const r = buildLeafReplacement(at.leaf, newRuns, counter, () => neighbour(at, 1)?.key, at.leaf === contentLeaf ? lastInserted(content) : undefined);
+    const r = buildLeafReplacement(at.leaf, newRuns, counter, () => neighbour(at, 1)?.key, at.leaf === contentLeaf ? { after, content } : undefined);
     counter = r.counter;
     replacements.set(at.leaf.id, r.leaves);
     replaced.push(at);
@@ -1236,7 +1216,8 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
 const builtOf = new WeakMap<RunStore, Built>();
 
 /** Test-only: checks every invariant of a sumTree store's tree and index, and throws naming the
- *  first one broken: keys strictly increase in document order, `lastKey` is the last child's key,
+ *  first one broken: keys strictly increase in document order and no two neighbours share a value
+ *  (equal but for trailing "0"s), `lastKey` is the last child's key,
  *  summaries are folds, no node has more than FANOUT children, every leaf is at the same depth,
  *  and the index maps every chunk id to its leaf. (Position ids are the differential harness's:
  *  it checks offsetOf and isDeleted for every id against the oracle.) Undefined for any other
@@ -1255,7 +1236,7 @@ export const debugCheckTree = (store: RunStore): { leaves: number; depth: number
       leaves++;
       maxKeyLength = Math.max(maxKeyLength, node.key.length);
       if (prevKey !== undefined && !(prevKey < node.key)) fail(`order key ${node.key} (chunk ${node.id}) does not follow ${prevKey}`);
-      if (node.key.endsWith("0")) fail(`order key ${node.key} ends in "0"`);
+      if (prevKey !== undefined && prevKey.replace(/0+$/, "") === node.key.replace(/0+$/, "")) fail(`order key ${node.key} has the value of ${prevKey}`);
       prevKey = node.key;
       if (!sameSummary(node.summary, foldRuns(node.runs))) fail(`chunk ${node.id}'s summary is not the fold of its runs`);
       if (built.idIndex.get(node.id) !== node) fail(`chunk ${node.id} is not indexed to its leaf`);

@@ -62,9 +62,9 @@ const SHAPES: Record<string, (d: Doc, mid: number) => () => unknown> = {
 // Order keys grow only when a split finds no room between two keys. Inserting at one spot splits
 // the same leaf again and again between the same two keys, the worst case for growth: with the
 // caret advancing (typing) the new text moves away from the leaf's start; with the caret held
-// (each insert lands before the last) it piles up against it. Measured 13 characters for both
-// (cold keys for 800 leaves are 3); 627 for the held caret when every split key stepped up from
-// the left key.
+// (each insert lands before the last) it piles up against it. Measured 4 characters for both
+// (cold keys for 800 leaves are 2); 13 when each split key stepped up from one key or down from the
+// other, and 627 for the held caret when every split key stepped up from the left key.
 const insertAtOneSpot = (chars: number, caretAdvances: boolean): number => {
   let d = buildAgedRecord(800);
   const at = agedRecordBlockOffset(400) + 30;
@@ -72,10 +72,10 @@ const insertAtOneSpot = (chars: number, caretAdvances: boolean): number => {
   return debugCheckTree(d.store)!.maxKeyLength;
 };
 
-test("20,000 inserts at one spot keep every order key at most 64 characters, caret advancing or held", () => {
+test("20,000 inserts at one spot keep every order key at most 4 characters, caret advancing or held", () => {
   const lengths = { advancing: insertAtOneSpot(20_000, true), held: insertAtOneSpot(20_000, false) };
-  expect(lengths.advancing, JSON.stringify(lengths)).toBeLessThanOrEqual(64);
-  expect(lengths.held, JSON.stringify(lengths)).toBeLessThanOrEqual(64);
+  expect(lengths.advancing, JSON.stringify(lengths)).toBeLessThanOrEqual(4);
+  expect(lengths.held, JSON.stringify(lengths)).toBeLessThanOrEqual(4);
 });
 
 // Inserts of many characters at one spot: each splits a leaf into two or three pieces, and where
@@ -95,9 +95,9 @@ const repeatedInserts = (count: number, length: number | (() => number), next: (
 };
 const HELD = agedRecordBlockOffset(400) + 30;
 
-// Measured on main, before keys were spaced: 2,002 for the held anchor and the prepends, 66 for
-// the appends, 69 for each-after-the-last, 1,002 alternating.
-test.fails("2,000 inserts of 100 characters at one spot keep every order key short, however the next insert lands", () => {
+// Measured 7 for the held anchor, the prepends and alternating, 3 for the appends, 6 for
+// each-after-the-last; before keys were spaced, 2,002, 2,002, 1,002, 66 and 69.
+test("2,000 inserts of 100 characters at one spot keep every order key short, however the next insert lands", () => {
   const lengths = {
     held: repeatedInserts(2_000, 100, () => HELD),
     prepend: repeatedInserts(2_000, 100, () => 0),
@@ -114,8 +114,8 @@ test.fails("2,000 inserts of 100 characters at one spot keep every order key sho
 });
 
 // One paste of many leaves: its pieces' keys are spaced in one gap, not stepped one from the next
-// (29 characters on main for 100,000 characters).
-test.fails("a paste of 100,000 characters keeps every order key short", () => {
+// (4 characters for 100,000 characters; 29 when stepped).
+test("a paste of 100,000 characters keeps every order key short", () => {
   expect(repeatedInserts(1, 100_000, () => HELD)).toBeLessThanOrEqual(8);
 });
 
