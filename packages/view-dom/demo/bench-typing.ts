@@ -1,5 +1,5 @@
 import { createEditor } from "../../editor/src/index.js";
-import { kit } from "../../kit/src/index.js";
+import { groupCss, kit } from "../../kit/src/index.js";
 import { table } from "@zettel/island-table";
 import { figure } from "@zettel/island-figure";
 import { benchDoc } from "./bench-typing-doc.js";
@@ -21,7 +21,7 @@ host.style.whiteSpace = "pre-wrap";
 const groups = Number(host.dataset["groups"] ?? "0");
 if (groups > 0) {
   const style = document.createElement("style");
-  style.textContent = "[data-z-group]:not([data-z-near]) { content-visibility: auto; contain-intrinsic-size: auto 3000px; }";
+  style.textContent = groupCss;
   document.head.append(style);
 }
 const editor = createEditor({ ...kit, views: [...kit.views, table, figure], doc: bench.doc, peer: "user", ...(groups > 0 ? { groups: { size: groups } } : {}) });
