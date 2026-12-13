@@ -34,11 +34,10 @@ export interface Transaction {
 
 export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 
-// NOT `t.ops.reduce(applyOp, doc)`: reduce calls its callback with (acc, value, index, array), so
-// a bare `applyOp` reference would receive the op's INDEX as its `onSkip` argument — 0 for the
-// first op (falsy, so the sink silently vanishes) and 1 for the second (not callable, so it
-// throws). An API whose misuse is indistinguishable from correct use is itself a member of the
-// family this parameter exists to end. Gated by ops.silence.test.ts's explicit-lambda test.
+// The ops go through `applyAll`, never `t.ops.reduce(applyOp, doc)`: reduce calls its callback with
+// (acc, value, index, array), so a bare `applyOp` would receive the op's INDEX as its `onSkip`
+// (0 for the first op, so the sink silently vanishes; 1 for the second, which throws). Gated by
+// ops.silence.test.ts's explicit-lambda test.
 export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
   // A clock that is not a non-negative safe integer reads as 0 (`validClock`): it is never stored
   // and never carried into the high-water mark.
@@ -135,8 +134,8 @@ export const invertWith = (
   const a = alloc ?? fallbackAlloc(t.meta.peer);
 
   // 1. Invert splices, reverse op order (marks contribute nothing here — they're base-diffed
-  // against `before`/`D` in step 3 below; an op of an unknown kind is skipped by the trial apply
-  // below, so it has nothing to invert).
+  // against `before`/`D` in step 3 below; an op of an unknown kind is not a splice, so it has
+  // nothing to invert).
   const spliceInvs: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
@@ -153,8 +152,8 @@ export const invertWith = (
   // from here would be a phantom event no user action caused, so no sink is threaded.
   const after = applyAll(before, t.ops, undefined, clock);
   // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
-  // Same reduce trap as `apply`'s (see the note above), and the same no-sink rationale as the
-  // `after` fold above: this is still `invert`'s internal hypothetical, not an applied transaction.
+  // The explicit lambda avoids the reduce trap described above `apply`, and no sink is threaded for
+  // the same reason as for `after`: this is still `invert`'s hypothetical, not an applied transaction.
   // GATED BY TYPECHECK, not by a unit test: reverting this to the bare `spliceInvs.reduce(applyOp,
   // after)` form does not fail any model test (spliceInvs's ops are always constructed against
   // islands/positions the walk already confirmed exist, so `skip(...)` is never reached here in
