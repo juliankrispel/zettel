@@ -1,4 +1,4 @@
-import { addMark, apply, doc, marker, text, tx, type Allocator, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, arrayStore, marker, text, type Allocator, type Doc, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { attrFits } from "@zettel/projection";
 import type { Block, Island, Mark, PasteCtx, View } from "./islands/island-view.js";
 
@@ -236,10 +236,10 @@ const pasteCtx = (alloc: Allocator, schema: Schema, reader: Reader): PasteCtx =>
     if (values.some((node) => reader.blockLevel(node))) nested.blocks(values);
     else nested.block(schema.textBlock, reader.inline(values));
     const { content, marks } = declared(nested, schema);
-    let result = doc(...content);
+    let result: Doc = { store: arrayStore(content), markOps: [] };
     if (marks.length > 0) {
       const ops = marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
-      result = apply(result, tx({ origin: "paste", peer: alloc.peer }, ...ops));
+      result = apply(result, { ops, meta: { origin: "paste", peer: alloc.peer } });
     }
     return result;
   },

@@ -1126,7 +1126,7 @@ export const mount = (
     // as ONE transaction at the loop's clock, so every probe step must resolve registers at that
     // same clock or a later root's lookups see a different document than the commit produces.
     const advanceProbe = (probe: Doc, ops: readonly Op[]): Doc => {
-      const txn = tx({ origin: "probe", peer: alloc.peer, clock: loop.nextClock() }, ...ops);
+      const txn = { ops, meta: { origin: "probe", peer: alloc.peer, clock: loop.nextClock() } };
       const next = apply(probe, txn);
       pendingHints.push(recordHint(probe, txn, next));
       return next;
@@ -1699,7 +1699,7 @@ export const mount = (
         const kept = edit.selection ?? pointsOf(before);
         const anchors = edit.selection === undefined ? anchorsOf(before) : undefined;
         const group = `group-${groupSeq++}`;
-        ctx.commit(tx({ origin: "user", peer: alloc.peer, undoGroup: group }, ...edit.ops), "edit");
+        ctx.commit({ ops: edit.ops, meta: { origin: "user", peer: alloc.peer, undoGroup: group } }, "edit");
         syncDom();
         const selAfter = clampSel(selOf(kept) ?? (anchors === undefined ? before : resolveAnchors(anchors, ctx.getDoc())));
         writeSelection(selAfter);
@@ -1785,7 +1785,7 @@ export const mount = (
       const beforeDoc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user" as const, peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, ...ops);
+      const txn = { ops, meta };
       ctx.commit(txn, "edit");
       syncDom();
       const afterDoc = ctx.getDoc();
@@ -1912,7 +1912,7 @@ export const mount = (
       const before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : resolveRange() ?? docEnd(doc);
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
-      const txn = tx(meta, ...ops);
+      const txn = { ops, meta };
       ctx.commit(txn, "dispatch");
       syncDom();
       // `opts.select` is the caller SAYING where the caret belongs, in post-commit
@@ -2441,8 +2441,7 @@ export const mount = (
           if (def.value === undefined && !pendingMarks.has(mark) && attributesAt(postInsert, lo)[mark] === true) ops.push(removeMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, undefined, schema));
         }
         if (ops.length > 0) {
-          const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
-          ctx.commit(mtx, "edit");
+          ctx.commit({ ops, meta }, "edit");
         }
         // Pending persists across the rest of this burst: the caret it expects moves to where THIS
         // insert left it, BEFORE writeCaret runs below -- see the ORDERING note on onSelectionChange.

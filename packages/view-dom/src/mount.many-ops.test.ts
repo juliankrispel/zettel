@@ -17,7 +17,7 @@ let root: HTMLElement | undefined;
 let handle: MountHandle | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; root?.remove(); });
 
-test.fails("an edit of 120,000 ops commits through the mount", () => {
+test("an edit of 120,000 ops commits through the mount", () => {
   const N = 120_000;
   const P = pid("p", 0);
   const runs: Run[] = [marker(P, "paragraph"), text(pid("p", 1), "a")];
@@ -34,7 +34,7 @@ test.fails("an edit of 120,000 ops commits through the mount", () => {
 }, 30_000);
 
 // A pasted figure whose caption holds 60,000 paragraphs: the caption slot is built from 120,000 runs.
-test.fails("a pasted figure's caption of 60,000 paragraphs is read into its slot", () => {
+test("a pasted figure's caption of 60,000 paragraphs is read into its slot", () => {
   const N = 60_000;
   const fig = document.createElement("figure");
   const img = document.createElement("img");
