@@ -1,0 +1,62 @@
+// @vitest-environment jsdom
+// A paste of many lines never reads a node's live child list (`childNodes` or `children`). In jsdom
+// a read caches that list on the node for good, and every later insert or removal under the node
+// rebuilds it: after one read of the root's `childNodes`, a paste of n lines costs O(n) per line.
+// Reconcile walks children with firstChild/nextSibling instead.
+import { test, expect, afterEach } from "vitest";
+import { marker, pid, sumTree, text, type Doc } from "@zettel/model";
+import { createEditor, type Editor } from "@zettel/editor";
+import { fromMarkdown, kit } from "./index.js";
+
+const N = 2_000;
+
+let editor: Editor | undefined;
+let root: HTMLElement | undefined;
+afterEach(() => { editor?.destroy(); editor = undefined; root?.remove(); });
+
+// Every read of either getter during `f`, by the first frame outside this file and jsdom.
+const childListReadsDuring = (f: () => void): string[] => {
+  const reads: string[] = [];
+  const spy = (proto: object, name: string): (() => void) => {
+    const original = Object.getOwnPropertyDescriptor(proto, name)!;
+    Object.defineProperty(proto, name, {
+      ...original,
+      get(this: Node) {
+        const at = (new Error().stack ?? "").split("\n").slice(2).find((l) => /packages\//.test(l) && !/node_modules|paste-live-child-lists/.test(l));
+        reads.push(`${name} ${at?.trim() ?? "?"}`);
+        return original.get!.call(this);
+      },
+    });
+    return () => Object.defineProperty(proto, name, original);
+  };
+  const restore = [spy(Node.prototype, "childNodes"), spy(Element.prototype, "children")];
+  try { f(); } finally { for (const r of restore) r(); }
+  return reads;
+};
+
+const pasteInto = (seed: Doc, caretType: string, source: string): { reads: string[]; blocks: number } => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  editor = createEditor({ ...kit, doc: seed }).mount(root);
+  const caret = [...seed.store.runs()].find((r) => r.kind === "marker" && r.markerType === caretType);
+  if (caret === undefined || caret.kind !== "marker") throw new Error(`no ${caretType} to put the caret in`);
+  editor.select({ anchor: { block: caret.id, offset: 1 } });
+  const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
+  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => (type === "text/plain" ? source : "") } });
+  const reads = childListReadsDuring(() => root!.dispatchEvent(event));
+  return { reads, blocks: root.querySelectorAll("[data-z]").length };
+};
+
+const lines = (shape: (i: number) => string): string => Array.from({ length: N }, (_, i) => shape(i)).join("\n");
+
+test.fails("a paste of 2,000 lines into a top-level paragraph reads no live child list", () => {
+  const { reads, blocks } = pasteInto({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] }, "paragraph", lines((i) => `line ${i}`));
+  expect(blocks).toBe(N);
+  expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
+});
+
+test.fails("a paste of 2,000 todo lines into a todo item reads no live child list", () => {
+  const { reads, blocks } = pasteInto(fromMarkdown("- [ ] a"), "list-item", lines((i) => `- [ ] line ${i}`));
+  expect(blocks).toBe(N + 1);
+  expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
+});
