@@ -9,7 +9,6 @@ import { addMark, project, projector } from "@zettel/test-islands/bound";
 import { stableStringify } from "./conformance.js";
 
 const N = 1_000;
-const BUDGET = 10 * N;
 
 const docOf = (runs: Run[], markOps: MarkOp[] = []): Doc => ({ store: sumTree(runs), markOps });
 const cut = (d: Doc, at: number, n: number): Doc => applyOp(d, spliceAt(d, at, n, undefined, undefined, undefined, pid("z", 1)));
@@ -26,7 +25,7 @@ const splicedDuring = <T>(f: () => T): [T, number] => {
   try { return [f(), moved]; } finally { Array.prototype.splice = original; }
 };
 
-test.fails("a cut of 1,000 marked blocks reads the collapsed marks from live chunks only", () => {
+test("a cut of 1,000 marked blocks reads the collapsed marks from live chunks only", () => {
   const runs: Run[] = [marker(pid("h", 0), "paragraph"), text(pid("h", 1), "h")];
   for (let i = 0; i < N; i++) runs.push(marker(pid("b", 2 * i), "paragraph"), text(pid("b", 2 * i + 1), "x"));
   const plain = docOf(runs);
@@ -44,7 +43,9 @@ test.fails("a cut of 1,000 marked blocks reads the collapsed marks from live chu
   const tree = p.project(after);
   const counted = reads;
   expect(stableStringify(tree)).toBe(stableStringify(project(after)));
-  expect(counted).toBeLessThanOrEqual(BUDGET);
+  // About n: the live chunk at the collapse point reads each mark once. Once per tombstone-only
+  // chunk was about 32n.
+  expect(counted).toBeLessThanOrEqual(3 * N);
 });
 
 test.fails("a list losing 2,000 children in one cut moves its key list's entries a linear number of times", () => {

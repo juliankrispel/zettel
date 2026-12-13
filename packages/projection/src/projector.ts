@@ -215,6 +215,9 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // Pinned by island-slot-reuse.test.ts.
 const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex, projectSlot: (d: Doc) => ProjTree, schema: Schema): SegItem[] => {
   const items: SegItem[] = [];
+  // A chunk with no live position holds only tombstones, which make no item. Its query would read
+  // every mark collapsed at its offset, and a range delete leaves every mark on it there.
+  if (chunkLo === chunkHi) return items;
   const t0Overlap = _t();
   const overlapping = idx.overlap(chunkLo, chunkHi);
   _acc("pass2_overlap", t0Overlap);
