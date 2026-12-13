@@ -88,6 +88,31 @@ test("a mark whose id the doc holds under another clock is the same mark", () =>
   expect(second.map((s) => s.code)).toEqual(["already-applied"]);
 });
 
+test("a mark op held twice in one transaction applies once, and the second is refused", () => {
+  const mark = addMark(base, 1, 6, "bold", pid("b", 10), true);
+  const other = addMark(base, 2, 4, "italic", pid("b", 11), true);
+  const skips: Skip[] = [];
+  const once = apply(base, t(mark, other));
+  expect(serialize(apply(base, t(mark, other, mark), (s) => skips.push(s)))).toBe(serialize(once));
+  expect(skips.map((s) => [s.code, s.detail])).toEqual([["already-applied", expect.stringContaining("b@10")]]);
+  // The same, with a splice between the two.
+  const typed = spliceAt(base, 3, 0, [text(pid("b", 20), "Z")]);
+  const across: Skip[] = [];
+  expect(serialize(apply(base, t(mark, typed, mark), (s) => across.push(s)))).toBe(serialize(apply(base, t(mark, typed))));
+  expect(across.map((s) => s.code)).toEqual(["already-applied"]);
+});
+
+test("in one run of mark ops, a mark the log holds is refused and the new ones beside it apply, in order", () => {
+  const held = addMark(base, 1, 6, "bold", pid("b", 10), true);
+  const logged = apply(base, t(held));
+  const before = addMark(base, 2, 4, "italic", pid("b", 11), true);
+  const after = addMark(base, 3, 5, "underline", pid("b", 12), true);
+  const skips: Skip[] = [];
+  const out = apply(logged, t(before, held, after), (s) => skips.push(s));
+  expect(skips.map((s) => [s.code, s.detail])).toEqual([["already-applied", expect.stringContaining("b@10")]]);
+  expect(out.markOps.map((m) => m.id.counter)).toEqual([10, 11, 12]);
+});
+
 test("partial overlap: an insert some of whose ids the doc holds is refused whole; its deletes still apply", () => {
   // The doc holds b@5 alone (inserted by another op); this insert brings b@3..b@7, b@5 among them.
   const holding = apply(base, t(spliceAt(base, 1, 0, [text(pid("b", 5), "Q")])));
