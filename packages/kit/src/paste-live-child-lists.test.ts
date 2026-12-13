@@ -49,13 +49,13 @@ const pasteInto = (seed: Doc, caretType: string, source: string): { reads: strin
 
 const lines = (shape: (i: number) => string): string => Array.from({ length: N }, (_, i) => shape(i)).join("\n");
 
-test.fails("a paste of 2,000 lines into a top-level paragraph reads no live child list", () => {
+test("a paste of 2,000 lines into a top-level paragraph reads no live child list", () => {
   const { reads, blocks } = pasteInto({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] }, "paragraph", lines((i) => `line ${i}`));
   expect(blocks).toBe(N);
   expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
 });
 
-test.fails("a paste of 2,000 todo lines into a todo item reads no live child list", () => {
+test("a paste of 2,000 todo lines into a todo item reads no live child list", () => {
   const { reads, blocks } = pasteInto(fromMarkdown("- [ ] a"), "list-item", lines((i) => `- [ ] line ${i}`));
   expect(blocks).toBe(N + 1);
   expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);

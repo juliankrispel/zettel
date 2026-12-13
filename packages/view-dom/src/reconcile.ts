@@ -28,7 +28,16 @@ interface Counters { touched: number; removed: number; gone: HTMLElement[] }
 // direct-child text nodes and creating a duplicate for every marked run.
 const collectInlineTextNodes = (node: Node, out: Text[]): void => {
   if (node.nodeType === Node.TEXT_NODE) out.push(node as Text);
-  else for (const child of Array.from(node.childNodes)) collectInlineTextNodes(child, out);
+  else for (const child of kidsOf(node)) collectInlineTextNodes(child, out);
+};
+
+// A node's children, walked, never read from `childNodes` or `children`: in jsdom that read caches a
+// live list on the node, and every later insert or removal under it rebuilds the whole list, so one
+// read of the root's children made a paste of n lines cost O(n) a line.
+const kidsOf = (node: Node): ChildNode[] => {
+  const out: ChildNode[] = [];
+  for (let c = node.firstChild; c !== null; c = c.nextSibling) out.push(c);
+  return out;
 };
 
 const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[]; islands: Map<string, HTMLElement> } => {
@@ -39,8 +48,8 @@ const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blo
   let br: HTMLBRElement | undefined;
   // The text host's own children, and the element's other children: the host's ancestors are passed through.
   const nodes = inlineHost === el
-    ? Array.from(el.childNodes)
-    : [...Array.from(el.childNodes).filter((node) => !node.contains(inlineHost)), ...Array.from(inlineHost.childNodes)];
+    ? kidsOf(el)
+    : [...kidsOf(el).filter((node) => !node.contains(inlineHost)), ...kidsOf(inlineHost)];
   for (const node of nodes) {
     // The view's own nodes are never read, moved or removed here.
     if (viewOwned.has(node)) continue;
@@ -161,7 +170,7 @@ const reconcileBlockInto = (
     // Now: skip real block children under the same predicate the cursor walk uses, and move a
     // node only when it is genuinely out of order. With captureInline placing inline content
     // through its own cursor this is usually a no-op pass, which is the point.
-    for (const node of Array.from(el.childNodes)) {
+    for (const node of kidsOf(el)) {
       const isBlockChild = node.nodeType === Node.ELEMENT_NODE
         && ((node as Element).hasAttribute("data-z") || (node as Element).hasAttribute("data-z-shadow"));
       if (isBlockChild) continue;
@@ -424,7 +433,7 @@ const drawAll = (root: HTMLElement, tree: ProjTree, prev: NodeMap | undefined, b
   const counters: Counters = { touched: 0, removed: 0, gone: [] };
   const placed: HTMLElement[] = [];
   const existing = partitionChildren(root).blockChildren;
-  if (groups) for (const g of root.children) if (isGroup(g)) for (const [key, el] of partitionChildren(g).blockChildren) existing.set(key, el);
+  if (groups) for (const g of kidsOf(root)) if (isGroup(g)) for (const [key, el] of partitionChildren(g).blockChildren) existing.set(key, el);
   reconcileChildren(root, tree.children, existing, offsetMap, prev, nodeMap, counters, byType, { after: null, end: null, base: 0, placed }, groups && groupSeq(root, groups.size));
   if (groups) tidy(root, null, null, groups);
   return { drawn: { children: tree.children, els: placed, offsetMap, nodeMap }, touched: counters.touched, removed: counters.removed };
