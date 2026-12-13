@@ -169,7 +169,8 @@ const fit = ({ content, marks }: { content: Run[]; marks: PasteMark[] }, at: num
   const gone = (mark: PasteMark): boolean => schema.isAttr(mark.type) &&
     (dropped.includes(mark.from) || (retyped.has(mark.from) && !(mark.type in schema.block(retyped.get(mark.from)!)!.attrs)));
   const fitted = marks.filter((mark) => !gone(mark)).map((mark) => ({ ...mark, from: shift(mark.from), to: shift(mark.to) }));
-  for (const b of made) for (const [type, value] of place.attrs) if (!marks.some((mark) => mark.from === b && mark.type === type)) fitted.push({ from: shift(b), to: shift(b) + 1, type, value });
+  const own = new Set(marks.map((mark) => `${mark.from} ${mark.type}`));
+  for (const b of made) for (const [type, value] of place.attrs) if (!own.has(`${b} ${type}`)) fitted.push({ from: shift(b), to: shift(b) + 1, type, value });
   return { content: out, marks: fitted };
 };
 

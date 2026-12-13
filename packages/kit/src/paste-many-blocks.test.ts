@@ -15,7 +15,7 @@ let handle: MountHandle | undefined;
 let root: HTMLElement | undefined;
 afterEach(() => { handle?.destroy(); handle = undefined; root?.remove(); });
 
-test.fails("a paste of 2,000 blocks beside a todo item reads its marks a linear number of times", () => {
+test("a paste of 2,000 blocks beside a todo item reads its marks a linear number of times", () => {
   let reads = 0;
   let landed = false;
   // N list items, each with one bold character: the marks carry no `checked`, so every block the
