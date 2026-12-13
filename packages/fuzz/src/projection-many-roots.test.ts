@@ -58,7 +58,7 @@ test("k roots pasted at the start, middle or end, then cut again in one splice",
 const N = 2_000;
 const BUDGET = 10 * N;
 
-test.fails("a paste of 2,000 top-level blocks reads O(n) positions in the incremental pass", () => {
+test("a paste of 2,000 top-level blocks reads O(n) positions in the incremental pass", () => {
   const p = projector();
   const d = docOf(blocks("b", 1, () => "paragraph"));
   p.project(d);
@@ -66,7 +66,7 @@ test.fails("a paste of 2,000 top-level blocks reads O(n) positions in the increm
   expect(p.project(pasted.doc).children).toHaveLength(N + 1);
 });
 
-test.fails("a cut of 2,000 top-level blocks reads O(n) positions in the incremental pass", () => {
+test("a cut of 2,000 top-level blocks reads O(n) positions in the incremental pass", () => {
   const p = projector();
   const d = docOf(blocks("b", 1, () => "paragraph"));
   p.project(d);
@@ -78,7 +78,7 @@ test.fails("a cut of 2,000 top-level blocks reads O(n) positions in the incremen
 
 // Two tombstoned markers revived together, one before and one after 200,000 top-level blocks: the
 // re-grouped span is the whole root list, more roots than a call can take as arguments.
-test.fails("a revival spanning 200,000 top-level blocks completes in one incremental pass", () => {
+test("a revival spanning 200,000 top-level blocks completes in one incremental pass", () => {
   const M = 200_000;
   const first = pid("d", 0), last = pid("d", 2);
   const runs: Run[] = [

@@ -838,7 +838,7 @@ export const projector = (schema: Schema): Projector => {
       // The index of the root child holding root block `k` (a dead marker can tie its successor).
       const locate = (k: string): number => {
         const o = posOf(idOf(k));
-        for (let i = Math.max(0, bound(o, false) - 1); i < bound(o, true); i++) if (holds(children[i]!, k)) return i;
+        for (let i = Math.max(0, bound(o, false) - 1), end = bound(o, true); i < end; i++) if (holds(children[i]!, k)) return i;
         throw new Error(`projector: root block ${k} is not in last pass's root list`);
       };
       // A root whose place or grouping may change: one that left or entered the root list, or a
@@ -852,24 +852,37 @@ export const projector = (schema: Schema): Projector => {
       for (const k of changes.predicted) if (blockCache.has(k) && correctedParent.get(k) === undefined) moving.add(k);
       if (moving.size > 0) {
         let first = children.length, last = -1;
+        // A root that leaves or is predicted is somewhere among the children tied at its position
+        // (removed roots all tie at their collapse point), so the span takes that whole range, read
+        // once per position, rather than finding each root by a scan of the range.
+        const spanned = new Set<number>();
         for (const k of moving) {
-          if (rootsIn.has(k)) { const i = bound(posOf(idOf(k)), false); first = Math.min(first, i - 1, i); last = Math.max(last, i - 1, i); }
-          else { const i = locate(k); first = Math.min(first, i); last = Math.max(last, i); }
+          const o = posOf(idOf(k));
+          if (rootsIn.has(k)) { const i = bound(o, false); first = Math.min(first, i - 1, i); last = Math.max(last, i - 1, i); }
+          else if (!spanned.has(o)) { spanned.add(o); first = Math.min(first, bound(o, false)); last = Math.max(last, bound(o, true) - 1); }
         }
         const lo = Math.max(0, first - 1), hi = Math.min(children.length - 1, last + 1);
         const old = children.slice(lo, hi + 1);
-        const keys = old.flatMap((c) => (c.kind === "block" ? [blockKey(c.id)] : c.children.map((m) => blockKey(m.id)))).filter((k) => !rootsOut.has(k));
-        for (const k of rootsIn) {
+        const kept = old.flatMap((c) => (c.kind === "block" ? [blockKey(c.id)] : c.children.map((m) => blockKey(m.id)))).filter((k) => !rootsOut.has(k));
+        // The entering roots in document order, merged into the kept ones (already in it).
+        const entering = [...rootsIn].map((k) => ({ k, o: posOf(idOf(k)) })).sort((a, b) => a.o - b.o);
+        const keys: string[] = [];
+        let e = 0;
+        for (const k of kept) {
           const o = posOf(idOf(k));
-          let i = 0;
-          while (i < keys.length && posOf(idOf(keys[i]!)) < o) i++;
-          keys.splice(i, 0, k);
+          while (e < entering.length && entering[e]!.o <= o) keys.push(entering[e++]!.k);
+          keys.push(k);
         }
+        while (e < entering.length) keys.push(entering[e++]!.k);
         for (const k of keys) regrouped.add(k);
         // A shadow that comes out with the same members as one it replaces is that shadow.
-        const made = enclose(keys).map((c) => (c.kind === "block" ? c
-          : old.find((o) => o.kind === "shadow" && o.blockType === c.blockType && o.children.length === c.children.length && o.children.every((m, i) => m === c.children[i])) ?? c));
-        children.splice(lo, hi - lo + 1, ...made);
+        const shadows = new Map<BlockNode, ChildNode>();
+        for (const o of old) if (o.kind === "shadow") shadows.set(o.children[0]!, o);
+        const made = enclose(keys).map((c) => {
+          const o = c.kind === "block" ? undefined : shadows.get(c.children[0]!);
+          return o !== undefined && o.blockType === c.blockType && o.children.length === c.children.length && o.children.every((m, i) => m === c.children[i]) ? o : c;
+        });
+        children = children.slice(0, lo).concat(made, children.slice(hi + 1));
       }
       for (const k of dirtySet) {
         if (regrouped.has(k) || correctedParent.get(k) !== undefined) continue;
