@@ -613,14 +613,27 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
   const total = atomCount(runs);
   const numPieces = Math.ceil(total / target); // >= 2, since callers only invoke this when total > target
   const pieceSize = Math.ceil(total / numPieces);
+  // One pass, cutting as splitAtomsAt cuts, without re-slicing the rest for each piece: a paste over
+  // many leaves copied the runs after each cut once per piece.
   const pieces: Run[][] = [];
-  let rest: readonly Run[] = runs;
-  for (let i = 0; i < numPieces - 1; i++) {
-    const [left, right] = splitAtomsAt(rest, pieceSize);
-    pieces.push(left);
-    rest = right;
+  let piece: Run[] = [];
+  let room = pieceSize;
+  for (let r of runs) {
+    while (runLength(r) > room && pieces.length < numPieces - 1) {
+      if (room > 0) {
+        if (r.kind !== "text") throw new Error("splitBalanced: cannot split a non-text run mid-atom"); // unreachable: non-text runs are 1 atom
+        piece.push({ ...r, text: r.text.slice(0, room) });
+        r = { ...r, startId: pid(r.startId.peer, r.startId.counter + room), text: r.text.slice(room) };
+      }
+      pieces.push(piece);
+      piece = [];
+      room = pieceSize;
+    }
+    piece.push(r);
+    room -= runLength(r);
   }
-  pieces.push(rest.slice());
+  pieces.push(piece);
+  while (pieces.length < numPieces) pieces.push([]);
   return pieces;
 };
 

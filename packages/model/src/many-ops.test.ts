@@ -29,19 +29,21 @@ test("applying 5,000 mark ops reads each logged mark's id a linear number of tim
   expect(reads).toBeLessThanOrEqual(10 * N);
 });
 
-// The elements every `Array.prototype.slice` call during `f` copied.
+// The runs every `Array.prototype.slice` call during `f` copied: slices of run lists only, not of
+// the id index's branches, which copy a constant number of entries per id written.
+const RUN_KINDS = new Set(["text", "marker", "island", "inline-object"]);
 const slicedDuring = <T>(f: () => T): [T, number] => {
   const original = Array.prototype.slice;
   let copied = 0;
   Array.prototype.slice = function (this: unknown[], start?: number, end?: number): unknown[] {
     const out = original.call(this, start, end);
-    copied += out.length;
+    if (RUN_KINDS.has((out[0] as { kind?: string } | undefined)?.kind ?? "")) copied += out.length;
     return out;
   };
   try { return [f(), copied]; } finally { Array.prototype.slice = original; }
 };
 
-test.fails("a paste of 64,000 runs, about 1,000 leaves, copies a linear number of runs", () => {
+test("a paste of 64,000 runs, about 1,000 leaves, copies a linear number of runs", () => {
   const N = 64_000;
   const base: Doc = { store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab")]), markOps: [] };
   // One-character runs of two peers, alternating, so no two merge.
