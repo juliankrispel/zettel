@@ -271,13 +271,14 @@ export const spliceRunsWith = (
       contentAtoms.push(r.kind !== "text" && r.livenessId !== undefined ? { ...atom, livenessId: withClock(r.livenessId, r.livenessId.clock) } : atom);
     }
 
-  if (after === "doc-start") out.push(...contentAtoms);
+  // A loop, not a spread: a spread passes each atom as an argument, and a paste can outnumber the limit.
+  if (after === "doc-start") for (const c of contentAtoms) out.push(c);
   for (const a of atoms) {
     out.push(a);
     // Defensive: if `after` were a foreign id (not present in these runs), the
     // insert simply wouldn't be emitted. Unreachable for well-formed ops, since
     // tombstones guarantee any id that was ever present is still present.
-    if (after !== "doc-start" && pidEquals(a.id, after)) out.push(...contentAtoms);
+    if (after !== "doc-start" && pidEquals(a.id, after)) for (const c of contentAtoms) out.push(c);
   }
 
   return recompress(out);

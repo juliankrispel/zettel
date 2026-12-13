@@ -171,22 +171,24 @@ const idsInRun = (r: Run): PositionId[] => {
   if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.peer, r.startId.counter + i));
   const ids: PositionId[] = [r.id];
   if (r.kind === "island") {
-    ids.push(...propsIds(r.props));
+    for (const id of propsIds(r.props)) ids.push(id);
     for (const slotDoc of Object.values(r.slots)) {
-      for (const slotRun of slotDoc.store.runs()) ids.push(...idsInRun(slotRun));
+      for (const slotRun of slotDoc.store.runs()) for (const id of idsInRun(slotRun)) ids.push(id);
       for (const markOp of slotDoc.markOps) ids.push(markOp.id);
     }
   }
   return ids;
 };
 
+// Loops, not spreads, here and in idsInRun: a spread passes each id as an argument, and one op can
+// carry a paste's worth of them, more than the engine's argument limit.
 const idsInOp = (op: Op): PositionId[] => {
   const ids: PositionId[] = [];
   if (op.op === "splice") {
-    ids.push(...op.deleteIds);
-    if (op.reviveIds) ids.push(...op.reviveIds);
+    for (const id of op.deleteIds) ids.push(id);
+    for (const id of op.reviveIds ?? []) ids.push(id);
     if (op.livenessId) ids.push(op.livenessId);
-    if (op.insert) for (const r of op.insert.content) ids.push(...idsInRun(r));
+    if (op.insert) for (const r of op.insert.content) for (const id of idsInRun(r)) ids.push(id);
   } else if (op.op === "mark") {
     ids.push(op.markOp.id);
   } else {

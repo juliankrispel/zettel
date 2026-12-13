@@ -52,20 +52,20 @@ const deleteAll = (): void => {
   fire("deleteContentBackward");
 };
 
-test.fails("a paste of a million characters lands whole", () => {
+test("a paste of a million characters lands whole", () => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")));
   probe(handle).debugWriteSelection({ lo: 2, hi: 2 });
   fire("insertFromPaste", BIG);
   expectText(" a", N);
 }, SLOW);
 
-test.fails("deleting a million characters leaves the block empty", () => {
+test("deleting a million characters leaves the block empty", () => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), BIG)));
   deleteAll();
   expectText(" ", 0);
 }, SLOW);
 
-test.fails("undoing the deletion of a million characters brings them back", () => {
+test("undoing the deletion of a million characters brings them back", () => {
   handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), BIG)));
   deleteAll();
   expectText(" ", 0);
