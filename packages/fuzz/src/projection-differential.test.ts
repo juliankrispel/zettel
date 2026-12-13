@@ -38,7 +38,12 @@ type OpSpec =
   | { readonly kind: "join"; readonly markerIdx: number }
   // The first and last tombstone revived together: far apart, they decline sumTree's fast paths,
   // and its rebuild-first repack can retire chunk ids.
-  | { readonly kind: "scatterRevive" };
+  | { readonly kind: "scatterRevive" }
+  // Many roots in one pass: k blocks (a marker of each type with no parent and one character)
+  // spliced in at `at`, so all of them enter the root list; and the range from one live marker up
+  // to the `count`-th marker after it cut, so all of those leave it, tied at one collapse point.
+  | { readonly kind: "paste"; readonly at: number; readonly types: readonly ("paragraph" | "list-item")[] }
+  | { readonly kind: "cut"; readonly markerIdx: number; readonly count: number };
 
 const isLiveMarker = (r: Run): r is MarkerRun => r.kind === "marker" && !r.deleted;
 const mod = (n: number, m: number): number => ((n % m) + m) % m; // always in [0, m)
@@ -65,6 +70,10 @@ const specToConcreteOp = (planDoc: Doc, spec: OpSpec, opIndex: number): Op => {
       : hostRun?.kind === "marker" ? hostRun.parent : undefined;
     return spliceAt(planDoc, at, 0, [marker(pid(`op${opIndex}`, 1_000_000 + opIndex * 1_000), spec.blockType, undefined, parent)]);
   }
+  if (spec.kind === "paste") {
+    const c = 1_000_000 + opIndex * 1_000;
+    return spliceAt(planDoc, mod(spec.at, n + 1), 0, spec.types.flatMap((t, j) => [marker(pid(`op${opIndex}`, c + 2 * j), t), text(pid(`op${opIndex}`, c + 2 * j + 1), "p")]));
+  }
   const markId = pid(`op${opIndex}`, 0); // unique per step: one mark op per spec
 
   if (spec.kind === "addMark" || spec.kind === "removeMark") {
@@ -82,6 +91,11 @@ const specToConcreteOp = (planDoc: Doc, spec: OpSpec, opIndex: number): Op => {
   if (markerIds.length === 0) return spliceAt(planDoc, 0, 0, [marker(pid(`op${opIndex}`, 1_000_000 + opIndex * 1_000), "paragraph")]); // ranks with specToOp's inserts
   const mid = markerIds[mod(spec.markerIdx, markerIds.length)]!;
   if (spec.kind === "join") return spliceAt(planDoc, offsetOf(planDoc, mid)!, 1, undefined, undefined, undefined, pid(`del${opIndex}`, 0));
+  if (spec.kind === "cut") {
+    const from = offsetOf(planDoc, mid)!;
+    const end = markerIds[mod(spec.markerIdx, markerIds.length) + spec.count];
+    return spliceAt(planDoc, from, (end === undefined ? n : offsetOf(planDoc, end)!) - from, undefined, undefined, undefined, pid(`del${opIndex}`, 0));
+  }
   if (spec.kind === "turnInto") return turnInto(planDoc, mid, spec.blockType, markId);
   const parent = spec.parentIdx < 0 ? "root" : markerIds[mod(spec.parentIdx, markerIds.length)]!;
   return indent(planDoc, mid, parent, markId);
@@ -129,6 +143,16 @@ const arbOpSpec = (maxOffset: number, maxSpan: number, maxDel: number, maxIns: n
       markerIdx: fc.integer({ min: 0, max: 64 }),
     }),
     fc.record({ kind: fc.constant("scatterRevive" as const) }),
+    fc.record({
+      kind: fc.constant("paste" as const),
+      at: fc.integer({ min: 0, max: maxOffset }),
+      types: fc.array(fc.constantFrom("paragraph" as const, "list-item" as const), { minLength: 2, maxLength: 6 }),
+    }),
+    fc.record({
+      kind: fc.constant("cut" as const),
+      markerIdx: fc.integer({ min: 0, max: 64 }),
+      count: fc.integer({ min: 2, max: 6 }),
+    }),
   );
 
 // Small base: alternating paragraph markers and short text runs, ids from peer
