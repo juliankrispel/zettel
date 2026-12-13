@@ -8,7 +8,7 @@ import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { viewOwned, zid, inlineObjectElements, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { viewOwned, zid, inlineObjectElements, kidsOf, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { keyOf, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type PasteHandler, type Point, type EditorSelection } from "./commands.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -986,7 +986,7 @@ export const mount = (
         range.startContainer !== range.endContainer ||
         range.endOffset !== range.startOffset + 1
       ) return null;
-      const node = range.startContainer.childNodes[range.startOffset];
+      const node = kidsOf(range.startContainer)[range.startOffset];
       return node instanceof HTMLElement && node.hasAttribute("data-z-island") ? node : null;
     };
 
@@ -2509,7 +2509,7 @@ export const mount = (
         if (viewOwned.has(node) || (node !== el && node instanceof HTMLElement && map.blocks.has(node))) return; // a view's own node, or a nested child block
         if ((node instanceof HTMLElement && node.hasAttribute("data-z-island")) || inlineObjectElements.has(node)) { out.push(node); return; } // opaque leaf
         if (node.nodeType === Node.TEXT_NODE) { out.push(node); return; }
-        for (const child of Array.from(node.childNodes)) walk(child);
+        for (const child of kidsOf(node)) walk(child);
       };
       walk(el);
       return out;

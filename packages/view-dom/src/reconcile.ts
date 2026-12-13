@@ -1,7 +1,7 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { View } from "./islands/island-view.js";
 import { childSeq, groupSeq, isBlock, isGroup, tidy, type GroupPass, type Seq } from "./groups.js";
-import { blockElement, captureInline, dropEntry, drawnFrom, hostOf, inlineObjectElements, newOffsetMap, renderBlock, setBlockIdentity, setEntry, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
+import { blockElement, captureInline, dropEntry, drawnFrom, hostOf, inlineObjectElements, kidsOf, newOffsetMap, renderBlock, setBlockIdentity, setEntry, shadowKey, viewOwned, viewsByType, zid, type OffsetMap, type OffsetMapEntry, type ViewsByType } from "./render.js";
 
 // Node map: BlockNode (the projector's own object identity) -> the element + offset entry it
 // produced, for the blocks drawn now and no others. `reconcile` builds a fresh one every call;
@@ -29,15 +29,6 @@ interface Counters { touched: number; removed: number; gone: HTMLElement[] }
 const collectInlineTextNodes = (node: Node, out: Text[]): void => {
   if (node.nodeType === Node.TEXT_NODE) out.push(node as Text);
   else for (const child of kidsOf(node)) collectInlineTextNodes(child, out);
-};
-
-// A node's children, walked, never read from `childNodes` or `children`: in jsdom that read caches a
-// live list on the node, and every later insert or removal under it rebuilds the whole list, so one
-// read of the root's children made a paste of n lines cost O(n) a line.
-const kidsOf = (node: Node): ChildNode[] => {
-  const out: ChildNode[] = [];
-  for (let c = node.firstChild; c !== null; c = c.nextSibling) out.push(c);
-  return out;
 };
 
 const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[]; islands: Map<string, HTMLElement> } => {

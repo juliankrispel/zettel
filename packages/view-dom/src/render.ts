@@ -70,6 +70,16 @@ const textHosts = new WeakMap<HTMLElement, HTMLElement>();
 const namedHosts = new WeakSet<HTMLElement>();
 export const viewOwned = new WeakSet<Node>();
 export const hostOf = (el: HTMLElement): HTMLElement => textHosts.get(el) ?? el;
+
+// A node's children, walked, never read from `childNodes` or `children`: in jsdom that read caches a
+// live list on the node, and every later insert or removal under it rebuilds the whole list, so one
+// read of the root's or a long list's children made a paste of n lines into it cost O(n) a line.
+// The DOM's `ChildNode`: the bare name in this file is `@zettel/projection`'s.
+export const kidsOf = (node: Node): globalThis.ChildNode[] => {
+  const out: globalThis.ChildNode[] = [];
+  for (let c = node.firstChild; c !== null; c = c.nextSibling) out.push(c);
+  return out;
+};
 const keyOf = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): string =>
   blockType + canonicalJson(fitting(attrs ?? {}, byType.blocks.get(blockType)?.definition.attrs ?? {}));
 export const drawnFrom = (el: HTMLElement, blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): boolean =>

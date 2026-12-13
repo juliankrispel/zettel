@@ -55,6 +55,23 @@ test("a paste of 2,000 lines into a top-level paragraph reads no live child list
   expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
 });
 
+test("a caret the browser puts between the items of a 2,000-item list is read without its live child list", () => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  editor = createEditor({ ...kit, doc: fromMarkdown(lines((i) => `- line ${i}`)) }).mount(root);
+  const list = [...root.querySelectorAll<HTMLElement>("[data-z]")].find((el) => el.querySelectorAll("[data-z]").length === N);
+  if (list === undefined) throw new Error("no list element holding every item");
+  const at = { node: list, offset: N / 2 };
+  let s: NonNullable<Editor["state"]>["selection"] | undefined;
+  const reads = childListReadsDuring(() => {
+    window.getSelection()!.collapse(at.node, at.offset);
+    document.dispatchEvent(new Event("selectionchange"));
+    s = editor!.state?.selection;
+  });
+  expect(s?.kind === "cursor" ? [s.block.text, s.offset] : s).toEqual([`line ${N / 2}`, 0]);
+  expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
+});
+
 test("a paste of 2,000 todo lines into a todo item reads no live child list", () => {
   const { reads, blocks } = pasteInto(fromMarkdown("- [ ] a"), "list-item", lines((i) => `- [ ] line ${i}`));
   expect(blocks).toBe(N + 1);

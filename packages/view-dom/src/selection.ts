@@ -1,11 +1,14 @@
 import { offsetOf } from "@zettel/model";
 import type { Doc, PositionId } from "@zettel/model";
-import { hostOf, viewOwned, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { hostOf, kidsOf, viewOwned, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 type BlockEntry = OffsetMapEntry;
 
 // The caret filler render placed in a block's text host: its <br>, after any of the view's own nodes.
-const fillerOf = (el: HTMLElement): Element | undefined => [...hostOf(el).children].find((c) => c.tagName === "BR" && !viewOwned.has(c));
+// Children are walked with `kidsOf` throughout: a block can be a list of thousands of items.
+const fillerOf = (el: HTMLElement): ChildNode | undefined => kidsOf(hostOf(el)).find((c) => c.nodeName === "BR" && !viewOwned.has(c));
+// The block elements among `el`'s children.
+const childBlocksOf = (map: OffsetMap, el: HTMLElement): HTMLElement[] => kidsOf(el).filter((c): c is HTMLElement => c instanceof HTMLElement && map.blocks.has(c));
 
 // A block's marker occupies exactly one live position; its own content
 // (and, for a container, its first child block) starts immediately after.
@@ -84,16 +87,16 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     // to that child's own entry (see findBlock's identity short-circuit
     // above) -- bottoming out at a leaf (no child blocks) via the own-inline
     // -sum path below.
-    const childBlocks = Array.from(el.children).filter((c) => map.blocks.has(c as HTMLElement)) as HTMLElement[];
+    const childBlocks = childBlocksOf(map, el);
     // An empty block can also own child blocks. Its <br> filler is the block's own editable
     // line, so a caret before/after that filler (or the view's nodes before it) belongs to this
     // block, not to the first child.
     const br = fillerOf(el);
-    if (entry.inlines.length === 0 && br?.parentNode === el && domOffset <= [...el.childNodes].indexOf(br) + 1) return start;
+    if (entry.inlines.length === 0 && br?.parentNode === el && domOffset <= kidsOf(el).indexOf(br) + 1) return start;
     if (childBlocks.length > 0 && entry.inlines.length === 0) {
       if (domOffset < childBlocks.length) return domPointToOffset(doc, map, childBlocks[domOffset]!, 0);
       const last = childBlocks[childBlocks.length - 1]!;
-      return domPointToOffset(doc, map, last, last.childNodes.length);
+      return domPointToOffset(doc, map, last, kidsOf(last).length);
     }
     // COMBINED-CONTENT (own inlines AND child blocks): degrade to the
     // block's own content-start rather than mis-splitting domOffset between
@@ -103,7 +106,7 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     if (childBlocks.length > 0 && entry.inlines.length > 0) return start;
     // OWN content (leaf, or domOffset within this block's own inlines): sum inline lengths.
     let acc = start;
-    const own = Array.from(el.childNodes).slice(0, domOffset).filter((n) => !viewOwned.has(n)).length;
+    const own = kidsOf(el).slice(0, domOffset).filter((n) => !viewOwned.has(n)).length;
     for (let i = 0; i < own && i < entry.inlines.length; i++) acc += entry.inlines[i]!.len;
     return acc;
   }
@@ -185,7 +188,7 @@ const pointIn = (doc: Doc, map: OffsetMap, el: HTMLElement, entry: BlockEntry, o
         (inl.node.hasAttribute("data-z-island") || inl.node.getAttribute("contenteditable") === "false") &&
         inl.node.parentNode === el
       ) {
-        const childIndex = Array.from(el.childNodes).indexOf(inl.node);
+        const childIndex = kidsOf(el).indexOf(inl.node);
         if (childIndex !== -1) return { node: el, offset: childIndex + (rem === inl.len ? 1 : 0) };
       }
       return { node: inl.node, offset: rem };
@@ -206,7 +209,7 @@ const pointIn = (doc: Doc, map: OffsetMap, el: HTMLElement, entry: BlockEntry, o
   // on its text node (a bare container element is a poor endpoint).
   let cur: HTMLElement = el;
   for (;;) {
-    const firstChild = Array.from(cur.children).find((c) => map.blocks.has(c as HTMLElement)) as HTMLElement | undefined;
+    const firstChild = childBlocksOf(map, cur)[0];
     if (!firstChild) break;
     cur = firstChild;
   }
