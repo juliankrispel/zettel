@@ -48,7 +48,7 @@ test("a cut of 1,000 marked blocks reads the collapsed marks from live chunks on
   expect(counted).toBeLessThanOrEqual(3 * N);
 });
 
-test.fails("a list losing 2,000 children in one cut moves its key list's entries a linear number of times", () => {
+test("a list losing 2,000 children in one cut moves its key list's entries a linear number of times", () => {
   const M = 2 * N;
   const list = pid("l", 0);
   const runs: Run[] = [marker(list, "list")];

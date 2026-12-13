@@ -746,24 +746,49 @@ export const projector = (schema: Schema): Projector => {
       // parent a block leaves is seeded below; the one it enters needs no seed, as the walk up
       // from a dirty block reaches it: an entering block is dirty itself, or its raw parent is
       // (that parent changed type or came back, which is the only way an unchanged block moves).
+      // The keys leaving and entering each parent's list are gathered, and each list is changed once:
+      // a splice per key shifted the list each time, so a list losing k children cost k lists. All
+      // leaves come before all entries, which leaves each list in document order as before.
+      const leaving = new Map<string, Set<string>>();
+      const entering = new Map<string, string[]>();
       const leave = (k: string, cp: PositionId | undefined): void => {
         if (cp === undefined) { rootsOut.add(k); return; }
-        const list = childrenOfKeys.get(blockKey(cp));
-        if (list) removeKey(list, k);
-        seeds.add(blockKey(cp));
+        const pk = blockKey(cp);
+        (leaving.get(pk) ?? leaving.set(pk, new Set()).get(pk)!).add(k);
+        seeds.add(pk);
       };
       const enter = (k: string): void => {
         const cp = correctedParent.get(k);
         if (cp === undefined) { rootsIn.add(k); return; }
         const pk = blockKey(cp);
-        const list = childrenOfKeys.get(pk) ?? [];
-        list.splice(lowerBoundKeys(list, posOf(idOf(k))), 0, k);
-        childrenOfKeys.set(pk, list);
+        (entering.get(pk) ?? entering.set(pk, []).get(pk)!).push(k);
       };
       for (const [k, cp] of changes.gone) leave(k, cp);
+      for (const [k, cp] of changes.moved) leave(k, cp);
+      for (const [pk, ks] of leaving) {
+        const list = childrenOfKeys.get(pk);
+        if (!list) continue;
+        if (ks.size === 1) { for (const k of ks) removeKey(list, k); continue; }
+        const kept = list.filter((k) => !ks.has(k));
+        if (kept.length !== list.length - ks.size) throw new Error("projector: a block is not among its parent's children");
+        childrenOfKeys.set(pk, kept);
+      }
       for (const k of changes.gone.keys()) { childrenOfKeys.delete(k); nodeCache.delete(k); }
-      for (const [k, cp] of changes.moved) { leave(k, cp); enter(k); }
+      for (const k of changes.moved.keys()) enter(k);
       for (const k of changes.added) enter(k);
+      for (const [pk, ks] of entering) {
+        const list = childrenOfKeys.get(pk) ?? [];
+        childrenOfKeys.set(pk, list);
+        if (ks.length === 1) { list.splice(lowerBoundKeys(list, posOf(idOf(ks[0]!))), 0, ks[0]!); continue; }
+        // Each key's place in the list as it was; keys sharing a place go in document order.
+        const placed = ks.map((k) => { const o = posOf(idOf(k)); return { k, o, at: lowerBoundKeys(list, o) }; }).sort((a, b) => a.at - b.at || a.o - b.o);
+        const next: string[] = [];
+        for (let i = 0, p = 0; i <= list.length; i++) {
+          while (p < placed.length && placed[p]!.at === i) next.push(placed[p++]!.k);
+          if (i < list.length) next.push(list[i]!);
+        }
+        childrenOfKeys.set(pk, next);
+      }
     }
     // Dirty propagation (patch mode only; in the full rebuild the skip is disabled so this is
     // unused). For each seed, walk up the corrected-parent chain adding each ancestor, stopping at
