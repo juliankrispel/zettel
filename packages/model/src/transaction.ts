@@ -128,9 +128,6 @@ export const invertWith = (
   // the same clock, where the allocator's fresh counters settle the tie against `t`'s stamps;
   // undo/redo then restamp the inverse with a fresh clock before applying it.
   const clock = validClock(t.meta.clock);
-  // `invert` computes a HYPOTHETICAL inverse; it does not apply to the document. A skip reported
-  // from here would be a phantom event no user action caused, so no sink is threaded.
-  const after = applyAll(before, t.ops, undefined, clock);
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
   // t.meta.peer — true for local undo, but the real entry point (history.ts undo/redo)
@@ -138,8 +135,8 @@ export const invertWith = (
   const a = alloc ?? fallbackAlloc(t.meta.peer);
 
   // 1. Invert splices, reverse op order (marks contribute nothing here — they're base-diffed
-  // against `before`/`D` in step 3 below; an op of an unknown kind was skipped by the trial apply
-  // above, so it has nothing to invert).
+  // against `before`/`D` in step 3 below; an op of an unknown kind is skipped by the trial apply
+  // below, so it has nothing to invert).
   const spliceInvs: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
@@ -148,6 +145,13 @@ export const invertWith = (
     const invS = invertSplice(op, a);
     spliceInvs.push(path ? { ...invS, path } : invS);
   }
+  const meta = { ...t.meta, origin: `invert(${t.meta.origin})` };
+  // With no mark op there is no mark to diff (diffMarks skips a group with no mark op), so the
+  // trial applies below, two passes over the document, would find nothing.
+  if (!t.ops.some((op) => op.op === "mark")) return { ops: spliceInvs, meta };
+  // `invert` computes a HYPOTHETICAL inverse; it does not apply to the document. A skip reported
+  // from here would be a phantom event no user action caused, so no sink is threaded.
+  const after = applyAll(before, t.ops, undefined, clock);
   // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
   // Same reduce trap as `apply`'s (see the note above), and the same no-sink rationale as the
   // `after` fold above: this is still `invert`'s internal hypothetical, not an applied transaction.
@@ -160,7 +164,7 @@ export const invertWith = (
   // 3. Base-diff marks (domain-restricted in production, full-walk as the oracle).
   const markInvs = diffMarks(before, D, t.ops, a, mode, schema);
 
-  return { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };
+  return { ops: [...spliceInvs, ...markInvs], meta };
 };
 
 export const invert = (t: Transaction, before: Doc, alloc: Allocator | undefined, schema: Schema): Transaction =>

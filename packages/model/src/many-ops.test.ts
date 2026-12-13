@@ -61,7 +61,7 @@ const counting = (d: Doc): { readonly doc: Doc; readonly calls: () => number } =
   return { doc: { ...d, store: wrap(d.store) }, calls: () => calls };
 };
 
-test.fails("inverting a transaction with no mark op applies no splice", () => {
+test("inverting a transaction with no mark op applies no splice", () => {
   const base: Doc = { store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello world")]), markOps: [] };
   const withBold = apply(base, tx({ origin: "test", peer: "b" }, addMark(base, 1, 6, "bold", pid("b", 0), true)));
   const t = tx({ origin: "test", peer: "b", clock: 3 },
