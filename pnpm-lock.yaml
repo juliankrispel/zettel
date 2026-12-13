@@ -38,15 +38,6 @@ importers:
 
   packages/editor:
     dependencies:
-      '@zettel/island-figure':
-        specifier: workspace:*
-        version: link:../island-figure
-      '@zettel/island-table':
-        specifier: workspace:*
-        version: link:../island-table
-      '@zettel/markdown':
-        specifier: workspace:*
-        version: link:../markdown
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
@@ -57,6 +48,18 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
     devDependencies:
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@zettel/review':
+        specifier: workspace:*
+        version: link:../review
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
@@ -67,6 +70,12 @@ importers:
         specifier: workspace:*
         version: link:../model
     devDependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
@@ -86,6 +95,9 @@ importers:
         specifier: 4.9.0
         version: 4.9.0
     devDependencies:
+      '@zettel/review':
+        specifier: workspace:*
+        version: link:../review
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
@@ -98,6 +110,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../projection
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../view-dom
@@ -117,17 +132,18 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
 
-  packages/kitchen-sink:
+  packages/kit:
     dependencies:
       '@zettel/editor':
         specifier: workspace:*
         version: link:../editor
-      '@zettel/outsider-probe':
-        specifier: workspace:*
-        version: link:../outsider-probe
-
-  packages/markdown:
     devDependencies:
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
@@ -137,9 +153,39 @@ importers:
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../view-dom
+
+  packages/kitchen-sink:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@zettel/outsider-probe':
+        specifier: workspace:*
+        version: link:../outsider-probe
+      '@zettel/sync':
+        specifier: workspace:*
+        version: link:../sync
 
   packages/model:
     devDependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
@@ -149,6 +195,12 @@ importers:
       '@zettel/editor':
         specifier: workspace:*
         version: link:../editor
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@zettel/sync':
+        specifier: workspace:*
+        version: link:../sync
 
   packages/projection:
     dependencies:
@@ -156,12 +208,47 @@ importers:
         specifier: workspace:*
         version: link:../model
     devDependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
 
+  packages/review:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+    devDependencies:
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+
+  packages/sync:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
+    devDependencies:
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/test-islands:
     devDependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
       '@zettel/editor-core':
         specifier: workspace:*
         version: link:../editor-core
@@ -171,9 +258,9 @@ importers:
       '@zettel/island-table':
         specifier: workspace:*
         version: link:../island-table
-      '@zettel/markdown':
+      '@zettel/kit':
         specifier: workspace:*
-        version: link:../markdown
+        version: link:../kit
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
@@ -201,12 +288,21 @@ importers:
         specifier: workspace:*
         version: link:../text-diff
     devDependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../editor
       '@zettel/island-figure':
         specifier: workspace:*
         version: link:../island-figure
       '@zettel/island-table':
         specifier: workspace:*
         version: link:../island-table
+      '@zettel/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@zettel/review':
+        specifier: workspace:*
+        version: link:../review
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
