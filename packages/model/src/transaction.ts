@@ -151,15 +151,8 @@ export const invertWith = (
   // `invert` computes a HYPOTHETICAL inverse; it does not apply to the document. A skip reported
   // from here would be a phantom event no user action caused, so no sink is threaded.
   const after = applyAll(before, t.ops, undefined, clock);
-  // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
-  // The explicit lambda avoids the reduce trap described above `apply`, and no sink is threaded for
-  // the same reason as for `after`: this is still `invert`'s hypothetical, not an applied transaction.
-  // GATED BY TYPECHECK, not by a unit test: reverting this to the bare `spliceInvs.reduce(applyOp,
-  // after)` form does not fail any model test (spliceInvs's ops are always constructed against
-  // islands/positions the walk already confirmed exist, so `skip(...)` is never reached here in
-  // current usage) — but it DOES fail the typecheck (TS2769 at this line plus a TS2345 at the
-  // next), because `reduce`'s 4-arg callback shape no longer matches `applyOp`'s widened signature.
-  const D = spliceInvs.reduce((d, op) => applyOp(d, op, undefined, clock), after);
+  // 2. D = after with splice inverses applied → live-atom set equals `before`'s. No sink, as for `after`.
+  const D = applyAll(after, spliceInvs, undefined, clock);
   // 3. Base-diff marks (domain-restricted in production, full-walk as the oracle).
   const markInvs = diffMarks(before, D, t.ops, a, mode, schema);
 
