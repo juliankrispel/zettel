@@ -12,6 +12,8 @@ import { defineConfig, devices } from "@playwright/test";
 // drift is invisible until it matters.
 //
 // Focused runs: `pnpm test:e2e --project=view-dom` or `pnpm test:e2e --project=view-dom-webkit`.
+// Before a merge, `pnpm test:e2e:repeat` runs every test three times, so a test that fails only
+// sometimes shows up as a red rather than passing once by luck.
 export default defineConfig({
   testMatch: "**/*.e2e.ts",
   fullyParallel: true,

@@ -21,7 +21,8 @@
     "demo:build:typing": "esbuild packages/view-dom/demo/typing.ts --bundle --format=esm --outfile=packages/view-dom/demo/typing.bundle.js",
     "demo:build:paste-views": "esbuild packages/view-dom/demo/paste-views.ts --bundle --format=esm --outfile=packages/view-dom/demo/paste-views.bundle.js",
     "demo:build:grouped": "esbuild packages/view-dom/demo/grouped.ts --bundle --format=esm --outfile=packages/view-dom/demo/grouped.bundle.js",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:repeat": "playwright test --repeat-each=3"
   },
   "devDependencies": {
     "@types/node": "26.1.1",
