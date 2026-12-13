@@ -8,7 +8,7 @@ import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { viewOwned, zid, inlineObjectElements, kidsOf, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { viewOwned, zid, inlineObjectElements, kidsOf, elementsOf, islandRegions, slotPath, viewsByType, fitting, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { keyOf, type BlockHandle, type Command, type Edit, type EditPoint, type EditorState, type Keymap, type PasteHandler, type Point, type EditorSelection } from "./commands.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
@@ -651,7 +651,7 @@ export const mount = (
       if (m.type !== "childList") continue;
       for (const n of Array.from(m.removedNodes)) {
         // A removed group carries no key of its own: its blocks are its children.
-        for (const el of n instanceof HTMLElement ? (n.hasAttribute(GROUP) ? [...n.children] : [n]) : []) {
+        for (const el of n instanceof HTMLElement ? (n.hasAttribute(GROUP) ? elementsOf(n) : [n]) : []) {
           const key = el.getAttribute("data-z");
           if (key !== null) keys.push(key);
         }

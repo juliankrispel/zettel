@@ -80,6 +80,12 @@ export const kidsOf = (node: Node): globalThis.ChildNode[] => {
   for (let c = node.firstChild; c !== null; c = c.nextSibling) out.push(c);
   return out;
 };
+// A node's element children, walked for the same reason; in place of `children`.
+export const elementsOf = (node: ParentNode): Element[] => {
+  const out: Element[] = [];
+  for (let c = node.firstElementChild; c !== null; c = c.nextElementSibling) out.push(c);
+  return out;
+};
 const keyOf = (blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): string =>
   blockType + canonicalJson(fitting(attrs ?? {}, byType.blocks.get(blockType)?.definition.attrs ?? {}));
 export const drawnFrom = (el: HTMLElement, blockType: string, attrs: Readonly<Record<string, unknown>> | undefined, byType: ViewsByType): boolean =>

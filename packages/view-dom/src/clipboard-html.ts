@@ -1,6 +1,7 @@
 import { addMark, apply, arrayStore, marker, text, type Allocator, type Doc, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { attrFits } from "@zettel/projection";
 import type { Block, Island, Mark, PasteCtx, View } from "./islands/island-view.js";
+import { elementsOf, kidsOf } from "./render.js";
 
 export interface HtmlPaste {
   readonly source: string;
@@ -46,7 +47,7 @@ const meaningful = (node: Node): boolean => node.nodeType !== Node.TEXT_NODE || 
 const soleImage = (node: Node): HTMLElement | null => {
   if (!(node instanceof HTMLElement) || (node.tagName !== "P" && node.tagName !== "ADDRESS")) return null;
   const image = node.querySelector<HTMLElement>(":scope > img");
-  return image && [...node.childNodes].every((child) => child === image || !meaningful(child)) ? image : null;
+  return image && kidsOf(node).every((child) => child === image || !meaningful(child)) ? image : null;
 };
 
 interface InlineContent {
@@ -146,7 +147,7 @@ class Reader {
       if (node.tagName === "BR") { value += "\n"; return; }
       if (this.blockLevel(node) && node.tagName !== "DIV") return;
       const from = value.length;
-      for (const child of node.childNodes) walk(child);
+      for (const child of kidsOf(node)) walk(child);
       const to = value.length;
       if (to > from) for (const mark of this.marks(node)) marks.push({ from, to, ...mark });
     };
@@ -164,7 +165,7 @@ class Reader {
   }
 
   directInlineNodes(el: HTMLElement): Node[] {
-    return [...el.childNodes].filter((node) => !this.blockLevel(node));
+    return kidsOf(el).filter((node) => !this.blockLevel(node));
   }
 
   /** Whether anything in `body` is claimed by a block or mark view. */
@@ -179,7 +180,7 @@ export const htmlPasteOf = (source: string, plain: string, views: readonly View[
   if (body === null) return undefined;
   const reader = new Reader(views);
   if (!body.querySelector(RICH_SELECTOR) && !reader.claimsAny(body)) return undefined;
-  const top = [...body.childNodes].filter(meaningful);
+  const top = kidsOf(body).filter(meaningful);
   // A <br> outside code is a line break the author made: it means what Enter means, so the
   // paste is block content even when no block element carries it ("one<br>two").
   const breaks = [...body.querySelectorAll("br")].some((br) => br.closest("pre") === null);
@@ -301,12 +302,12 @@ class Builder {
     if ((el.tagName === "UL" || el.tagName === "OL") && item !== undefined) { this.listChildren(el, this.block(name, undefined, parent, attrs), name, item); return true; }
     const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
     const viewClaims = (node: Node): boolean => node instanceof HTMLElement && (this.r.island(node) !== null || this.r.block(node) !== null);
-    const own = summary ? [...summary.childNodes]
+    const own: Node[] = summary ? kidsOf(summary)
       : !text ? []
-      : contains.length === 0 ? [...el.childNodes].filter((node) => !viewClaims(node))
+      : contains.length === 0 ? kidsOf(el).filter((node) => !viewClaims(node))
       : this.r.directInlineNodes(el);
     const id = this.block(name, trimmed(this.r.blockInline(own)), parent, attrs);
-    const rest = [...el.childNodes].filter((node) => node !== summary && !own.includes(node));
+    const rest = kidsOf(el).filter((node) => node !== summary && !own.includes(node));
     this.blocks(rest, !text || contains.length > 0 ? id : parent);
     return true;
   }
@@ -353,7 +354,7 @@ class Builder {
         this.element(node, parent);
       } else if (this.r.wrapsBlocks(node)) {
         flush();
-        this.blocks(node.childNodes, parent);
+        this.blocks(kidsOf(node), parent);
       } else {
         loose.push(node);
       }
@@ -369,21 +370,21 @@ class Builder {
       case "FIGURE": case "IMG": {
         const caption = el.querySelector("figcaption");
         const alt = (el.tagName === "IMG" ? el : el.querySelector("img"))?.getAttribute("alt");
-        if (caption) this.blocks(caption.childNodes, parent);
+        if (caption) this.blocks(kidsOf(caption), parent);
         else if (alt) this.block(this.schema.textBlock, { text: alt, marks: [] }, parent);
         return;
       }
       case "TABLE": {
         const cells = el.querySelectorAll(":scope > * > tr > :is(th, td), :scope > tr > :is(th, td)");
         if (cells.length === 0) this.block(this.schema.textBlock, this.r.inline([el]), parent);
-        for (const cell of cells) this.blocks(cell.childNodes, parent);
+        for (const cell of cells) this.blocks(kidsOf(cell), parent);
         return;
       }
       case "HR": this.block(this.schema.textBlock, { text: "---", marks: [] }, parent); return;
       // Anything else is its blocks when it holds any, else one text block of its inline content.
       default:
-        if ([...el.children].some((child) => this.r.blockLevel(child))) this.blocks(el.childNodes, parent);
-        else this.block(this.schema.textBlock, trimmed(this.r.blockInline(el.childNodes)), parent);
+        if (elementsOf(el).some((child) => this.r.blockLevel(child))) this.blocks(kidsOf(el), parent);
+        else this.block(this.schema.textBlock, trimmed(this.r.blockInline(kidsOf(el))), parent);
     }
   }
 
@@ -396,7 +397,7 @@ class Builder {
    */
   listChildren(el: HTMLElement, list: PositionId, type: string, item: string): void {
     let last: PositionId | null = null;
-    for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
+    for (const child of elementsOf(el) as HTMLElement[]) {
       if (child.tagName === "LI") {
         const claimed = this.r.block(child)?.definition.name;
         last = this.listItem(child, list, claimed !== undefined && this.schema.canContain(type, claimed) ? claimed : item);
@@ -417,11 +418,11 @@ class Builder {
     const attrs = { ...this.r.block(el)?.attrs };
     const make = (value: InlineContent = { text: "", marks: [] }): PositionId => this.block(type, value, parent, attrs);
     const own = this.r.blockInline(this.r.directInlineNodes(el));
-    const blockKids = ([...el.children] as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
+    const blockKids = (elementsOf(el) as HTMLElement[]).filter((child) => this.r.blockLevel(child) || this.r.wrapsBlocks(child));
     let id: PositionId | null = null;
     const textOf = (child: HTMLElement): InlineContent | null =>
       TEXT_BLOCKS.has(child.tagName) || (child.tagName === "DIV" && !this.r.holdsBlocks(child))
-        ? this.r.blockInline(child.childNodes)
+        ? this.r.blockInline(kidsOf(child))
         : null;
     if (own.text.trim().length > 0 || blockKids.length === 0) id = make(trimmed(own));
     for (const child of blockKids) {
@@ -436,9 +437,9 @@ class Builder {
 
   /** A wrapper inside an `<li>` (`<div>`, or an inline element around blocks): its blocks read as the item's. */
   private listItemBlocks(el: HTMLElement, parent: PositionId, type: string, current: () => PositionId | null, set: (id: PositionId) => void, make: (value?: InlineContent) => PositionId): void {
-    for (const child of el.children as HTMLCollectionOf<HTMLElement>) {
+    for (const child of elementsOf(el) as HTMLElement[]) {
       if (TEXT_BLOCKS.has(child.tagName)) {
-        const value = trimmed(this.r.blockInline(child.childNodes));
+        const value = trimmed(this.r.blockInline(kidsOf(child)));
         set(current() === null ? make(value) : this.block(type, value, parent));
       } else if (this.r.blockLevel(child)) {
         const id = current() ?? make();
@@ -456,9 +457,9 @@ export const htmlContent = (
   const body = parsedBody(paste.source);
   if (body === null) return null;
   const builder = new Builder(alloc, at, schema, new Reader(views));
-  if (paste.block) builder.blocks(body.childNodes, parent);
+  if (paste.block) builder.blocks(kidsOf(body), parent);
   else {
-    let rich = builder.r.inline(body.childNodes);
+    let rich = builder.r.inline(kidsOf(body));
     if (rich.text !== paste.plain && rich.text.trim() === paste.plain.trim()) {
       const shift = paste.plain.indexOf(rich.text.trim()) - rich.text.indexOf(rich.text.trim());
       rich = { text: paste.plain, marks: rich.marks.map((mark) => ({ ...mark, from: mark.from + shift, to: mark.to + shift })) };

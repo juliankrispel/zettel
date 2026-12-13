@@ -29,20 +29,22 @@ const childListReadsDuring = (f: () => void): string[] => {
     });
     return () => Object.defineProperty(proto, name, original);
   };
-  const restore = [spy(Node.prototype, "childNodes"), spy(Element.prototype, "children")];
+  // `childElementCount` reads `children` inside jsdom, where the spy on the getter cannot see it.
+  const restore = [spy(Node.prototype, "childNodes"), spy(Element.prototype, "children"), spy(Element.prototype, "childElementCount")];
   try { f(); } finally { for (const r of restore) r(); }
   return reads;
 };
 
-const pasteInto = (seed: Doc, caretType: string, source: string): { reads: string[]; blocks: number } => {
+const pasteInto = (seed: Doc, caretType: string, source: string, opts: { html?: string; grouped?: boolean } = {}): { reads: string[]; blocks: number } => {
   root = document.createElement("div");
   document.body.appendChild(root);
-  editor = createEditor({ ...kit, doc: seed }).mount(root);
+  editor = createEditor({ ...kit, doc: seed, ...(opts.grouped === true ? { groups: { size: 100 } } : {}) }).mount(root);
   const caret = [...seed.store.runs()].find((r) => r.kind === "marker" && r.markerType === caretType);
   if (caret === undefined || caret.kind !== "marker") throw new Error(`no ${caretType} to put the caret in`);
   editor.select({ anchor: { block: caret.id, offset: 1 } });
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
-  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => (type === "text/plain" ? source : "") } });
+  const data: Record<string, string> = { "text/plain": source, "text/html": opts.html ?? "" };
+  Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => data[type] ?? "" } });
   const reads = childListReadsDuring(() => root!.dispatchEvent(event));
   return { reads, blocks: root.querySelectorAll("[data-z]").length };
 };
@@ -52,6 +54,23 @@ const lines = (shape: (i: number) => string): string => Array.from({ length: N }
 test("a paste of 2,000 lines into a top-level paragraph reads no live child list", () => {
   const { reads, blocks } = pasteInto({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] }, "paragraph", lines((i) => `line ${i}`));
   expect(blocks).toBe(N);
+  expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
+});
+
+const paragraphDoc = (): Doc => ({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] });
+
+test("a paste of 2,000 lines into a grouped editor reads no live child list", () => {
+  const { reads, blocks } = pasteInto(paragraphDoc(), "paragraph", lines((i) => `line ${i}`), { grouped: true });
+  expect(blocks).toBe(N);
+  expect(root!.querySelectorAll("[data-z-group]").length).toBeGreaterThan(1);
+  expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
+});
+
+test("an HTML paste of a 2,000-item list, a table and a figure reads no live child list", () => {
+  const items = Array.from({ length: N }, (_, i) => `<li><p>item ${i}</p></li>`).join("");
+  const html = `<ul>${items}</ul><table><tr><td><p>cell</p></td></tr></table><figure><img alt="x"><figcaption>cap</figcaption></figure><div><p>in a div</p></div>`;
+  const { reads, blocks } = pasteInto(paragraphDoc(), "paragraph", "plain", { html });
+  expect(blocks).toBeGreaterThan(N);
   expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
 });
 

@@ -7,6 +7,8 @@
 // before it, in that block's group, so a typed key moves nothing and Enter adds to its own group.
 // After a pass, a group with no block leaves and a group over twice `size` is cut into groups of `size`.
 
+import { elementsOf } from "./render.js";
+
 /** How a mount groups its top-level blocks: about `size` to a group. */
 export interface Grouping { readonly size: number }
 
@@ -64,7 +66,7 @@ export const groupSeq = (root: HTMLElement, size: number): Seq => {
       if (prev !== null && holds(prev)) {
         const g = prev.parentNode as HTMLElement;
         // Appended at the root's end, a block opens a new group once the last one holds `size`.
-        if (before === null && prev.nextSibling === null && g.childElementCount >= size) {
+        if (before === null && prev.nextSibling === null && elementsOf(g).length >= size) {
           const opened = newGroup(root);
           g.after(opened);
           opened.append(el);
@@ -72,7 +74,7 @@ export const groupSeq = (root: HTMLElement, size: number): Seq => {
       } else if (before !== null && holds(before)) before.before(el);
       else {
         let last = root.lastElementChild;
-        if (!isGroup(last) || last.childElementCount >= size) root.append(last = newGroup(root));
+        if (!isGroup(last) || elementsOf(last).length >= size) root.append(last = newGroup(root));
         last.append(el);
       }
     },
@@ -112,15 +114,15 @@ export const tidy = (root: HTMLElement, from: Node | null, to: Node | null, pass
   for (let g = isGroup(from) ? from : root.firstElementChild; g !== null;) {
     const next = g === to ? null : g.nextElementSibling;
     if (isGroup(g)) {
-      if (![...g.children].some(isBlock)) g.remove();
-      else if (g.childElementCount > 2 * pass.size) cut(root, g, pass);
+      const kids = elementsOf(g);
+      if (!kids.some(isBlock)) g.remove();
+      else if (kids.length > 2 * pass.size) cut(root, g, kids, pass);
     }
     g = next;
   }
 };
 
-const cut = (root: HTMLElement, g: HTMLElement, pass: GroupPass): void => {
-  const kids = [...g.children];
+const cut = (root: HTMLElement, g: HTMLElement, kids: readonly Element[], pass: GroupPass): void => {
   const parts: Element[][] = [];
   for (let i = 0; i < kids.length; i += pass.size) parts.push(kids.slice(i, i + pass.size));
   const has = (part: Element[], n: Node | null): boolean => n !== null && part.some((el) => el.contains(n));
