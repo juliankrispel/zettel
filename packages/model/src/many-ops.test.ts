@@ -13,7 +13,7 @@ import { materialize, type Doc } from "./doc.js";
 import type { RunStore } from "./store.js";
 import type { Run } from "./runs.js";
 
-test.fails("applying 5,000 mark ops reads each logged mark's id a linear number of times", () => {
+test("applying 5,000 mark ops reads each logged mark's id a linear number of times", () => {
   const N = 5_000;
   const base = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
   let reads = 0;

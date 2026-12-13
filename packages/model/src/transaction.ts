@@ -3,7 +3,8 @@ import { validClock } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
 import { carryHighClock } from "./high-clock.js";
-import { applyOp, type Op, type Splice } from "./ops.js";
+import { applyOp, type MarkChange, type Op, type Splice } from "./ops.js";
+import { txnStamp } from "./txn-stamp.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 import type { Schema } from "./schema.js";
 import type { SkipSink } from "./skip.js";
@@ -42,9 +43,29 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
   // A clock that is not a non-negative safe integer reads as 0 (`validClock`): it is never stored
   // and never carried into the high-water mark.
   const clock = validClock(t.meta.clock);
-  const out = t.ops.reduce((d, op) => applyOp(d, op, onSkip, clock), doc);
+  const out = applyAll(doc, t.ops, onSkip, clock);
   carryHighClock(doc, out, clock, t.ops);
   return out;
+};
+
+// `ops` applied in order, as `applyOp` applies each, except that a run of mark ops on the outer
+// document copies its mark log once rather than once per op (a paste of k todos is k mark ops),
+// refusing a repeated id as `applyOp` does. A mark op carries no reading index (index-carry.ts).
+const applyAll = (doc: Doc, ops: readonly Op[], onSkip: SkipSink | undefined, clock: number): Doc => {
+  const outer = (op: Op | undefined): op is MarkChange => op?.op === "mark" && !op.path?.length;
+  let d = doc;
+  for (let i = 0; i < ops.length;) {
+    if (!outer(ops[i]) || !outer(ops[i + 1])) { d = applyOp(d, ops[i]!, onSkip, clock); i++; continue; }
+    const markOps = d.markOps.slice();
+    const held = new Set(markOps.map((m) => `${m.id.peer}@${m.id.counter}`));
+    for (let op = ops[i]; outer(op); op = ops[++i]) {
+      const key = `${op.markOp.id.peer}@${op.markOp.id.counter}`;
+      if (held.has(key)) onSkip?.({ code: "already-applied", detail: `mark ${key} is in the doc's mark log` });
+      else { held.add(key); markOps.push({ ...op.markOp, id: txnStamp(op.markOp.id, clock) }); }
+    }
+    if (markOps.length > d.markOps.length) d = { ...d, markOps };
+  }
+  return d;
 };
 
 // Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
@@ -108,9 +129,8 @@ export const invertWith = (
   // undo/redo then restamp the inverse with a fresh clock before applying it.
   const clock = validClock(t.meta.clock);
   // `invert` computes a HYPOTHETICAL inverse; it does not apply to the document. A skip reported
-  // from here would be a phantom event no user action caused, so no sink is threaded. The
-  // lambda is still required: see the reduce note on `apply` above.
-  const after = t.ops.reduce((d, op) => applyOp(d, op, undefined, clock), before);
+  // from here would be a phantom event no user action caused, so no sink is threaded.
+  const after = applyAll(before, t.ops, undefined, clock);
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
   // t.meta.peer — true for local undo, but the real entry point (history.ts undo/redo)
