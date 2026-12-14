@@ -135,6 +135,24 @@ const ownMarksOnly = (t: Transaction): boolean => {
   });
 };
 
+// The case the one-splice clause is for: two pastes, then a link from one to the other with older
+// text between (the property's shrunk case when the clause is dropped). Undo deletes both pastes,
+// and the link then lies over the older text, so the inverse must take it off there.
+test("a mark from one of a transaction's inserts to another, over older text, is taken off by undo", () => {
+  const before = startOf([], 0);
+  const steps: Step[] = [
+    { kind: "paste", at: 0, blocks: 1, marks: [{ from: 0, width: 1, type: "checked" }] },
+    { kind: "paste", at: 5, blocks: 1, marks: [{ from: 0, width: 1, type: "checked" }] },
+    { kind: "bridge", a: 4, b: 0, type: "link" },
+  ];
+  const t = tx({ origin: "test", peer: "t", clock: 5 }, ...opsOf(before, steps));
+  for (const mode of ["full", "restricted"] as const) {
+    const undone = apply(apply(before, t), invertWith(t, before, createAllocator("u", 1_000_000), mode));
+    expect(materialize(undone)).toBe(materialize(before));
+    expect(attrsAll(undone)).toEqual(attrsAll(before));
+  }
+});
+
 const attrsAll = (d: Doc): unknown[] => Array.from({ length: positionCount(d) }, (_, o) => attributesAt(d, o));
 
 test("a transaction marking only what one of its own splices inserted needs no mark op to undo", () => {
@@ -147,15 +165,31 @@ test("a transaction marking only what one of its own splices inserted needs no m
         const ops = opsOf(before, steps);
         if (!ops.some((op) => op.op === "mark")) return;
         const t = tx({ origin: "test", peer: "t", clock: 5 }, ...ops);
+        const inverse = invertWith(t, before, createAllocator("u", 1_000_000), mode);
+        // The trial-apply path: `t` applied, then the splice inverses, then marks base-diffed. In
+        // every case, inside the rule or not, the inverse carries as many mark ops as that diff,
+        // so a rule in invertWith wider than this one shows here.
+        const splices = inverse.ops.filter((op) => op.op === "splice");
+        const after = t.ops.reduce((d, op) => applyOp(d, op, undefined, 5), before);
+        const D = splices.reduce((d, op) => applyOp(d, op, undefined, 5), after);
+        const diff = diffMarks(before, D, t.ops, createAllocator("u", 2_000_000), mode);
+        expect(inverse.ops.length - splices.length).toBe(diff.length);
+        // And it undoes the transaction. Not checked for a retirement anchored off its target's
+        // anchors, a shape no writer makes (retireMark copies them): the restricted diff reads a
+        // retirement's own span, so it misses that target. Real retirements are checked.
+        const undone = apply(apply(before, t), inverse);
+        const all = [...before.markOps, ...t.ops.flatMap((op) => (op.op === "mark" ? [op.markOp] : []))];
+        const named = (id: PositionId) => all.find((m) => m.id.peer === id.peer && m.id.counter === id.counter);
+        const offAnchors = t.ops.some((op) => op.op === "mark" && op.markOp.target !== undefined &&
+          JSON.stringify([op.markOp.start, op.markOp.end]) !== JSON.stringify([named(op.markOp.target)?.start, named(op.markOp.target)?.end]));
+        if (!offAnchors) {
+          expect(materialize(undone)).toBe(materialize(before));
+          expect(attrsAll(undone)).toEqual(attrsAll(before));
+        }
         if (!ownMarksOnly(t)) { notHeld++; return; }
         held++;
-        const inverse = invertWith(t, before, createAllocator("u", 1_000_000), mode);
-        expect(inverse.ops.every((op) => op.op === "splice")).toBe(true);
-        // The trial-apply path: `t` applied, then the splice inverses, then marks base-diffed.
-        const after = t.ops.reduce((d, op) => applyOp(d, op, undefined, 5), before);
-        const D = inverse.ops.reduce((d, op) => applyOp(d, op, undefined, 5), after);
-        expect(diffMarks(before, D, t.ops, createAllocator("u", 2_000_000), mode)).toEqual([]);
-        const undone = apply(apply(before, t), inverse);
+        expect(diff).toEqual([]);
+        expect(splices).toHaveLength(inverse.ops.length);
         expect(materialize(undone)).toBe(materialize(before));
         expect(attrsAll(undone)).toEqual(attrsAll(before));
       }),

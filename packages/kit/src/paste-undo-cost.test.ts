@@ -38,7 +38,7 @@ const cases: readonly [string, () => Doc, string][] = [
 ];
 
 for (const [where, seed, caretType] of cases) {
-  test.fails(`undoing ${N} todo items pasted into ${where} applies no trial document`, () => {
+  test(`undoing ${N} todo items pasted into ${where} applies no trial document`, () => {
     const { txn, before } = pasted(seed(), caretType);
     // Into a todo item the first pasted item joins it, so one fewer item is made.
     const marks = txn.ops.flatMap((op) => (op.op === "mark" ? [op.markOp] : []));

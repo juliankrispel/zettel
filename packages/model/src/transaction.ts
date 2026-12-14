@@ -1,7 +1,8 @@
 import type { PeerId, PositionId, Allocator } from "./ids.js";
 import { validClock } from "./ids.js";
 import type { Doc } from "./doc.js";
-import type { Run } from "./runs.js";
+import { runLength, type Run } from "./runs.js";
+import type { AnchorRef } from "./anchor.js";
 import { carryHighClock } from "./high-clock.js";
 import { applyOp, type MarkChange, type Op, type Splice } from "./ops.js";
 import { txnStamp } from "./txn-stamp.js";
@@ -145,9 +146,9 @@ export const invertWith = (
     spliceInvs.push(path ? { ...invS, path } : invS);
   }
   const meta = { ...t.meta, origin: `invert(${t.meta.origin})` };
-  // With no mark op there is no mark to diff (diffMarks skips a group with no mark op), so the
-  // trial applies below, two passes over the document, would find nothing.
-  if (!t.ops.some((op) => op.op === "mark")) return { ops: spliceInvs, meta };
+  // The trial applies below, two passes over the document, find nothing to diff when every mark
+  // op lies inside what one of `t`'s own splices inserted (none at all, for a splice-only `t`).
+  if (marksOnlyOwnInserts(t.ops)) return { ops: spliceInvs, meta };
   // `invert` computes a HYPOTHETICAL inverse; it does not apply to the document. A skip reported
   // from here would be a phantom event no user action caused, so no sink is threaded.
   const after = applyAll(before, t.ops, undefined, clock);
@@ -166,6 +167,44 @@ export const compose = (a: Transaction, b: Transaction): Transaction => ({
   ops: [...a.ops, ...b.ops],
   meta: { ...a.meta, origin: `compose(${a.meta.origin},${b.meta.origin})` },
 });
+
+// Whether every mark op of `ops` is on the top-level document, retires nothing by name, and has
+// both anchors on ids ONE top-level splice of `ops` inserted. Its inverse deletes that content, so
+// the mark then covers no live position, and every mark the document held before resolves as it
+// did: there is no mark to restore (a pasted todo list's `checked` names each pasted marker).
+// invert-own-marks.test.ts holds this to the trial-apply path it replaces.
+const marksOnlyOwnInserts = (ops: readonly Op[]): boolean => {
+  // Per peer, the counter ranges each top-level splice inserted, in order, found by binary search.
+  const ranges = new Map<string, [lo: number, hi: number, splice: number][]>();
+  ops.forEach((op, i) => {
+    if (op.op !== "splice" || op.path?.length) return;
+    for (const r of op.insert?.content ?? []) {
+      const { peer, counter } = r.kind === "text" ? r.startId : r.id;
+      const list = ranges.get(peer) ?? [];
+      ranges.set(peer, list);
+      list.push([counter, counter + runLength(r), i]);
+    }
+  });
+  for (const list of ranges.values()) list.sort((a, b) => a[0] - b[0]);
+  const splicedBy = (ref: AnchorRef): number | undefined => {
+    if (typeof ref === "string") return undefined;
+    const list = ranges.get(ref.peer) ?? [];
+    let lo = 0;
+    for (let hi = list.length; lo < hi;) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]![1] <= ref.counter) lo = mid + 1;
+      else hi = mid;
+    }
+    const range = list[lo];
+    return range !== undefined && range[0] <= ref.counter ? range[2] : undefined;
+  };
+  return ops.every((op) => {
+    if (op.op !== "mark") return true;
+    const { start, end, target } = op.markOp;
+    const i = splicedBy(start.ref);
+    return !op.path?.length && target === undefined && i !== undefined && splicedBy(end.ref) === i;
+  });
+};
 
 const idsOf = (runs: readonly Run[]): PositionId[] => {
   const out: PositionId[] = [];
