@@ -157,12 +157,40 @@ const blocksOf = (root: HTMLElement): Element[] => [...root.children].flatMap((g
 const topLevelRecords = (observer: MutationObserver, root: HTMLElement): number =>
   observer.takeRecords().filter((m) => m.type === "childList" && (m.target === root || (m.target as Element).parentNode === root)).length;
 
+// The same random edits, weighted toward new blocks so groups of 5 and 8 overflow: there a quarter
+// of the size is 2, so a cut can refuse to move a single untouched block and a part can join a
+// small neighbour (groups.ts), which at sizes 2 and 3 never happens.
+const blockHeavyOp = (d: Doc, r: () => number, step: number): Op => {
+  const id = (p: string) => pid(`${p}${step}`, 1_000_000 + step);
+  const n = positionCount(d);
+  const at = Math.floor(r() * (n + 1));
+  const roll = r();
+  if (roll < 0.25) return spliceAt(d, at, 0, [text(id("t"), "xy")]);
+  if (roll < 0.4 && n > 1) {
+    const del = Math.min(n - at, 1 + Math.floor(r() * 4));
+    if (del > 0) return spliceAt(d, at, del, undefined, undefined, undefined, id("d"));
+  }
+  const markers = liveMarkers(d);
+  if (roll < 0.8 || markers.length === 0) return spliceAt(d, at, 0, [marker(id("m"), TYPES[Math.floor(r() * TYPES.length)]!)]);
+  const pick = (): MarkerRun => markers[Math.floor(r() * markers.length)]!;
+  if (roll < 0.9) return turnInto(d, pick().id, TYPES[Math.floor(r() * TYPES.length)]!, id("k"));
+  return indent(d, pick().id, r() < 0.2 ? "root" : pick().id, id("k"));
+};
+
 test("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrouped reconcile's blocks, block for block, and moves nothing at the top level that it does not", () => {
-  for (const size of [2, 3]) {
+  groupedDifferential([2, 3], 8, 40, randomOp);
+});
+
+test("random block-heavy edits with groups of 5 and 8: the same", () => {
+  groupedDifferential([5, 8], 30, 80, blockHeavyOp);
+});
+
+function groupedDifferential(sizes: readonly number[], start: number, steps: number, op: (d: Doc, r: () => number, step: number) => Op): void {
+  for (const size of sizes) {
     for (let seed = 1; seed <= 60; seed++) {
       const r = rng(seed);
       const p = projector();
-      let d = paragraphs(8, "b".repeat(30));
+      let d = paragraphs(start, "b".repeat(30));
       const root = document.createElement("div");
       const whole = document.createElement("div");
       // A focus in a block the pass before drew, picked at random, so a split has a part to keep.
@@ -176,9 +204,9 @@ test("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrou
       const plain = new MutationObserver(() => {});
       grouped.observe(root, { childList: true, subtree: true });
       plain.observe(whole, { childList: true, subtree: true });
-      for (let step = 0; step < 40; step++) {
+      for (let step = 0; step < steps; step++) {
         const at = `size ${size} seed ${seed} step ${step}`;
-        d = applyOp(d, randomOp(d, r, step));
+        d = applyOp(d, op(d, r, step));
         const tree = p.project(d);
         // Every seventh pass draws everything, as a pass after the browser changed structure does.
         drawn = redraw(root, tree, drawn, byType, step % 7 === 6, pass()).drawn;
@@ -197,7 +225,7 @@ test("random edits with groups of 2 and 3: a grouped redraw draws a whole ungrou
       plain.disconnect();
     }
   }
-});
+}
 
 // `expectCardinality` for a grouped root: the kept elements are the blocks inside the groups.
 const expectBlocks = (root: HTMLElement, drawn: Drawn): void => {
