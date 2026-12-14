@@ -129,24 +129,29 @@ test("a remote paste under a held range cuts the group at once and keeps the ran
 });
 
 // The repair that mints a block into an empty doc is a history unit with no undo entry, so its
-// undo and redo have no selection to restore. A redo that overfills a group cuts it, and the
-// selection is written back all the same. Here the block the redo brings back is the one that
-// leaves; a cut that moves the anchor's block is the remote paste's, above.
+// undo and redo have no selection to restore. A redo that overfills a group cuts it, which here
+// moves the anchor's block (the cut keeps the block it brings back and the focus's); the selection
+// is written back all the same.
 test("grouped, redoing a unit with no undo entry cuts a group and keeps the range", () => {
-  handle = mount(root, doc(), { groups: { size: 1 } }); // the repair mints the empty block
+  handle = mount(root, doc(), { groups: { size: 2 } }); // the repair mints the empty block
   const paragraph = (at: number, c: number, s: string) =>
     handle!.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle!.getDoc(), at, 0, [marker(pid("peer", c), "paragraph"), text(pid("peer", c + 1), s)])));
   const shape = () => groups().map((g) => [...g.children].map((c) => c.textContent));
   paragraph(0, 1_000_000, "ab");
-  paragraph(positionCount(handle.getDoc()), 1_000_020, "ef");
-  expect(shape()).toEqual([["ab", ""], ["ef"]]);
+  paragraph(positionCount(handle.getDoc()), 1_000_040, "zz"); // at the end: it opens a group
+  paragraph(3, 1_000_010, "cd"); // before the repair's block
+  paragraph(7, 1_000_050, "ef"); // after it, before "zz": its counter outranks "zz"'s
+  expect(shape()).toEqual([["ab", "cd", "", "ef"], ["zz"]]);
   handle.undo(); // the repair's block goes
-  paragraph(0, 1_000_010, "cd");
-  expect(shape()).toEqual([["cd", "ab"], ["ef"]]);
-  probe(handle).debugWriteSelection({ lo: 2, hi: 5, backward: true }); // the anchor in "ab", the focus in "cd"
-  handle.redo(); // the block comes back after "ab", and the group of three is cut: it leaves
-  expect(shape()).toEqual([["cd", "ab"], [""], ["ef"]]);
-  expect(handle.selectionOffsets()).toEqual({ from: 2, to: 5, backward: true });
+  paragraph(9, 1_000_060, "gh"); // before "zz"
+  expect(shape()).toEqual([["ab", "cd", "ef", "gh"], ["zz"]]);
+  probe(handle).debugWriteSelection({ lo: 5, hi: 8 }); // the anchor in "cd", the focus in "ef"
+  const cd = groups()[0]!.children[1]!;
+  const group = cd.parentNode;
+  handle.redo(); // the block comes back after "cd": five in a group of two is cut, and "cd" moves
+  expect(shape()).toEqual([["ab", "cd"], ["", "ef", "gh"], ["zz"]]);
+  expect(cd.parentNode).not.toBe(group);
+  expect(handle.selectionOffsets()).toEqual({ from: 5, to: 9 });
 });
 
 // A native split of a group the editor did not intercept clones it, attributes and all.
