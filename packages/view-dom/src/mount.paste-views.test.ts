@@ -187,6 +187,19 @@ test("a claimed block that holds no text reads every child node as its children"
   expect(drawn()).toBe(`<p>x</p><section><p>a</p><p>b</p></section>`);
 });
 
+// A native copy across a grouped mount's groups carries the group elements (data-z-group) around
+// the blocks. A group is this editor's own drawing, not the document's: a view that claims a plain
+// <div> must not read it as a block.
+test("a group a copy carried is not a block, even to a view that claims a plain div", () => {
+  const box = defineBlock("box", { text: false, contains: ["paragraph"] });
+  const boxView = view(box, () => document.createElement("section"), { fromHtml: (el) => el.tagName === "DIV" ? {} : null });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "box", version: 1, textBlock: "paragraph", use: [kitDefinitions, box] }), views: [...kit.views, boxView] });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("a\nb\nc", `<div data-z-group="" data-z-near=""><p data-z="base:0">a</p></div><div data-z-group=""><p data-z="base:10">b</p><div>c</div></div>`);
+
+  expect(drawn(), "the groups are gone and a plain div inside one is still the view's").toBe(`<p>x</p><p>a</p><p>b</p><section><p>c</p></section>`);
+});
+
 test("a valued mark is written when its answer fits and is not empty", () => {
   const color = defineMark("color", { expands: true, value: "string" });
   const colorView = view(color, (value) => { const el = document.createElement("span"); el.dataset["c"] = value; return el; }, { fromHtml: (el) => el.dataset["color"] ?? null });

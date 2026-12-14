@@ -2,6 +2,7 @@ import { addMark, apply, arrayStore, marker, text, type Allocator, type Doc, typ
 import { attrFits } from "@zettel/projection";
 import type { Block, Island, Mark, PasteCtx, View } from "./islands/island-view.js";
 import { elementsOf, kidsOf } from "./render.js";
+import { GROUP } from "./groups.js";
 
 export interface HtmlPaste {
   readonly source: string;
@@ -36,9 +37,15 @@ const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
 const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
 
+// The pasted body, with every group (groups.ts) a native copy across a grouped mount carried
+// replaced by its children: a group is this editor's drawing, not the document's, so no view may
+// read it as a block.
 const parsedBody = (source: string): HTMLElement | null => {
-  try { return new DOMParser().parseFromString(source, "text/html").body; }
+  let body: HTMLElement;
+  try { body = new DOMParser().parseFromString(source, "text/html").body; }
   catch { return null; }
+  for (const g of body.querySelectorAll(`[${GROUP}]`)) g.replaceWith(...kidsOf(g));
+  return body;
 };
 
 const meaningful = (node: Node): boolean => node.nodeType !== Node.TEXT_NODE || (node.nodeValue ?? "").trim().length > 0;
