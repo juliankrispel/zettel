@@ -2,7 +2,7 @@ import { pid, pidEquals, stampEquals, type PositionId, type Stamp } from "./ids.
 import { runLength, liveLength as runLiveLength, type IslandRun, type Run, type TextRun } from "./runs.js";
 import { spliceRuns, spliceRunsWith, livenessKeys, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
-import { idMapFromEntries, type IdMap } from "./id-hamt.js";
+import { idMapEntries, idMapFromEntries, type IdMap } from "./id-hamt.js";
 import type { FallbackSink } from "./fallback.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -177,9 +177,7 @@ const runsEqual = (a: readonly Run[], b: readonly Run[]): boolean =>
 // an edit copies only root-to-leaf paths and an old version pins only the paths it copied.
 interface Built {
   readonly root: Node;
-  // Persistent HAMT, path-copied per edit: every position id (`peer:counter`) and every chunk id
-  // (`c12`, never a colon) to the leaf that holds it.
-  readonly idIndex: IdMap<Leaf>;
+  readonly idIndex: IdIndex;
   readonly nextCounter: number;
 }
 
@@ -324,25 +322,9 @@ function* leavesFrom(root: Node, key?: string): Generator<Leaf> {
   }
 }
 
-// Fresh (O(leaves*atoms)) idIndex build — used by buildTree (no previous version
-// to incrementalize from) and the narrow rebuild-first fallback. Per-atom entries plus one per
-// chunk id, same shape indexLeavesIncremental below produces, just built from scratch.
-const indexLeavesFresh = (leaves: readonly Leaf[]): IdMap<Leaf> => {
-  const entries: [string, Leaf][] = [];
-  for (const leaf of leaves) {
-    entries.push([leaf.id, leaf]);
-    for (const r of leafRuns(leaf)) {
-      for (let j = 0; j < runLength(r); j++) entries.push([idKey(atomOrTextIdAt(r, j)), leaf]);
-    }
-  }
-  return idMapFromEntries(entries);
-};
-
-// Test-only instrumentation: counts individual IdMap `.set` calls made by
-// indexLeavesIncremental below, so tests can assert an edit updates O(edit)
-// idIndex entries — the atoms of the CHANGED leaves only — rather than O(all
-// leaves' atoms) (i.e. that the incremental path actually ran, not a disguised
-// full rebuild). Not part of any public contract.
+// Test-only instrumentation: counts the spans `indexLeaves` writes (below), so tests can assert
+// an edit writes the spans of the CHANGED leaves only, never every leaf's (that the incremental
+// path ran, not a disguised full rebuild). Not part of any public contract.
 let idIndexSetCount = 0;
 export const debugIdIndexSetCount = (): number => idIndexSetCount;
 export const debugResetIdIndexSetCount = (): void => {
@@ -390,31 +372,64 @@ export const debugResetTreeNodeVisits = (): void => {
   treeNodeVisits = 0;
 };
 
-// Incremental idIndex update: start from the
-// PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
-// (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
-// split pieces, re-tombstoned range-delete leaves, or the one replaceRun leaf) to
-// their new leaf object, and each changed leaf's chunk id likewise. Every atom in an UNCHANGED
-// leaf keeps its existing HAMT entry (same Leaf reference) — untouched, shared with the previous
-// version.
-const indexLeavesIncremental = (prevIdIndex: IdMap<Leaf>, changedLeaves: readonly Leaf[]): IdMap<Leaf> => {
-  // ONE `setAll` for the whole edit, not one `set` per atom: a multi-leaf edit rewrites
-  // thousands of entries and only the final map is ever observed, so per-atom wrapper
-  // allocation is pure waste (see id-hamt.ts's `setAll`). The per-atom accounting stays
-  // exactly as it was -- `idIndexSetCount` counts atoms, not chunk ids, so the O(edit) gates
-  // that read it are unaffected.
-  const entries = function* (): Generator<readonly [string, Leaf]> {
-    for (const leaf of changedLeaves) {
-      yield [leaf.id, leaf] as const;
-      for (const r of leafRuns(leaf)) {
-        for (let j = 0; j < runLength(r); j++) {
-          idIndexSetCount++;
-          yield [idKey(atomOrTextIdAt(r, j)), leaf] as const;
-        }
-      }
+// ── The id index ─────────────────────────────────────────────────────────────
+//
+// Two persistent HAMTs, path-copied per edit. `chunks` maps each chunk id to its leaf. `spans`
+// maps position ids by SPAN, not one by one: a span is counters [lo, hi) of one peer that sit
+// together in one leaf, cut at multiples of BUCKET, and it is filed under `peer:bucket`, in a
+// list sorted by `lo`. A paste allocates its ids consecutively, so a leaf it fills is one or two
+// spans, where an entry per atom made about 64.
+//
+// An edit writes the spans of the leaves it changed. A leaf it replaced holds no atom any more:
+// each moved, whole, into a changed leaf, whose spans cover it. So a span already filed either
+// lies inside a new one or misses every new one, and the update drops the old spans a new one
+// meets. (Were one only partly covered, the rest of its atoms would lose their entry, which
+// `debugCheckTree` reports.)
+const BUCKET = 64;
+interface Span { readonly lo: number; readonly hi: number; readonly leaf: Leaf }
+interface IdIndex { readonly chunks: IdMap<Leaf>; readonly spans: IdMap<readonly Span[]> }
+
+const bucketKey = (peer: string, counter: number): string => `${peer}:${Math.floor(counter / BUCKET)}`;
+
+const leafOf = ({ spans }: IdIndex, id: PositionId): Leaf | undefined =>
+  spans.get(bucketKey(id.peer, id.counter))?.find((s) => s.lo <= id.counter && id.counter < s.hi)?.leaf;
+
+// The new spans of `leaves`, by bucket key.
+const spansByBucket = (leaves: readonly Leaf[]): Map<string, Span[]> => {
+  const out = new Map<string, Span[]>();
+  const file = (peer: string, lo: number, hi: number, leaf: Leaf): void => {
+    for (let b = lo - (lo % BUCKET); b < hi; b += BUCKET) {
+      idIndexSetCount++;
+      const key = bucketKey(peer, b);
+      const list = out.get(key) ?? out.set(key, []).get(key)!;
+      list.push({ lo: Math.max(lo, b), hi: Math.min(hi, b + BUCKET), leaf });
     }
   };
-  return prevIdIndex.setAll(entries());
+  for (const leaf of leaves) {
+    let peer = "", lo = 0, hi = 0;
+    for (const r of leafRuns(leaf)) {
+      const { peer: p, counter } = atomOrTextIdAt(r, 0);
+      if (p === peer && counter === hi) { hi += runLength(r); continue; }
+      if (hi > lo) file(peer, lo, hi, leaf);
+      peer = p; lo = counter; hi = counter + runLength(r);
+    }
+    if (hi > lo) file(peer, lo, hi, leaf);
+  }
+  return out;
+};
+
+const byLo = (a: Span, b: Span): number => a.lo - b.lo;
+
+// The index after `leaves` changed; from scratch when there is no previous index (buildTree, and
+// the rebuild-first fallback, which repacks every leaf).
+const indexLeaves = (prev: IdIndex | undefined, leaves: readonly Leaf[]): IdIndex => {
+  const chunks = leaves.map((leaf) => [leaf.id, leaf] as const);
+  const spans = [...spansByBucket(leaves)].map(([key, added]) => {
+    const kept = prev?.spans.get(key)?.filter((s) => !added.some((a) => a.lo < s.hi && s.lo < a.hi)) ?? [];
+    return [key, Object.freeze([...kept, ...added].sort(byLo))] as const;
+  });
+  if (prev === undefined) return { chunks: idMapFromEntries(chunks), spans: idMapFromEntries(spans) };
+  return { chunks: prev.chunks.setAll(chunks), spans: prev.spans.setAll(spans) };
 };
 
 const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined, startCounter: number): Built => {
@@ -429,7 +444,7 @@ const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined
   });
 
   // chunkRuns guarantees ≥1 leaf.
-  return { root: rootOver(leaves), idIndex: indexLeavesFresh(leaves), nextCounter: counter };
+  return { root: rootOver(leaves), idIndex: indexLeaves(undefined, leaves), nextCounter: counter };
 };
 
 // ── Reads ────────────────────────────────────────────────────────────────────
@@ -533,8 +548,8 @@ const liveIslands = function* (node: Node): Generator<IslandRun> {
 // LIVE offset for a live id; collapse-point (live count before it) for a dead id.
 // Id-index lookup + the leaf's live start (`liveStartOf`, a descent by its key) + O(leaf)
 // in-leaf scan. null for unknown ids.
-const offsetOf = (idIndex: IdMap<Leaf>, liveStartOf: (leaf: Leaf) => number, id: PositionId): number | null => {
-  const leaf = idIndex.get(idKey(id));
+const offsetOf = (idIndex: IdIndex, liveStartOf: (leaf: Leaf) => number, id: PositionId): number | null => {
+  const leaf = leafOf(idIndex, id);
   if (!leaf) return null;
   const base = liveStartOf(leaf);
   let acc = 0;
@@ -549,8 +564,8 @@ const offsetOf = (idIndex: IdMap<Leaf>, liveStartOf: (leaf: Leaf) => number, id:
   return null; // unreachable: idIndex guarantees the id lives in this leaf
 };
 
-const isDeleted = (idIndex: IdMap<Leaf>, id: PositionId): boolean => {
-  const leaf = idIndex.get(idKey(id));
+const isDeleted = (idIndex: IdIndex, id: PositionId): boolean => {
+  const leaf = leafOf(idIndex, id);
   if (!leaf) return false;
   for (const r of leafRuns(leaf)) if (runContains(r, id).found) return r.deleted === true;
   return false;
@@ -721,11 +736,11 @@ const resolveTargetLeaf = (
 ): Leaf | Declined => {
   let target: Leaf | undefined;
   if (hasContent) {
-    target = after === "doc-start" ? edgeLeaf(root, false) : idIndex.get(idKey(after));
+    target = after === "doc-start" ? edgeLeaf(root, false) : leafOf(idIndex, after);
     if (!target) return decline("unresolvable-after");
   }
   for (const id of [...deleteIds, ...reviveIds]) {
-    const leaf = idIndex.get(idKey(id));
+    const leaf = leafOf(idIndex, id);
     if (!leaf) return decline("unknown-id");
     if (target === undefined) target = leaf;
     else if (leaf !== target) return decline("multi-leaf-span");
@@ -853,7 +868,7 @@ const tryFastSplice = (
   // ids. This is EXACTLY `replacements.values().flat()`'s leaf ids, so it's complete:
   // no chunk whose runs changed is omitted (the projector's non-vacuity proof guards this).
   const changed = changedLeaves.map((l) => l.id);
-  return { built: { root: newRoot, idIndex: indexLeavesIncremental(idIndex, changedLeaves), nextCounter: counter }, changed };
+  return { built: { root: newRoot, idIndex: indexLeaves(idIndex, changedLeaves), nextCounter: counter }, changed };
 };
 
 // ── Multi-leaf LIVENESS RANGE path-copy (+ revive fast path) ────────────────
@@ -958,7 +973,7 @@ const tryFastRangeDelete = (
 
   const touchedLeaves = new Set<Leaf>();
   for (const id of [...deleteIds, ...reviveIds]) {
-    const leaf = idIndex.get(idKey(id));
+    const leaf = leafOf(idIndex, id);
     if (!leaf) return decline("unknown-id"); // let rebuild-first sort it out
     touchedLeaves.add(leaf);
   }
@@ -1000,7 +1015,7 @@ const tryFastRangeDelete = (
       if (located[0]!.fullStart !== 0) return decline("doc-start-outside-range"); // doc-start means absolute position 0 — inconsistent with a range that doesn't start there
       contentLeaf = livenessLeaves[0];
     } else {
-      contentLeaf = idIndex.get(idKey(after));
+      contentLeaf = leafOf(idIndex, after);
       if (!contentLeaf) return decline("unresolvable-after");
     }
   }
@@ -1047,7 +1062,7 @@ const tryFastRangeDelete = (
   // split pieces — the id of every leaf whose runs changed vs the predecessor. Complete
   // by construction (every touched leaf is in `replacements`).
   const changed = changedLeaves.map((l) => l.id);
-  return { built: { root: newRoot, idIndex: indexLeavesIncremental(idIndex, changedLeaves), nextCounter: counter }, changed };
+  return { built: { root: newRoot, idIndex: indexLeaves(idIndex, changedLeaves), nextCounter: counter }, changed };
 };
 
 // ── replaceRun ───────────────────────────────────────────────────────────────
@@ -1063,7 +1078,7 @@ const tryFastRangeDelete = (
 // untouched — the locality guarantee), and reindex.
 const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: Built; changed: readonly ChunkId[] } => {
   const { root, idIndex, nextCounter } = built;
-  const leaf = idIndex.get(idKey(id));
+  const leaf = leafOf(idIndex, id);
   if (!leaf) throw new Error(`replaceRun: no run found with id ${id.peer}:${id.counter}`);
 
   const runs = leafRuns(leaf);
@@ -1100,7 +1115,7 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
   // the CHUNK (leaf) id — `newLeaf.id` — NOT the position id `id`; an inline `[id]`
   // would conflate the two, but changedChunks is typed `ChunkId[]` and the projector keys
   // its cache by chunk id, so the leaf id is the correct (and only type-correct) value.
-  return { built: { root: newRoot, idIndex: indexLeavesIncremental(idIndex, [newLeaf]), nextCounter }, changed: [newLeaf.id] };
+  return { built: { root: newRoot, idIndex: indexLeaves(idIndex, [newLeaf]), nextCounter }, changed: [newLeaf.id] };
 };
 
 // ── Factory ──────────────────────────────────────────────────────────────────
@@ -1141,8 +1156,8 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       for (const leaf of leavesFrom(root)) yield chunkOf(leaf);
     },
     chunk: (id) => {
-      const leaf = idIndex.get(id);
-      return leaf?.id === id ? chunkOf(leaf) : undefined; // a position key names a leaf too, never by its chunk id
+      const leaf = idIndex.chunks.get(id);
+      return leaf === undefined ? undefined : chunkOf(leaf);
     },
     runs: function* () {
       for (const leaf of leavesFrom(root)) yield* leafRuns(leaf);
@@ -1152,7 +1167,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     // the "does this run hold this id" arithmetic (text peer+counter range vs atom equality),
     // so it's reused here rather than a second `runHolds` duplicating it.
     runsFrom: function* (id) {
-      const leaf = idIndex.get(idKey(id));
+      const leaf = leafOf(idIndex, id);
       if (leaf === undefined) return;
       let started = false;
       for (const next of leavesFrom(root, leaf.key)) {
@@ -1233,7 +1248,8 @@ const builtOf = new WeakMap<RunStore, Built>();
  *  first one broken: keys strictly increase in document order and no two neighbours share a value
  *  (equal but for trailing "0"s), `lastKey` is the last child's key,
  *  summaries are folds, no node has more than FANOUT children, every leaf is at the same depth,
- *  and the index maps every chunk id and every position id to the leaf that holds it. (The
+ *  and the index maps every chunk id and every position id to the leaf that holds it, and files
+ *  nothing else: no span of a leaf outside the tree, no position twice. (The
  *  differential harness also checks offsetOf and isDeleted for every id against the oracle.)
  *  Undefined for any other store. */
 export const debugCheckTree = (store: RunStore): { leaves: number; depth: number; maxKeyLength: number } | undefined => {
@@ -1245,6 +1261,8 @@ export const debugCheckTree = (store: RunStore): { leaves: number; depth: number
   let leaves = 0;
   let maxKeyLength = 0;
   let prevKey: string | undefined;
+  let atoms = 0;
+  const inTree = new Set<Leaf>();
   const walk = (node: Node): number => {
     if (node.kind === "leaf") {
       leaves++;
@@ -1253,11 +1271,13 @@ export const debugCheckTree = (store: RunStore): { leaves: number; depth: number
       if (prevKey !== undefined && prevKey.replace(/0+$/, "") === node.key.replace(/0+$/, "")) fail(`order key ${node.key} has the value of ${prevKey}`);
       prevKey = node.key;
       if (!sameSummary(node.summary, foldRuns(node.runs))) fail(`chunk ${node.id}'s summary is not the fold of its runs`);
-      if (built.idIndex.get(node.id) !== node) fail(`chunk ${node.id} is not indexed to its leaf`);
+      if (built.idIndex.chunks.get(node.id) !== node) fail(`chunk ${node.id} is not indexed to its leaf`);
       for (const r of node.runs) for (let j = 0; j < runLength(r); j++) {
         const id = atomOrTextIdAt(r, j);
-        if (built.idIndex.get(idKey(id)) !== node) fail(`${idKey(id)} is not indexed to its leaf ${node.id}`);
+        if (leafOf(built.idIndex, id) !== node) fail(`${idKey(id)} is not indexed to its leaf ${node.id}`);
       }
+      atoms += node.summary.fullLen;
+      inTree.add(node);
       return 0;
     }
     if (node.children.length === 0 || node.children.length > FANOUT) fail(`an internal node has ${node.children.length} children`);
@@ -1268,6 +1288,12 @@ export const debugCheckTree = (store: RunStore): { leaves: number; depth: number
     return [...depths][0]! + 1;
   };
   const depth = walk(built.root);
+  let filed = 0;
+  for (const [key, spans] of idMapEntries(built.idIndex.spans)) for (const s of spans) {
+    if (!inTree.has(s.leaf)) fail(`span ${key} [${s.lo}, ${s.hi}) names chunk ${s.leaf.id}, which is not in the tree`);
+    filed += s.hi - s.lo;
+  }
+  if (filed !== atoms) fail(`the index files ${filed} positions for ${atoms} in the tree`);
   return { leaves, depth, maxKeyLength };
 };
 
