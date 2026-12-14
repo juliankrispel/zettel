@@ -62,11 +62,21 @@ interface BranchNode<V> {
 }
 export type HamtNode<V> = LeafNode<V> | CollisionNode<V> | BranchNode<V>;
 
-const makeLeaf = <V>(hash: number, key: string, value: V): LeafNode<V> =>
-  Object.freeze({ kind: "leaf", hash, key, value });
+// Test-only: every trie node made, so a gate can count what a build allocates against the nodes
+// the finished trie holds.
+let nodeAllocCount = 0;
+export const debugNodeAllocCount = (): number => nodeAllocCount;
+export const debugResetNodeAllocCount = (): void => { nodeAllocCount = 0; };
 
-const makeCollision = <V>(hash: number, entries: readonly (readonly [string, V])[]): CollisionNode<V> =>
-  Object.freeze({ kind: "collision", hash, entries: Object.freeze([...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) });
+const makeLeaf = <V>(hash: number, key: string, value: V): LeafNode<V> => {
+  nodeAllocCount++;
+  return Object.freeze({ kind: "leaf", hash, key, value });
+};
+
+const makeCollision = <V>(hash: number, entries: readonly (readonly [string, V])[]): CollisionNode<V> => {
+  nodeAllocCount++;
+  return Object.freeze({ kind: "collision", hash, entries: Object.freeze([...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) });
+};
 
 // The NODE is frozen; its `children` array deliberately is NOT. Freezing the array
 // was, on measurement, essentially the entire cost of this module: re-setting 12,932
@@ -79,8 +89,10 @@ const makeCollision = <V>(hash: number, entries: readonly (readonly [string, V])
 // version is never disturbed by a later edit -- is pinned directly, by property, in
 // id-hamt.test.ts ("set is persistent", "structural sharing") and differential.test.ts
 // ("immutability: a retained old version is never mutated by later edits").
-const makeBranch = <V>(bitmap: number, children: readonly HamtNode<V>[]): BranchNode<V> =>
-  Object.freeze({ kind: "branch", bitmap, children });
+const makeBranch = <V>(bitmap: number, children: readonly HamtNode<V>[]): BranchNode<V> => {
+  nodeAllocCount++;
+  return Object.freeze({ kind: "branch", bitmap, children });
+};
 
 const entriesOf = <V>(node: LeafNode<V> | CollisionNode<V>): (readonly [string, V])[] =>
   node.kind === "collision" ? [...node.entries] : [[node.key, node.value]];

@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import fc from "fast-check";
-import { emptyIdMap, idMapFromEntries, debugRoot, hashKeyForTest, type IdMap, type HamtNode } from "./id-hamt.js";
+import {
+  emptyIdMap, idMapFromEntries, debugRoot, hashKeyForTest, debugNodeAllocCount, debugResetNodeAllocCount,
+  type IdMap, type HamtNode,
+} from "./id-hamt.js";
 
 // id-hamt.test.ts — persistent HAMT. Mirrors sumtree.test.ts's style:
 // unit tests for the basic contract, then a property test vs a plain-Map oracle.
@@ -173,6 +176,44 @@ test("property: IdMap.get matches a plain Map oracle after every op, and old sna
     }),
     { numRuns: 300 },
   );
+});
+
+// ── 6. Building from many entries at once ───────────────────────────────────
+//
+// `idMapFromEntries` builds the trie `emptyIdMap().setAll` would: the same node for node, so
+// iteration order and equality cannot tell how a map was built. Keys from a small pool, so a run
+// holds duplicates (the last write wins) and keys sharing their first chunks; the colliding pair
+// above forces a collision node.
+const arbKey = fc.oneof(
+  fc.stringMatching(/^[a-z]{1,2}:[0-9]{1,4}$/),
+  fc.constantFrom(COLLIDING_KEY_A, COLLIDING_KEY_B),
+);
+
+test("property: idMapFromEntries builds the same trie as setAll from empty", () => {
+  fc.assert(
+    fc.property(fc.array(fc.tuple(arbKey, fc.integer()), { maxLength: 400 }), (entries) => {
+      expect(debugRoot(idMapFromEntries(entries))).toEqual(debugRoot(emptyIdMap<number>().setAll(entries)));
+    }),
+    { numRuns: 300 },
+  );
+});
+
+const nodesIn = (n: HamtNode<unknown> | undefined): number =>
+  n === undefined ? 0 : n.kind === "branch" ? 1 + n.children.reduce((s, c) => s + nodesIn(c), 0) : 1;
+
+// A build makes each node once. `setAll` from empty copies the path to every key it places, so it
+// makes several nodes per entry and throws all but the last copy away.
+test.fails("idMapFromEntries makes no more trie nodes than the finished trie holds", () => {
+  const made: number[] = [], held: number[] = [];
+  for (const n of [1_000, 20_000]) {
+    const entries: [string, number][] = [...Array(n)].map((_, i) => [`a:${i * 10}`, i]);
+    entries.push([COLLIDING_KEY_A, -1], [COLLIDING_KEY_B, -2], ["a:0", -3]);
+    debugResetNodeAllocCount();
+    const m = idMapFromEntries(entries);
+    made.push(debugNodeAllocCount());
+    held.push(nodesIn(debugRoot(m)));
+  }
+  expect(made).toEqual(held);
 });
 
 // A deliberate asymmetry, pinned so it is not "tidied" back into a 4.5x regression: the
