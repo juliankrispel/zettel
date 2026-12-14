@@ -425,8 +425,9 @@ const drawAll = (root: HTMLElement, tree: ProjTree, prev: NodeMap | undefined, b
   const placed: HTMLElement[] = [];
   const existing = partitionChildren(root).blockChildren;
   if (groups) for (const g of kidsOf(root)) if (isGroup(g)) for (const [key, el] of partitionChildren(g).blockChildren) existing.set(key, el);
-  reconcileChildren(root, tree.children, existing, offsetMap, prev, nodeMap, counters, byType, { after: null, end: null, base: 0, placed }, groups && groupSeq(root, groups.size));
-  if (groups) tidy(root, null, null, groups);
+  const moved = new Set<Node>();
+  reconcileChildren(root, tree.children, existing, offsetMap, prev, nodeMap, counters, byType, { after: null, end: null, base: 0, placed }, groups && groupSeq(root, groups.size, moved));
+  if (groups) tidy(root, null, null, groups, moved);
   return { drawn: { children: tree.children, els: placed, offsetMap, nodeMap }, touched: counters.touched, removed: counters.removed };
 };
 
@@ -465,8 +466,9 @@ export const redraw = (root: HTMLElement, tree: ProjTree, last: Drawn | undefine
   const placed: HTMLElement[] = [];
   const fresh: NodeMap = new Map();
   const after = els[p - 1] ?? null, end = els[oldEnd] ?? null;
-  reconcileChildren(root, next.slice(p, next.length - s), existing, offsetMap, nodeMap, fresh, counters, byType, { after, end, base: p, placed }, groups && groupSeq(root, groups.size));
-  if (groups) tidy(root, after?.parentNode ?? null, end?.parentNode ?? null, groups);
+  const moved = new Set<Node>();
+  reconcileChildren(root, next.slice(p, next.length - s), existing, offsetMap, nodeMap, fresh, counters, byType, { after, end, base: p, placed }, groups && groupSeq(root, groups.size, moved));
+  if (groups) tidy(root, after?.parentNode ?? null, end?.parentNode ?? null, groups, moved);
   for (let i = p; i < oldEnd; i++) forget(nodeMap, old[i]!);
   for (const [b, v] of fresh) nodeMap.set(b, v);
   for (const el of counters.gone) {

@@ -105,30 +105,33 @@ test("after a pass cuts the caret's group, the marks move to its new neighbour",
   selectionMoved();
   const [first, second] = groups();
   expect(nearFlags()).toEqual([true, true]);
-  // Three blocks after "p0" make the first group five: it is cut, and "p0"'s part stays first.
+  // Three blocks after "p0" make the first group five: it is cut, and "p0" stays first with the new
+  // blocks, while "p1", after them, moves out.
   const d = handle.getDoc();
   handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(d, 3, 0, [marker(pid("peer", 1_000_000), "paragraph"), marker(pid("peer", 1_000_001), "paragraph"), marker(pid("peer", 1_000_002), "paragraph")])));
-  expect(groups().map((g) => g.children.length)).toEqual([2, 2, 1, 2]);
+  expect(groups().map((g) => g.children.length)).toEqual([4, 1, 2]);
   expect(groups()[0]).toBe(first);
-  expect(nearFlags()).toEqual([true, true, false, false]);
+  expect(nearFlags()).toEqual([true, true, false]);
   expect(second!.hasAttribute("data-z-near")).toBe(false);
 });
 
 // A peer pastes into the last group while the local range runs from block 4 (anchor) to block 5
-// (focus): the cut moves the anchor's block, and the restore after the apply puts the range back.
+// (focus): the group keeps the pasted blocks and block 5, so the cut moves the anchor's block out
+// before them, and the restore after the apply puts the range back.
 test("a remote paste under a held range cuts the group at once and keeps the range", () => {
   handle = mount(root, doc(...paragraphs(6)), { groups: { size: 2 } });
   probe(handle).debugWriteSelection({ lo: 13, hi: 17 }); // "p4" to the middle of "p5"
   const id = (c: number) => pid("peer", 1_000_000 + c);
   const pasted = [0, 2, 4].flatMap((c) => [marker(id(c), "paragraph"), text(id(c + 1), "q")]);
   handle.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle.getDoc(), 15, 0, pasted)));
-  expect(groups().map((g) => g.children.length)).toEqual([2, 2, 2, 2, 1]);
+  expect(groups().map((g) => g.children.length)).toEqual([2, 2, 1, 4]);
   expect(handle.selectionOffsets()).toEqual({ from: 13, to: 23 });
 });
 
 // The repair that mints a block into an empty doc is a history unit with no undo entry, so its
-// undo and redo have no selection to restore. A redo that overfills a group cuts it, which can move
-// the anchor's block; the selection is written back all the same.
+// undo and redo have no selection to restore. A redo that overfills a group cuts it, and the
+// selection is written back all the same. Here the block the redo brings back is the one that
+// leaves; a cut that moves the anchor's block is the remote paste's, above.
 test("grouped, redoing a unit with no undo entry cuts a group and keeps the range", () => {
   handle = mount(root, doc(), { groups: { size: 1 } }); // the repair mints the empty block
   const paragraph = (at: number, c: number, s: string) =>
@@ -141,8 +144,8 @@ test("grouped, redoing a unit with no undo entry cuts a group and keeps the rang
   paragraph(0, 1_000_010, "cd");
   expect(shape()).toEqual([["cd", "ab"], ["ef"]]);
   probe(handle).debugWriteSelection({ lo: 2, hi: 5, backward: true }); // the anchor in "ab", the focus in "cd"
-  handle.redo(); // the block comes back after "ab", and the group of three is cut: "ab" moves
-  expect(shape()).toEqual([["cd"], ["ab"], [""], ["ef"]]);
+  handle.redo(); // the block comes back after "ab", and the group of three is cut: it leaves
+  expect(shape()).toEqual([["cd", "ab"], [""], ["ef"]]);
   expect(handle.selectionOffsets()).toEqual({ from: 2, to: 5, backward: true });
 });
 

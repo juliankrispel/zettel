@@ -77,7 +77,7 @@ const times = (n: number, moved: (edit: () => void) => number, edit: () => void)
   return total;
 };
 
-test.fails("300 Enters at the last block of a group with a group after it move no block they did not touch", () => {
+test("300 Enters at the last block of a group with a group after it move no block they did not touch", () => {
   const moved = grouped();
   caret(5 * 199 + 5);
   expect(times(300, moved, enter)).toBe(0);
@@ -86,14 +86,14 @@ test.fails("300 Enters at the last block of a group with a group after it move n
 
 // The first overfill moves the 50 blocks after the caret once; the caret is then at its group's
 // end, and every later overfill moves only the new blocks.
-test.fails("300 Enters in the middle of a group move the 50 blocks after the caret once", () => {
+test("300 Enters in the middle of a group move the 50 blocks after the caret once", () => {
   const moved = grouped();
   caret(5 * 149 + 5);
   expect(times(300, moved, enter)).toBe(50);
   expect(groupCount()).toBe(5);
 });
 
-test.fails("300 blocks a peer inserts one after another in the caret's group move the 29 blocks after them once", () => {
+test("300 blocks a peer inserts one after another in the caret's group move the 29 blocks after them once", () => {
   const moved = grouped();
   caret(5 * 120 + 3);
   let at = 5 * 170 + 5;
@@ -108,7 +108,7 @@ test.fails("300 blocks a peer inserts one after another in the caret's group mov
 
 // The caret is in group 1's 151st block, an empty one from the fill (its marker at 1050): the cut
 // keeps the 151 blocks up to the pasted ones and moves the 49 after them.
-test.fails("a paste of 50 lines late in a full group moves only the 49 blocks after it", () => {
+test("a paste of 50 lines late in a full group moves only the 49 blocks after it", () => {
   const moved = grouped();
   fillGroup1();
   caret(1050 + 1);
@@ -118,7 +118,7 @@ test.fails("a paste of 50 lines late in a full group moves only the 49 blocks af
 
 // Each Enter at the full group's last block puts one new block out of the group. The new blocks
 // join the small group after it, so they fill a few groups instead of opening one each.
-test.fails("300 Enters each at the same block, the last of a full group, move no block and open at most 15 groups", () => {
+test("300 Enters each at the same block, the last of a full group, move no block and open at most 15 groups", () => {
   const moved = grouped();
   fillGroup1();
   const heading = blocks()[299]!;
@@ -126,9 +126,9 @@ test.fails("300 Enters each at the same block, the last of a full group, move no
   expect(groupCount()).toBeLessThanOrEqual(15);
 });
 
-// Passes on main as well: it holds the group count where a cut that pushed the one block after
-// the caret out of a full group, every Enter, would open a group of one each time (303 groups).
-test("passes on main too: 300 Enters each at a full group's second-to-last block keep 9 groups", () => {
+// Passed before this rule as well: it holds the group count where a cut that pushed the one block
+// after the caret out of a full group, every Enter, would open a group of one each time (303 groups).
+test("held before this rule too: 300 Enters each at a full group's second-to-last block keep 9 groups", () => {
   const moved = grouped();
   fillGroup1();
   const total = times(300, moved, () => {
@@ -143,7 +143,7 @@ test("passes on main too: 300 Enters each at a full group's second-to-last block
 // A Range a host keeps (a comment highlight, a saved selection) over "bc" in each of group 1's
 // first 100 blocks, made after the fill's edits: the Enter that overfills the group cuts it, and
 // every Range still covers its "bc".
-test.fails("a host Range over an untouched block survives the cut a tail Enter makes", () => {
+test("a host Range over an untouched block survives the cut a tail Enter makes", () => {
   const moved = grouped();
   fillGroup1();
   const held = blocks().slice(100, 200).map((el) => {

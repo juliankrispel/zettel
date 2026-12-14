@@ -66,15 +66,16 @@ test("a group a join empties leaves", () => {
   expect(sizes(root)).toEqual([1, 1]);
 });
 
-test("a cut keeps the part holding the focus in its group, and moves only the other parts", () => {
+test("a cut keeps the run holding the focus in its group, and moves the placed blocks' side out", () => {
   const { root, edit, block } = drawn(4, 2);
   const first = root.children[0]!;
-  // Three blocks after block 0 make the first group five, over twice two.
+  // Three blocks after block 0 make the first group five, over twice two. The focus, block 1, is
+  // after them: the group keeps them and block 1, and block 0 alone moves out before it.
   edit((d, id) => spliceAt(d, 4, 0, [marker(id, "paragraph"), marker(pid(id.peer, id.counter + 1), "paragraph"), marker(pid(id.peer, id.counter + 2), "paragraph")]), block(1));
-  expect(sizes(root)).toEqual([2, 2, 1, 2]);
-  // Block 1, the fifth, is the third part: it stays in the first group's element, now third.
+  expect(sizes(root)).toEqual([1, 4, 2]);
   expect(block(1).parentNode).toBe(first);
-  expect(root.children[2]).toBe(first);
+  expect(root.children[1]).toBe(first);
+  expect(block(0).parentNode).toBe(root.children[0]);
 });
 
 // A cut put off until a pass with no anchor in the way could wait for ever: later passes tidy only
@@ -84,8 +85,8 @@ test("a cut is made in the pass that overfills a group, whichever part holds the
   const { root, edit, block } = drawn(4, 2);
   // The focus is in block 1; the anchor, in block 0, is no longer the pass's to protect.
   edit((d, id) => spliceAt(d, 4, 0, [marker(id, "paragraph"), marker(pid(id.peer, id.counter + 1), "paragraph"), marker(pid(id.peer, id.counter + 2), "paragraph")]), block(1));
-  expect(sizes(root)).toEqual([2, 2, 1, 2]);
-  expect(block(1).parentNode).toBe(root.children[2]);
+  expect(sizes(root)).toEqual([1, 4, 2]);
+  expect(block(1).parentNode).toBe(root.children[1]);
 });
 
 // Nodes the browser leaves in a group that are not blocks: Chrome's `<br>` in an emptied editable
