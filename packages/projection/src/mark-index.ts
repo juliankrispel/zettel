@@ -69,7 +69,8 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 //   relative to each other. So a sorted-by-document-order array of
 //   marks needs no re-sort, ever, on any splice: the only marks this structure
 //   ever inserts are newly APPENDED markOps (doc.markOps is append-only —
-//   add/removeMark, turnInto, indent), each via one binary search.
+//   add/removeMark, turnInto, indent), a few by binary search each, many
+//   (a paste, a fresh index) in one merge (`indexOps`).
 //
 // Two sorted arrays are kept: `byStart` (ordered by `op.start.ref`'s document
 // position) and `byEnd` (ordered by `op.end.ref`'s) — so `overlap(lo,hi)` can
@@ -138,9 +139,9 @@ interface MarkEntry { readonly op: MarkOp; readonly seq: number; endRank: number
 // arr.length) comparisons, each an `orderKey` call (O(log n)); the `splice`
 // itself is O(arr.length) element moves. That insert cost is NOT O(log n) —
 // it's the honest tradeoff of a plain array over a balanced tree (see the
-// header comment) — but it is paid only when a mark op is actually added
-// (formatting ops), never on a splice (text edits), which is the case this
-// milestone optimizes for.
+// header comment) — but it is paid only when a few mark ops are added
+// (formatting ops), never on a splice (text edits); many at once go through
+// `mergeSorted` instead.
 //
 // An entry goes after every anchor that precedes its own in DOCUMENT order, not merely every
 // anchor with an equal or smaller `orderKey`: dead anchors share their collapse point, and a
@@ -160,6 +161,23 @@ const insertSorted = (doc: Doc, arr: MarkEntry[], entry: MarkEntry, keyOf: (op: 
     if (k < target || (k === target && !follows(doc, ref, other))) lo = mid + 1; else hi = mid;
   }
   arr.splice(lo, 0, entry);
+};
+
+// `arr` and `added` as one document-order array, in the order `insertSorted` would give them one
+// at a time: each entry's anchor position looked up once, the added entries sorted, then merged
+// in. By `orderKey`; on a tie, by document order (`follows`); otherwise the earlier arrival first
+// (the sort is stable, and the merge takes a held entry before an added one).
+const mergeSorted = (doc: Doc, arr: readonly MarkEntry[], added: readonly MarkEntry[], keyOf: (op: MarkOp) => AnchorRef): MarkEntry[] => {
+  type Keyed = { readonly entry: MarkEntry; readonly ref: AnchorRef; readonly key: number };
+  const keyed = (entry: MarkEntry): Keyed => { const ref = keyOf(entry.op); return { entry, ref, key: orderKey(doc, ref) }; };
+  const cmp = (a: Keyed, b: Keyed): number =>
+    a.key !== b.key ? (a.key < b.key ? -1 : 1) : follows(doc, a.ref, b.ref) ? -1 : follows(doc, b.ref, a.ref) ? 1 : 0;
+  const held = arr.map(keyed);
+  const fresh = added.map(keyed).sort(cmp);
+  const out: MarkEntry[] = [];
+  for (let i = 0, j = 0; i < held.length || j < fresh.length;)
+    out.push(j === fresh.length || (i < held.length && cmp(held[i]!, fresh[j]!) <= 0) ? held[i++]!.entry : fresh[j++]!.entry);
+  return out;
 };
 
 // Whether `b` comes after `a` in document order, for two anchors that tie on `orderKey`. A live
@@ -240,8 +258,8 @@ export interface PositionIndexedMarkIndex extends MarkIndex {
 }
 
 export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkIndex => {
-  const byStart: MarkEntry[] = [];
-  const byEnd: MarkEntry[] = [];
+  let byStart: MarkEntry[] = [];
+  let byEnd: MarkEntry[] = [];
   let seq = 0;
   let currentDoc = doc;
   // The grow-only retired set. Consulted at QUERY time rather than filtered at insert
@@ -280,15 +298,26 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   };
 
   const indexOps = (ops: readonly MarkOp[]): void => {
+    const entries: MarkEntry[] = [];
     for (const op of ops) {
       if (op.action === "remove" && op.target !== undefined) {
         retired.add(serializePositionId(op.target)); // a retirement is not a claim — never indexed
         continue;
       }
-      const entry: MarkEntry = { op, seq: seq++, endRank: -1 };
-      insertSorted(currentDoc, byStart, entry, (o) => o.start.ref);
-      insertSorted(currentDoc, byEnd, entry, (o) => o.end.ref);
+      entries.push({ op, seq: seq++, endRank: -1 });
     }
+    // One binary search each costs ~log2 lookups per entry; a merge costs one per entry held and
+    // added. A mark or two (a keystroke) searches; a paste, or a fresh index, merges.
+    const total = byStart.length + entries.length;
+    if (entries.length * Math.ceil(Math.log2(total + 1)) <= total) {
+      for (const entry of entries) {
+        insertSorted(currentDoc, byStart, entry, (o) => o.start.ref);
+        insertSorted(currentDoc, byEnd, entry, (o) => o.end.ref);
+      }
+      return;
+    }
+    byStart = mergeSorted(currentDoc, byStart, entries, (o) => o.start.ref);
+    byEnd = mergeSorted(currentDoc, byEnd, entries, (o) => o.end.ref);
   };
 
   const addOps = (newDoc: Doc, newOps: readonly MarkOp[]): void => {

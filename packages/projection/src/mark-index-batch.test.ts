@@ -106,7 +106,7 @@ const marked = (held: number, added: number) => {
 
 // Two arrays (by start, by end), each entry's position looked up once: 2 x (held + added).
 for (const held of [0, 2_000]) {
-  test.fails(`2,000 marks added in one call to an index holding ${held} look each position up once per array`, () => {
+  test(`2,000 marks added in one call to an index holding ${held} look each position up once per array`, () => {
     const { index, doc, added, calls } = marked(held, 2_000);
     index.addOps(doc, added);
     expect(calls()).toBeLessThanOrEqual(2 * (held + 2_000));
