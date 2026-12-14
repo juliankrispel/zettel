@@ -1233,9 +1233,9 @@ const builtOf = new WeakMap<RunStore, Built>();
  *  first one broken: keys strictly increase in document order and no two neighbours share a value
  *  (equal but for trailing "0"s), `lastKey` is the last child's key,
  *  summaries are folds, no node has more than FANOUT children, every leaf is at the same depth,
- *  and the index maps every chunk id to its leaf. (Position ids are the differential harness's:
- *  it checks offsetOf and isDeleted for every id against the oracle.) Undefined for any other
- *  store. */
+ *  and the index maps every chunk id and every position id to the leaf that holds it. (The
+ *  differential harness also checks offsetOf and isDeleted for every id against the oracle.)
+ *  Undefined for any other store. */
 export const debugCheckTree = (store: RunStore): { leaves: number; depth: number; maxKeyLength: number } | undefined => {
   const built = builtOf.get(store);
   if (built === undefined) return undefined;
@@ -1254,6 +1254,10 @@ export const debugCheckTree = (store: RunStore): { leaves: number; depth: number
       prevKey = node.key;
       if (!sameSummary(node.summary, foldRuns(node.runs))) fail(`chunk ${node.id}'s summary is not the fold of its runs`);
       if (built.idIndex.get(node.id) !== node) fail(`chunk ${node.id} is not indexed to its leaf`);
+      for (const r of node.runs) for (let j = 0; j < runLength(r); j++) {
+        const id = atomOrTextIdAt(r, j);
+        if (built.idIndex.get(idKey(id)) !== node) fail(`${idKey(id)} is not indexed to its leaf ${node.id}`);
+      }
       return 0;
     }
     if (node.children.length === 0 || node.children.length > FANOUT) fail(`an internal node has ${node.children.length} children`);
