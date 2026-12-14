@@ -248,8 +248,33 @@ export function* idMapEntries<V>(m: IdMap<V>): Generator<readonly [string, V]> {
   }
 }
 
-export const idMapFromEntries = <V>(entries: Iterable<[string, V]>): IdMap<V> =>
-  emptyIdMap<V>().setAll(entries);
+// The trie `emptyIdMap().setAll(entries)` builds, with each node made once: the entries are
+// bucketed by their hash chunk at each depth and each bucket built below its branch, where `setAll`
+// copies the path to every key it places. One key written more than once (the last write wins)
+// comes back from its bucket as a leaf, and stands in its branch's place: `setAll` never leaves a
+// branch whose one child is a leaf.
+export const idMapFromEntries = <V>(entries: Iterable<readonly [string, V]>): IdMap<V> => {
+  const keys: string[] = [], values: V[] = [], hashes: number[] = [];
+  for (const [k, v] of entries) { keys.push(k); values.push(v); hashes.push(fnv1a(k)); }
+  const build = (at: readonly number[], depth: number): HamtNode<V> => {
+    const first = at[0]!;
+    if (at.length === 1) return makeLeaf(hashes[first]!, keys[first]!, values[first]!);
+    if (depth > MAX_DEPTH) { // every hash here is the same (see `mergeTwoHashed`)
+      const last = new Map<string, V>();
+      for (const i of at) last.set(keys[i]!, values[i]!);
+      if (last.size > 1) return makeCollision(hashes[first]!, [...last]);
+      return makeLeaf(hashes[first]!, keys[first]!, last.get(keys[first]!)!);
+    }
+    const buckets: number[][] = [];
+    for (const i of at) (buckets[chunkOf(hashes[i]!, depth)] ??= []).push(i);
+    let bitmap = 0;
+    const children: HamtNode<V>[] = [];
+    buckets.forEach((bucket, chunk) => { bitmap |= bitpos(chunk); children.push(build(bucket, depth + 1)); });
+    const only = children.length === 1 ? children[0]! : undefined;
+    return only?.kind === "leaf" ? only : makeBranch(bitmap, children);
+  };
+  return makeIdMap(keys.length === 0 ? undefined : build(keys.map((_, i) => i), 0));
+};
 
 // Test-only escape hatch: reach an `IdMap`'s root node to assert reference
 // equality on an untouched subtree after a `set` (the structural-sharing proof —

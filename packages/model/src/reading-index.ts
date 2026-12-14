@@ -34,7 +34,7 @@
 // claim it names still suppresses it. That is not decoration -- the convergence claim is
 // exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
 import { serializePositionId, stampCompare, type PositionId, type Stamp } from "./ids.js";
-import { emptyIdMap, idMapEntries, type IdMap } from "./id-hamt.js";
+import { idMapEntries, idMapFromEntries, type IdMap } from "./id-hamt.js";
 import { txnStamp } from "./txn-stamp.js";
 import type { Doc } from "./doc.js";
 import type { Transaction } from "./transaction.js";
@@ -100,9 +100,9 @@ class Persisted<V> implements ReadonlyMap<string, V> {
   readonly #size: number;
   constructor(map: IdMap<V | undefined>, size: number) { this.#map = map; this.#size = size; }
   static of<V>(entries: Iterable<readonly [string, V]>): Persisted<V> {
-    let size = 0;
-    const map = emptyIdMap<V | undefined>().setAll([...entries].map(([k, v]) => { size++; foldEntryVisits++; return [k, v] as const; }));
-    return new Persisted(map, size);
+    const all = [...entries];
+    foldEntryVisits += all.length;
+    return new Persisted(idMapFromEntries<V | undefined>(all), all.length);
   }
   get size(): number { return this.#size; }
   get(key: string): V | undefined { return this.#map.get(key); }

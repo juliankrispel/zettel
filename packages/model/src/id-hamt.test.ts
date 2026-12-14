@@ -203,7 +203,7 @@ const nodesIn = (n: HamtNode<unknown> | undefined): number =>
 
 // A build makes each node once. `setAll` from empty copies the path to every key it places, so it
 // makes several nodes per entry and throws all but the last copy away.
-test.fails("idMapFromEntries makes no more trie nodes than the finished trie holds", () => {
+test("idMapFromEntries makes no more trie nodes than the finished trie holds", () => {
   const made: number[] = [], held: number[] = [];
   for (const n of [1_000, 20_000]) {
     const entries: [string, number][] = [...Array(n)].map((_, i) => [`a:${i * 10}`, i]);
