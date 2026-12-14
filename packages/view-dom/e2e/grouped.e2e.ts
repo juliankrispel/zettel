@@ -264,3 +264,29 @@ test("a paste of a copy spanning two groups lands as it does ungrouped", async (
   expect((control as string[]).length).toBeGreaterThan(N + 5);
   expect(grouped).toEqual(control);
 });
+
+// What a paste of that copy is handed: the browser's own serialization of the selection, read off
+// the paste event before the editor's handler. It carries the group elements around the blocks, so
+// paste (clipboard-html.ts parsedBody) must read a group as its children, never as a block;
+// mount.paste-views.test.ts holds that rule with a view that claims a plain div.
+test("a copy spanning two groups hands paste the group elements around the blocks", async ({ page }) => {
+  await clipboard(page);
+  await open(page, 100);
+  await caretIn(page, 195, "start");
+  await press(page, "Shift+ArrowDown", 10);
+  await page.keyboard.press("ControlOrMeta+C");
+  await caretIn(page, N - 1);
+  await page.evaluate(() => {
+    window.addEventListener("paste", (e) => { (window as unknown as { __html: string }).__html = e.clipboardData?.getData("text/html") ?? ""; }, { capture: true, once: true });
+  });
+  await page.keyboard.press("ControlOrMeta+V");
+  const groups = await page.evaluate(() => {
+    const body = new DOMParser().parseFromString((window as unknown as { __html: string }).__html, "text/html").body;
+    return [...body.querySelectorAll("[data-z-group]")].map((g) => [...g.querySelectorAll(":scope > [data-z]")].map((b) => b.textContent));
+  });
+  // The selection ends at the start of block 205, so the copy holds blocks 195 to 204.
+  expect(groups).toEqual([
+    Array.from({ length: 5 }, (_, k) => `Paragraph ${195 + k}.`),
+    Array.from({ length: 5 }, (_, k) => `Paragraph ${200 + k}.`),
+  ]);
+});
