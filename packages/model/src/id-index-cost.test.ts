@@ -5,7 +5,7 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { marker, text } from "./fixtures.js";
-import { sumTree, debugCheckTree } from "./sumtree.js";
+import { sumTree, debugCheckTree, debugIdIndexSetCount, debugResetIdIndexSetCount } from "./sumtree.js";
 import { debugNodeAllocCount, debugResetNodeAllocCount } from "./id-hamt.js";
 import type { Run } from "./runs.js";
 
@@ -22,9 +22,13 @@ test(`pasting ${N} todo items makes a bounded number of index nodes per leaf`, (
   }
   const seed = sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]);
   debugResetNodeAllocCount();
+  debugResetIdIndexSetCount();
   const pasted = seed.applySplice([], [], undefined, pid("a", 1), items);
   const made = debugNodeAllocCount();
+  const spans = debugIdIndexSetCount();
   const { leaves } = debugCheckTree(pasted)!;
   expect(pasted.offsetOf(pid("p", c - 1))).toBe(c + 1);
   expect(made).toBeLessThanOrEqual(8 * leaves);
+  // Consecutive runs share a span: two runs per item, one span per leaf and bucket edge.
+  expect(spans).toBeLessThanOrEqual(3 * leaves);
 });
