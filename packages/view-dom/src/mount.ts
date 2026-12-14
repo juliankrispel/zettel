@@ -363,6 +363,12 @@ interface BindingCtx {
 // Why committing an open composition declined, named by the counter it moves.
 type Decline = "crossBlock" | "staleMap" | "bailed";
 
+// The top-level blocks at `el`: el itself when it is a block, else the blocks inside it when it is a
+// group or a shadow (neither carries a key of its own), else none. `blocksUnder` reads a parent's.
+const blocksAt = (el: Element): Element[] =>
+  el.hasAttribute("data-z") ? [el] : el.hasAttribute(GROUP) || el.hasAttribute("data-z-shadow") ? blocksUnder(el) : [];
+const blocksUnder = (el: Element): Element[] => elementsOf(el).flatMap(blocksAt);
+
 // How `schema` declares a definition: undefined when it does not, else whether it agrees with it:
 // the same mark value, and the same type for each attribute or prop both declare. An island's
 // view writes its attributes (`ctx.setAttr`), so the schema must declare every one of them, and
@@ -649,13 +655,7 @@ export const mount = (
     const keys: string[] = [];
     for (const m of muts) {
       if (m.type !== "childList") continue;
-      for (const n of Array.from(m.removedNodes)) {
-        // A removed group carries no key of its own: its blocks are its children.
-        for (const el of n instanceof HTMLElement ? (n.hasAttribute(GROUP) ? elementsOf(n) : [n]) : []) {
-          const key = el.getAttribute("data-z");
-          if (key !== null) keys.push(key);
-        }
-      }
+      for (const n of Array.from(m.removedNodes)) if (n instanceof Element) for (const el of blocksAt(n)) keys.push(el.getAttribute("data-z")!);
     }
     return keys;
   };
@@ -3320,9 +3320,10 @@ export const mount = (
     // person their editor, and it is the state empty-document.test.ts already states as the rule:
     // there must never be a DOM position a keystroke can land in that the model does not own.
     //
-    // Narrow also means cheap and unambiguous: one selector, no per-key reasoning, and nothing a
+    // Narrow also means cheap and unambiguous: one read of the root's blocks (through groups and
+    // shadows, as ownedKeysRemovedBy reads them), no per-key reasoning, and nothing a
     // legitimate render can trip — a reconcile that leaves zero owned blocks is already a bug.
-    if (rootEl.querySelector(`:scope > [data-z], :scope > [${GROUP}] > [data-z]`) !== null) return;
+    if (blocksUnder(rootEl).length > 0) return;
     const contradicted = removedKeys;
     repairs += 1;
     for (const entry of cellBindings.values()) entry.binding.update();

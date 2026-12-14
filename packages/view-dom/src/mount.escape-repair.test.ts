@@ -15,7 +15,7 @@
 // If this test can be made to pass by a keydown guard, it is testing the wrong thing: nothing here
 // presses a key.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { applyOp, doc, marker, text, pid, type Doc } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
@@ -55,6 +55,35 @@ test("the last block of a document cannot be taken away", async () => {
   expect(root.querySelectorAll("[data-z]").length,
     "a host with no owned block is one a keystroke can land in without the model seeing it").toBe(1);
 });
+
+// A list whose own marker was deleted (a peer deleted the list) keeps its items, drawn inside a
+// shadow element: an <ol> with no data-z of its own. Its blocks are its children.
+const strandedList = (): Doc => applyOp(doc(
+  marker(pid("l", 0), "ordered-list"),
+  marker(pid("a", 1), "list-item", {}, pid("l", 0)), text(pid("a", 2), "first"),
+  marker(pid("a", 3), "list-item", {}, pid("l", 0)), text(pid("a", 4), "second"),
+), { op: "splice", deleteIds: [pid("l", 0)], livenessId: pid("t", 900) });
+
+for (const [how, opts] of [["ungrouped", {}], ["grouped", { groups: { size: 2 } }]] as const) {
+
+  test(`${how}, the last blocks cannot be taken away by taking the shadow that holds them`, async () => {
+    handle = mount(root, strandedList(), opts);
+    const shadow = root.querySelector("[data-z-shadow]")!;
+    expect(shadow, "precondition: the stranded items are drawn in a shadow").not.toBeNull();
+    shadow.remove();
+    await settle();
+    expect(root.querySelectorAll("[data-z]").length,
+      "a host with no owned block is one a keystroke can land in without the model seeing it").toBe(2);
+  });
+
+  test(`${how}, a block taken from inside a shadow is a partial removal, left to the next reconcile`, async () => {
+    handle = mount(root, strandedList(), opts);
+    root.querySelector('[data-z="a:3"]')!.remove();
+    await settle();
+    expect(root.querySelectorAll("[data-z]").length,
+      "the shadow still holds a block to type into, so the backstop must stand down").toBe(1);
+  });
+}
 
 // Restoring the elements keeps the editor ALIVE; restoring the caret keeps it USABLE. Measured
 // before this was added: typing after a bare re-render committed transactions whose text landed
