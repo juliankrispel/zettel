@@ -38,7 +38,7 @@ const expectPlacedOnce = (c: ReturnType<typeof counted>, ids: readonly string[])
   expect(deadMost).toBeLessThanOrEqual(1);
 };
 
-test.fails(`a projector pass looks each of ${P} marks' anchors up once`, () => {
+test(`a projector pass looks each of ${P} marks' anchors up once`, () => {
   const words = (i: number): string => `paragraph number ${i}`;
   const runs = Array.from({ length: P }, (_, i) => [marker(pid("m", i), "paragraph"), text(pid("t", 100 * i), words(i))]).flat();
   const starts: number[] = [];
@@ -48,17 +48,20 @@ test.fails(`a projector pass looks each of ${P} marks' anchors up once`, () => {
   const c = counted(apply(plain, tx(meta, ...bold)).store);
   let d: Doc = { store: c.store, markOps: apply(plain, tx(meta, ...bold)).markOps };
 
-  // A cold pass: every mark is new.
+  // A cold pass: every mark is new. The counts are read before the plain `project`, which reads
+  // the same store, runs as the oracle.
   const p = projector();
   c.reset();
-  expect(p.project(d)).toEqual(project(d));
+  const cold = p.project(d);
   expectPlacedOnce(c, anchorIds(d.markOps));
+  expect(cold).toEqual(project(d));
 
   // A mark-only edit on the same store: the new marks are placed once each.
   const italic = Array.from({ length: P }, (_, i) => addMark(d, starts[i]! + 12, starts[i]! + 16, "italic", pid("i", i), true));
   d = apply(d, tx(meta, ...italic));
   expect(d.store).toBe(c.store);
   c.reset();
-  expect(p.project(d)).toEqual(project(d));
+  const warm = p.project(d);
   expectPlacedOnce(c, anchorIds(d.markOps.slice(P)));
+  expect(warm).toEqual(project(d));
 });

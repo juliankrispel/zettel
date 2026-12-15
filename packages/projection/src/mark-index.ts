@@ -1,6 +1,6 @@
 import {
   resolveAnchor, stampCompare, EMPTY_ATTRS, retiredSet, isLiveClaim, serializePositionId,
-  type Attrs, type Doc, type MarkOp, type AnchorRef,
+  type Attrs, type Doc, type MarkOp, type AnchorRef, type Anchor,
 } from "@zettel/model";
 
 export interface ResolvedMark { readonly op: MarkOp; readonly s: number; readonly e: number } // resolved [s,e)
@@ -98,32 +98,22 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 // pay nothing. (Route-B escalation to a balanced BST with O(log) insertion is left
 // on the table should the static rebuild's GC on mark-add ever miss.)
 //
-// [Finding 5] Comparing two ids' document order is `store.offsetOf` — O(log n)
-// via the store's ID index (O(1) index lookup + O(leaf) scan on sumTree), NOT a
-// linear run-walk. Named `orderKey` below so it's unmistakable in a profile.
-
-// A coarse, always-SAFE stand-in for `resolveAnchor`'s true resolved offset,
-// used only to order/bound candidates — never returned as a mark's actual
-// [s,e). For a real (non-sentinel) ref, `resolveAnchor` returns exactly
-// `offsetOf(ref)` (dead ref, or live ref with a "before"-ish bias) or
-// `offsetOf(ref) + 1` (live ref, "after" bias) — so `orderKey <= trueResolved
-// <= orderKey + 1` always. For the two sentinels, `resolveAnchor` ignores bias
-// entirely: "doc-start" always resolves to exactly 0, "doc-end" always resolves
-// to the CURRENT `positionCount(doc)` (both a fixed value at any given
-// resolution, but doc-end's value grows over time as the doc grows — which is
-// exactly why it can't be given a finite coarse key). `-1` and `+Infinity` are
-// chosen so both directions of the safety property still hold in every case
-// actually exercised by `overlap` (see the property test's derivation in
-// mark-index.test.ts): a "doc-end"-anchored START can never satisfy
-// `trueS < hi` for any real chunk boundary (hi is always <= the CURRENT
-// positionCount, so trueS = positionCount can never be strictly less), so
-// excluding it from every finite-hi candidate window is correct, not merely
-// safe; symmetrically for a "doc-start"-anchored END and `trueE > lo`.
-const orderKey = (doc: Doc, ref: AnchorRef): number => {
-  if (ref === "doc-start") return -1; // before every real id, forever (doc-start never moves)
-  if (ref === "doc-end") return Number.POSITIVE_INFINITY; // see header comment: safe because hi never exceeds positionCount
-  const at = doc.store.offsetOf(ref); // LIVE offset for a live id, collapse-point for a dead one — either way, document-order-preserving
-  return at ?? Number.POSITIVE_INFINITY; // foreign ref (defensive, unreachable for an in-doc anchor) -> sorts last, matching resolveAnchor's own fallback
+// Where an anchor stands in one document, from one `offsetOf` (and an `isDeleted` for an anchor
+// that leans after its id). `at` is exactly what `resolveAnchor` gives: the offset for a dead ref
+// or a "before" one, one past it for a live "after" one, 0 for doc-start, the live length for
+// doc-end and for a foreign ref. `key` orders and bounds candidates, never a mark's [s,e): the
+// offset itself, so `key <= at <= key + 1`, and it never decreases along document order (a dead
+// id reads its collapse point). The sentinels get -1 and +Infinity, not their `at`: doc-end's
+// `at` grows with the document, and no chunk boundary `hi` exceeds the live length, so a
+// doc-end START can never satisfy `s < hi` and a doc-start END never `e > lo` (the derivation is
+// in mark-index.test.ts's property test).
+type Place = { readonly key: number; readonly at: number };
+const placeIn = (doc: Doc, a: Anchor): Place => {
+  if (a.ref === "doc-start") return { key: -1, at: 0 };
+  if (a.ref === "doc-end") return { key: Number.POSITIVE_INFINITY, at: doc.store.liveLength() };
+  const o = doc.store.offsetOf(a.ref);
+  if (o === null) return { key: Number.POSITIVE_INFINITY, at: doc.store.liveLength() }; // foreign ref: sorts last
+  return { key: o, at: a.bias === "after" && !doc.store.isDeleted(a.ref) ? o + 1 : o };
 };
 
 // `seq` = index in doc.markOps at insertion time (append order) — the LWW
@@ -134,9 +124,9 @@ const orderKey = (doc: Doc, ref: AnchorRef): number => {
 // per-rebuild Map alloc.
 interface MarkEntry { readonly op: MarkOp; readonly seq: number; endRank: number }
 
-// Binary-search insertion into a document-order-sorted array. `keyOf` picks
-// which anchor (start or end) this particular array is sorted by. O(log
-// arr.length) comparisons, each an `orderKey` call (O(log n)); the `splice`
+// Binary-search insertion into a document-order-sorted array. `side` picks
+// which anchor (start or end) this particular array is sorted by, and `key` reads
+// its place's key. O(log arr.length) comparisons; the `splice`
 // itself is O(arr.length) element moves. That insert cost is NOT O(log n) —
 // it's the honest tradeoff of a plain array over a balanced tree (see the
 // header comment) — but it is paid only when a few mark ops are added
@@ -144,32 +134,32 @@ interface MarkEntry { readonly op: MarkOp; readonly seq: number; endRank: number
 // `mergeSorted` instead.
 //
 // An entry goes after every anchor that precedes its own in DOCUMENT order, not merely every
-// anchor with an equal or smaller `orderKey`: dead anchors share their collapse point, and a
+// anchor with an equal or smaller key: dead anchors share their collapse point, and a
 // revive or an insert between them later separates them. Placed in arrival order, a tie that
 // arrived against document order would leave the array unsorted once it splits, and `overlap`'s
-// binary searches would cut a mark out. Document order never changes, and `orderKey` never
-// decreases along it, so an array in document order stays sorted by `orderKey` through every
+// binary searches would cut a mark out. Document order never changes, and the key never
+// decreases along it, so an array in document order stays sorted by key through every
 // splice: a tie splitting, anchors dying into one, or text inserted between them.
-const insertSorted = (doc: Doc, arr: MarkEntry[], entry: MarkEntry, keyOf: (op: MarkOp) => AnchorRef): void => {
-  const ref = keyOf(entry.op);
-  const target = orderKey(doc, ref);
+const insertSorted = (doc: Doc, arr: MarkEntry[], entry: MarkEntry, side: (op: MarkOp) => Anchor, key: (a: Anchor) => number): void => {
+  const a = side(entry.op);
+  const target = key(a);
   let lo = 0, hi = arr.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const other = keyOf(arr[mid]!.op);
-    const k = orderKey(doc, other);
-    if (k < target || (k === target && !follows(doc, ref, other))) lo = mid + 1; else hi = mid;
+    const other = side(arr[mid]!.op);
+    const k = key(other);
+    if (k < target || (k === target && !follows(doc, a.ref, other.ref))) lo = mid + 1; else hi = mid;
   }
   arr.splice(lo, 0, entry);
 };
 
 // `arr` and `added` as one document-order array, in the order `insertSorted` would give them one
-// at a time: each entry's anchor position looked up once, the added entries sorted, then merged
-// in. By `orderKey`; on a tie, by document order (`follows`); otherwise the earlier arrival first
-// (the sort is stable, and the merge takes a held entry before an added one).
-const mergeSorted = (doc: Doc, arr: readonly MarkEntry[], added: readonly MarkEntry[], keyOf: (op: MarkOp) => AnchorRef): MarkEntry[] => {
+// at a time: each entry's key read once, the added entries sorted, then merged in. By key; on a
+// tie, by document order (`follows`); otherwise the earlier arrival first (the sort is stable,
+// and the merge takes a held entry before an added one).
+const mergeSorted = (doc: Doc, arr: readonly MarkEntry[], added: readonly MarkEntry[], side: (op: MarkOp) => Anchor, key: (a: Anchor) => number): MarkEntry[] => {
   type Keyed = { readonly entry: MarkEntry; readonly ref: AnchorRef; readonly key: number };
-  const keyed = (entry: MarkEntry): Keyed => { const ref = keyOf(entry.op); return { entry, ref, key: orderKey(doc, ref) }; };
+  const keyed = (entry: MarkEntry): Keyed => { const a = side(entry.op); return { entry, ref: a.ref, key: key(a) }; };
   const cmp = (a: Keyed, b: Keyed): number =>
     a.key !== b.key ? (a.key < b.key ? -1 : 1) : follows(doc, a.ref, b.ref) ? -1 : follows(doc, b.ref, a.ref) ? 1 : 0;
   const held = arr.map(keyed);
@@ -180,7 +170,7 @@ const mergeSorted = (doc: Doc, arr: readonly MarkEntry[], added: readonly MarkEn
   return out;
 };
 
-// Whether `b` comes after `a` in document order, for two anchors that tie on `orderKey`. A live
+// Whether `b` comes after `a` in document order, for two anchors that tie on key. A live
 // id is the last of its tie (a dead id after it collapses one further on), so only two dead ids
 // need a walk: from `a` over the dead runs to the first live position. Sentinels and foreign refs
 // keep arrival order: they tie forever.
@@ -255,6 +245,9 @@ export interface PositionIndexedMarkIndex extends MarkIndex {
   // `project()` pass (with `newOps` possibly empty) purely to hand over the
   // current `doc` for resolution.
   addOps(newDoc: Doc, newOps: readonly MarkOp[]): void;
+  // Where `a` stands in the doc the last `addOps` handed over: `resolveAnchor`'s answer, looked
+  // up once per anchor and document.
+  at(a: Anchor): number;
 }
 
 export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkIndex => {
@@ -311,31 +304,32 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     const total = byStart.length + entries.length;
     if (entries.length * Math.ceil(Math.log2(total + 1)) <= total) {
       for (const entry of entries) {
-        insertSorted(currentDoc, byStart, entry, (o) => o.start.ref);
-        insertSorted(currentDoc, byEnd, entry, (o) => o.end.ref);
+        insertSorted(currentDoc, byStart, entry, (o) => o.start, keyOf);
+        insertSorted(currentDoc, byEnd, entry, (o) => o.end, keyOf);
       }
       return;
     }
-    byStart = mergeSorted(currentDoc, byStart, entries, (o) => o.start.ref);
-    byEnd = mergeSorted(currentDoc, byEnd, entries, (o) => o.end.ref);
+    byStart = mergeSorted(currentDoc, byStart, entries, (o) => o.start, keyOf);
+    byEnd = mergeSorted(currentDoc, byEnd, entries, (o) => o.end, keyOf);
   };
 
-  // Each entry's `orderKey` per side, for `currentDoc`, filled as `overlap`'s searches visit them.
-  // Positions change only with the document, so a key looked up once serves every query until
-  // `addOps` hands over another one: the projector asks one query per chunk it renders, and each
-  // would otherwise look up the same anchors again, log2(marks) of them per side.
-  const startKeys = new Map<MarkEntry, number>();
-  const endKeys = new Map<MarkEntry, number>();
-  const memo = (keys: Map<MarkEntry, number>, side: (op: MarkOp) => AnchorRef) => (entry: MarkEntry): number => {
-    let k = keys.get(entry);
-    if (k === undefined) keys.set(entry, (k = orderKey(currentDoc, side(entry.op))));
-    return k;
+  // Each anchor's place in `currentDoc`, filled on first use and cleared when `addOps` hands over
+  // another document: positions change only with the document. The sort, both searches, the exact
+  // filter and the projector's own reading of new marks (`at`) all read it, where each used to
+  // look the anchor up again.
+  const places = new Map<Anchor, Place>();
+  const placeOf = (a: Anchor): Place => {
+    let p = places.get(a);
+    if (p === undefined) places.set(a, (p = placeIn(currentDoc, a)));
+    return p;
   };
-  const startKey = memo(startKeys, (o) => o.start.ref);
-  const endKey = memo(endKeys, (o) => o.end.ref);
+  const keyOf = (a: Anchor): number => placeOf(a).key;
+  const startKey = (e: MarkEntry): number => placeOf(e.op.start).key;
+  const endKey = (e: MarkEntry): number => placeOf(e.op.end).key;
+  const at = (a: Anchor): number => placeOf(a).at;
 
   const addOps = (newDoc: Doc, newOps: readonly MarkOp[]): void => {
-    if (newDoc !== currentDoc) { startKeys.clear(); endKeys.clear(); }
+    if (newDoc !== currentDoc) places.clear();
     currentDoc = newDoc; // resolve the new ops' insertion position, and every future query, against the current doc
     if (newOps.length > 0) { indexOps(newOps); dirty = true; } // a pure splice pass (empty newOps) must NOT dirty the tree
   };
@@ -367,12 +361,12 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     if (dirty) rebuild();
     const n = byStart.length;
     if (n === 0) return [];
-    // INCLUSION-rounded, full-space boundaries (orderKey = offsetOf collapse-point, monotonic along the
+    // INCLUSION-rounded, full-space boundaries (key = offsetOf collapse-point, monotonic along the
     // sorted arrays and CONSTANT across a resolved-tie group, so a whole tie group lands on one side):
     //   hiRank    : first byStart index whose start could NOT be < hi  => prefix [0,hiRank) = starts that
-    //               could be < hi. orderKey(start) <= true start <= orderKey(start)+1, so upper-bounding on
-    //               orderKey(start) at hi includes every start truly < hi (superset; step-4 filter cleans).
-    //   loEndRank : first byEnd index whose end could exceed lo (orderKey(end) >= lo). endRank >= loEndRank
+    //               could be < hi. key(start) <= true start <= key(start)+1, so upper-bounding on
+    //               key(start) at hi includes every start truly < hi (superset; step-4 filter cleans).
+    //   loEndRank : first byEnd index whose end could exceed lo (key(end) >= lo). endRank >= loEndRank
     //               is the integer test the segment tree runs — pure full-space rank comparison.
     const hiRank = upperBoundIdx(byStart, startKey, hi);
     const loEndRank = lowerBoundIdx(byEnd, endKey, lo);
@@ -381,8 +375,8 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     const out: (ResolvedMark & { readonly seq: number })[] = [];
     for (const entry of hits) {
       if (retired.has(serializePositionId(entry.op.id))) continue; // retired by name
-      const s = resolveAnchor(currentDoc, entry.op.start);
-      const e = resolveAnchor(currentDoc, entry.op.end);
+      const s = at(entry.op.start);
+      const e = at(entry.op.end);
       if (s < hi && e > lo) out.push({ op: entry.op, s, e, seq: entry.seq }); // exact filter — contract stays EXACT
     }
     out.sort((a, b) => a.seq - b.seq); // restore doc.markOps order for foldAttrsAt's LWW tie-break contract
@@ -391,5 +385,5 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
 
   const attrsAt = (offset: number): Attrs => foldAttrsAt(overlap(offset, offset + 1), offset);
 
-  return Object.freeze({ attrsAt, overlap, addOps });
+  return Object.freeze({ attrsAt, overlap, addOps, at });
 };

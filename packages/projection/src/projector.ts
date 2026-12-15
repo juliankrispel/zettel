@@ -1,5 +1,5 @@
 import {
-  resolveAnchor, pidEquals,
+  pidEquals,
   type ChunkId, type Doc, type FallbackSink, type PositionId, type Run, type Schema,
 } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, ProjTree } from "./tree.js";
@@ -1047,25 +1047,40 @@ export const projector = (schema: Schema): Projector => {
     const dirty = new Set<ChunkId>(spliceDirty);
     _acc("splice_dirty", t0Splice);
 
+    // Advance the mark index first: the first call builds it fresh from `doc`
+    // (nothing to add from yet); every later call just indexes the new tail of
+    // `doc.markOps`. Splices need
+    // NO re-resolve step at all — marks are ordered by startId/endId DOCUMENT
+    // ORDER, which is stable under a splice (an insert only adds ids, never
+    // reorders existing ones — see mark-index.ts's header comment), so nothing
+    // cached here can go stale when only `runs` change. `addOps` is still called
+    // every pass (with `newOps` possibly empty) purely to hand the index the
+    // current `doc` for future `attrsAt`/`overlap` resolution.
+    //
     // Mark-dirty: resolve ONLY the new ops appended since the last call (markOps is
     // append-only), and dirty every chunk each one's resolved [s,e) overlaps. Anchors
-    // are resolved directly (resolveAnchor is O(1) dispatch + a doc.store lookup, no
-    // prebuilt index needed). Chunks are visited via `firstChunkIndexAfter`'s binary
+    // are read through the index (`at`), which has just placed them to sort them in,
+    // so each is looked up once per pass. Chunks are visited via `firstChunkIndexAfter`'s binary
     // search + a forward walk bounded by `e`, not a full linear scan — O(log chunks +
     // overlapped) per op, after the O(chunks) list.
     // An op on exactly one live marker (turnInto, indent) skips the list: the marker's chunk is
     // its block's piece in last pass's provenance, when the store is last pass's or a verified
     // successor and that chunk was not removed. A chunk the splice did not change still holds the
     // marker; one it changed is already dirty, as is any chunk the marker moved to.
-    const t0Mark = _t();
     const newOps = doc.markOps.slice(prevMarkOpCount);
+    const t0Addops = _t();
+    if (markIndex === null) markIndex = createPositionIndexedMarkIndex(doc);
+    else markIndex.addOps(doc, newOps);
+    const idx: PositionIndexedMarkIndex = markIndex;
+    _acc("addops", t0Addops);
+    const t0Mark = _t();
     const markerChunk = (s: number): ChunkId | undefined => {
       const piece = provenanceOfBlock.get(blockKey(doc.store.positionIdAt(s)))?.find((p) => p.kind === "piece");
       return removedIds === undefined || piece === undefined || removedIds.includes(piece.chunkId) ? undefined : piece.chunkId;
     };
     for (const op of newOps) {
-      const s = resolveAnchor(doc, op.start);
-      const e = resolveAnchor(doc, op.end);
+      const s = idx.at(op.start);
+      const e = idx.at(op.end);
       const own = e === s + 1 ? markerChunk(s) : undefined;
       if (own !== undefined) { dirty.add(own); continue; }
       const chunks = allChunks();
@@ -1076,24 +1091,6 @@ export const projector = (schema: Schema): Projector => {
       }
     }
     _acc("mark_dirty", t0Mark);
-
-    // Advance the mark index: the first call builds it fresh from `doc`
-    // (nothing to add from yet); every later call just indexes the new tail of
-    // `doc.markOps`. Splices need
-    // NO re-resolve step at all — marks are ordered by startId/endId DOCUMENT
-    // ORDER, which is stable under a splice (an insert only adds ids, never
-    // reorders existing ones — see mark-index.ts's header comment), so nothing
-    // cached here can go stale when only `runs` change. `addOps` is still called
-    // every pass (with `newOps` possibly empty) purely to hand the index the
-    // current `doc` for future `attrsAt`/`overlap` resolution.
-    const t0Addops = _t();
-    if (markIndex === null) {
-      markIndex = createPositionIndexedMarkIndex(doc);
-    } else {
-      markIndex.addOps(doc, newOps);
-    }
-    const idx: MarkIndex = markIndex;
-    _acc("addops", t0Addops);
 
     // Pass 2: rebuild dirty chunks' SegItem[] (and their local block decomposition —
     // Mechanism 3) in `cache`, in place; clean chunks keep their entries. O(dirty chunks'
