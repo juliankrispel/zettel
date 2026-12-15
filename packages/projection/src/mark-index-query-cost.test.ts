@@ -1,7 +1,8 @@
 // The position-indexed mark index answers `overlap` with two binary searches over its marks, each
 // comparison needing a mark's anchor position. Positions only change with the document, so within
-// one document each mark side's position is looked up once, however many queries ask: the
-// projector asks one per chunk it renders, and a paste renders every chunk it made.
+// one document each mark side's position is looked up once, however many queries ask and
+// whether a query searches by it or resolves it: the projector asks one query per chunk it
+// renders, and a paste renders every chunk it made.
 import { expect, test } from "vitest";
 import { pid, text, marker, apply, sumTree, tx, type Doc, type PositionId, type RunStore } from "@zettel/model";
 import { addMark } from "@zettel/test-islands/bound";
@@ -34,8 +35,8 @@ test(`querying each of ${M} marked paragraphs looks each mark's position up once
     returned += got.length;
   }
   expect(returned).toBe(M);
-  // Each mark side keyed once (2 x M), and each candidate resolved, two anchors each. A window has
-  // two candidates: its own mark, and the next paragraph's, whose start anchor (that paragraph's
-  // marker) ties with the window's end; the search rounds toward inclusion, the exact filter drops it.
-  expect(c.calls()).toBeLessThanOrEqual(2 * M + 2 * (2 * M));
+  // Each anchor placed once (2 x M): the searches read its key, and the exact filter its resolved
+  // offset, from the same place. (A window has two candidates: its own mark, and the next
+  // paragraph's, whose start anchor ties with the window's end; neither costs a second lookup.)
+  expect(c.calls()).toBeLessThanOrEqual(2 * M);
 });

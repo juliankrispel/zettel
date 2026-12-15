@@ -106,7 +106,7 @@ test("position-indexed: overlap returns only marks whose resolved [s,e) intersec
 
 // Same regression as the buildMarkIndex test above, but for the position-indexed
 // structure: `overlap()` gathers candidates in coarse document-order (via
-// `orderKey`/`offsetOf`), NOT doc.markOps order, so if it failed to restore
+// each anchor's place key, `offsetOf`), NOT doc.markOps order, so if it failed to restore
 // markOps order (its `seq`-sort) before `foldAttrsAt` folds, this would pick the
 // WRONG winner on the id tie. A property test built only from fc.nat/peer-string
 // ids essentially never produces a genuine duplicate id by chance, so this
@@ -228,7 +228,7 @@ const arbIncBaseRuns: fc.Arbitrary<Run[]> = fc
 // INCLUDING steps that delete/tombstone a mark's startId or endId (deletes are
 // a normal part of `incSpecToOp`'s splice branch; no `splicedFrom`/re-resolve
 // step exists for this structure at all, so this is really testing that
-// document order alone — full-space, via `orderKey`'s `offsetOf` collapse-point
+// document order alone — full-space, via the place key's `offsetOf` collapse-point
 // for dead ids — stays a correct boundary key across arbitrary splice/tombstone
 // sequences, exactly the open question the design spec flags for Piece 4).
 // Reuses `arbIncBaseRuns`/`arbIncOpSpec`/`incSpecToOp` from the section above —
@@ -327,34 +327,34 @@ test("property: position-indexed attrsAt matches attributesAt with a genuine dup
 
 // Deterministic RED-first witness for the resolved-value non-monotonicity the
 // strict-boundary overlap increment assumed away. `byStart` is ordered by
-// `orderKey` (= offsetOf, the document-order collapse-point), NOT by resolved
-// value. Within one orderKey TIE GROUP (two anchors on the same position) an
+// each anchor's place key (= offsetOf, the document-order collapse-point), NOT by resolved
+// value. Within one key TIE GROUP (two anchors on the same position) an
 // "after"-biased start resolves to offsetOf+1 while a "before"-biased start
 // resolves to offsetOf — a resolved-value INVERSION under a common key. A binary
 // search that assumes byStart is sorted by *resolved* start therefore probes the
 // larger (after) value, moves left, and drops the valid smaller-start (before)
-// mark sitting at a higher index — an OMISSION. Inclusion-rounded, orderKey-based
+// mark sitting at a higher index — an OMISSION. Inclusion-rounded, key-based
 // bounds fix it: a whole resolved-tie group lands on one side of the
 // query, so the step-4 exact filter — not a mis-sorted binary search — decides
 // membership. (Dead refs resolve to offsetOf with bias IGNORED, so a pure
 // tombstone-collapse can only make two ends EQUAL, never inverted; the inversion
 // requires the live +1 "after" bias, which is what this witness pins.)
-test("overlap: resolved-value inversion inside an orderKey tie group (after/before bias neighbors) is not omitted", () => {
+test("overlap: resolved-value inversion inside a key tie group (after/before bias neighbors) is not omitted", () => {
   // Base a,b,c,d,e,f (base:0..5).
   let d: Doc = { store: sumTree([text(pid("base", 0), "abcdef")]), markOps: [] };
   const idx = createPositionIndexedMarkIndex(d);
-  // mx: a leading mark (orderKey 0) whose only job is to shift indices so the strict
+  // mx: a leading mark (key 0) whose only job is to shift indices so the strict
   //     binary search's mid lands on the after-biased start and moves LEFT past mb.
   //     link [0,1) — before-biased start on base:0, ends before offset 1 (covers only offset 0).
   d = applyOp(d, addMark(d, 0, 1, "link", pid("mx", 0), true));  idx.addOps(d, d.markOps.slice(-1));
   // ma: bold [2,5) — DEFAULT startBias "after" ⇒ start anchor = base:1, resolved = offsetOf(base:1)+1 = 2.
   d = applyOp(d, addMark(d, 2, 5, "bold", pid("ma", 0), true));  idx.addOps(d, d.markOps.slice(-1));
   // mb: link [1,4) — startBias "before" ⇒ start anchor = base:1, resolved = offsetOf(base:1) = 1.
-  //     Appended AFTER ma, so within the shared orderKey tie it sits at the HIGHER byStart index.
+  //     Appended AFTER ma, so within the shared key tie it sits at the HIGHER byStart index.
   d = applyOp(d, addMark(d, 1, 4, "link", pid("mb", 0), true));  idx.addOps(d, d.markOps.slice(-1));
   // PRECONDITIONS (self-validating — assert the inversion actually exists, else the doc needs adjusting):
   const ma = d.markOps.find((o) => o.id.peer === "ma")!, mb = d.markOps.find((o) => o.id.peer === "mb")!;
-  expect(ma.start.ref).toEqual(mb.start.ref); // SAME anchor ref ⇒ identical orderKey ⇒ one tie group
+  expect(ma.start.ref).toEqual(mb.start.ref); // SAME anchor ref ⇒ identical key ⇒ one tie group
   expect(resolveAnchor(d, ma.start)).toBeGreaterThan(resolveAnchor(d, mb.start)); // …but resolved starts INVERTED (after/before bias)
   // Assert overlap is EXACT at every offset via the oracle. At offset 1, mb=link[1,4) must appear;
   // the strict binary search drops it (mid lands on ma's start=2 >= hi=2, moves left, prefix excludes mb).
