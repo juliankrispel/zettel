@@ -14,7 +14,7 @@ vi.mock(import("./mark-index.js"), async (original) => {
 const meta = { origin: "fold-cost", peer: "r" } as const;
 const P = 1_000;
 
-test.fails(`projecting ${P} marked paragraphs folds once per run and mark edge, not per character`, () => {
+test(`projecting ${P} marked paragraphs folds once per run and mark edge, not per character`, () => {
   // Paragraph i is a marker at 2i on peer "m" and a run of text on peer "t".
   const words = (i: number): string => `paragraph number ${i}`;
   const runs = Array.from({ length: P }, (_, i) => [marker(pid("m", i), "paragraph"), text(pid("t", 100 * i), words(i))]).flat();

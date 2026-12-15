@@ -198,13 +198,14 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index.
 // `idx.overlap(chunkLo, chunkHi)` is called ONCE for the whole chunk — not
 // per character — gathering the (small, bounded) set of marks whose resolved span
-// actually overlaps this chunk; every character/marker/inline-object/island offset
-// in the chunk then folds THAT list locally via `foldAttrsAt` instead of
-// re-querying the index per offset. That single per-chunk `overlap()` call is the
+// actually overlaps this chunk; every stretch of text between those marks' edges, and
+// every marker/inline-object/island offset, then folds THAT list locally via
+// `foldAttrsAt` instead of re-querying the index per offset. That single per-chunk `overlap()` call is the
 // O(log marks + overlap) win — folding `foldAttrsAt(overlapping, offset)` is
 // defined to equal `attributesAt(doc, offset)` exactly (a contract
 // preserved by `overlap`'s doc.markOps-order guarantee). Mirrors segment.ts's
-// per-run item shape so the output slots into assembleForest unchanged.
+// item shape, except that a text item holds a stretch where segment.ts holds one
+// character: assembleForest's mergeInline joins either into the same nodes.
 // `projectSlot` is how an island's slot docs are projected. It is a PARAMETER
 // rather than the bare `projectPure` import so the projector can hand down an instance-scoped
 // memo (see `slotMemo` in `projector()`): a slot Doc is an immutable value, so the same Doc
@@ -253,12 +254,19 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       offset += 1;
       continue;
     }
-    // text: one inline item per character (pre-seam-merge; assembleForest coalesces).
-    for (let i = 0; i < r.text.length; i++) {
-      const ch = r.text[i]!;
-      const attrs = foldAttrsAt(overlapping, offset++);
-      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs } });
+    // text: one inline item per stretch between the overlapping marks' edges, where every
+    // character is covered by the same marks (assembleForest coalesces equal neighbours).
+    const end = offset + r.text.length;
+    for (let at = offset; at < end;) {
+      let next = end;
+      for (const m of overlapping) {
+        if (m.s > at && m.s < next) next = m.s;
+        if (m.e > at && m.e < next) next = m.e;
+      }
+      items.push({ kind: "inline", node: { kind: "text", text: r.text.slice(at - offset, next - offset), attrs: foldAttrsAt(overlapping, at) } });
+      at = next;
     }
+    offset = end;
   }
   _acc("pass2_fold", t0Fold);
   return items;

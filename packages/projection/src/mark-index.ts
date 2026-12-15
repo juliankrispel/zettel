@@ -224,7 +224,7 @@ const upperBoundIdx = (arr: readonly MarkEntry[], keyAt: (entry: MarkEntry) => n
 // offset — the IDENTICAL algorithm to attributesAt/buildMarkIndex's attrsAt
 // (same half-open [s,e) test, same `stampCompare(op.id, cur.id) > 0` LWW
 // tie-break). Exported so the projector can call it once per DIRTY CHUNK's
-// `overlap()` result and reuse that same small list for every character offset
+// `overlap()` result and reuse that same small list for every offset it folds
 // in the chunk, instead of re-querying the index (binary search + resolve) per
 // offset — THAT reuse is the actual O(log marks + overlap)-per-CHUNK win (see
 // projector.ts's `buildChunkItems`), not merely the binary search itself.
