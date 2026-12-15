@@ -78,17 +78,12 @@ const idKey = (p: PositionId): string => `${p.peer}:${p.counter}`;
 const atomOrTextIdAt = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid((r as TextRun).startId.peer, (r as TextRun).startId.counter + i) : r.id;
 
-// Does this run cover `id`? (peer+counter range for text, id equality for atoms.)
-const runContains = (r: Run, id: PositionId): { found: boolean; within: number } => {
-  if (r.kind === "text") {
-    const t = r as TextRun;
-    if (t.startId.peer === id.peer) {
-      const within = id.counter - t.startId.counter;
-      if (within >= 0 && within < t.text.length) return { found: true, within };
-    }
-    return { found: false, within: 0 };
-  }
-  return pidEquals(r.id, id) ? { found: true, within: 0 } : { found: false, within: 0 };
+// Where `id` sits in this run, or -1 when the run does not hold it (peer+counter range for text,
+// id equality for atoms). A number, not an object: `offsetOf` asks it of every run before `id`'s.
+const runContains = (r: Run, id: PositionId): number => {
+  if (r.kind !== "text") return pidEquals(r.id, id) ? 0 : -1;
+  const within = id.counter - r.startId.counter;
+  return r.startId.peer === id.peer && within >= 0 && within < r.text.length ? within : -1;
 };
 
 // ── Summaries ────────────────────────────────────────────────────────────────
@@ -554,11 +549,8 @@ const offsetOf = (idIndex: IdIndex, liveStartOf: (leaf: Leaf) => number, id: Pos
   const base = liveStartOf(leaf);
   let acc = 0;
   for (const r of leafRuns(leaf)) {
-    const here = runContains(r, id);
-    if (here.found) {
-      if (r.deleted) return base + acc; // collapse point
-      return r.kind === "text" ? base + acc + here.within : base + acc;
-    }
+    const within = runContains(r, id);
+    if (within >= 0) return r.deleted ? base + acc : base + acc + within; // dead: the collapse point
     acc += runLiveLength(r);
   }
   return null; // unreachable: idIndex guarantees the id lives in this leaf
@@ -567,7 +559,7 @@ const offsetOf = (idIndex: IdIndex, liveStartOf: (leaf: Leaf) => number, id: Pos
 const isDeleted = (idIndex: IdIndex, id: PositionId): boolean => {
   const leaf = leafOf(idIndex, id);
   if (!leaf) return false;
-  for (const r of leafRuns(leaf)) if (runContains(r, id).found) return r.deleted === true;
+  for (const r of leafRuns(leaf)) if (runContains(r, id) >= 0) return r.deleted === true;
   return false;
 };
 
@@ -944,7 +936,7 @@ const buildLeafReplacement = (
   const pieces = splitBalanced(newRuns, LEAF_TARGET);
   const upper = nextKey();
   const pieceOf = (id: InsertRef | undefined): number =>
-    id === undefined ? -1 : id === "doc-start" ? 0 : pieces.findIndex((p) => p.some((r) => runContains(r, id).found));
+    id === undefined ? -1 : id === "doc-start" ? 0 : pieces.findIndex((p) => p.some((r) => runContains(r, id) >= 0));
   const anchor = pieceOf(insert?.after), end = pieceOf(insert && lastInserted(insert.content));
   const held = upper !== undefined && upper.length > original.key.length;
   const room = anchor < 0 ? (end < 0 ? pieces.length - 1 : end) : end < 0 || held ? anchor : end;
@@ -1174,7 +1166,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
         runsFromLeafVisits++;
         for (const r of leafRuns(next)) {
           if (!started) {
-            if (!runContains(r, id).found) continue; // skip earlier runs inside the arrival leaf
+            if (runContains(r, id) < 0) continue; // skip earlier runs inside the arrival leaf
             started = true;
           }
           yield r;

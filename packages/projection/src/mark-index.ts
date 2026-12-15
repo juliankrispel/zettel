@@ -200,22 +200,22 @@ const follows = (doc: Doc, a: AnchorRef, b: AnchorRef): boolean => {
   return false;
 };
 
-// First index i in a document-order-sorted array with orderKey(keyOf(arr[i])) >= target.
-const lowerBoundIdx = (doc: Doc, arr: readonly MarkEntry[], keyOf: (op: MarkOp) => AnchorRef, target: number): number => {
+// First index i in a document-order-sorted array with keyAt(arr[i]) >= target.
+const lowerBoundIdx = (arr: readonly MarkEntry[], keyAt: (entry: MarkEntry) => number, target: number): number => {
   let lo = 0, hi = arr.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (orderKey(doc, keyOf(arr[mid]!.op)) < target) lo = mid + 1; else hi = mid;
+    if (keyAt(arr[mid]!) < target) lo = mid + 1; else hi = mid;
   }
   return lo;
 };
 
-// First index i in a document-order-sorted array with orderKey(keyOf(arr[i])) > target.
-const upperBoundIdx = (doc: Doc, arr: readonly MarkEntry[], keyOf: (op: MarkOp) => AnchorRef, target: number): number => {
+// First index i in a document-order-sorted array with keyAt(arr[i]) > target.
+const upperBoundIdx = (arr: readonly MarkEntry[], keyAt: (entry: MarkEntry) => number, target: number): number => {
   let lo = 0, hi = arr.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (orderKey(doc, keyOf(arr[mid]!.op)) <= target) lo = mid + 1; else hi = mid;
+    if (keyAt(arr[mid]!) <= target) lo = mid + 1; else hi = mid;
   }
   return lo;
 };
@@ -320,7 +320,22 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     byEnd = mergeSorted(currentDoc, byEnd, entries, (o) => o.end.ref);
   };
 
+  // Each entry's `orderKey` per side, for `currentDoc`, filled as `overlap`'s searches visit them.
+  // Positions change only with the document, so a key looked up once serves every query until
+  // `addOps` hands over another one: the projector asks one query per chunk it renders, and each
+  // would otherwise look up the same anchors again, log2(marks) of them per side.
+  const startKeys = new Map<MarkEntry, number>();
+  const endKeys = new Map<MarkEntry, number>();
+  const memo = (keys: Map<MarkEntry, number>, side: (op: MarkOp) => AnchorRef) => (entry: MarkEntry): number => {
+    let k = keys.get(entry);
+    if (k === undefined) keys.set(entry, (k = orderKey(currentDoc, side(entry.op))));
+    return k;
+  };
+  const startKey = memo(startKeys, (o) => o.start.ref);
+  const endKey = memo(endKeys, (o) => o.end.ref);
+
   const addOps = (newDoc: Doc, newOps: readonly MarkOp[]): void => {
+    if (newDoc !== currentDoc) { startKeys.clear(); endKeys.clear(); }
     currentDoc = newDoc; // resolve the new ops' insertion position, and every future query, against the current doc
     if (newOps.length > 0) { indexOps(newOps); dirty = true; } // a pure splice pass (empty newOps) must NOT dirty the tree
   };
@@ -359,8 +374,8 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     //               orderKey(start) at hi includes every start truly < hi (superset; step-4 filter cleans).
     //   loEndRank : first byEnd index whose end could exceed lo (orderKey(end) >= lo). endRank >= loEndRank
     //               is the integer test the segment tree runs — pure full-space rank comparison.
-    const hiRank = upperBoundIdx(currentDoc, byStart, (o) => o.start.ref, hi);
-    const loEndRank = lowerBoundIdx(currentDoc, byEnd, (o) => o.end.ref, lo);
+    const hiRank = upperBoundIdx(byStart, startKey, hi);
+    const loEndRank = lowerBoundIdx(byEnd, endKey, lo);
     const hits: MarkEntry[] = [];
     if (hiRank > 0) reportGE(1, 0, segSize, hiRank, loEndRank, hits);
     const out: (ResolvedMark & { readonly seq: number })[] = [];
