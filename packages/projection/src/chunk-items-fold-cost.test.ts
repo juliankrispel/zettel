@@ -34,6 +34,7 @@ test(`projecting ${P} marked paragraphs folds once per run and mark edge, not pe
   const counted = folds.count;
   expect(tree).toEqual(project(d));
   // One fold per run (each marker, and the first stretch of each text run), and at most one more
-  // per mark edge inside a text run.
+  // per mark edge inside a text run. The floor fails if the mock stops reaching the projector.
+  expect(counted).toBeGreaterThanOrEqual(runs.length);
   expect(counted).toBeLessThanOrEqual(runs.length + 2 * marks);
 });
