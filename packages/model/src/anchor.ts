@@ -1,5 +1,6 @@
 import type { PositionId } from "./ids.js";
-import { positionCount, positionIdAt, offsetOf, isDeleted, type Doc } from "./doc.js";
+import { positionCount, offsetOf, isDeleted, type Doc } from "./doc.js";
+import type { RunStore } from "./store.js";
 
 export type Bias = "before" | "after";
 export type AnchorRef = PositionId | "doc-start" | "doc-end";
@@ -12,9 +13,13 @@ export interface Anchor {
   readonly bias: Bias;
 }
 
-export const anchorAt = (doc: Doc, offset: number, bias: Bias): Anchor => {
-  if (bias === "after") return offset === 0 ? { ref: "doc-start", bias } : { ref: positionIdAt(doc, offset - 1), bias };
-  return offset >= positionCount(doc) ? { ref: "doc-end", bias } : { ref: positionIdAt(doc, offset), bias };
+/** What placing an anchor reads: a document's live positions. A `Doc` is one; so is a document an
+ *  edit is about to make, read without making it. */
+export interface Positions { readonly store: Pick<RunStore, "positionIdAt" | "liveLength"> }
+
+export const anchorAt = (doc: Positions, offset: number, bias: Bias): Anchor => {
+  if (bias === "after") return offset === 0 ? { ref: "doc-start", bias } : { ref: doc.store.positionIdAt(offset - 1), bias };
+  return offset >= doc.store.liveLength() ? { ref: "doc-end", bias } : { ref: doc.store.positionIdAt(offset), bias };
 };
 
 // Exact re-anchoring, enabled by tombstones: every ref that was ever in this

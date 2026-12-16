@@ -2,7 +2,7 @@ import type { PositionId, Stamp } from "./ids.js";
 import type { Anchor } from "./anchor.js";
 import { serializePositionId, stampCompare } from "./ids.js";
 import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
-import { anchorAt, resolveAnchor, type Bias } from "./anchor.js";
+import { anchorAt, resolveAnchor, type Bias, type Positions } from "./anchor.js";
 import { offsetOf } from "./doc.js";
 import type { Doc } from "./doc.js";
 import type { MarkChange } from "./ops.js";
@@ -120,12 +120,12 @@ export const attributesAt = (doc: Doc, offset: number): Attrs => {
 export interface MarkTypeConfig { readonly startBias: Bias; readonly endBias: Bias }
 
 export const addMark = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value: unknown, path: Path | undefined,
+  doc: Positions, from: number, to: number, type: string, id: MarkOpId, value: unknown, path: Path | undefined,
   schema: Schema,
 ): MarkChange => addWith(doc, from, to, type, id, value, path, schema.markBias(type));
 
 const addWith = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value: unknown, path: Path | undefined, c: MarkTypeConfig,
+  doc: Positions, from: number, to: number, type: string, id: MarkOpId, value: unknown, path: Path | undefined, c: MarkTypeConfig,
 ): MarkChange => {
   const start = anchorAt(doc, from, c.startBias);
   const end = anchorAt(doc, to, c.endBias);
@@ -137,7 +137,7 @@ const addWith = (
 };
 
 export const removeMark = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId, path: Path | undefined,
+  doc: Positions, from: number, to: number, type: string, id: MarkOpId, path: Path | undefined,
   schema: Schema,
 ): MarkChange => {
   const c = schema.markBias(type);

@@ -1,4 +1,4 @@
-import { addMark, apply, highClock, marker, MAX_CLOCK, offsetOf, ROOT, runLength, setIslandAttr, spliceAt, text, tx, type Allocator, type AttrTypes, type AttrValues, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, marker, offsetOf, ROOT, runLength, setIslandAttr, spliceAt, text, type Allocator, type AttrTypes, type AttrValues, type PositionId, type Run, type Schema } from "@zettel/model";
 import { declared, htmlContent, htmlPasteOf, type PasteMark } from "./clipboard-html.js";
 import { offsetAt, type BlockHandle, type Clipboard, type EditPoint, type Edit, type EditorState, type PasteHandler } from "./commands.js";
 import { planEdit } from "./input.js";
@@ -72,11 +72,25 @@ export const landPaste = (
     if (tail.type === first.type) for (const [type, value] of attrs) built.marks.push({ from: end, to: end + 1, type, value });
     built.content.push(marker(alloc.alloc(1)[0]!, tail.type, {}, tail.parent));
   }
-  const ops = [spliceAt(doc, at, replaceEmpty ? 1 : hi - lo, built.content, undefined, undefined, lid)];
-  // The marks are placed on the document the paste makes, applied at the clock the commit will
-  // carry (txn-loop.ts's `nextClock`), so the trial resolves every register as the commit will.
-  const after = apply(doc, tx({ origin: "user", peer: alloc.peer, clock: Math.min(highClock(doc) + 1, MAX_CLOCK) }, ...ops));
-  const markOps = built.marks.map((mark) => addMark(after, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
+  const removed = replaceEmpty ? 1 : hi - lo;
+  const ops = [spliceAt(doc, at, removed, built.content, undefined, undefined, lid)];
+  // The marks are placed on the document the paste makes, read without making it: the pasted
+  // content holds [at, end), and the document's own positions sit either side, those after the
+  // replaced range shifted past the content.
+  const starts: number[] = [];
+  let end = at;
+  for (const run of built.content) { starts.push(end); end += runLength(run); }
+  const pastedIdAt = (o: number): PositionId => {
+    let i = 0, j = starts.length - 1;
+    while (i < j) { const m = (i + j + 1) >> 1; if (starts[m]! <= o) i = m; else j = m - 1; }
+    const run = built.content[i]!;
+    return run.kind === "text" ? { peer: run.startId.peer, counter: run.startId.counter + o - starts[i]! } : run.id;
+  };
+  const made = { store: {
+    liveLength: () => doc.store.liveLength() + end - at - removed,
+    positionIdAt: (o: number) => o < at ? doc.store.positionIdAt(o) : o < end ? pastedIdAt(o) : doc.store.positionIdAt(o - (end - at) + removed),
+  } };
+  const markOps = built.marks.map((mark) => addMark(made, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
   return { ops: [...ops, ...markOps], selection: { anchor: caret } };
 };
 

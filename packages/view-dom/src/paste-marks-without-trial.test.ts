@@ -85,7 +85,7 @@ const P = pid("p", 0), Q = pid("q", 0), E = pid("e", 0);
 // p:0 marker, "abcdef" at p:1..p:6 (offsets 1-6), q:0 marker (7), "ghij" at q:1..q:4 (8-11).
 const twoParagraphs = (): Doc => doc(marker(P, "paragraph"), text(pid("p", 1), "abcdef"), marker(Q, "paragraph"), text(pid("q", 1), "ghij"));
 
-test.fails("inline paste at a caret: the marks' outer ends sit on the document's positions either side", () => {
+test("inline paste at a caret: the marks' outer ends sit on the document's positions either side", () => {
   const r = paste({
     doc: twoParagraphs(), block: "p:0", from: 3, to: 3, blocks: false,
     build: (ids, at) => ({
@@ -101,7 +101,7 @@ test.fails("inline paste at a caret: the marks' outer ends sit on the document's
   expect([r.marks[1]!.start.ref, r.marks[1]!.end.ref]).toEqual([idOf(r.content[0]), idOf(r.content[0], 2)]);
 });
 
-test.fails("inline paste over a range: an end after the pasted text is the first position after the range", () => {
+test("inline paste over a range: an end after the pasted text is the first position after the range", () => {
   const r = paste({
     doc: twoParagraphs(), block: "p:0", from: 1, to: 4, blocks: false,
     build: (ids, at) => ({ content: [text(ids(2)[0]!, "XY")], marks: [{ from: at, to: at + 2, type: "bold", value: true }, { from: at + 1, to: at + 3, type: "link", value: "u" }] }),
@@ -113,7 +113,7 @@ test.fails("inline paste over a range: an end after the pasted text is the first
   expect(r.marks[1]!.end.ref).toEqual(pid("p", 5));
 });
 
-test.fails("block paste replacing an empty last block: an end at the pasted end is the document's end", () => {
+test("block paste replacing an empty last block: an end at the pasted end is the document's end", () => {
   const r = paste({
     doc: doc(marker(P, "paragraph"), text(pid("p", 1), "abc"), marker(E, "paragraph")), block: "e:0", from: 0, to: 0, blocks: true,
     build: (ids, at) => ({
@@ -127,7 +127,7 @@ test.fails("block paste replacing an empty last block: an end at the pasted end 
   expect([r.marks[0]!.start.ref, r.marks[0]!.end.ref]).toEqual([pid("p", 3), "doc-end"]);
 });
 
-test.fails("block paste mid-block: an end at the pasted end is the tail block the paste adds", () => {
+test("block paste mid-block: an end at the pasted end is the tail block the paste adds", () => {
   const r = paste({
     doc: twoParagraphs(), block: "p:0", from: 2, to: 2, blocks: true,
     build: (ids, at) => ({
@@ -144,7 +144,7 @@ test.fails("block paste mid-block: an end at the pasted end is the tail block th
   expect(r.marks[1]!.end.ref).toEqual(idOf(tail));
 });
 
-test.fails("200 pasted blocks: every mark is the one the applied paste gives", () => {
+test("200 pasted blocks: every mark is the one the applied paste gives", () => {
   const N = 200;
   const r = paste({
     doc: twoParagraphs(), block: "q:0", from: 2, to: 2, blocks: true,
