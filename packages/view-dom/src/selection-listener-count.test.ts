@@ -7,6 +7,7 @@ import { doc, marker, pid, type PositionId } from "@zettel/model";
 import { tableIsland, addRow, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
+import { probe } from "./testing.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -30,12 +31,14 @@ test("a mounted table with 60 cells holds one document selectionchange listener,
   const handle = mount(root, doc(marker(pid("p", 0), "paragraph"), tableIsland(island, rows, [pid("c", 0), pid("c", 1), pid("c", 2)])), {
     views: [...kit.views, ...builtinIslandsForTest], schema: testSchema,
   });
+  // One handler per live binding, the root's and a cell's each: a destroyed cell's goes with it.
+  const handlers = (): number => probe(handle).selectionHandlers();
   expect(root.querySelectorAll("td").length).toBe(60);
-  expect(held()).toBe(1);
+  expect([held(), handlers()]).toEqual([1, 61]);
   handle.dispatch(addRow(island, pid("a", 10), rows[19]!));
   expect(root.querySelectorAll("td").length).toBe(63);
-  expect(held()).toBe(1);
+  expect([held(), handlers()]).toEqual([1, 64]);
   handle.destroy();
-  expect(held()).toBe(0);
+  expect([held(), handlers()]).toEqual([0, 0]);
   root.remove();
 });

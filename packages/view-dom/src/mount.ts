@@ -184,6 +184,8 @@ export interface MountProbe {
   // composition gate's own state (composition.ts) so mount.composition.test.ts can
   // assert the buffered/drained counts directly, separately from the doc content.
   compositionState: { composing(): boolean; drained(): number };
+  // The selection handlers the one document listener calls: one per live binding.
+  selectionHandlers(): number;
 }
 
 // Each handle `mount` made, and its probe. Module-private: the handle carries no path to it.
@@ -3442,6 +3444,7 @@ export const mount = (
   };
   probes.set(handle, {
     escapes: () => escapes,
+    selectionHandlers: () => selectionHandlers.size,
     composedMutations: () => composedMutations,
     crossBlockDeclines: () => crossBlockDeclines,
     staleMapDeclines: () => staleMapDeclines,

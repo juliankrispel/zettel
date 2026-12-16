@@ -12,7 +12,7 @@ const MOVED = [
   "escapes", "composedMutations", "crossBlockDeclines", "staleMapDeclines", "bailed", "fallbacks",
   "flushedEnters", "multiRange", "states", "placeVisits", "touched", "removed",
   "debugResolveDomPoint", "debugCell", "debugSnapshotCaretAsAnchor", "debugRestoreCaretFromAnchor",
-  "debugWriteSelection", "compositionState",
+  "debugWriteSelection", "compositionState", "selectionHandlers",
 ] as const;
 
 let root: HTMLElement;
