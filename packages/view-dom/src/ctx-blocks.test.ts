@@ -40,9 +40,7 @@ const listView: IslandView = (_node, ctx) => {
     li.setAttribute("data-id", ctx.zid(id));
     ul.appendChild(li);
   }
-  const note = document.createElement("div");
-  ctx.slot("note", note);
-  shell.append(ul, note);
+  shell.append(ul, ctx.slot("note", document.createElement("div")));
   return shell;
 };
 // The "bare" island drawn by `view`.

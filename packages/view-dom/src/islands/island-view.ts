@@ -26,14 +26,19 @@ import type { IslandNode } from "@zettel/projection";
 export interface IslandRenderCtx<A extends AttrTypes = AttrTypes> {
   /** The key a drawn element names `id` by in its `data-z` attribute (`peer:counter`). */
   readonly zid: (id: PositionId) => string; // the `data-z` key format (peer:counter)
-  /** Paints slot `key` into `el`, replacing its children. By default `el` also becomes the slot's
-   *  editable region. `{ editable: false }` only paints: no region is recorded and `el` is marked
-   *  non-editable. Call during `render`; a later call is ignored. A slot the node does not carry
-   *  paints nothing. `el` is an element inside the one `render` returns, never that element itself:
-   *  the returned element is always made non-editable. Core paints at draw time only: under a mount
-   *  the region's binding keeps it current; without a mount (`render`, `renderInert`, bare
-   *  `reconcile`) a reused island's painted regions are not repainted. */
-  readonly slot: (key: string, el: HTMLElement, opts?: { readonly editable?: boolean }) => void;
+  /** Paints slot `key` into `el`, replacing its children, and returns the element to place. By
+   *  default it also becomes the slot's editable region. `{ editable: false }` only paints: no
+   *  region is recorded and the element is marked non-editable. Call during `render`; a later call
+   *  is ignored. A slot the node does not carry paints nothing. Place what it returns, inside the
+   *  element `render` returns, never that element itself: the returned element is always made
+   *  non-editable. When the island is drawn again and an editable region's slot document is
+   *  unchanged, `slot` returns the element it painted last time instead of painting `el`, if `el`
+   *  has the same tag and attributes that one had when passed: so set them before the call, and add
+   *  listeners and children around the element rather than on it. Placing `el` instead throws. Core paints at
+   *  draw time only: under a mount the region's binding keeps it current; without a mount
+   *  (`render`, `renderInert`, bare `reconcile`) a reused island's painted regions are not
+   *  repainted. */
+  readonly slot: (key: string, el: HTMLElement, opts?: { readonly editable?: boolean }) => HTMLElement;
   /** The ids of slot `key`'s live blocks, in document order; [] for a slot that is not stored.
    *  The island's element is rebuilt when an answer this returned would now be different. Call
    *  during `render`; a later call answers []. */

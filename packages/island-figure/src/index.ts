@@ -70,8 +70,7 @@ const renderFigure: IslandView<typeof definition.attrs, typeof definition.props>
 
   // As output: the image, and the caption when it has text. No handle or listener.
   if (!ctx.editable) {
-    const caption = document.createElement("figcaption");
-    ctx.slot(CAPTION, caption);
+    const caption = ctx.slot(CAPTION, document.createElement("figcaption"));
     if (caption.textContent !== "") el.appendChild(caption);
     return el;
   }
@@ -155,12 +154,11 @@ const renderFigure: IslandView<typeof definition.attrs, typeof definition.props>
   }
 
   const caption = document.createElement("figcaption");
-  ctx.slot(CAPTION, caption);
   caption.tabIndex = 0;
   caption.setAttribute("data-placeholder", "Add caption");
   caption.setAttribute("aria-label", "Figure caption");
   caption.setAttribute("aria-placeholder", "Add caption");
-  el.appendChild(caption);
+  el.appendChild(ctx.slot(CAPTION, caption));
   return el;
 };
 

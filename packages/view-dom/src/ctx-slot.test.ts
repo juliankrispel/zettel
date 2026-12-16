@@ -24,9 +24,7 @@ const probeDoc = (): Doc =>
 const asideView: IslandView = (_node, ctx) => {
   const aside = document.createElement("aside");
   aside.setAttribute("contenteditable", "false");
-  const div = document.createElement("div");
-  ctx.slot("body", div);
-  aside.appendChild(div);
+  aside.appendChild(ctx.slot("body", document.createElement("div")));
   return aside;
 };
 // The probe drawn by `view`.
@@ -173,10 +171,8 @@ const probeWith = (body: Doc): Doc => doc(marker(pid("p", 0), "paragraph"), prob
 const only = (key: string, opts?: { editable?: boolean }, definition: IslandDef = probeDefinition): Island => ({
   definition,
   view: (_node, ctx) => {
-    const el = document.createElement("div");
-    ctx.slot(key, el, opts);
     const shell = document.createElement("aside");
-    shell.appendChild(el);
+    shell.appendChild(ctx.slot(key, document.createElement("div"), opts));
     return shell;
   },
 });

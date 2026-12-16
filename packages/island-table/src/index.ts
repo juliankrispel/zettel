@@ -69,11 +69,7 @@ export const table = view(defineIsland("table"), (_node, ctx) => {
   const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
   for (const row of rows) {
     const tr = document.createElement("tr");
-    for (const col of cols) {
-      const td = document.createElement("td");
-      ctx.slot(cellKey(row, col), td);
-      tr.appendChild(td);
-    }
+    for (const col of cols) tr.appendChild(ctx.slot(cellKey(row, col), document.createElement("td")));
     el.appendChild(tr);
   }
   return el;

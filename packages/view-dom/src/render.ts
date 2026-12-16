@@ -220,10 +220,11 @@ const deleted = (inner: Node, peer: unknown): HTMLElement => {
 // a slot the view painted keeps the element. Compared by value, because two separately built docs
 // give a fresh `.props` object for an island that did not change. A slot whose document is the
 // very object remembered has the same answer and is not walked. A WeakMap so an entry goes with
-// its element.
+// its element. Each painted element also keeps the slot document it was painted from and what the
+// view passed (its tag and attributes, before core stamped it), so a redraw can hand it back.
 interface IslandMemo {
   readonly json: string;
-  readonly painted: Map<string, { readonly el: HTMLElement; readonly editable: boolean }>;
+  readonly painted: Map<string, { readonly el: HTMLElement; readonly editable: boolean; readonly doc: Doc | undefined; readonly passed: string }>;
   readonly answers: Map<string, { readonly doc: Doc | undefined; readonly ids: string }>;
 }
 const islandSeen = new WeakMap<HTMLElement, IslandMemo>();
@@ -250,7 +251,13 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 // is a `const` declared below, which `slot` only reaches when called. `drawn.done` is set once
 // `render` has returned; a `slot` or `blocks` call after that is ignored, a `setAttr` before it
 // throws. `drawn.el` is the element `render` returned, which `setAttr` hands to `byType.setAttr`.
-const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: Drawn): IslandRenderCtx => ({
+// `last` is the memo of the shell this one replaces: an editable region whose slot document and
+// passed element match what it painted there gets that element back, untouched, once (a region is
+// where a mount's binding lives, and binding every cell again was the cost); `kept` lists those.
+const islandRenderCtx = (
+  byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: Drawn,
+  last: IslandMemo | undefined, kept: { passed: HTMLElement; el: HTMLElement }[],
+): IslandRenderCtx => ({
   zid,
   editable: byType.editable,
   setAttr: setAttrOf(byType, byType.islands.get(node.islandType)!.definition, node.id, drawn),
@@ -262,7 +269,7 @@ const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo
     return ids;
   },
   slot: (key, el, opts) => {
-    if (drawn.done) return;
+    if (drawn.done) return el;
     // A second call with the same key replaces the first: what it painted and stamped is cleared.
     const previous = memo.painted.get(key);
     if (previous !== undefined) {
@@ -272,7 +279,16 @@ const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo
       slotSteps.delete(previous.el);
     }
     const editable = opts?.editable !== false;
-    memo.painted.set(key, { el, editable });
+    const doc = slotDoc(node, key);
+    const passed = JSON.stringify([el.tagName, ...[...el.attributes].map((a) => [a.name, a.value])]);
+    const before = last?.painted.get(key);
+    last?.painted.delete(key);
+    if (editable && before !== undefined && before.editable && before.doc === doc && before.passed === passed) {
+      memo.painted.set(key, before);
+      kept.push({ passed: el, el: before.el });
+      return before.el;
+    }
+    memo.painted.set(key, { el, editable, doc, passed });
     slotSteps.set(el, { islandId: node.id, slotId: key });
     // Index 0: a slot's children are rendered independently, so a shadow's view key is
     // scoped to its own throwaway map and never competes with the root's.
@@ -281,6 +297,7 @@ const islandRenderCtx = (byType: ViewsByType, node: IslandNode, memo: IslandMemo
     el.replaceChildren(...(tree?.children ?? []).map((child) => renderChild(child, map, 0, byType)));
     el.setAttribute("contenteditable", String(editable));
     if (editable) el.setAttribute("data-z-slot", `${zid(node.id)}|${key}`);
+    return el;
   },
 });
 
@@ -387,10 +404,18 @@ export const captureInline = (
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: Drawn = { done: false };
+          const kept: { passed: HTMLElement; el: HTMLElement }[] = [];
           try {
-            islandEl = listed.view(islandNodeWith(inl, attrs, props), islandRenderCtx(byType, inl, memo, drawn));
+            islandEl = listed.view(islandNodeWith(inl, attrs, props), islandRenderCtx(byType, inl, memo, drawn, cached && islandSeen.get(cached), kept));
           } finally {
             drawn.done = true;
+          }
+          // A kept region left out while the unpainted element passed for it was placed: a blank
+          // region that no binding would find.
+          for (const { passed, el } of kept) {
+            if (islandEl.contains(passed) && !islandEl.contains(el)) {
+              throw new Error(`island view "${inl.islandType}" placed the element it passed to ctx.slot: place the element ctx.slot returns`);
+            }
           }
           drawn.el = islandEl;
           islandEl.setAttribute("data-z-island", key); // core's, not the view's: every read of it is core's

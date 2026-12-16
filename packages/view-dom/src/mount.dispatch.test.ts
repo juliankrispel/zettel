@@ -151,22 +151,21 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
   host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
 };
 
-test("a LIVE dispatch(addColumn(...)) rebinds the surviving slot host and keeps edits routed to it", () => {
+test("a LIVE dispatch(addColumn(...)) keeps the surviving slot host and keeps edits routed to it", () => {
   handle = mount(root, twoCellTableDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const keyA = cellDataZ(cellKey(ROW0, COL0));
   const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
+  // A binding's own function: a binding built again has a new one.
+  const bindingBefore = probe(handle).debugCell(keyA)!.touched;
 
   handle.dispatch(addColumn(ISLAND, pid("zz", 0), COL1));
 
   expect(root.querySelectorAll("td")).toHaveLength(3);
   const td = root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)!;
-  expect(td).toBeTruthy();
-  expect(td).not.toBe(tdBefore); // the shell was rebuilt
+  // The shell was rebuilt, but the cell's slot did not change: its <td> and binding are kept.
+  expect(td).toBe(tdBefore);
   expect(td.textContent).toBe("AA");
-
-  // The cell's binding must still exist -- keyed by the SAME slot key K0 as
-  // before the rebuild, but rebound to the shell rebuild's fresh <td> host.
-  expect(probe(handle).debugCell(keyA)).toBeDefined();
+  expect(probe(handle).debugCell(keyA)!.touched).toBe(bindingBefore);
 
   const topBefore = positionCount(handle.getDoc());
   selectInCell(td, 2); // caret after "AA"
@@ -194,7 +193,7 @@ test("dispatchRoot(addColumn(...)) is one undo unit: undo() redraws the table wi
 
   handle.dispatchRoot(addColumn(ISLAND, pid("zz", 0), COL1));
   expect(root.querySelectorAll("td")).toHaveLength(tdCount + 1);
-  expect(root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)).not.toBe(tdBefore);
+  expect(root.querySelector<HTMLElement>(`[data-z-slot="${keyA}"]`)).toBe(tdBefore);
   expect(probe(handle).debugCell(keyA)).toBeDefined();
 
   handle.undo();

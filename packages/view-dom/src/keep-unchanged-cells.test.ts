@@ -4,10 +4,11 @@
 // time, with what is inside it and, under a mount, its binding. Drawing every cell afresh, and
 // binding each again, made adding a row to a 4,000-row table cost ~300 ms in Chromium.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, spliceAt, positionCount, docAtPath, type Doc, type PositionId } from "@zettel/model";
+import { doc, marker, text, island, pid, spliceAt, positionCount, docAtPath, defineIsland, type Doc, type PositionId } from "@zettel/model";
 import { tableIsland, addRow, addColumn, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
-import { mount } from "@zettel/test-islands/bound";
+import { mount, project, reconcile, render } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
+import { view, type IslandRenderCtx } from "./islands/island-view.js";
 
 const T = pid("t", 0);
 const zT = `${T.peer}:${T.counter}`;
@@ -31,7 +32,7 @@ const mounted = () => {
   return { root, handle, cells, slotOf, done };
 };
 
-test.fails("adding a first row keeps every other cell's element and the text inside it, in order", () => {
+test("adding a first row keeps every other cell's element and the text inside it, in order", () => {
   const { handle, cells, slotOf, done } = mounted();
   const before = cells();
   const textBefore = before[0]!.querySelector("p")!.firstChild;
@@ -51,7 +52,7 @@ test.fails("adding a first row keeps every other cell's element and the text ins
   done();
 });
 
-test.fails("adding a column keeps every other cell's element, in order", () => {
+test("adding a column keeps every other cell's element, in order", () => {
   const { handle, cells, slotOf, done } = mounted();
   const before = cells();
   handle.dispatch(addColumn(T, pid("k", 5), cols[0]!));
@@ -75,4 +76,73 @@ test("a cell typed in before a row is added shows its current text after", () =>
   handle.dispatch(spliceAt(other, positionCount(other), 0, [text(pid("typed", 1), "?")], undefined, [{ islandId: T, slotId: cellKey(rows[0]!, cols[0]!) }]));
   expect(root.querySelector(`[data-z-slot="${slotOf(rows[0]!, cols[0]!)}"]`)!.textContent).toBe("0.0?");
   done();
+});
+
+// Without a mount: an island whose region carries a `data-tone` read from its props.
+const body = doc(marker(pid("bm", 0), "paragraph"), text(pid("bx", 0), "hi"));
+const toned = (draw: (ctx: IslandRenderCtx, region: HTMLElement) => HTMLElement) =>
+  view(defineIsland("toned", { props: { tone: "string", n: "number" } }), (node, ctx) => {
+    const shell = document.createElement("aside");
+    const region = document.createElement("div");
+    region.setAttribute("data-tone", node.props.tone ?? "");
+    shell.appendChild(draw(ctx, region));
+    return shell;
+  });
+const placed = toned((ctx, region) => ctx.slot("body", region));
+const tonedDoc = (props: Record<string, unknown>, slot: Doc = body): Doc =>
+  doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "toned", props, { body: slot }));
+
+test("a redrawn island keeps a region whose slot and attributes are unchanged", () => {
+  const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [placed] });
+  const region = root.querySelector("aside > div");
+  reconcile(root, project(tonedDoc({ tone: "x", n: 2 })), undefined, { views: [placed] });
+  expect(root.querySelectorAll("aside")).toHaveLength(1);
+  expect(root.querySelector("aside > div")).toBe(region);
+  expect(region!.textContent).toBe("hi");
+});
+
+test("a redrawn island draws a fresh region when its attributes or its slot changed", () => {
+  const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [placed] });
+  const first = root.querySelector("aside > div");
+  reconcile(root, project(tonedDoc({ tone: "y", n: 1 })), undefined, { views: [placed] });
+  const second = root.querySelector("aside > div");
+  expect(second).not.toBe(first);
+  expect([second!.getAttribute("data-tone"), second!.textContent]).toEqual(["y", "hi"]);
+  const other = doc(marker(pid("bm", 1), "paragraph"), text(pid("bx", 1), "bye"));
+  reconcile(root, project(tonedDoc({ tone: "y", n: 2 }, other)), undefined, { views: [placed] });
+  const third = root.querySelector("aside > div");
+  expect(third).not.toBe(second);
+  expect(third!.textContent).toBe("bye");
+});
+
+test("a region painted with editable:false is painted afresh on every redraw", () => {
+  const readOnly = toned((ctx, region) => ctx.slot("body", region, { editable: false }));
+  const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [readOnly] });
+  const first = root.querySelector("aside > div");
+  reconcile(root, project(tonedDoc({ tone: "x", n: 2 })), undefined, { views: [readOnly] });
+  expect(root.querySelector("aside > div")).not.toBe(first);
+  expect(root.querySelector("aside > div")!.textContent).toBe("hi");
+});
+
+test("a view that places the element it passed rather than the one ctx.slot returned is refused", () => {
+  const ignoring = toned((ctx, region) => { ctx.slot("body", region); return region; });
+  const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [ignoring] });
+  expect(() => reconcile(root, project(tonedDoc({ tone: "x", n: 2 })), undefined, { views: [ignoring] }))
+    .toThrow(/place the element ctx\.slot returns/);
+});
+
+test("a second ctx.slot with the same key while redrawing paints the element it is passed", () => {
+  const twice = toned((ctx, region) => {
+    const kept = ctx.slot("body", region);
+    const second = ctx.slot("body", document.createElement("div"));
+    const wrap = document.createElement("section");
+    wrap.append(kept, second);
+    return wrap;
+  });
+  const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [twice] });
+  reconcile(root, project(tonedDoc({ tone: "x", n: 2 })), undefined, { views: [twice] });
+  const [kept, second] = [...root.querySelectorAll<HTMLElement>("aside > section > div")];
+  expect(second!.textContent).toBe("hi");
+  expect(second!.hasAttribute("data-z-slot")).toBe(true);
+  expect([kept!.childNodes.length, kept!.hasAttribute("data-z-slot")]).toEqual([0, false]);
 });
