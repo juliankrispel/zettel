@@ -34,11 +34,14 @@ test("a mounted table with 60 cells holds one document selectionchange listener,
   // One handler per live binding, the root's and a cell's each: a destroyed cell's goes with it.
   const handlers = (): number => probe(handle).selectionHandlers();
   expect(root.querySelectorAll("td").length).toBe(60);
-  expect([held(), handlers()]).toEqual([1, 61]);
+  expect(held()).toBe(1);
+  expect(handlers()).toBe(61);
   handle.dispatch(addRow(island, pid("a", 10), rows[19]!));
   expect(root.querySelectorAll("td").length).toBe(63);
-  expect([held(), handlers()]).toEqual([1, 64]);
+  expect(held()).toBe(1);
+  expect(handlers()).toBe(64);
   handle.destroy();
-  expect([held(), handlers()]).toEqual([0, 0]);
+  expect(held()).toBe(0);
+  expect(handlers()).toBe(0);
   root.remove();
 });
