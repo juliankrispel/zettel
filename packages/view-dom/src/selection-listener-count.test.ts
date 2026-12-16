@@ -10,11 +10,19 @@ import { kit } from "@zettel/kit";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-test.fails("a mounted table with 60 cells holds one document selectionchange listener, through an edit and until destroy", () => {
-  const add = vi.spyOn(document, "addEventListener");
-  const remove = vi.spyOn(document, "removeEventListener");
-  const held = (): number =>
-    add.mock.calls.filter(([type]) => type === "selectionchange").length - remove.mock.calls.filter(([type]) => type === "selectionchange").length;
+test("a mounted table with 60 cells holds one document selectionchange listener, through an edit and until destroy", () => {
+  // The listeners document holds: removing one it does not hold changes nothing.
+  const live = new Set<EventListenerOrEventListenerObject>();
+  const realAdd = document.addEventListener.bind(document), realRemove = document.removeEventListener.bind(document);
+  vi.spyOn(document, "addEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    if (type === "selectionchange") live.add(listener);
+    realAdd(type, listener, options);
+  });
+  vi.spyOn(document, "removeEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+    if (type === "selectionchange") live.delete(listener);
+    realRemove(type, listener, options);
+  });
+  const held = (): number => live.size;
   const rows: PositionId[] = Array.from({ length: 20 }, (_, i) => pid("r", i));
   const island = pid("t", 0);
   const root = document.createElement("div");

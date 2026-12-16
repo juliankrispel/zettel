@@ -844,6 +844,16 @@ export const mount = (
   // Empty for a plain (table-less) doc, so the flat routing path is untouched.
   const cellHostEls = new Set<HTMLElement>();
 
+  // Every binding's selection handler, called by ONE document listener: a listener per binding
+  // made each edit that rebinds a table's cells cost the square of their count, since adding or
+  // removing a listener scans the ones the document already holds. Called as the document calls
+  // its own: in the order added, those added during the event not called, those removed not called.
+  const selectionHandlers = new Set<() => void>();
+  const onDocumentSelectionChange = (): void => {
+    for (const handler of [...selectionHandlers]) if (selectionHandlers.has(handler)) handler();
+  };
+  document.addEventListener("selectionchange", onDocumentSelectionChange);
+
   // The per-host input/selection/sync loop, parameterized by (host element,
   // doc-view ctx). Constructed once for the root here; a later task
   // constructs one per editable table cell with a cell-scoped ctx, reusing
@@ -2896,7 +2906,7 @@ export const mount = (
     // including outside hostEl entirely; onSelectionChange's own
     // pendingMarks===null short-circuit makes that harmless (a no-op check)
     // rather than something that needs filtering here.
-    document.addEventListener("selectionchange", onSelectionChange);
+    selectionHandlers.add(onSelectionChange);
 
     return {
       host: hostEl,
@@ -2985,7 +2995,7 @@ export const mount = (
         hostEl.removeEventListener("keydown", onKeyDown);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
         hostEl.removeEventListener("compositionend", onCompositionEnd);
-        document.removeEventListener("selectionchange", onSelectionChange);
+        selectionHandlers.delete(onSelectionChange);
       },
     };
   };
@@ -3420,6 +3430,7 @@ export const mount = (
     destroy: () => {
       observer.disconnect();
       document.removeEventListener("selectionchange", markNearFocus);
+      document.removeEventListener("selectionchange", onDocumentSelectionChange);
       for (const entry of cellBindings.values()) {
         entry.cleanup?.();
         entry.binding.destroy();
