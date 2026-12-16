@@ -253,10 +253,11 @@ const idsOf = (d: Doc | undefined): PositionId[] => (d === undefined ? [] : live
 // throws. `drawn.el` is the element `render` returned, which `setAttr` hands to `byType.setAttr`.
 // `last` is the memo of the shell this one replaces: an editable region whose slot document and
 // passed element match what it painted there gets that element back, untouched, once (a region is
-// where a mount's binding lives, and binding every cell again was the cost); `kept` lists those.
+// where a mount's binding lives, and binding every cell again was the cost); `kept` holds those
+// still recorded, by key, with the element each call was passed.
 const islandRenderCtx = (
   byType: ViewsByType, node: IslandNode, memo: IslandMemo, drawn: Drawn,
-  last: IslandMemo | undefined, kept: { passed: HTMLElement; el: HTMLElement }[],
+  last: IslandMemo | undefined, kept: Map<string, { passed: HTMLElement; el: HTMLElement }>,
 ): IslandRenderCtx => ({
   zid,
   editable: byType.editable,
@@ -278,6 +279,7 @@ const islandRenderCtx = (
       previous.el.removeAttribute("data-z-slot");
       slotSteps.delete(previous.el);
     }
+    kept.delete(key);
     const editable = opts?.editable !== false;
     const doc = slotDoc(node, key);
     const passed = JSON.stringify([el.tagName, ...[...el.attributes].map((a) => [a.name, a.value])]);
@@ -285,7 +287,7 @@ const islandRenderCtx = (
     last?.painted.delete(key);
     if (editable && before !== undefined && before.editable && before.doc === doc && before.passed === passed) {
       memo.painted.set(key, before);
-      kept.push({ passed: el, el: before.el });
+      kept.set(key, { passed: el, el: before.el });
       return before.el;
     }
     memo.painted.set(key, { el, editable, doc, passed });
@@ -404,7 +406,7 @@ export const captureInline = (
           cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
           const memo: IslandMemo = { json: propsAttrsJson, painted: new Map(), answers: new Map() };
           const drawn: Drawn = { done: false };
-          const kept: { passed: HTMLElement; el: HTMLElement }[] = [];
+          const kept = new Map<string, { passed: HTMLElement; el: HTMLElement }>();
           try {
             islandEl = listed.view(islandNodeWith(inl, attrs, props), islandRenderCtx(byType, inl, memo, drawn, cached && islandSeen.get(cached), kept));
           } finally {
@@ -412,7 +414,7 @@ export const captureInline = (
           }
           // A kept region left out while the unpainted element passed for it was placed: a blank
           // region that no binding would find.
-          for (const { passed, el } of kept) {
+          for (const { passed, el } of kept.values()) {
             if (islandEl.contains(passed) && !islandEl.contains(el)) {
               throw new Error(`island view "${inl.islandType}" placed the element it passed to ctx.slot: place the element ctx.slot returns`);
             }

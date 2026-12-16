@@ -4,11 +4,12 @@
 // time, with what is inside it and, under a mount, its binding. Drawing every cell afresh, and
 // binding each again, made adding a row to a 4,000-row table cost ~300 ms in Chromium.
 import { test, expect } from "vitest";
-import { doc, marker, text, island, pid, spliceAt, positionCount, docAtPath, defineIsland, type Doc, type PositionId } from "@zettel/model";
+import { doc, marker, text, island, pid, spliceAt, positionCount, docAtPath, defineIsland, materialize, type Doc, type PositionId } from "@zettel/model";
 import { tableIsland, addRow, addColumn, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount, project, reconcile, render } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
 import { view, type IslandRenderCtx } from "./islands/island-view.js";
+import { probe } from "./testing.js";
 
 const T = pid("t", 0);
 const zT = `${T.peer}:${T.counter}`;
@@ -64,16 +65,33 @@ test("adding a column keeps every other cell's element, in order", () => {
   done();
 });
 
-test("a cell typed in before a row is added shows its current text after", () => {
+test("a cell typed in before a row is added is drawn and bound afresh, and takes typing", () => {
   const { handle, root, slotOf, done } = mounted();
   const path = [{ islandId: T, slotId: cellKey(rows[3]!, cols[1]!) }];
   const cell = docAtPath(handle.getDoc(), path);
   handle.dispatch(spliceAt(cell, positionCount(cell), 0, [text(pid("typed", 0), "!")], undefined, path));
+  const key = slotOf(rows[3]!, cols[1]!);
+  const tdBefore = root.querySelector<HTMLElement>(`[data-z-slot="${key}"]`)!;
   handle.dispatch(addRow(T, pid("a", 10), rows[19]!));
-  expect(root.querySelector(`[data-z-slot="${slotOf(rows[3]!, cols[1]!)}"]`)!.textContent).toBe("3.1!");
+  // Its slot changed since the table was drawn, so its element is new, and its binding is on it.
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${key}"]`)!;
+  expect(td).not.toBe(tdBefore);
+  expect(td.textContent).toBe("3.1!");
+  expect(probe(handle).debugCell(key)!.host).toBe(td);
+  const textNode = td.querySelector("p")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(textNode, textNode.textContent!.length);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  td.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "Z", cancelable: true, bubbles: true }));
+  expect(materialize(docAtPath(handle.getDoc(), path))).toContain("3.1!Z");
+  expect(td.textContent).toBe("3.1!Z");
+  expect(probe(handle).escapes()).toBe(0);
   // A cell still takes typing after the row is added.
   const other = docAtPath(handle.getDoc(), [{ islandId: T, slotId: cellKey(rows[0]!, cols[0]!) }]);
-  handle.dispatch(spliceAt(other, positionCount(other), 0, [text(pid("typed", 1), "?")], undefined, [{ islandId: T, slotId: cellKey(rows[0]!, cols[0]!) }]));
+  // At the root: the caret is in a cell now, where `dispatch` would add that cell's path.
+  handle.dispatchRoot(spliceAt(other, positionCount(other), 0, [text(pid("typed", 1), "?")], undefined, [{ islandId: T, slotId: cellKey(rows[0]!, cols[0]!) }]));
   expect(root.querySelector(`[data-z-slot="${slotOf(rows[0]!, cols[0]!)}"]`)!.textContent).toBe("0.0?");
   done();
 });
@@ -129,6 +147,19 @@ test("a view that places the element it passed rather than the one ctx.slot retu
   const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [ignoring] });
   expect(() => reconcile(root, project(tonedDoc({ tone: "x", n: 2 })), undefined, { views: [ignoring] }))
     .toThrow(/place the element ctx\.slot returns/);
+});
+
+test("a kept element a second ctx.slot call replaced is not looked for", () => {
+  const replaced = toned((ctx, region) => {
+    const again = region.cloneNode() as HTMLElement;
+    ctx.slot("body", region);
+    const wrap = document.createElement("section");
+    wrap.append(region, ctx.slot("body", again));
+    return wrap;
+  });
+  const { root } = render(project(tonedDoc({ tone: "x", n: 1 })), { views: [replaced] });
+  reconcile(root, project(tonedDoc({ tone: "x", n: 2 })), undefined, { views: [replaced] });
+  expect(root.querySelectorAll("aside > section > div")[1]!.textContent).toBe("hi");
 });
 
 test("a second ctx.slot with the same key while redrawing paints the element it is passed", () => {
