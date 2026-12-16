@@ -133,8 +133,10 @@ test("a view that places the element it passed rather than the one ctx.slot retu
 
 test("a second ctx.slot with the same key while redrawing paints the element it is passed", () => {
   const twice = toned((ctx, region) => {
+    // As `region` is passed, so that only the first call can be handed the earlier element.
+    const again = region.cloneNode() as HTMLElement;
     const kept = ctx.slot("body", region);
-    const second = ctx.slot("body", document.createElement("div"));
+    const second = ctx.slot("body", again);
     const wrap = document.createElement("section");
     wrap.append(kept, second);
     return wrap;
