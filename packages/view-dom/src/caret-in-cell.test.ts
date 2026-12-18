@@ -3,7 +3,7 @@
 // of the document for a moment, kept or rebuilt, and the browser drops a caret inside one. The
 // caret must come back to the cell it was in, at the same place. A refresh (no document change)
 // lost it too: its caret restore went through the root. Focus is checked in table.e2e.ts.
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, positionCount, docAtPath, type Doc, type PositionId } from "@zettel/model";
 import { tableIsland, addRow, removeRow, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
@@ -77,19 +77,36 @@ test("adding a row keeps the caret in a cell edited since the table was drawn, w
   done();
 });
 
-test("a peer adding a row keeps the caret in the cell, at the same place", () => {
+// The nodes each caret written during `run` started in: a write outside the cell is a
+// selectionchange a host's presence publisher would send on, of a caret that was never there.
+const writtenDuring = (run: () => void): Node[] => {
+  const sel = Object.getPrototypeOf(window.getSelection()) as Selection;
+  const add = vi.spyOn(sel, "addRange");
+  const set = vi.spyOn(sel, "setBaseAndExtent");
+  run();
+  const nodes = [...add.mock.calls.map(([r]) => r.startContainer), ...set.mock.calls.map(([n]) => n)];
+  add.mockRestore();
+  set.mockRestore();
+  return nodes;
+};
+
+test("a peer adding a row keeps the caret in the cell, at the same place, and writes no caret outside it", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);
-  handle.applyExternal(tx({ origin: "remote", peer: "peer2" }, addRow(T, pid("q", 10), "start")));
+  const written = writtenDuring(() => handle.applyExternal(tx({ origin: "remote", peer: "peer2" }, addRow(T, pid("q", 10), "start"))));
   expect(caret()).toEqual({ slot: slotA, offset: 1 });
+  expect(written.length).toBeGreaterThan(0);
+  expect(written.filter((n) => !td().contains(n))).toEqual([]);
   done();
 });
 
-test("a refresh keeps the caret in the cell", () => {
+test("a refresh keeps the caret in the cell, and writes no caret outside it", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);
-  handle.refresh();
+  const written = writtenDuring(() => handle.refresh());
   expect(caret()).toEqual({ slot: slotA, offset: 1 });
+  expect(written.length).toBeGreaterThan(0);
+  expect(written.filter((n) => !td().contains(n))).toEqual([]);
   done();
 });
 
@@ -105,6 +122,16 @@ test("adding a row leaves a caret in the outer text where it was", () => {
   const r = window.getSelection()!.getRangeAt(0);
   expect(r.startContainer.textContent).toBe("Outer");
   expect(r.startOffset).toBe(2);
+  done();
+});
+
+test("adding a row with a selection the caller names puts the caret there, not back in the cell", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.dispatchRoot(addRow(T, pid("a", 10), "start"), { select: { lo: 2, hi: 2 } });
+  const r = window.getSelection()!.getRangeAt(0);
+  expect(r.startContainer.textContent).toBe("Outer");
+  expect(r.startOffset).toBe(1);
   done();
 });
 
