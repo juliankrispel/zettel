@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+// A change at the root that redraws a table (adding a row, here or from a peer) takes every cell out
+// of the document for a moment, kept or rebuilt, and the browser drops a caret inside one. The
+// caret must come back to the cell it was in, at the same place. A refresh (no document change)
+// lost it too: its caret restore went through the root. Focus is checked in table.e2e.ts.
+// Red on main d6ac349 as test.fails: the caret is in no cell after each.
+import { test, expect } from "vitest";
+import { doc, marker, text, pid, tx, spliceAt, positionCount, docAtPath, type Doc, type PositionId } from "@zettel/model";
+import { tableIsland, addRow, removeRow, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { mount } from "@zettel/test-islands/bound";
+import { kit } from "@zettel/kit";
+
+const T = pid("t", 0);
+const zT = `${T.peer}:${T.counter}`;
+const cols: PositionId[] = [pid("c", 0), pid("c", 1)];
+const rows: PositionId[] = [pid("r", 0), pid("r", 1)];
+const cellDoc = (row: number, col: number): Doc => doc(marker(pid(`m${row}`, col), "paragraph"), text(pid(`x${row}`, col), `${row}.${col}`));
+const tableDoc = (): Doc => doc(marker(pid("p", 0), "paragraph"), text(pid("o", 0), "Outer"), marker(pid("p", 1), "paragraph"),
+  tableIsland(T, rows, cols, Object.fromEntries(rows.flatMap((row, r) => cols.map((col, c) => [cellKey(row, col), cellDoc(r, c)])))));
+const A = cellKey(rows[0]!, cols[0]!);
+const slotA = `${zT}|${A}`;
+
+const mounted = () => {
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const handle = mount(root, tableDoc(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+  const td = (): HTMLElement => root.querySelector<HTMLElement>(`[data-z-slot="${slotA}"]`)!;
+  const done = (): void => { handle.destroy(); root.remove(); };
+  return { root, handle, td, done };
+};
+
+// A collapsed caret `offset` characters into `el`'s text.
+const caretAt = (el: HTMLElement, offset: number): void => {
+  const node = [...el.querySelectorAll("p")].map((p) => p.firstChild).find((n) => n !== null)!;
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  el.focus();
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+};
+
+// Which cell holds the caret, and how many characters of that cell precede it.
+const caret = (): { slot: string | null; offset: number } => {
+  const s = window.getSelection()!;
+  if (s.rangeCount === 0) return { slot: null, offset: -1 };
+  const r = s.getRangeAt(0);
+  const n = r.startContainer;
+  const cell = (n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement)?.closest("[data-z-slot]") ?? null;
+  if (cell === null) return { slot: null, offset: -1 };
+  const before = document.createRange();
+  before.selectNodeContents(cell);
+  before.setEnd(r.startContainer, r.startOffset);
+  return { slot: cell.getAttribute("data-z-slot"), offset: before.toString().length };
+};
+
+test.fails("adding a row keeps the caret in an unedited cell, at the same place", () => {
+  const { handle, td, done } = mounted();
+  const kept = td();
+  caretAt(kept, 2);
+  handle.dispatchRoot(addRow(T, pid("a", 10), "start"));
+  expect(td()).toBe(kept);
+  expect(caret()).toEqual({ slot: slotA, offset: 2 });
+  done();
+});
+
+test.fails("adding a row keeps the caret in a cell edited since the table was drawn, which is drawn afresh", () => {
+  const { handle, td, done } = mounted();
+  const path = [{ islandId: T, slotId: A }];
+  const cell = docAtPath(handle.getDoc(), path);
+  handle.dispatchRoot(spliceAt(cell, positionCount(cell), 0, [text(pid("typed", 0), "!")], undefined, path));
+  const before = td();
+  caretAt(before, 4);
+  handle.dispatchRoot(addRow(T, pid("a", 10), "start"));
+  expect(td()).not.toBe(before);
+  expect(caret()).toEqual({ slot: slotA, offset: 4 });
+  done();
+});
+
+test.fails("a peer adding a row keeps the caret in the cell, at the same place", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.applyExternal(tx({ origin: "remote", peer: "peer2" }, addRow(T, pid("q", 10), "start")));
+  expect(caret()).toEqual({ slot: slotA, offset: 1 });
+  done();
+});
+
+test.fails("a refresh keeps the caret in the cell", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.refresh();
+  expect(caret()).toEqual({ slot: slotA, offset: 1 });
+  done();
+});
+
+test("adding a row leaves a caret in the outer text where it was", () => {
+  const { root, handle, done } = mounted();
+  const outer = root.querySelector("p")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(outer, 2);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  handle.dispatchRoot(addRow(T, pid("a", 10), "start"));
+  const r = window.getSelection()!.getRangeAt(0);
+  expect(r.startContainer.textContent).toBe("Outer");
+  expect(r.startOffset).toBe(2);
+  done();
+});
+
+test("removing the row the caret is in does not throw, and leaves no caret in a cell that is gone", () => {
+  const { root, handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.dispatchRoot(removeRow(T, rows[0]!, pid("gone", 0)));
+  expect(root.querySelector(`[data-z-slot="${slotA}"]`)).toBeNull();
+  expect(caret().slot).not.toBe(slotA);
+  done();
+});
