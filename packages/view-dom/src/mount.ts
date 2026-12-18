@@ -3207,14 +3207,16 @@ export const mount = (
   // same re-entrancy guard exactly once.
   const applyExternalNow = (txn: Transaction | readonly Transaction[]): void => {
     loop.runExclusive(() => {
+      const held = holdCellCaret();
       const applied = loop.applyExternal(txn, {
-        snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
+        snapshotCaret: () => (held === null ? rootBinding.debugSnapshotCaretAsAnchor() : null),
         afterApply: () => {
           rootBinding.update();
           refreshCellLayer();
         },
         restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
       });
+      restoreCellCaret(held);
       if (applied) notify();
     });
   };
@@ -3252,31 +3254,27 @@ export const mount = (
   // "disturbed": identical lo/hi with a flipped backward flag is a different selection, and
   // comparing offsets alone would skip a restore that was needed.
   //
-  // NAMED HOLE -- the no-op guarantee does NOT hold for a selection
-  // inside a nested editing host (a table cell). The two sides of the comparison below use
-  // different foreignness rules: `live` comes from `rootBinding.selectionOffsets()`, which
-  // returns `null` for a cell-interior selection (`isForeign`, the nested-host
-  // limitation), while `want` comes from raw `resolveAnchor`. So `intact` is always false there
-  // and a cell selection reads as "disturbed" on every call -- i.e. it still gets the
-  // UNCONDITIONAL restore. Nothing observable is broken; what is wrong is only
-  // the SCOPE of the invariant, which is why it is named here rather than quietly implied. The
-  // real fix is mapping cell-interior selections through the seam (the same deferred work
-  // `applyExternal`'s root-binding-only caret snapshot is waiting on), not a patch here.
+  // Through the binding whose offsets `snap` is in: the root, or the cell holding the caret
+  // (holdCellCaret / restoreCellCaret), whose host is focused first, as undo's restoreSel does.
+  // Restored through the root, a caret in a cell landed outside the table.
   const restoreCaretIfDisturbed = (
+    binding: ReturnType<typeof createBinding>,
     snap: { lo: Anchor; hi: Anchor; backward?: boolean },
     docAfter: Doc,
   ): void => {
     try {
       const want = { lo: resolveAnchor(docAfter, snap.lo), hi: resolveAnchor(docAfter, snap.hi) };
-      const live = rootBinding.selectionOffsets();
+      const live = binding.selectionOffsets();
       const intact = live !== null
         && live.from === want.lo && live.to === want.hi
         && (live.backward === true) === (snap.backward === true);
-      if (!intact) rootBinding.debugRestoreCaretFromAnchor(snap, docAfter);
+      if (intact) return;
+      if (binding !== rootBinding) binding.host.focus({ preventScroll: true });
+      binding.debugRestoreCaretFromAnchor(snap, docAfter);
     } catch (e) {
       opts?.onSkip?.({
         code: "hook-threw",
-        detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
+        detail: `restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
       });
     }
   };
@@ -3302,6 +3300,22 @@ export const mount = (
       }
     }
     return { binding: rootBinding, prefix: [] };
+  };
+
+  // A caret in a cell, held across a change at the root: the cell's path and an anchor snapshot in
+  // the cell's own offsets. Null when the caret is not in a cell.
+  const holdCellCaret = (): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean } } | null => {
+    const { binding, prefix } = activeBinding();
+    const snap = prefix.length === 0 ? null : binding.debugSnapshotCaretAsAnchor();
+    return snap === null ? null : { prefix, snap };
+  };
+  // A root change that redraws the table takes every cell out of the document for a moment, kept or
+  // drawn afresh, and the browser drops a caret inside one. Put it back through the cell's binding,
+  // found again by path (a cell drawn afresh has a new one); nothing when the cell is gone.
+  const restoreCellCaret = (held: ReturnType<typeof holdCellCaret>): void => {
+    if (held === null) return;
+    const cell = cellBindings.get(pathKey(held.prefix))?.binding;
+    if (cell !== undefined) restoreCaretIfDisturbed(cell, held.snap, docAtPath(loop.getDoc(), held.prefix));
   };
 
   // THE REPAIR, installed here and not a line later: this is the last point before the observer
@@ -3382,7 +3396,11 @@ export const mount = (
     state: () => activeBinding().binding.state(),
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
-    dispatchRoot: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),
+    dispatchRoot: (op, opts) => loop.runExclusive(() => {
+      const held = opts?.select === undefined ? holdCellCaret() : null;
+      rootBinding.dispatch(op, opts);
+      restoreCellCaret(held);
+    }),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     // The caret snapshot/restore here uses the SAME primitives `applyExternal` does
@@ -3403,10 +3421,12 @@ export const mount = (
     // `applyExternalNow` restores UNCONDITIONALLY: it runs only when a real transaction changed
     // the doc, so a restore is the expected case there, not a spurious write.
     refresh: () => loop.runExclusive(() => {
-      const snap = rootBinding.debugSnapshotCaretAsAnchor();
+      const held = holdCellCaret();
+      const snap = held === null ? rootBinding.debugSnapshotCaretAsAnchor() : null;
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) restoreCaretIfDisturbed(snap, loop.getDoc());
+      if (snap !== null) restoreCaretIfDisturbed(rootBinding, snap, loop.getDoc());
+      restoreCellCaret(held);
       notify();
     }),
     // The `alloc.observe` half of `applyExternal`, with no

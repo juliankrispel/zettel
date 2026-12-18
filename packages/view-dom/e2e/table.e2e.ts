@@ -230,17 +230,17 @@ const caretAcrossAddRow = async (page: Page, edited: boolean): Promise<boolean> 
 
   await page.keyboard.type("Q");
   await expect(cellA).toHaveText(`${text}Q`);
-  expect(await page.evaluate(() => window.__editor.getDoc())).toContain(`${KEY_A}=${text}Q`);
+  // The dump names a cell by its slot key (no island id), and its text follows the paragraph marker.
+  const dump = (await page.evaluate(() => window.__editor.getDoc())).split("\n");
+  expect(dump.find((line) => line.startsWith("row:0|col:0="))?.endsWith(`${text}Q`)).toBe(true);
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
   return kept;
 };
 
-// Both fail in Chromium on main eff0774: after the row is added the selection is in no cell and
-// the outer editor has focus, whether the cell was kept or rebuilt. test.fail until that is fixed.
-test.fail("adding a row keeps an unedited cell's element, and the caret in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
+test("adding a row keeps an unedited cell's element, and the caret in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
   expect(await caretAcrossAddRow(page, false)).toBe(true);
 });
 
-test.fail("adding a row rebuilds a cell edited since the table was drawn, and the caret stays in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
+test("adding a row rebuilds a cell edited since the table was drawn, and the caret stays in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
   expect(await caretAcrossAddRow(page, true)).toBe(false);
 });

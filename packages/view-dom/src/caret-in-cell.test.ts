@@ -3,7 +3,6 @@
 // of the document for a moment, kept or rebuilt, and the browser drops a caret inside one. The
 // caret must come back to the cell it was in, at the same place. A refresh (no document change)
 // lost it too: its caret restore went through the root. Focus is checked in table.e2e.ts.
-// Red on main d6ac349 as test.fails: the caret is in no cell after each.
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, positionCount, docAtPath, type Doc, type PositionId } from "@zettel/model";
 import { tableIsland, addRow, removeRow, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
@@ -55,7 +54,7 @@ const caret = (): { slot: string | null; offset: number } => {
   return { slot: cell.getAttribute("data-z-slot"), offset: before.toString().length };
 };
 
-test.fails("adding a row keeps the caret in an unedited cell, at the same place", () => {
+test("adding a row keeps the caret in an unedited cell, at the same place", () => {
   const { handle, td, done } = mounted();
   const kept = td();
   caretAt(kept, 2);
@@ -65,7 +64,7 @@ test.fails("adding a row keeps the caret in an unedited cell, at the same place"
   done();
 });
 
-test.fails("adding a row keeps the caret in a cell edited since the table was drawn, which is drawn afresh", () => {
+test("adding a row keeps the caret in a cell edited since the table was drawn, which is drawn afresh", () => {
   const { handle, td, done } = mounted();
   const path = [{ islandId: T, slotId: A }];
   const cell = docAtPath(handle.getDoc(), path);
@@ -78,7 +77,7 @@ test.fails("adding a row keeps the caret in a cell edited since the table was dr
   done();
 });
 
-test.fails("a peer adding a row keeps the caret in the cell, at the same place", () => {
+test("a peer adding a row keeps the caret in the cell, at the same place", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);
   handle.applyExternal(tx({ origin: "remote", peer: "peer2" }, addRow(T, pid("q", 10), "start")));
@@ -86,7 +85,7 @@ test.fails("a peer adding a row keeps the caret in the cell, at the same place",
   done();
 });
 
-test.fails("a refresh keeps the caret in the cell", () => {
+test("a refresh keeps the caret in the cell", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);
   handle.refresh();
