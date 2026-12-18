@@ -20,6 +20,8 @@ declare global {
     // pin 6: apply local + remote cell edits in both orders, return the
     // convergent dump. (sameCell, localFirst).
     __apply(sameCell: boolean, localFirst: boolean): string;
+    // Adds a first row (dispatchRoot), without moving focus.
+    __addRow(): void;
   }
 }
 
@@ -179,4 +181,66 @@ test("convergence (pin 6): two peers editing DIFFERENT cells converge order-inde
   expect(sameLocalFirst).toContain("R");
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
+// Puts the caret at the end of cell A (typing "L" there first when `edited`), adds a first row,
+// and checks the caret is where it was, then types "Q". Returns whether cell A is the same
+// element after the row is added.
+const caretAcrossAddRow = async (page: Page, edited: boolean): Promise<boolean> => {
+  await page.goto("/table.html");
+  const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
+  await expect(cellA).toHaveText("A0");
+
+  await cellA.click();
+  await page.keyboard.press("End");
+  if (edited) await page.keyboard.type("L");
+  const text = edited ? "A0L" : "A0";
+  await expect(cellA).toHaveText(text);
+
+  // Where the caret is: which host, its offset within that host's text, and whether that host
+  // has focus. Mark cell A's element so the check after can tell it is the same element.
+  const caret = () =>
+    page.evaluate(() => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return { key: null, offset: -1, focused: false, collapsed: false };
+      const r = sel.getRangeAt(0);
+      const n = r.startContainer;
+      const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
+      const cell = el?.closest("[data-z-slot]") ?? null;
+      let offset = -1;
+      if (cell) {
+        const before = document.createRange();
+        before.selectNodeContents(cell);
+        before.setEnd(r.startContainer, r.startOffset);
+        offset = before.toString().length;
+      }
+      const active = document.activeElement;
+      return { key: cell?.getAttribute("data-z-slot") ?? null, offset, focused: !!cell && !!active && (active === cell || active.contains(cell) || cell.contains(active)), collapsed: r.collapsed };
+    });
+  await page.evaluate((key) => { (document.querySelector(`[data-z-slot="${key}"]`) as HTMLElement & { __mark?: true }).__mark = true; }, KEY_A);
+  const rowsBefore = await page.locator("#table-editor tr").count();
+  const at = { key: KEY_A, offset: text.length, focused: true, collapsed: true };
+  expect(await caret()).toEqual(at);
+
+  await page.evaluate(() => window.__addRow());
+  await expect(page.locator("#table-editor tr")).toHaveCount(rowsBefore + 1);
+
+  const kept = await page.evaluate((key) => (document.querySelector(`[data-z-slot="${key}"]`) as HTMLElement & { __mark?: true }).__mark === true, KEY_A);
+  expect(await caret()).toEqual(at);
+
+  await page.keyboard.type("Q");
+  await expect(cellA).toHaveText(`${text}Q`);
+  expect(await page.evaluate(() => window.__editor.getDoc())).toContain(`${KEY_A}=${text}Q`);
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+  return kept;
+};
+
+// Both fail in Chromium on main eff0774: after the row is added the selection is in no cell and
+// the outer editor has focus, whether the cell was kept or rebuilt. test.fail until that is fixed.
+test.fail("adding a row keeps an unedited cell's element, and the caret in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
+  expect(await caretAcrossAddRow(page, false)).toBe(true);
+});
+
+test.fail("adding a row rebuilds a cell edited since the table was drawn, and the caret stays in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
+  expect(await caretAcrossAddRow(page, true)).toBe(false);
 });

@@ -7,7 +7,7 @@ import { mount, defaultPaste, keymap } from "../src/index.js";
 import { probe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
 import { bindings, kit, todoSiblings } from "../../kit/src/index.js";
-import { tableIsland, table, cellKey } from "@zettel/island-table";
+import { tableIsland, table, cellKey, addRow } from "@zettel/island-table";
 
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
 // cannot perturb the pre-existing playground e2e suites (the show-deleted
@@ -115,3 +115,7 @@ const converge = (sameCell: boolean, localFirst: boolean): string => {
 // peer's cell edit alongside the local one and yields the reconciled state.
 (window as unknown as { __apply: (sameCell: boolean, localFirst: boolean) => string }).__apply =
   (sameCell, localFirst) => converge(sameCell, localFirst);
+
+// Adds a first row to the table, as a toolbar would, without moving focus. dispatchRoot, since
+// with the caret in a cell dispatch would put the op under that cell's path.
+(window as unknown as { __addRow: () => void }).__addRow = () => handle.dispatchRoot(addRow(ISLAND, pid("row", 9), "start"));
