@@ -125,6 +125,33 @@ test("adding a row leaves a caret in the outer text where it was", () => {
   done();
 });
 
+test("adding a row gives the cell focus back when it had it", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 1);
+  expect(document.activeElement).toBe(td());
+  handle.dispatchRoot(addRow(T, pid("a", 10), "start"));
+  expect(document.activeElement).toBe(td());
+  done();
+});
+
+test("a peer adding a row while focus is in an input outside the editor leaves focus there, and the caret in the cell", () => {
+  const { handle, td, done } = mounted();
+  const input = document.createElement("input");
+  document.body.appendChild(input);
+  input.focus();
+  // Focus first: in jsdom, focusing the input moves the selection out of the cell.
+  const range = document.createRange();
+  range.setStart(td().querySelector("p")!.firstChild!, 1);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  handle.applyExternal(tx({ origin: "remote", peer: "peer2" }, addRow(T, pid("q", 10), "start")));
+  expect(document.activeElement).toBe(input);
+  expect(caret()).toEqual({ slot: slotA, offset: 1 });
+  input.remove();
+  done();
+});
+
 test("adding a row with a selection the caller names puts the caret there, not back in the cell", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);

@@ -215,7 +215,7 @@ export interface MountHandle {
   // taken on a phone by someone who will not be running a debugger, so a nonzero result has
   // to be self-explanatory when pasted.
   //
-  // ROOT-BINDING-ONLY (same limitation as selectionOffsets/applyExternal's caret snapshot):
+  // ROOT-BINDING-ONLY (same limitation as selectionOffsets):
   // reports the root host's own blocks, not a nested editing host's (a table cell's). A
   // consumer that inherits this oracle for a nested host's blocks does not yet have that
   // scope -- this is disclosed, not silently narrowed.
@@ -301,9 +301,8 @@ export interface MountHandle {
   // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
   // the probe's debugResolveDomPoint. A collapsed caret resolves to
   // from === to (never null). A selection inside a nested editing host (a table cell) is
-  // foreign to the root binding and returns null -- the same Minor nested-host limitation as
-  // applyExternal's root-binding-only caret snapshot; cell-interior selections aren't mapped
-  // through the seam yet. The seam a consumer anchoring an op to the selection reads
+  // foreign to the root binding and returns null: cell-interior selections aren't mapped
+  // through this seam. The seam a consumer anchoring an op to the selection reads
   // instead of re-implementing DOM->offset plumbing.
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   // The live selection in its owning editing host's LOCAL offset space, together with that
@@ -1079,9 +1078,7 @@ export const mount = (
     // "caret here" from "no selection". Returns null when there is no resolvable selection,
     // OR when the selection lives in a DIFFERENT host than this binding (isForeign): a
     // selection inside a table cell is foreign to the ROOT binding, so `handle`'s
-    // root-delegated selectionOffsets() returns null for it rather than a bogus root offset
-    // -- the SAME nested-host limitation the verdict files as Minor for applyExternal's
-    // root-binding-only caret snapshot (a cell selection isn't mapped through the seam yet).
+    // root-delegated selectionOffsets() returns null for it rather than a bogus root offset.
     const selectionOffsets = (): { from: number; to: number; backward?: boolean } | null => {
       if (isForeign(selAnchor())) return null;
       const r = resolveRange();
@@ -3255,12 +3252,16 @@ export const mount = (
   // comparing offsets alone would skip a restore that was needed.
   //
   // Through the binding whose offsets `snap` is in: the root, or the cell holding the caret
-  // (holdCellCaret / restoreCellCaret), whose host is focused first, as undo's restoreSel does.
-  // Restored through the root, a caret in a cell landed outside the table.
+  // (holdCellCaret / restoreCellCaret), whose host is focused first when `focus` (it had focus), as
+  // undo's restoreSel does. Restored through the root, a caret in a cell landed outside the table.
+  // A cell's caret reads as disturbed after every refresh: the cell layer's update rewrites the
+  // cell's nodes even when nothing in it changed, so a cell caret is written each time (measured
+  // in jsdom, three refreshes, one write each).
   const restoreCaretIfDisturbed = (
     binding: ReturnType<typeof createBinding>,
     snap: { lo: Anchor; hi: Anchor; backward?: boolean },
     docAfter: Doc,
+    focus: boolean,
   ): void => {
     try {
       const want = { lo: resolveAnchor(docAfter, snap.lo), hi: resolveAnchor(docAfter, snap.hi) };
@@ -3269,7 +3270,7 @@ export const mount = (
         && live.from === want.lo && live.to === want.hi
         && (live.backward === true) === (snap.backward === true);
       if (intact) return;
-      if (binding !== rootBinding) binding.host.focus({ preventScroll: true });
+      if (focus) binding.host.focus({ preventScroll: true });
       binding.debugRestoreCaretFromAnchor(snap, docAfter);
     } catch (e) {
       opts?.onSkip?.({
@@ -3302,12 +3303,13 @@ export const mount = (
     return { binding: rootBinding, prefix: [] };
   };
 
-  // A caret in a cell, held across a change at the root: the cell's path and an anchor snapshot in
-  // the cell's own offsets. Null when the caret is not in a cell.
-  const holdCellCaret = (): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean } } | null => {
+  // A caret in a cell, held across a change at the root: the cell's path, an anchor snapshot in
+  // the cell's own offsets, and whether the cell had focus (a peer's change must not take it from
+  // elsewhere). Null when the caret is not in a cell.
+  const holdCellCaret = (): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean }; focused: boolean } | null => {
     const { binding, prefix } = activeBinding();
     const snap = prefix.length === 0 ? null : binding.debugSnapshotCaretAsAnchor();
-    return snap === null ? null : { prefix, snap };
+    return snap === null ? null : { prefix, snap, focused: binding.host.contains(rootEl.ownerDocument.activeElement) };
   };
   // A root change that redraws the table takes every cell out of the document for a moment, kept or
   // drawn afresh, and the browser drops a caret inside one. Put it back through the cell's binding,
@@ -3315,7 +3317,7 @@ export const mount = (
   const restoreCellCaret = (held: ReturnType<typeof holdCellCaret>): void => {
     if (held === null) return;
     const cell = cellBindings.get(pathKey(held.prefix))?.binding;
-    if (cell !== undefined) restoreCaretIfDisturbed(cell, held.snap, docAtPath(loop.getDoc(), held.prefix));
+    if (cell !== undefined) restoreCaretIfDisturbed(cell, held.snap, docAtPath(loop.getDoc(), held.prefix), held.focused);
   };
 
   // THE REPAIR, installed here and not a line later: this is the last point before the observer
@@ -3425,7 +3427,7 @@ export const mount = (
       const snap = held === null ? rootBinding.debugSnapshotCaretAsAnchor() : null;
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) restoreCaretIfDisturbed(rootBinding, snap, loop.getDoc());
+      if (snap !== null) restoreCaretIfDisturbed(rootBinding, snap, loop.getDoc(), false);
       restoreCellCaret(held);
       notify();
     }),
