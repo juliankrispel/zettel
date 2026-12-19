@@ -193,3 +193,20 @@ test("Mod-z pressed in cell A undoes a change made in cell B and leaves the care
   expect(at(root)).toEqual(inCellA);
   done();
 });
+
+// A real click focuses the box first; the change redraws the item and the focused box with it, so
+// focus falls out of the editor. It goes back to the caret's host, or typing and Mod-z go nowhere.
+test.fails("a click on a todo's box that took focus gives focus back to the caret's cell", () => {
+  const { root, handle, td, done } = mounted();
+  caretAt(td(A), td(A).querySelector("p")!, 2);
+  const box = root.querySelector<HTMLInputElement>('input[data-z-task-checkbox="true"]')!;
+  box.focus();
+  expect(document.activeElement).toBe(box);
+  box.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(checked(handle.getDoc())).toBe(true);
+  expect(at(root)).toEqual(inCellA);
+  handle.undo();
+  expect(checked(handle.getDoc())).toBe(false);
+  expect(at(root)).toEqual(inCellA);
+  done();
+});

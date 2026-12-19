@@ -58,3 +58,22 @@ test("a callout with no text of its own and a paragraph inside keeps its own lin
   await expect(inner).toHaveText("A callout with a paragraph inside it.");
   await expect.poll(ownText).toBe("X");
 });
+
+test("checking a todo with the caret in a table cell leaves the caret there: typing lands in the cell, also after undoing both", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  const cell = a.locator("td", { hasText: "A table" });
+  const box = () => a.locator("li input[type=checkbox]").first();
+  await cell.click();
+  await page.keyboard.press("End");
+  const was = await box().isChecked();
+  await box().click();
+  await expect(box()).toBeChecked({ checked: !was });
+  await page.keyboard.type("Q");
+  await expect(cell).toHaveText("A tableQ");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(box()).toBeChecked({ checked: was });
+  await page.keyboard.type("R");
+  await expect(cell).toHaveText("A tableR");
+});
