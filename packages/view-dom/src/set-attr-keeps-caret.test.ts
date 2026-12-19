@@ -6,7 +6,7 @@
 import { test, expect, vi } from "vitest";
 import { applyOp, attributesAt, doc, marker, text, island, offsetOf, pid, docAtPath, type Doc, type Path, type PositionId } from "@zettel/model";
 import { project, type BlockNode, type IslandNode } from "@zettel/projection";
-import { tableIsland, cellKey, testSchema, figure, table } from "@zettel/test-islands";
+import { tableIsland, cellKey, testSchema, figure, table, addRow } from "@zettel/test-islands";
 import { addMark } from "@zettel/test-islands/bound";
 import { mount, type MountHandle } from "./mount.js";
 import type { Island, IslandRenderCtx } from "./islands/island-view.js";
@@ -214,4 +214,63 @@ test("a click on a todo's box that took focus gives focus back to the caret's ce
   expect(checked(handle.getDoc())).toBe(false);
   expect(at(root)).toEqual(inCellA);
   done();
+});
+
+// Focus moved to `el` with the selection left where it is, as a click on a control does in
+// Chromium (jsdom's focus() moves the selection into the control, so it is put back).
+const focusKeepingSelection = (el: HTMLElement): void => {
+  const range = window.getSelection()!.getRangeAt(0);
+  el.focus();
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  expect(document.activeElement).toBe(el);
+};
+
+test("focus on a control outside the editor stays there through a root change and an attribute change made with the caret in a cell", () => {
+  const { root, handle, td, setAttr, done } = mounted();
+  caretAt(td(A), td(A).querySelector("p")!, 2);
+  const button = document.body.appendChild(document.createElement("button"));
+  focusKeepingSelection(button);
+  handle.dispatchRoot(addRow(T, pid("add", 10), "start"));
+  expect(document.activeElement).toBe(button);
+  setAttr(F0, 300);
+  expect(document.activeElement).toBe(button);
+  expect(at(root).host).toBe(slot(A));
+  button.remove();
+  done();
+});
+
+// The figure rebuilds its shell on a width change and focuses its new handle itself, after setAttr.
+test("keyboard resizing a figure outside the table, with the caret in a cell, keeps focus on the figure's handle", () => {
+  const { root, handle, td, done } = mounted();
+  caretAt(td(A), td(A).querySelector("p")!, 2);
+  const fig = (): HTMLElement => root.querySelector<HTMLElement>(`figure[data-z-island="fig:0"]`)!;
+  Object.defineProperty(fig(), "clientWidth", { value: 600 });
+  fig().querySelector("img")!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect;
+  focusKeepingSelection(fig().querySelector<HTMLElement>(".zettel-figure-resize")!);
+  fig().querySelector(".zettel-figure-resize")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  expect(width(handle.getDoc(), F0)).toBe(210);
+  expect(document.activeElement).toBe(fig().querySelector(".zettel-figure-resize"));
+  done();
+});
+
+test("a click on a todo's box in a cell that took focus leaves a caret in the root where it was, focus back on the root", () => {
+  const L2 = pid("l", 2), I2 = pid("i", 2), T2 = pid("tbl", 2), R2 = pid("row", 2), K2 = pid("col", 2);
+  let cell = doc(marker(L2, "list"), marker(I2, "list-item", {}, L2), text(pid("i", 3), "todo"));
+  cell = applyOp(cell, addMark(cell, 1, 2, "checked", pid("ck", 2), false));
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const handle = mount(root, doc(marker(pid("p", 2), "paragraph"), text(pid("p", 3), "abc"), tableIsland(T2, [R2], [K2], { [cellKey(R2, K2)]: cell })),
+    { schema: testSchema, views: [...kit.views, table] });
+  caretAt(root, root.querySelector("p")!, 2);
+  const inRoot = at(root);
+  expect(inRoot).toEqual({ host: "root", offset: 2, focus: "root" });
+  const box = root.querySelector<HTMLInputElement>("table input[data-z-task-checkbox]")!;
+  focusKeepingSelection(box);
+  box.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(at(root)).toEqual(inRoot);
+  handle.undo();
+  expect(at(root)).toEqual(inRoot);
+  handle.destroy();
+  root.remove();
 });

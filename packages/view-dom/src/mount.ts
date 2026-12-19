@@ -43,9 +43,9 @@ export interface Sel {
 // cross-host undo is a DIFFERENT host with a DIFFERENT map. See doHistory's
 // restoreSel below. For a table-less (single-binding) doc, owner === the root
 // binding for every unit, so this is byte-identical to the pre-fix behavior.
-// One exception: a ROOT change made with the caret in a table cell is owned by that cell
-// (mount's cellOwner), which restores the caret from anchors held in the cell and ignores the
-// unit's offsets.
+// One exception: a change made through one host with the caret in another (a root change with the
+// caret in a table cell; a view's attribute change anywhere) is owned by the caret's host (mount's
+// cellOwner), which restores the caret from anchors held in its text and ignores the unit's offsets.
 interface SelWriter {
   host: HTMLElement;
   writeSelection: (sel: Sel) => void;
@@ -1913,7 +1913,7 @@ export const mount = (
     //     caret lands at a valid, nearby offset rather than a stale one.
     // A no-op dispatch (empty ops array) commits nothing and pushes no undo
     // unit -- mirrors insertText's `str.length === 0` early return.
-    // `caretIn`: the caret is in another host (a table cell, for a root dispatch), which owns it.
+    // `caretIn`: the caret is in another host (a table cell, or the root), which owns it.
     // This binding writes no caret of its own, and the undo step is that host's to restore.
     const dispatch = (op: Op | readonly Op[], opts?: { select?: Sel; caretIn?: SelWriter }): void => {
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
