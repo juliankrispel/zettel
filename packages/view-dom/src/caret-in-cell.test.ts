@@ -183,3 +183,77 @@ test("removing the row the caret is in does not throw, and leaves no caret in a 
   expect(caret().slot).not.toBe(slotA);
   done();
 });
+
+// Undo and redo of a change made at the root with the caret in a cell put the caret back in that
+// cell, focused: the undo step records the cell, not the root's reading of the caret (after the
+// table). The cell is found again by its key, since undoing the change redraws it.
+const addThenCaretIn = (offset: number) => {
+  const m = mounted();
+  caretAt(m.td(), offset);
+  m.handle.dispatchRoot(addRow(T, pid("a", 10), "start"));
+  return m;
+};
+const inCellFocused = (td: () => HTMLElement, offset: number): void => {
+  expect(caret()).toEqual({ slot: slotA, offset });
+  expect(document.activeElement).toBe(td());
+};
+
+test.fails("undoing an added row puts the caret back in its cell, focused", () => {
+  const { root, handle, td, done } = addThenCaretIn(2);
+  handle.undo();
+  expect(root.querySelectorAll("tr").length).toBe(2);
+  inCellFocused(td, 2);
+  done();
+});
+
+test.fails("redoing it puts the caret back in its cell, focused", () => {
+  const { root, handle, td, done } = addThenCaretIn(2);
+  handle.undo();
+  handle.redo();
+  expect(root.querySelectorAll("tr").length).toBe(3);
+  inCellFocused(td, 2);
+  done();
+});
+
+test.fails("undo pressed in the cell puts the caret back in it", () => {
+  const { root, td, done } = addThenCaretIn(2);
+  td().dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, cancelable: true, bubbles: true }));
+  expect(root.querySelectorAll("tr").length).toBe(2);
+  inCellFocused(td, 2);
+  done();
+});
+
+test.fails("undo puts the caret in the cell the row was added from, not the one it has moved to", () => {
+  const { root, handle, td, done } = addThenCaretIn(2);
+  caretAt(root.querySelector<HTMLElement>(`[data-z-slot="${zT}|${cellKey(rows[0]!, cols[1]!)}"]`)!, 1);
+  handle.undo();
+  inCellFocused(td, 2);
+  done();
+});
+
+test.fails("adding a row writes no caret outside the cell", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 2);
+  const written = writtenDuring(() => handle.dispatchRoot(addRow(T, pid("a", 10), "start")));
+  expect(written.filter((n) => !td().contains(n))).toEqual([]);
+  done();
+});
+
+test.fails("undoing the removal of the caret's own row puts the caret back in its cell", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.dispatchRoot(removeRow(T, rows[0]!, pid("gone", 0)));
+  handle.undo();
+  inCellFocused(td, 1);
+  done();
+});
+
+test("redoing the removal of the caret's own row does not throw", () => {
+  const { root, handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.dispatchRoot(removeRow(T, rows[0]!, pid("gone", 0)));
+  handle.undo();
+  expect(() => handle.redo()).not.toThrow();
+  expect(root.querySelector(`[data-z-slot="${slotA}"]`)).toBeNull();
+  done();
+});
