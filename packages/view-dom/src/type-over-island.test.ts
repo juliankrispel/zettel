@@ -74,6 +74,8 @@ test("typing over a selected figure after a line of text replaces the figure onl
   expect(got.after).toBe("Before | X | The end.");
 });
 
+// The Backspace and Delete keys on a selected island are taken at keydown (commitAtomicDelete) and
+// never reach beforeinput; these two cases cover a delete that arrives as beforeinput alone.
 test("Backspace on a selected figure deletes the figure only", () => {
   const got = edit(textThenFigure(), 8, 9, "deleteContentBackward", null, chromium);
   expect(got).toEqual(edit(textThenFigure(), 8, 9, "deleteContentBackward", null));
@@ -98,4 +100,18 @@ test("a target range wider than the selection by text, not line breaks, is used 
   expect(got.after).toBe("Be | {F} | The end.");
   // The "e" before it, the other side.
   expect(edit(textThenFigure(), 3, 6, "deleteContentBackward", null, (_root, own) => ({ ...own, startOffset: own.startOffset - 1 })).after).toBe("Be | {F} | The end.");
+});
+
+test("Backspace at the start of a line still joins it: a caret is not a selection to narrow to", () => {
+  // Two lines of text, the caret at the start of the second; the range Chromium gives runs from the
+  // end of the first. The live selection is the caret, inside that range, with a line break beside.
+  const lines2 = (): Doc => doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), ...end());
+  const got = edit(lines2(), 7, 7, "deleteContentBackward", null, (root) => ({ startContainer: root.children[0]!.firstChild!, startOffset: 6, endContainer: root.children[1]!, endOffset: 0, collapsed: false }));
+  expect(got).toMatchObject({ after: "BeforeThe end.", undone: true, redone: true });
+});
+
+test("Delete on a selected figure deletes the figure only", () => {
+  const got = edit(textThenFigure(), 8, 9, "deleteContentForward", null, chromium);
+  expect(got).toEqual(edit(textThenFigure(), 8, 9, "deleteContentForward", null));
+  expect(got.after).toBe("Before |  | The end.");
 });

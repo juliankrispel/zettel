@@ -2210,7 +2210,7 @@ export const mount = (
       // target range out to the nearest caret places, the end of the line before and the start of
       // the line after. When all it adds to the live selection is line breaks, the selection is
       // the span; a range wider by text (a smart delete's space) is used as given.
-      if (source !== "fallback" && selRange !== null) {
+      if (source !== "fallback" && selRange !== null && hi > lo) {
         let own: { lo: number; hi: number } | null = null;
         try { own = targetRangeToModel(selRange, doc, map); } catch { /* unresolvable: the range stands */ }
         const breaksOnly = (a: number, b: number): boolean => {
