@@ -185,9 +185,11 @@ test("many id lookups on one array store read each run a bounded number of times
   expect(reads()).toBeLessThanOrEqual(3 * runs.length);
 });
 
-test("offsetOf and isDeleted on an array store agree with the sumtree for every id, deleted runs, atoms and absent ids included", () => {
+test("offsetOf and isDeleted on an array store agree with the sumtree for every id, deleted runs, atoms, absent ids and a peer's runs out of counter order included", () => {
   const runs: Run[] = [
     marker(pid("m", 0), "paragraph"),
+    text(pid("a", 20), "xy"),
+    marker(pid("m", 2), "paragraph"),
     text(pid("a", 0), "abc"),
     { ...text(pid("b", 0), "de"), deleted: true },
     island(pid("i", 0), "fig"),
@@ -198,7 +200,8 @@ test("offsetOf and isDeleted on an array store agree with the sumtree for every 
   const arr = arrayStore(runs);
   const sum = sumTree(runs);
   const ids = [pid("m", 0), pid("a", 0), pid("a", 2), pid("b", 0), pid("b", 1), pid("i", 0), pid("m", 1),
-    pid("a", 10), pid("a", 11), pid("b", 5), pid("a", 3), pid("a", 12), pid("b", 2), pid("z", 0)];
+    pid("a", 10), pid("a", 11), pid("b", 5), pid("a", 3), pid("a", 12), pid("b", 2), pid("z", 0),
+    pid("a", 20), pid("a", 21), pid("m", 2)];
   for (const id of ids) {
     expect(arr.offsetOf(id), `${id.peer}:${id.counter}`).toBe(sum.offsetOf(id));
     expect(arr.isDeleted(id), `${id.peer}:${id.counter}`).toBe(sum.isDeleted(id));
