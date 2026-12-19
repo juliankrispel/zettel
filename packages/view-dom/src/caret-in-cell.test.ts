@@ -248,12 +248,16 @@ test("undoing the removal of the caret's own row puts the caret back in its cell
   done();
 });
 
-test("redoing the removal of the caret's own row does not throw", () => {
+test("redoing the removal of the caret's own row puts the caret just after the table, in the editor", () => {
   const { root, handle, td, done } = mounted();
   caretAt(td(), 1);
   handle.dispatchRoot(removeRow(T, rows[0]!, pid("gone", 0)));
   handle.undo();
-  expect(() => handle.redo()).not.toThrow();
+  handle.redo();
   expect(root.querySelector(`[data-z-slot="${slotA}"]`)).toBeNull();
+  const r = window.getSelection()!.getRangeAt(0);
+  const table = root.querySelector("table")!;
+  expect([r.startContainer, r.startOffset]).toEqual([table.parentNode, [...table.parentNode!.childNodes].indexOf(table) + 1]);
+  expect(root.contains(document.activeElement)).toBe(true);
   done();
 });
