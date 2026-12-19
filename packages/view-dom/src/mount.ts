@@ -3360,11 +3360,16 @@ export const mount = (
   const dispatchKeepingCaret = (target: ReturnType<typeof createBinding>, op: Op | readonly Op[], opts?: { select?: Sel }): void => {
     const held = opts?.select === undefined ? holdCellCaret(true) : null;
     if (held === null || bindingAt(held.prefix) === target) return target.dispatch(op, opts);
+    const focused = rootEl.ownerDocument.activeElement;
     const owner = cellOwner(held);
     target.dispatch(op, { caretIn: owner });
+    const host = bindingAt(held.prefix);
     // The cell gone with the change (its row removed): where its undo step's redo puts the caret.
-    if (bindingAt(held.prefix) !== undefined) restoreCellCaret(held);
-    else owner.writeSelection({ lo: 0, hi: 0 });
+    if (host === undefined) return owner.writeSelection({ lo: 0, hi: 0 });
+    // The focused element redrawn away with the change (a todo's box, focused by the click that
+    // checked it): focus goes back to the caret's host, or typing and Mod-z go nowhere.
+    if (focused !== null && !focused.isConnected) host.host.focus({ preventScroll: true });
+    restoreCellCaret(held);
   };
 
   // THE REPAIR, installed here and not a line later: this is the last point before the observer
