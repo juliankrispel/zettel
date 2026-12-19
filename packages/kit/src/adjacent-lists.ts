@@ -1,11 +1,12 @@
-import { pidEquals, project, type BlockNode, type ChildNode, type Doc, type PositionId, type Schema } from "@zettel/editor";
+import { attrsOf, pidEquals, project, type BlockNode, type ChildNode, type Doc, type PositionId, type Schema } from "@zettel/editor";
+import { blocks } from "./vocabulary.js";
 
 /** The kinds of list the kit tells apart: bulleted, numbered, and task (checkbox) lists. */
 export type ListFamily = "bullet" | "ordered" | "task";
 
-// A task item is one whose `checked` attribute holds a boolean; any other stored value reads as
-// no checkbox at all.
-const isTaskItem = (item: BlockNode): boolean => typeof item.attrs?.["checked"] === "boolean";
+// A task item is a list item whose `checked` holds a boolean; any other stored value reads as no
+// checkbox at all.
+const isTaskItem = (item: BlockNode): boolean => attrsOf(item, blocks["list-item"])?.checked !== undefined;
 
 /** The family of list `block` is: `"ordered"` for an ordered list; for a list, `"task"` when every
  *  item holds a boolean `checked`, `"bullet"` when none does or it has no items. Null for a list

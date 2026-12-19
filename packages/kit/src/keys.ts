@@ -1,4 +1,4 @@
-import { atBlockEnd, atBlockStart, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { atBlockEnd, atBlockStart, attrsOf, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
 import { blocks as kitBlocks, marks } from "./vocabulary.js";
 
@@ -233,7 +233,7 @@ export const splitListItem: Command = (state) => {
   if (block.isEmpty) return state.selection.kind === "cursor" ? null : leave(state, block);
   return split(state, {
     block: listItem, parent: block.parent, takeChildren: true,
-    ...(typeof block.attrs["checked"] === "boolean" ? { attrs: { checked: false } } : {}),
+    ...(attrsOf(block, listItem)?.checked !== undefined ? { attrs: { checked: false } } : {}),
   });
 };
 
@@ -373,5 +373,5 @@ export const bindings = {
  *  `defaultPaste({ siblingAttrs: todoSiblings })`, or `landPaste`'s last argument. */
 export const todoSiblings = (state: EditorState): AttrValues<AttrTypes> => {
   const s = state.selection;
-  return typeof (s.kind === "range" ? s.start.block : s.block).attrs["checked"] === "boolean" ? { checked: false } : {};
+  return attrsOf(s.kind === "range" ? s.start.block : s.block, listItem)?.checked !== undefined ? { checked: false } : {};
 };
