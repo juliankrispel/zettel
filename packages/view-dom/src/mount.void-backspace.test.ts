@@ -170,7 +170,7 @@ test("an empty paragraph after a details whose last paragraph ends in a figure: 
   expect([live(handle.getDoc()), handle.selectionOffsets()]).toEqual([["details", "text", "paragraph", "island"], { from: 3, to: 4 }]);
 });
 
-test("Shift+Backspace in that empty paragraph selects the figure too; a paragraph with text there is still joined into the details", () => {
+test("Shift+Backspace in that empty paragraph selects the figure too; a paragraph with text there is not joined into the details, its keydown left to the editor (an island owns its line)", () => {
   const D = pid("d", 0);
   const after = (s: string): Doc => doc(marker(D, "details"), text(pid("s", 0), "S"), marker(pid("p", 0), "paragraph", {}, D), figure(), marker(pid("e", 0), "paragraph"), ...(s === "" ? [] : [text(pid("e", 1), s)]));
   handle = mount(root, after(""), withIslands);
@@ -184,7 +184,7 @@ test("Shift+Backspace in that empty paragraph selects the figure too; a paragrap
   const joined = [fireBackspaceKey().defaultPrevented, live(handle.getDoc()), handle.selectionOffsets()];
   expect([selected, joined]).toEqual([
     [true, ["details", "text", "paragraph", "island"], { from: 3, to: 4 }],
-    [true, ["details", "text", "paragraph", "island", "text"], { from: 4, to: 4 }],
+    [false, ["details", "text", "paragraph", "island", "paragraph", "text"], { from: 5, to: 5 }],
   ]);
 });
 

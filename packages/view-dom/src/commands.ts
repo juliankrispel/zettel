@@ -1,6 +1,7 @@
 import { attrFits, type BlockNode } from "@zettel/projection";
 import { addMark, applyOp, attributesAt, findIsland, indent, isDeleted, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
+import { keptMarker } from "./input.js";
 
 /** What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes. */
 export type Command = (state: EditorState) => Edit | null;
@@ -228,11 +229,13 @@ export const atBlockEnd = (s: EditorSelection): boolean => s.kind === "cursor" &
 
 /** Joins `block` onto the block before it: its text follows that block's text, its children become
  *  that block's children, and the caret lands at the join. Null for a block the document has
- *  deleted, when no drawn block is before it, when the block before holds no text of its own, or
- *  when the schema does not let that block hold the children. */
+ *  deleted, when no drawn block is before it, when the block before holds no text of its own, when
+ *  the join would put an island next to text (an island owns its line), or when the schema does
+ *  not let that block hold the children. */
 export const join = (state: EditorState, block: BlockHandle): Edit | null => {
   const { doc, schema } = state;
-  if (liveAt(doc, block.id) === null) return null;
+  const off = liveAt(doc, block.id);
+  if (off === null || keptMarker(doc, off, off + 1) !== null) return null;
   const before = blockBefore(state, block);
   if (before === undefined || schema.block(before.type)?.text === false) return null;
   if (block.children.some((child) => !schema.canContain(before.type, child.type))) return null;

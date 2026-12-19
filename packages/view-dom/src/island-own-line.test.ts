@@ -6,10 +6,11 @@
 // where typing after a pasted table joined its paragraph, and a delete up to a table's line folded
 // the table into the blockquote before it.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, type Doc, type PositionId } from "@zettel/model";
+import { attributesAt, doc, marker, text, pid, type Doc, type PositionId, type Run } from "@zettel/model";
 import { tableIsland, figureIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
-import { kit } from "@zettel/kit";
+import { kit, marks } from "@zettel/kit";
+import { toggleMark } from "./commands.js";
 
 const T = pid("t", 0);
 const row = pid("r", 0), col = pid("c", 0);
@@ -121,4 +122,74 @@ test("Enter on either side of the island adds an empty line there", () => {
 test("a range from after the island across two lines below keeps only the island line's own end", () => {
   const more = (): Doc => doc(...withTable().store.runs(), marker(pid("p", 3), "paragraph"), text(pid("c", 0), "More"));
   expect(edit(more(), span(P1, 1, pid("p", 3), 2), backspace)).toEqual({ after: "p Before | p {I} | p re", caret: "line 2 @0", undone: true, redone: true });
+});
+
+// The table fixture's runs from `from` up to `to`: Before's marker and text, the island's marker
+// and the island, After's marker and text.
+const tableRuns = (from: number, to?: number): Run[] => [...withTable().store.runs()].slice(from, to);
+
+// The rule is about what stands next to the island, not what shares its block.
+const mixed = (): Doc => doc(
+  marker(P0, "paragraph"), text(pid("a", 0), "Before"),
+  marker(P1, "paragraph"), text(pid("y", 0), "ab"), tableIsland(T, [row], [col], { [cellKey(row, col)]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "cell")) }), text(pid("z", 0), "cd"),
+  marker(P2, "paragraph"), text(pid("b", 0), "After"),
+);
+
+test("a line that already holds text beside its island is left as it is", () => {
+  expect(edit(mixed(), at(P1, 1), type("X")).after).toBe("p Before | p aXb{I}cd | p After");
+  expect(edit(mixed(), at(P1, 2), type("X")).after).toBe("p Before | p abX{I}cd | p After");
+  expect(edit(mixed(), at(P2, 0), backspace).after).toBe("p Before | p ab{I}cdAfter");
+});
+
+test("an empty line beside the island can still be deleted", () => {
+  const E = pid("e", 0);
+  const above = (): Doc => doc(marker(P0, "paragraph"), text(pid("a", 0), "Before"), marker(E, "paragraph"), ...tableRuns(2));
+  expect(edit(above(), at(E, 0), del)).toEqual({ after: "p Before | p {I} | p After", caret: "line 1 @0", undone: true, redone: true });
+  const below = (): Doc => doc(...tableRuns(0, 4), marker(E, "paragraph"), ...tableRuns(4));
+  expect(edit(below(), at(E, 0), backspace).after).toBe("p Before | p {I} | p After");
+});
+
+test("two characters typed after the island undo as one", () => {
+  expect(edit(withTable(), at(P1, 1), (r) => { type("X")(r); type("Y")(r); })).toEqual({ after: "p Before | p {I} | p XY | p After", caret: "line 2 @2", undone: true, redone: true });
+});
+
+test("bold armed before typing after the island marks the typed text only, not the line it opens", () => {
+  // "Before" 0..6, the island's line 7, the island 8, the new line 9, "X" 10.
+  let bold: (boolean | undefined)[] = [];
+  edit(withTable(), at(P1, 1), (r, h) => {
+    h.run(toggleMark(marks.bold));
+    type("X")(r);
+    bold = [9, 10].map((o) => attributesAt(h.getDoc(), o).bold as boolean | undefined);
+  });
+  expect(bold).toEqual([undefined, true]);
+});
+
+const paste = (plain: string, html: string) => (root: HTMLElement) => {
+  const e = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
+  Object.defineProperty(e, "dataTransfer", { value: { getData: (t: string) => t === "text/plain" ? plain : t === "text/html" ? html : "" } });
+  root.dispatchEvent(e);
+};
+
+test("pasting after the island lands on a line of its own: plain text, lines, and inline HTML", () => {
+  expect(edit(withTable(), at(P1, 1), paste("one", ""))).toEqual({ after: "p Before | p {I} | p one | p After", caret: "line 2 @3", undone: true, redone: true });
+  expect(edit(withTable(), at(P1, 1), paste("one\ntwo", "")).after).toBe("p Before | p {I} | p one | p two | p After");
+  expect(edit(withTable(), at(P1, 1), paste("one", "<b>one</b>"))).toEqual({ after: "p Before | p {I} | p one | p After", caret: "line 2 @3", undone: true, redone: true });
+  expect(edit(withTable(), at(P1, 0), paste("one", "<b>one</b>"))).toEqual({ after: "p Before | p one | p {I} | p After", caret: "line 1 @3", undone: true, redone: true });
+});
+
+// A key as the browser sends it: keydown, which the kit's commands may claim, then its beforeinput.
+const key = (k: string, inputType: string) => (root: HTMLElement) => {
+  const down = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true });
+  root.dispatchEvent(down);
+  if (!down.defaultPrevented) input(inputType)(root);
+};
+
+test("the kit's joins bring no island into a list item or a details", () => {
+  const L = pid("l", 0), I = pid("i", 0), D = pid("d", 0), N = pid("n", 0);
+  const list = (): Doc => doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("it", 0), "Item"), ...tableRuns(2));
+  expect(edit(list(), at(I, 4), key("Delete", "deleteContentForward"))).toMatchObject({ after: "ul Item | p {I} | p After", caret: "island" });
+  const details = (): Doc => doc(marker(D, "details"), text(pid("s", 0), "Sum"), marker(N, "paragraph", {}, D), text(pid("in", 0), "Inside"), ...tableRuns(2));
+  expect(edit(details(), at(P1, 0), key("Backspace", "deleteContentBackward")).after).toBe("details SumInside | p {I} | p After");
+  const items = (): Doc => doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("it", 0), "Item"), marker(N, "list-item", {}, L), ...tableRuns(3, 4), marker(P2, "paragraph"), text(pid("b", 0), "After"));
+  expect(edit(items(), at(N, 0), key("Backspace", "deleteContentBackward"))).toMatchObject({ after: "ul Item{I} | p After", caret: "line -1 @4" });
 });

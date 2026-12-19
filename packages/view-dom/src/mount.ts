@@ -4,7 +4,7 @@ import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
 import { GROUP, NEAR, markNear, type Grouping, type GroupPass } from "./groups.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, planEdit, isComposition, islandIn, type Intent } from "./input.js";
+import { intentOf, rangeFullyMarked, planEdit, isComposition, keptMarker, kindAt, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -2389,21 +2389,18 @@ export const mount = (
         bailed++;
         return;
       }
-      // An island owns its line (input.ts): a Backspace or Delete across its line's edge joins
-      // nothing. Toward the island it selects it; away from it, the caret crosses the edge.
-      if (intent.kind === "delete" && hi - lo === 1 && blockInfo(hi)?.off === lo) {
-        const before = blockInfo(lo);
-        const behind = before === null ? null : islandIn(doc, before.off), ahead = islandIn(doc, lo);
-        if (behind !== null || ahead !== null) {
-          const backward = e.inputType.endsWith("Backward");
-          const into = backward ? behind : ahead;
-          if (into === null) writeCaret(backward ? lo : hi);
-          else {
-            renderedIsland(positionIdAt(doc, into))?.focus({ preventScroll: true });
-            writeSelection({ lo: into, hi: into + 1 });
-          }
-          return;
+      // An island owns its line (input.ts): a Backspace or Delete of the one marker between an
+      // island and content joins nothing. Toward the island it selects it; away from it, the caret
+      // crosses the marker.
+      if (intent.kind === "delete" && hi - lo === 1 && keptMarker(doc, lo, hi)?.at === lo) {
+        const backward = e.inputType.endsWith("Backward");
+        const into = backward ? lo - 1 : hi;
+        if (kindAt(doc, into) !== "island") writeCaret(backward ? lo : hi);
+        else {
+          renderedIsland(positionIdAt(doc, into))?.focus({ preventScroll: true });
+          writeSelection({ lo: into, hi: into + 1 });
         }
+        return;
       }
       const plan = planEdit(doc, alloc, intent, group, schema);
       if (!plan) {
@@ -2469,13 +2466,15 @@ export const mount = (
         const meta = { origin: "user", peer: alloc.peer, undoGroup: group };
         const postInsert = ctx.getDoc();
         const ops = [];
+        // Where the typed text starts: after the block typing beside an island opens (input.ts).
+        const from = plan.caretAfter - intent.text.length;
         // Only what the typed run lacks: a mark it already inherited is not written again. A plain
         // mark it inherited that is not armed comes off it.
         for (const mark of pendingMarks) {
-          if (!rangeFullyMarked(postInsert, lo, plan.caretAfter, mark)) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
+          if (!rangeFullyMarked(postInsert, from, plan.caretAfter, mark)) ops.push(addMark(postInsert, from, plan.caretAfter, mark, alloc.alloc(1)[0]!, true, undefined, schema));
         }
         for (const [mark, def] of Object.entries(schema.data.marks)) {
-          if (def.value === undefined && !pendingMarks.has(mark) && attributesAt(postInsert, lo)[mark] === true) ops.push(removeMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, undefined, schema));
+          if (def.value === undefined && !pendingMarks.has(mark) && attributesAt(postInsert, from)[mark] === true) ops.push(removeMark(postInsert, from, plan.caretAfter, mark, alloc.alloc(1)[0]!, undefined, schema));
         }
         if (ops.length > 0) {
           ctx.commit({ ops, meta }, "edit");

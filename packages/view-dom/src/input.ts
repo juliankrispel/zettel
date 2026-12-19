@@ -1,24 +1,38 @@
 import { spliceAt, text, marker, tx, positionCount, positionIdAt, offsetOf, attributesAt, liveLength, ROOT, type Doc, type Allocator, type Transaction, type PositionId, type Run, type MarkerRun, type Schema } from "@zettel/model";
 
-// AN ISLAND OWNS ITS LINE: no edit planned here puts text in a block beside an island. The block
-// an island stands in is its line.
+// AN ISLAND OWNS ITS LINE: no edit planned here puts text, or another block's content, next to an
+// island. A line that already holds both is left as it is.
 
-// The block whose marker is at `markerOff`: the offset of its first live island (null when it holds
-// none), and the offset where it ends, the next block's marker or the document's end.
-const lineAt = (doc: Doc, markerOff: number): { island: number | null; end: number } => {
-  let at = markerOff, island: number | null = null;
-  for (const r of doc.store.runsFrom(positionIdAt(doc, markerOff))) {
+/** The kind of the live run at position `o`; null outside the document. */
+export const kindAt = (doc: Doc, o: number): Run["kind"] | null =>
+  o < 0 || o >= positionCount(doc) ? null : doc.store.runsFrom(positionIdAt(doc, o))[Symbol.iterator]().next().value?.kind ?? null;
+
+// The offsets of the first and last live markers in [lo, hi); null when it holds none.
+const markersIn = (doc: Doc, lo: number, hi: number): { first: number; last: number } | null => {
+  let at: number | undefined, first: number | undefined, last = -1;
+  if (hi > lo) for (const r of doc.store.runsFrom(positionIdAt(doc, lo))) {
     if (r.deleted === true) continue;
-    if (r.kind === "marker" && at > markerOff) break;
-    if (r.kind === "island") island ??= at;
+    at ??= offsetOf(doc, r.kind === "text" ? r.startId : r.id)!;
+    if (at >= hi) break;
+    if (r.kind === "marker" && at >= lo) { first ??= at; last = at; }
     at += liveLength(r);
   }
-  return { island, end: at };
+  return first === undefined ? null : { first, last };
 };
 
-/** The offset of the first live island in the block whose marker is at `markerOff`; null when it
- *  holds none. */
-export const islandIn = (doc: Doc, markerOff: number): number | null => lineAt(doc, markerOff).island;
+/** The marker a delete of `[lo, hi)` keeps, so that it joins nothing to an island: with an island
+ *  just after the range and content just before it, the range's last marker ("after"); with an
+ *  island just before and content just after, its first ("before"). Null when the delete brings no
+ *  island next to content, an empty block's included. */
+export const keptMarker = (doc: Doc, lo: number, hi: number): { at: number; island: "after" | "before" } | null => {
+  const markers = markersIn(doc, lo, hi);
+  if (markers === null) return null;
+  const before = kindAt(doc, lo - 1), after = kindAt(doc, hi);
+  const content = (k: Run["kind"] | null): boolean => k !== null && k !== "marker";
+  if (after === "island" && content(before)) return { at: markers.last, island: "after" };
+  if (before === "island" && content(after)) return { at: markers.first, island: "before" };
+  return null;
+};
 
 const markerOf = (doc: Doc, id: PositionId): MarkerRun | undefined => {
   const run = doc.store.runsFrom(id)[Symbol.iterator]().next().value;
@@ -33,40 +47,31 @@ const blockOf = (doc: Doc, o: number): { run: MarkerRun; off: number } | null =>
   return run === undefined ? null : { run, off: offsetOf(doc, id!)! };
 };
 
-// `[lo, hi)` cut back so it joins no island's line to another: a range that reaches an island's
-// line from before it ends before that line's marker; one that starts after an island, on its
-// line, starts after the marker that ends that line. Either can leave nothing.
-const clipAtIslands = (doc: Doc, lo: number, hi: number): { lo: number; hi: number } => {
-  const last = hi > lo ? blockOf(doc, hi - 1) : null;
-  const ahead = last === null ? null : islandIn(doc, last.off);
-  if (last !== null && last.off >= lo && ahead !== null && ahead >= hi) hi = last.off;
-  const first = hi > lo ? blockOf(doc, lo - 1) : null;
-  const line = first === null ? null : lineAt(doc, first.off);
-  if (line !== null && line.island !== null && line.island < lo && line.end < hi) lo = line.end + 1;
-  return { lo, hi };
-};
-
-// `content`, inserted at `lo` with `[lo, hi)` deleted, given a line of its own when it would land
-// beside an island: after the island, a new block before it; before the island, a new block after
-// it, which the island then stands in. The new block is the schema's text block where the line's
-// parent holds one, else the line's own type, under the same parent.
-// `build` makes the content; the new block's id is taken before it when the block comes first, as
-// inserted ids must ascend. `shift` is then 1: the caret after the content moves one on.
-const besideIsland = (doc: Doc, alloc: Allocator, schema: Schema, lo: number, hi: number, build: () => Run[]): { content: Run[]; shift: number } => {
-  const line = blockOf(doc, lo - 1);
-  const island = line === null ? null : islandIn(doc, line.off);
-  if (line === null || island === null || (island >= lo && island < hi)) return { content: build(), shift: 0 };
+/** The block that inline content inserted at `lo`, with `[lo, hi)` deleted, needs so as not to land
+ *  next to an island: null when it lands beside none, or beside an island that already has
+ *  something else on that side. `first` says the block goes before the content (the island is just
+ *  before it); else after it, and the island then stands in it. The block is the schema's text
+ *  block where the island's line's parent holds one, else that line's own type, under that parent. */
+export const lineBeside = (doc: Doc, schema: Schema, lo: number, hi: number): { first: boolean; type: string; parent: PositionId | undefined } | null => {
+  const edge = (k: Run["kind"] | null): boolean => k === null || k === "marker";
+  const before = kindAt(doc, lo - 1), after = kindAt(doc, hi);
+  const island = before === "island" && edge(after) ? lo - 1 : after === "island" && edge(before) ? hi : null;
+  const line = island === null ? null : blockOf(doc, island);
+  if (island === null || line === null) return null;
   const parent = line.run.parent;
   const parentType = parent === undefined ? ROOT : markerOf(doc, parent)?.markerType ?? ROOT;
-  const type = schema.canContain(parentType, schema.textBlock) ? schema.textBlock : line.run.markerType;
-  const boundary = (): Run => marker(alloc.alloc(1)[0]!, type, {}, parent);
-  if (island < lo) {
-    const first = boundary();
-    const content = build();
-    return content.length === 0 ? { content, shift: 0 } : { content: [first, ...content], shift: 1 };
-  }
+  return { first: island === lo - 1, type: schema.canContain(parentType, schema.textBlock) ? schema.textBlock : line.run.markerType, parent };
+};
+
+// `build`'s content with the block `lineBeside` names. That block's id is taken before the content's
+// when it comes first, as inserted ids must ascend; `shift` is then 1: the caret after the content
+// moves one on.
+const besideIsland = (doc: Doc, alloc: Allocator, schema: Schema, lo: number, hi: number, build: () => Run[]): { content: Run[]; shift: number } => {
+  const line = lineBeside(doc, schema, lo, hi);
+  const opened = line?.first ? marker(alloc.alloc(1)[0]!, line.type, {}, line.parent) : undefined;
   const content = build();
-  return { content: content.length === 0 ? content : [...content, boundary()], shift: 0 };
+  if (line === null || content.length === 0) return { content, shift: 0 };
+  return opened ? { content: [opened, ...content], shift: 1 } : { content: [...content, marker(alloc.alloc(1)[0]!, line.type, {}, line.parent)], shift: 0 };
 };
 
 // Range-based intent: every intent now carries the model-offset span
@@ -111,16 +116,29 @@ export const planEdit = (
   const count = positionCount(doc);
   const asked = intent as { lo: number; hi: number };
   if (asked.lo < 0 || asked.hi < asked.lo || asked.hi > count) return null;
-  const { lo, hi } = clipAtIslands(doc, asked.lo, asked.hi);
+  // A delete that would bring an island next to content keeps the marker between them. The edit's
+  // own splice is the part on the content's side of it; the part on the island's side is `rest`, a
+  // second splice in the same transaction.
+  const keep = keptMarker(doc, asked.lo, asked.hi);
+  const [lo, hi, restLo, restHi] = keep === null ? [asked.lo, asked.hi, 0, 0]
+    : keep.island === "after" ? [asked.lo, keep.at, keep.at + 1, asked.hi] : [keep.at + 1, asked.hi, asked.lo, keep.at];
+  const rest = restHi > restLo ? [spliceAt(doc, restLo, restHi - restLo, undefined, undefined, undefined, alloc.alloc(1)[0]!)] : [];
+  // Where `lo` lands once `rest` is gone: `rest` lies before it when the island does.
+  const base = keep?.island === "before" ? lo - (restHi - restLo) : lo;
   const del = hi - lo;
   // livenessId required iff deleting.
   const lid = del > 0 ? alloc.alloc(1)[0]! : undefined;
+  // The edit's own splice, when it does anything, then `rest`; null when neither does anything.
+  const planned = (content: Run[], caretAfter: number): { txn: Transaction; caretAfter: number } | null =>
+    content.length === 0 && del === 0 && rest.length === 0 ? null : {
+      txn: tx(meta, ...(content.length === 0 && del === 0 ? [] : [spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)]), ...rest),
+      caretAfter,
+    };
 
   switch (intent.kind) {
     case "replace": {
-      if (intent.text.length === 0 && del === 0) return null;
       const { content, shift } = besideIsland(doc, alloc, schema, lo, hi, () => intent.text.length ? [text(alloc.alloc(intent.text.length)[0]!, intent.text)] : []);
-      return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)), caretAfter: lo + shift + intent.text.length };
+      return planned(content, base + shift + intent.text.length);
     }
     case "paste": {
       // ONE splice for the whole paste, however many blocks it spans: the content
@@ -154,22 +172,14 @@ export const planEdit = (
         }
         return content;
       });
-      // Reachable only via a caller that built a paste intent from empty text
-      // (intentOf declines to); with nothing to insert and nothing selected there
-      // is no edit to make, and spliceAt with neither content nor deletes would be
-      // an empty op.
-      if (placed.content.length === 0 && del === 0) return null;
-      return { txn: tx(meta, spliceAt(doc, lo, del, placed.content.length ? placed.content : undefined, undefined, undefined, lid)), caretAfter: lo + placed.shift + inserted };
+      // Empty text (intentOf declines to build one) with nothing selected plans nothing.
+      return planned(placed.content, base + placed.shift + inserted);
     }
-    case "delete": {
-      if (del === 0) return null; // nothing selected and no implied range -> no-op
-      return { txn: tx(meta, spliceAt(doc, lo, del, undefined, undefined, undefined, lid)), caretAfter: lo };
-    }
-    case "split": {
+    case "delete":
+      return planned([], base); // nothing selected and no implied range -> no-op
+    case "split":
       // The plain split: the new block is the schema's text block, at the top level.
-      const newMarker = marker(alloc.alloc(1)[0]!, schema.textBlock);
-      return { txn: tx(meta, spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)), caretAfter: lo + 1 };
-    }
+      return planned([marker(alloc.alloc(1)[0]!, schema.textBlock)], base + 1);
   }
 };
 

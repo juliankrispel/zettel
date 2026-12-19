@@ -1,7 +1,7 @@
 import { addMark, marker, offsetOf, ROOT, runLength, setIslandAttr, spliceAt, text, type Allocator, type AttrTypes, type AttrValues, type PositionId, type Run, type Schema } from "@zettel/model";
 import { declared, htmlContent, htmlPasteOf, type PasteMark } from "./clipboard-html.js";
 import { offsetAt, type BlockHandle, type Clipboard, type EditPoint, type Edit, type EditorState, type PasteHandler } from "./commands.js";
-import { planEdit } from "./input.js";
+import { lineBeside, planEdit } from "./input.js";
 
 /** THE DEFAULT PASTE: what pasting does beyond core's plain text, for any schema.
  *
@@ -58,15 +58,22 @@ export const landPaste = (
   // Beside the caret block, pasted blocks go under its parent only when that parent holds the text block.
   const home = inside ? first
     : mode === "siblings" || (first.parent !== undefined && schema.canContain(first.parent.type, schema.textBlock)) ? first.parent : undefined;
-  const read = build(alloc, at, home?.id);
-  const built = read && fit(declared(read, schema), at, schema, {
+  // Inline content next to an island gets a block of its own (input.ts), its id taken first when it
+  // comes first.
+  const line = block ? null : lineBeside(doc, schema, lo, hi);
+  const opened = line?.first ? marker(alloc.alloc(1)[0]!, line.type, {}, line.parent) : undefined;
+  const from = opened ? at + 1 : at;
+  const read = build(alloc, from, home?.id);
+  const built = read && fit(declared(read, schema), from, schema, {
     home: home?.id, type: home?.type ?? ROOT, attrs,
     becomes: mode === "siblings" ? first.type : schema.textBlock,
     join: mode === "siblings" && !replaceEmpty ? first.id : undefined,
   });
   if (built === null || built.content.length === 0) return null;
+  if (opened) built.content.unshift(opened);
   // The caret ends the pasted content, before the tail.
   const caret = endOf(built.content, start);
+  if (line && !line.first) built.content.push(marker(alloc.alloc(1)[0]!, line.type, {}, line.parent));
   if (tail) {
     const end = at + built.content.reduce((n, run) => n + runLength(run), 0);
     if (tail.type === first.type) for (const [type, value] of attrs) built.marks.push({ from: end, to: end + 1, type, value });

@@ -16,6 +16,7 @@ export const joinListItem: Command = (state) => {
   if (s.kind !== "cursor" || !atBlockStart(s) || s.block.type !== "list-item") return null;
   const before = blockBefore(state, s.block);
   if (before !== undefined && s.block.parent !== undefined && pidEquals(before.id, s.block.parent.id)) return null;
+  if (before !== undefined && islandAtSeam(state, before, s.block)) return null;
   return join(state, s.block) ?? {};
 };
 
@@ -39,9 +40,16 @@ export const pullIntoListItem: Command = (state) => {
   const s = state.selection;
   if (s.kind !== "cursor" || !atBlockEnd(s) || s.block.type !== "list-item") return null;
   const next = blockAfter(state, s.block);
-  if (next === undefined) return null;
+  if (next === undefined || islandAtSeam(state, s.block, next)) return null;
   return ["list-item", "paragraph", "heading"].includes(next.type) ? join(state, next) ?? {} : {};
 };
+
+// Whether joining `block` onto `before` would put an island next to text, which `join` refuses (an
+// island owns its line): one starts `block` and `before` has text, or one ends `before` and `block`
+// has text. The key is then left to the editor, which selects the island or moves the caret across
+// the edge.
+const islandAtSeam = (state: EditorState, before: BlockHandle, block: BlockHandle): boolean =>
+  (islandAt(state, block, 0) !== undefined && !before.isEmpty) || (islandAt(state, before, before.length - 1) !== undefined && !block.isEmpty);
 
 // The block at the selection's start.
 const startBlock = (s: EditorSelection): BlockHandle => (s.kind === "range" ? s.start.block : s.block);
