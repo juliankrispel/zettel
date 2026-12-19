@@ -3,6 +3,8 @@ import { pid } from "./ids.js";
 import { text, marker, island } from "./fixtures.js";
 import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
+import { EMPTY_ATTRS } from "./attrs.js";
+import type { Run } from "./runs.js";
 
 test("arrayStore reports live/full length and iterates runs", () => {
   const s = arrayStore([text(pid("a", 0), "ab"), marker(pid("a", 2), "paragraph")]);
@@ -158,4 +160,47 @@ test.each([
   const islandId = pid("i", 0);
   const s = mk([island(islandId, "table", {})]);
   expect(() => s.replaceRun(islandId, island(pid("i", 1), "table", {}))).toThrow(/id/);
+});
+
+// A cell's store answers "where is this id" once per pasted position (ops.ts heldId); scanning the
+// runs for each made a 2,000-character paste into a 16,000-position cell take ~40-330 ms.
+const countingRuns = (runs: readonly Run[]) => {
+  let reads = 0;
+  const proxy = new Proxy(runs as Run[], {
+    get: (t, k, r) => { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(t, k, r); },
+  });
+  return { proxy: proxy as readonly Run[], reads: () => reads };
+};
+const manyRuns = (n: number): Run[] =>
+  Array.from({ length: n }, (_, i) => text(pid(i % 2 === 0 ? "a" : "b", i * 4), "wxyz", EMPTY_ATTRS));
+
+test.fails("many id lookups on one array store read each run a bounded number of times, not once per lookup", () => {
+  const runs = manyRuns(2_000);
+  const { proxy, reads } = countingRuns(runs);
+  const s = arrayStore(proxy);
+  for (let i = 0; i < 2_000; i++) {
+    s.offsetOf(pid(i % 2 === 0 ? "a" : "b", i * 4 + 2));
+    s.isDeleted(pid("a", i * 4));
+  }
+  expect(reads()).toBeLessThanOrEqual(3 * runs.length);
+});
+
+test("offsetOf and isDeleted on an array store agree with the sumtree for every id, deleted runs, atoms and absent ids included", () => {
+  const runs: Run[] = [
+    marker(pid("m", 0), "paragraph"),
+    text(pid("a", 0), "abc"),
+    { ...text(pid("b", 0), "de"), deleted: true },
+    island(pid("i", 0), "fig"),
+    { ...marker(pid("m", 1), "paragraph"), deleted: true },
+    text(pid("a", 10), "fg"),
+    text(pid("b", 5), "h"),
+  ];
+  const arr = arrayStore(runs);
+  const sum = sumTree(runs);
+  const ids = [pid("m", 0), pid("a", 0), pid("a", 2), pid("b", 0), pid("b", 1), pid("i", 0), pid("m", 1),
+    pid("a", 10), pid("a", 11), pid("b", 5), pid("a", 3), pid("a", 12), pid("b", 2), pid("z", 0)];
+  for (const id of ids) {
+    expect(arr.offsetOf(id), `${id.peer}:${id.counter}`).toBe(sum.offsetOf(id));
+    expect(arr.isDeleted(id), `${id.peer}:${id.counter}`).toBe(sum.isDeleted(id));
+  }
 });
