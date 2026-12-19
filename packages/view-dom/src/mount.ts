@@ -3424,13 +3424,15 @@ export const mount = (
     //
     // `applyExternalNow` restores UNCONDITIONALLY: it runs only when a real transaction changed
     // the doc, so a restore is the expected case there, not a spurious write.
+    //
+    // A caret in a table cell is left alone: with the doc unchanged no cell is redrawn and the
+    // table is not, so nothing disturbs it, while the root's reading of it, restored, put it
+    // after the table.
     refresh: () => loop.runExclusive(() => {
-      const held = holdCellCaret();
-      const snap = held === null ? rootBinding.debugSnapshotCaretAsAnchor() : null;
+      const snap = holdCellCaret() === null ? rootBinding.debugSnapshotCaretAsAnchor() : null;
       rootBinding.update();
       refreshCellLayer();
       if (snap !== null) restoreCaretIfDisturbed(rootBinding, snap, loop.getDoc(), false);
-      restoreCellCaret(held);
       notify();
     }),
     // The `alloc.observe` half of `applyExternal`, with no

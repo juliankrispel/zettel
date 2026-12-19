@@ -100,12 +100,24 @@ test("a peer adding a row keeps the caret in the cell, at the same place, and wr
   done();
 });
 
-// A refresh leaves the cell's DOM alone (cell-projector.test.ts), so the caret is never disturbed
+// A refresh leaves the cell's DOM alone (unchanged-cell-not-redrawn.test.ts), so the caret is never disturbed
 // and nothing needs writing.
 test("a refresh keeps the caret in the cell, and writes no caret", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);
   const written = writtenDuring(() => handle.refresh());
+  expect(caret()).toEqual({ slot: slotA, offset: 1 });
+  expect(written).toEqual([]);
+  done();
+});
+
+// The table is not redrawn and the cell keeps its nodes, so the caret is where it was: writing it
+// again would be a selectionchange for a caret that never moved.
+test("a peer's edit to the outer text keeps the caret in the cell and writes no caret", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 1);
+  const edit = spliceAt(handle.getDoc(), 3, 0, [text(pid("w", 0), "W")]);
+  const written = writtenDuring(() => handle.applyExternal(tx({ origin: "remote", peer: "peer2" }, edit)));
   expect(caret()).toEqual({ slot: slotA, offset: 1 });
   expect(written).toEqual([]);
   done();

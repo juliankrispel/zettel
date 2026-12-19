@@ -64,8 +64,8 @@ test("adding a row does not redraw a kept cell", () => {
   done();
 });
 
-// Blocks that share a projector chunk are re-projected together, in a cell as at the root, so a
-// second paragraph in the edited cell itself is not checked: only the cell beside it.
+// The edited cell itself is projected afresh, every block of it redrawn (mount.ts makeHostBinding),
+// so only the cell beside it is checked.
 test("typing in one cell does not redraw the cell beside it", () => {
   const { handle, cell, done } = mounted();
   const path = [{ islandId: T, slotId: A }];
