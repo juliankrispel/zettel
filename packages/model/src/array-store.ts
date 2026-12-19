@@ -1,5 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// arrayStore — COST CLASS: O(n) per read; `applySplice` rebuilds unconditionally.
+// arrayStore — COST CLASS: O(n) per read, except `offsetOf` / `isDeleted`, which share one scan
+// per store version (an id lookup built on first use); `applySplice` rebuilds unconditionally.
 //
 // BY DESIGN, and not a gap. This is the ORACLE backend the differential harness proves `sumTree`
 // against (packages/fuzz/src/differential.test.ts and its neighbours): its simplicity IS its
@@ -8,7 +9,9 @@
 // linear cost; PRODUCTION USES `sumTree` (`editor.ts:116` seeds it, `serialize.ts:53` deserializes
 // into it), with `arrayStore` backing bounded island slot docs.
 //
-// It therefore has NO fast path, hence no fallback site, hence no `FallbackSink` and no
+// The id lookup is the one exception (island slot docs are not always small: a paste into a large
+// cell asked once per position); it answers every id, so there is still no fallback. It has
+// NO fast path, hence no fallback site, hence no `FallbackSink` and no
 // zero-fallback gate — the instrumentation rule is explicitly scoped to layers
 // that HAVE a fast path (a layer that is unconditionally O(document) gets no sink and no gate;
 // a sink here would report "always", which is a fact and not an alarm). Stated here so a
@@ -55,24 +58,33 @@ const positionIdAt = (runs: readonly Run[], offset: number): PositionId => {
   throw new RangeError(`offset ${offset} out of range (live count ${acc})`);
 };
 
-// LIVE space for live ids, collapse-point for dead ids: scans FULL space, returns LIVE offset
-const offsetOf = (runs: readonly Run[], id: PositionId): number | null => {
-  let acc = 0;
-  for (const r of runs) {
-    const here = runContains(r, id); // does this run cover `id`? (peer+counter range for text, id equality for atoms)
-    if (here.found) {
-      if (r.deleted) return acc; // collapse point: live count before the dead id
-      return r.kind === "text" ? acc + (here.within ?? 0) : acc; // live position's own offset
-    }
-    acc += runLiveLength(r);
+// Where each id is: per peer, the runs' counter ranges in counter order, each with the live offset
+// before its run. One scan, built the first time a store is asked for an id, so a paste asking
+// once per position (ops.ts heldId) reads the runs once, not once per position.
+interface Span { readonly lo: number; readonly len: number; readonly at: number; readonly run: Run }
+const spansOf = (runs: readonly Run[]): ReadonlyMap<string, readonly Span[]> => {
+  const byPeer = new Map<string, Span[]>();
+  let at = 0;
+  for (const run of runs) {
+    const { peer, counter } = atomOrTextIdAt(run, 0);
+    const own = byPeer.get(peer) ?? [];
+    byPeer.set(peer, own);
+    own.push({ lo: counter, len: run.kind === "text" ? run.text.length : 1, at, run });
+    at += runLiveLength(run);
   }
-  return null;
+  for (const own of byPeer.values()) own.sort((p, q) => p.lo - q.lo);
+  return byPeer;
 };
-
-// FULL space: check if id is in a deleted run
-const isDeleted = (runs: readonly Run[], id: PositionId): boolean => {
-  for (const r of runs) if (runContains(r, id).found) return r.deleted === true;
-  return false;
+const spanOf = (spans: ReadonlyMap<string, readonly Span[]>, id: PositionId): Span | undefined => {
+  const own = spans.get(id.peer) ?? [];
+  let lo = 0, hi = own.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, s = own[mid]!;
+    if (id.counter < s.lo) hi = mid - 1;
+    else if (id.counter >= s.lo + s.len) lo = mid + 1;
+    else return s;
+  }
+  return undefined;
 };
 
 // LIVE space: nearest preceding marker id for a live offset (O(n) scan, skips dead runs).
@@ -125,6 +137,8 @@ const replaceRun = (runs: readonly Run[], id: PositionId, newRun: Run): Run[] =>
 // `[]` on the base store.
 export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly ChunkId[] = [], prevLineage: symbol | undefined = undefined): RunStore => {
   const lineage = Symbol("store"); // process-unique identity for THIS store version
+  let built: ReadonlyMap<string, readonly Span[]> | undefined;
+  const spans = () => (built ??= spansOf(runs));
   const store: RunStore = {
     liveLength: () => runs.reduce((n, r) => n + runLiveLength(r), 0),
     fullLength: () => runs.reduce((n, r) => n + runLength(r), 0),
@@ -150,8 +164,12 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
       for (const r of runs) if (r.kind === "island" && r.deleted !== true) yield r;
     },
     positionIdAt: (o) => positionIdAt(runs, o),
-    offsetOf: (id) => offsetOf(runs, id),
-    isDeleted: (id) => isDeleted(runs, id),
+    // LIVE offset for a live id; for a dead one, the collapse point (the live count before it).
+    offsetOf: (id) => {
+      const s = spanOf(spans(), id);
+      return s === undefined ? null : s.run.deleted ? s.at : s.at + id.counter - s.lo;
+    },
+    isDeleted: (id) => spanOf(spans(), id)?.run.deleted === true,
     blockAt: (o) => blockAt(runs, o),
     epoch: () => version,
     lineage,

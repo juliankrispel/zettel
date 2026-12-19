@@ -174,7 +174,7 @@ const countingRuns = (runs: readonly Run[]) => {
 const manyRuns = (n: number): Run[] =>
   Array.from({ length: n }, (_, i) => text(pid(i % 2 === 0 ? "a" : "b", i * 4), "wxyz", EMPTY_ATTRS));
 
-test.fails("many id lookups on one array store read each run a bounded number of times, not once per lookup", () => {
+test("many id lookups on one array store read each run a bounded number of times, not once per lookup", () => {
   const runs = manyRuns(2_000);
   const { proxy, reads } = countingRuns(runs);
   const s = arrayStore(proxy);
