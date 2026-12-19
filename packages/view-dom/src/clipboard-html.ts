@@ -48,7 +48,8 @@ const parsedBody = (source: string): HTMLElement | null => {
   return body;
 };
 
-const meaningful = (node: Node): boolean => node.nodeType !== Node.TEXT_NODE || (node.nodeValue ?? "").trim().length > 0;
+// An element, or text that is not only whitespace. A comment (Word's <!--StartFragment-->) is neither.
+const meaningful = (node: Node): boolean => node instanceof Element || (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").trim().length > 0);
 
 /** The image a paragraph holds and nothing else: that paragraph is read as the image. */
 const soleImage = (node: Node): HTMLElement | null => {
