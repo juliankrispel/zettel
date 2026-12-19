@@ -52,31 +52,31 @@ const paste = (start: Doc, lo: number, hi: number, html: string, plain: string) 
 const P = "<p>P</p>";
 const TAIL = "paragraph:{island}@pf | paragraph:The end.@pe | paragraph:@pz";
 
-test.fails("at the start of a line, the pasted block goes before it, and the line keeps its id", () => {
+test("at the start of a line, the pasted block goes before it, and the line keeps its id", () => {
   expect(paste(page(), 1, 1, P, "P")).toEqual({ after: `paragraph:P | paragraph:Before@p0 | ${TAIL}`, caret: { from: 2, to: 2 }, undone: true });
 });
 
-test.fails("two paragraphs at the start of a line go before it", () => {
+test("two paragraphs at the start of a line go before it", () => {
   expect(paste(page(), 1, 1, "<p>A</p><p>B</p>", "A\nB").after).toBe(`paragraph:A | paragraph:B | paragraph:Before@p0 | ${TAIL}`);
 });
 
-test.fails("a heading at the start of a line goes before it", () => {
+test("a heading at the start of a line goes before it", () => {
   expect(paste(page(), 1, 1, "<h2>H</h2>", "H").after).toBe(`heading-2:H | paragraph:Before@p0 | ${TAIL}`);
 });
 
-test.fails("a code block keeps its language when a paragraph is pasted at its start", () => {
+test("a code block keeps its language when a paragraph is pasted at its start", () => {
   expect(paste(code(), 1, 1, P, "P").after).toBe("paragraph:P | code[lang=js]:let x@c0 | paragraph:y@py");
 });
 
-test.fails("over a whole line, the paste replaces it", () => {
+test("over a whole line, the paste replaces it", () => {
   expect(paste(page(), 1, 7, P, "P")).toEqual({ after: `paragraph:P | ${TAIL}`, caret: { from: 2, to: 2 }, undone: true });
 });
 
-test.fails("over a selected island alone on its line, the paste replaces the line", () => {
+test("over a selected island alone on its line, the paste replaces the line", () => {
   expect(paste(page(), 8, 9, P, "P")).toEqual({ after: "paragraph:Before@p0 | paragraph:P | paragraph:The end.@pe | paragraph:@pz", caret: { from: 9, to: 9 }, undone: true });
 });
 
-test.fails("over a range from a line's start into a later line, the paste goes before what is left", () => {
+test("over a range from a line's start into a later line, the paste goes before what is left", () => {
   // "Before", the figure's line and "The" go; the first line keeps " end.".
   expect(paste(page(), 1, 13, P, "P").after).toBe("paragraph:P | paragraph: end.@p0 | paragraph:@pz");
 });

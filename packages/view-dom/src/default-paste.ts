@@ -32,8 +32,9 @@ export const richHtml = (clipboard: Clipboard, state: EditorState): boolean =>
  *  top-level blocks under `parent`; what it builds is then fitted to the place, by the schema alone.
  *  Where the caret block's parent cannot hold the text block, pasted blocks are its siblings, of its
  *  type, the first joining it; where the caret block holds text and the text block, they are its
- *  children, after its own text; else they are beside it. An empty block is replaced (not one that
- *  takes its paste as children). The text after a range is a text block under the range's last
+ *  children, after its own text; else they are beside it: at the start of a line, before its block,
+ *  which keeps its id, type and attributes. An empty block is replaced (not one that takes its paste
+ *  as children), and so is a block beside which a paste would leave nothing. The text after a range is a text block under the range's last
  *  block when that block holds text and the text block, else a block of the last block's type
  *  beside it; the caret ends the pasted content. `block` says whether the content is blocks or inline text. Each block
  *  of the caret block's type the paste makes among its siblings gets `siblingAttrs` (none when omitted), where it
@@ -51,10 +52,14 @@ export const landPaste = (
   const tail = block && hi - offAt(last) - 1 < last.length
     ? (modeOf(last, schema) === "inside" ? { type: schema.textBlock, parent: last.id } : { type: last.type, parent: last.parent?.id })
     : undefined;
-  const replaceEmpty = block && !inside && lo === hi && first.isEmpty && first.children.length === 0;
+  // Blocks pasted at the start of a line go in before its block (Julian 2026-12-19), and replace it
+  // when they would leave it with nothing; an empty list item is replaced too.
+  const atStart = block && mode === "beside" && lo === offAt(first) + 1;
+  const replace = (atStart || (block && mode === "siblings" && lo === hi && first.isEmpty)) && tail === undefined && first.children.length === 0;
+  const front = atStart && !replace;
 
-  const lid = replaceEmpty || hi > lo ? alloc.alloc(1)[0]! : undefined;
-  const at = replaceEmpty ? offAt(first) : lo;
+  const lid = replace || hi > lo ? alloc.alloc(1)[0]! : undefined;
+  const at = replace || front ? offAt(first) : lo;
   // Beside the caret block, pasted blocks go under its parent only when that parent holds the text block.
   const home = inside ? first
     : mode === "siblings" || (first.parent !== undefined && schema.canContain(first.parent.type, schema.textBlock)) ? first.parent : undefined;
@@ -67,23 +72,26 @@ export const landPaste = (
   const built = read && fit(declared(read, schema), from, schema, {
     home: home?.id, type: home?.type ?? ROOT, attrs,
     becomes: mode === "siblings" ? first.type : schema.textBlock,
-    join: mode === "siblings" && !replaceEmpty ? first.id : undefined,
+    join: mode === "siblings" && !replace ? first.id : undefined,
   });
   if (built === null || built.content.length === 0) return null;
   if (opened) built.content.unshift(opened);
   // The caret ends the pasted content, before the tail.
   const caret = endOf(built.content, start);
   if (line && !line.first) built.content.push(marker(alloc.alloc(1)[0]!, line.type, {}, line.parent));
-  if (tail) {
+  if (tail && !front) {
     const end = at + built.content.reduce((n, run) => n + runLength(run), 0);
     if (tail.type === first.type) for (const [type, value] of attrs) built.marks.push({ from: end, to: end + 1, type, value });
     built.content.push(marker(alloc.alloc(1)[0]!, tail.type, {}, tail.parent));
   }
-  const removed = replaceEmpty ? 1 : hi - lo;
-  const ops = [spliceAt(doc, at, removed, built.content, undefined, undefined, lid)];
+  const removed = replace ? hi - lo + 1 : hi - lo;
+  // In front of a block, the range [lo, hi) goes in a splice of its own.
+  const ops = [spliceAt(doc, at, front ? 0 : removed, built.content, undefined, undefined, lid)];
+  if (front && removed > 0) ops.push(spliceAt(doc, lo, removed, undefined, undefined, undefined, lid));
+  const cut = front ? lo : at;
   // The marks are placed on the document the paste makes, read without making it: the pasted
-  // content holds [at, end), and the document's own positions sit either side, those after the
-  // replaced range shifted past the content.
+  // content holds [at, end), and the document's own positions sit either side, those from `cut`
+  // on shifted past the removed range.
   const starts: number[] = [];
   let end = at;
   for (const run of built.content) { starts.push(end); end += runLength(run); }
@@ -95,7 +103,12 @@ export const landPaste = (
   };
   const made = { store: {
     liveLength: () => doc.store.liveLength() + end - at - removed,
-    positionIdAt: (o: number) => o < at ? doc.store.positionIdAt(o) : o < end ? pastedIdAt(o) : doc.store.positionIdAt(o - (end - at) + removed),
+    positionIdAt: (o: number) => {
+      if (o < at) return doc.store.positionIdAt(o);
+      if (o < end) return pastedIdAt(o);
+      const q = o - (end - at);
+      return doc.store.positionIdAt(q < cut ? q : q + removed);
+    },
   } };
   const markOps = built.marks.map((mark) => addMark(made, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
   return { ops: [...ops, ...markOps], selection: { anchor: caret } };
