@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+// Typing over a selected island replaces the island and nothing else (Julian 2026-12-19, 'Selection
+// wins'). Found in Chromium on the kitchen sink: with the figure selected, typing X gave
+// "{table} | XThe end.", since Chromium widens the target range of an edit over a selection
+// around an island out to the end of the line before and the start of the line after, and the
+// editor took that range as given. jsdom has no getTargetRanges, so each case hands the event the
+// range Chromium reports, and checks the result equals the one the selection's own range gives.
+import { test, expect } from "vitest";
+import { doc, marker, text, pid, type Doc, type Run } from "@zettel/model";
+import { tableIsland, figureIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { mount } from "@zettel/test-islands/bound";
+import { kit } from "@zettel/kit";
+import { probe } from "./testing.js";
+
+const r = pid("r", 0), c = pid("c", 0);
+const table = (): Run => tableIsland(pid("t", 0), [r], [c], { [cellKey(r, c)]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "cell")) });
+const figure = (): Run => figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP")));
+const end = (): Run[] => [marker(pid("pe", 0), "paragraph"), text(pid("e", 0), "The end.")];
+// "Before" 0..6 | figure line 7, figure 8 | The end. line 9.
+const textThenFigure = (): Doc => doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pf", 0), "paragraph"), figure(), ...end());
+// table line 0, table 1 | figure line 2, figure 3 | The end. line 4.
+const tableThenFigure = (): Doc => doc(marker(pid("p0", 0), "paragraph"), table(), marker(pid("pf", 0), "paragraph"), figure(), ...end());
+// "Before" 0..6 | figure line 7, figure 8 | table line 9, table 10 | The end. line 11.
+const twoIslands = (): Doc => doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pf", 0), "paragraph"), figure(), marker(pid("pt", 0), "paragraph"), table(), ...end());
+
+const lines = (root: HTMLElement): string => [...root.children].map((el) => {
+  const c = el.cloneNode(true) as HTMLElement;
+  for (const i of c.querySelectorAll("[data-z-island]")) i.replaceWith(`{${i.closest("figure") ? "F" : "T"}}`);
+  return c.textContent;
+}).join(" | ");
+
+type Range = { startContainer: Node; startOffset: number; endContainer: Node; endOffset: number; collapsed: boolean };
+// Selects [lo, hi), then sends `inputType` with the target range `widen` makes from the selection's
+// own (the selection's when absent); the lines after, the caret, and whether undo and redo land.
+const edit = (start: Doc, lo: number, hi: number, inputType: string, data: string | null, widen?: (root: HTMLElement, own: Range) => Range) => {
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const h = mount(root, start, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+  const before = lines(root);
+  probe(h).debugWriteSelection({ lo, hi });
+  const s = window.getSelection()!.getRangeAt(0);
+  const own: Range = { startContainer: s.startContainer, startOffset: s.startOffset, endContainer: s.endContainer, endOffset: s.endOffset, collapsed: false };
+  const range = widen ? widen(root, own) : own;
+  const e = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
+  Object.defineProperty(e, "getTargetRanges", { value: () => [range] });
+  if (inputType === "insertFromPaste") Object.defineProperty(e, "dataTransfer", { value: { getData: (t: string) => t === "text/plain" ? "P" : "" } });
+  root.dispatchEvent(e);
+  const after = lines(root);
+  const caret = h.selectionOffsets();
+  h.undo();
+  const undone = lines(root) === before;
+  h.redo();
+  const redone = lines(root) === after;
+  h.destroy();
+  root.remove();
+  return { after, caret, undone, redone };
+};
+// Chromium's range: from the end of the line before the selection to the start of the line after it.
+const chromium = (root: HTMLElement, own: Range): Range => {
+  const line = (n: Node) => [...root.children].find((p) => p.contains(n))!;
+  const first = line(own.startContainer).previousElementSibling!, last = line(own.endContainer).nextElementSibling!;
+  return { startContainer: first, startOffset: first.childNodes.length, endContainer: last, endOffset: 0, collapsed: false };
+};
+
+test.fails("typing over a selected figure after a table's line replaces the figure only", () => {
+  const got = edit(tableThenFigure(), 3, 4, "insertText", "X", chromium);
+  expect(got).toEqual(edit(tableThenFigure(), 3, 4, "insertText", "X"));
+  expect(got.after).toBe("{T} | X | The end.");
+});
+
+test.fails("typing over a selected figure after a line of text replaces the figure only", () => {
+  const got = edit(textThenFigure(), 8, 9, "insertText", "X", chromium);
+  expect(got).toEqual(edit(textThenFigure(), 8, 9, "insertText", "X"));
+  expect(got.after).toBe("Before | X | The end.");
+});
+
+test.fails("Backspace on a selected figure deletes the figure only", () => {
+  const got = edit(textThenFigure(), 8, 9, "deleteContentBackward", null, chromium);
+  expect(got).toEqual(edit(textThenFigure(), 8, 9, "deleteContentBackward", null));
+  expect(got.after).toBe("Before |  | The end.");
+});
+
+test.fails("pasting over a selected figure replaces the figure only", () => {
+  const got = edit(textThenFigure(), 8, 9, "insertFromPaste", null, chromium);
+  expect(got).toEqual(edit(textThenFigure(), 8, 9, "insertFromPaste", null));
+  expect(got.after).toBe("Before | P | The end.");
+});
+
+test.fails("typing over two islands selected together keeps the lines either side", () => {
+  const got = edit(twoIslands(), 8, 11, "insertText", "X", chromium);
+  expect(got).toEqual(edit(twoIslands(), 8, 11, "insertText", "X"));
+  expect(got.after).toBe("Before | X | The end.");
+});
+
+test("a target range wider than the selection by text, not line breaks, is used as given", () => {
+  // "Before": the selection is "for"; the range takes the "e" after it too, as a smart delete may.
+  const got = edit(textThenFigure(), 3, 6, "deleteContentBackward", null, (_root, own) => ({ ...own, endOffset: own.endOffset + 1 }));
+  expect(got.after).toBe("Be | {F} | The end.");
+});
