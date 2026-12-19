@@ -91,11 +91,10 @@ const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefine
 
 // A position of `content` the store has ever held (a tombstone counts), if any. Every position
 // counts, not only the first, so an insert only some of whose ids the doc holds is found too.
-// Two ways to ask: per position (`offsetOf`, an index lookup on the sumtree but itself a walk on
-// the array store that island slots use), or one walk of the store's runs against the insert's id
-// ranges. The walk is taken only when the insert is a large share of the store, so its cost stays
-// within a constant of the insert's size and never grows with a big document: a 2,000-character
-// paste into a 2,000-run cell took ~40 ms asking per position, ~1 ms walking.
+// Two ways to ask: per position (`offsetOf`, an index lookup on either store; the array store
+// builds its lookup with one scan on first ask), or one walk of the store's runs against the
+// insert's id ranges. The walk is taken only when the insert is a large share of the store, so its
+// cost stays within a constant of the insert's size and never grows with a big document.
 const WALK_SHARE = 8;
 const heldId = (store: RunStore, content: readonly Run[]): PositionId | undefined => {
   const ranges = new Map<string, [number, number][]>(); // peer -> the insert's counter ranges
