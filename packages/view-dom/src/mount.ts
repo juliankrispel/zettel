@@ -43,6 +43,9 @@ export interface Sel {
 // cross-host undo is a DIFFERENT host with a DIFFERENT map. See doHistory's
 // restoreSel below. For a table-less (single-binding) doc, owner === the root
 // binding for every unit, so this is byte-identical to the pre-fix behavior.
+// One exception: a ROOT change made with the caret in a table cell is owned by that cell
+// (mount's cellOwner), which restores the caret from anchors held in the cell and ignores the
+// unit's offsets.
 interface SelWriter {
   host: HTMLElement;
   writeSelection: (sel: Sel) => void;
@@ -1416,7 +1419,7 @@ export const mount = (
     // Push an undo unit tagged with this binding as owner, evicting the oldest
     // to stay bounded with History (history.ts's tail-only evict). Every push
     // site funnels through here so no unit can ever be pushed untagged.
-    const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }, owner: SelWriter = selfWriter): void => {
+    const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }, owner: SelWriter | undefined = selfWriter): void => {
       undoStack.push({ ...u, owner });
       if (undoStack.length > loop.getHistory().maxDepth) undoStack.shift();
     };
@@ -1910,8 +1913,8 @@ export const mount = (
     // A no-op dispatch (empty ops array) commits nothing and pushes no undo
     // unit -- mirrors insertText's `str.length === 0` early return.
     // `caretIn`: the caret is in another host (a table cell, for a root dispatch), which owns it.
-    // This binding writes no caret of its own, and the undo step is that host's, at `sel`.
-    const dispatch = (op: Op | readonly Op[], opts?: { select?: Sel; caretIn?: { owner: SelWriter; sel: Sel } }): void => {
+    // This binding writes no caret of its own, and the undo step is that host's to restore.
+    const dispatch = (op: Op | readonly Op[], opts?: { select?: Sel; caretIn?: SelWriter }): void => {
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
       if (ops.length === 0) return;
       const doc = ctx.getDoc();
@@ -1935,13 +1938,9 @@ export const mount = (
       // where the author was typing, a ```fence five. A caller composing a
       // structural op knows where the caret belongs; nothing in here can.
       // Direction's headline site: `clampSel` spreads its source, so `backward` rides along.
-      const caretIn = opts?.caretIn;
-      if (caretIn !== undefined) pushUndo({ group, selBefore: caretIn.sel, selAfter: caretIn.sel }, caretIn.owner);
-      else {
-        const selAfter = clampSel(opts?.select ?? before);
-        writeSelection(selAfter);
-        pushUndo({ group, selBefore: before, selAfter });
-      }
+      const selAfter = clampSel(opts?.select ?? before);
+      if (opts?.caretIn === undefined) writeSelection(selAfter);
+      pushUndo({ group, selBefore: before, selAfter }, opts?.caretIn);
       redoStack = [];
       resetBurst();
     };
@@ -3327,18 +3326,28 @@ export const mount = (
     const cell = cellBindings.get(pathKey(held.prefix))?.binding;
     if (cell !== undefined) restoreCaretIfDisturbed(cell, held.snap, docAtPath(loop.getDoc(), held.prefix), held.focused);
   };
-  // The owner of an undo step for a root change made with the caret in a cell: undo and redo write
-  // the caret through that cell, found again by path (undoing the change redraws it). When the cell
-  // is gone (redoing the removal of its own row), the caret goes just after the table, in the root.
-  const cellOwner = (prefix: Path): SelWriter => {
-    const cell = () => cellBindings.get(pathKey(prefix))?.binding;
+  // The owner of an undo step for a root change made with the caret in a cell: undo and redo put the
+  // caret back through that cell, found again by path (undoing the change redraws it), from the held
+  // anchors, which follow the cell's text through the change and its undo; the step's own offsets,
+  // the root's, are not used. When the cell is gone (its row removed, or the table), the caret goes
+  // just after the table, in the root, clamped to the doc's end (a deleted table's offset is where
+  // it was).
+  const cellOwner = (held: NonNullable<ReturnType<typeof holdCellCaret>>): SelWriter => {
+    const cell = () => cellBindings.get(pathKey(held.prefix))?.binding;
     return {
       get host() { return cell()?.host ?? rootBinding.host; },
-      writeSelection: (sel) => {
+      writeSelection: () => {
         const live = cell();
-        if (live !== undefined) return live.focusSelection(sel);
-        const at = offsetOf(loop.getDoc(), prefix[0]!.islandId);
-        if (at !== null) rootBinding.focusSelection({ lo: at + 1, hi: at + 1 });
+        if (live !== undefined) {
+          live.host.focus({ preventScroll: true });
+          live.debugRestoreCaretFromAnchor(held.snap, docAtPath(loop.getDoc(), held.prefix));
+          return;
+        }
+        const doc = loop.getDoc();
+        const at = offsetOf(doc, held.prefix[0]!.islandId);
+        if (at === null) return;
+        const after = Math.min(at + 1, positionCount(doc));
+        rootBinding.focusSelection({ lo: after, hi: after });
       },
     };
   };
@@ -3423,13 +3432,12 @@ export const mount = (
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
     dispatchRoot: (op, opts) => loop.runExclusive(() => {
       const held = opts?.select === undefined ? holdCellCaret() : null;
-      if (held === null) rootBinding.dispatch(op, opts);
-      else {
-        const cellDoc = docAtPath(loop.getDoc(), held.prefix);
-        const sel = { lo: resolveAnchor(cellDoc, held.snap.lo), hi: resolveAnchor(cellDoc, held.snap.hi) };
-        rootBinding.dispatch(op, { caretIn: { owner: cellOwner(held.prefix), sel } });
-      }
-      restoreCellCaret(held);
+      if (held === null) return rootBinding.dispatch(op, opts);
+      const owner = cellOwner(held);
+      rootBinding.dispatch(op, { caretIn: owner });
+      // The cell gone with the change (its row removed): where its undo step's redo puts the caret.
+      if (cellBindings.has(pathKey(held.prefix))) restoreCellCaret(held);
+      else owner.writeSelection({ lo: 0, hi: 0 });
     }),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),

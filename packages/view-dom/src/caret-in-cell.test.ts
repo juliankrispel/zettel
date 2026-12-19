@@ -261,3 +261,50 @@ test("redoing the removal of the caret's own row puts the caret just after the t
   expect(root.contains(document.activeElement)).toBe(true);
   done();
 });
+
+// The caret is restored from anchors held in the cell, which follow its text: redoing a root change
+// that edited the caret's own cell puts it where the change left it, not at its old offset (which
+// the shorter cell no longer has).
+test("redoing a root deletion in the caret's own cell puts the caret where the deletion left it", () => {
+  const { handle, td, done } = mounted();
+  caretAt(td(), 3);
+  const path = [{ islandId: T, slotId: A }];
+  const cell = docAtPath(handle.getDoc(), path);
+  handle.dispatchRoot(spliceAt(cell, positionCount(cell) - 1, 1, [], undefined, path, pid("live", 0)));
+  inCellFocused(td, 2);
+  handle.undo();
+  inCellFocused(td, 3);
+  expect(() => handle.redo()).not.toThrow();
+  inCellFocused(td, 2);
+  done();
+});
+
+// With the cell gone the caret goes just after where the table was, in the editor: for the change
+// itself and its redo alike, and clamped to the doc's end when the table itself was deleted.
+const afterTable = (root: HTMLElement): void => {
+  const r = window.getSelection()!.getRangeAt(0);
+  const table = root.querySelector("table");
+  const p = root.querySelector('[data-z="p:1"]')!;
+  expect([r.startContainer, r.startOffset]).toEqual([p, table === null ? 0 : [...p.childNodes].indexOf(table) + 1]);
+  expect(root.contains(document.activeElement)).toBe(true);
+};
+
+test("removing the caret's own row puts the caret just after the table, in the editor", () => {
+  const { root, handle, td, done } = mounted();
+  caretAt(td(), 1);
+  handle.dispatchRoot(removeRow(T, rows[0]!, pid("gone", 0)));
+  afterTable(root);
+  done();
+});
+
+test("deleting the table with the caret in it, then undo and redo, does not throw and leaves the caret in the editor", () => {
+  const { root, handle, td, done } = mounted();
+  caretAt(td(), 2);
+  handle.dispatchRoot(spliceAt(handle.getDoc(), positionCount(handle.getDoc()) - 1, 1, [], undefined, undefined, pid("live", 1)));
+  afterTable(root);
+  handle.undo();
+  inCellFocused(td, 2);
+  expect(() => handle.redo()).not.toThrow();
+  afterTable(root);
+  done();
+});
