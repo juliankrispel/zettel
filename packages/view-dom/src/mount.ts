@@ -45,7 +45,7 @@ export interface Sel {
 // binding for every unit, so this is byte-identical to the pre-fix behavior.
 // One exception: a change made through one host with the caret in another (a root change with the
 // caret in a table cell; a view's attribute change anywhere) is owned by the caret's host (mount's
-// cellOwner), which restores the caret from anchors held in its text and ignores the unit's offsets.
+// heldCaretOwner), which restores the caret from anchors held in its text and ignores the unit's offsets.
 interface SelWriter {
   host: HTMLElement;
   writeSelection: (sel: Sel) => void;
@@ -3221,7 +3221,7 @@ export const mount = (
   // same re-entrancy guard exactly once.
   const applyExternalNow = (txn: Transaction | readonly Transaction[]): void => {
     loop.runExclusive(() => {
-      const held = holdCellCaret();
+      const held = holdCaret();
       const applied = loop.applyExternal(txn, {
         snapshotCaret: () => (held === null ? rootBinding.debugSnapshotCaretAsAnchor() : null),
         afterApply: () => {
@@ -3230,7 +3230,7 @@ export const mount = (
         },
         restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
       });
-      restoreCellCaret(held);
+      restoreHeldCaret(held);
       if (applied) notify();
     });
   };
@@ -3269,7 +3269,7 @@ export const mount = (
   // comparing offsets alone would skip a restore that was needed.
   //
   // Through the binding whose offsets `snap` is in: the root, or the cell holding the caret
-  // (holdCellCaret / restoreCellCaret), whose host is focused first when `focus` (it had focus), as
+  // (holdCaret / restoreHeldCaret), whose host is focused first when `focus` (it had focus), as
   // undo's restoreSel does. Restored through the root, a caret in a cell landed outside the table.
   const restoreCaretIfDisturbed = (
     binding: ReturnType<typeof createBinding>,
@@ -3323,7 +3323,7 @@ export const mount = (
   // A caret in a cell (with `orRoot`, in the root too), held across a change made through another
   // host: its host's path, an anchor snapshot in that host's own offsets, and whether the host had
   // focus (a peer's change must not take it from elsewhere). Null when the caret is in no such host.
-  const holdCellCaret = (orRoot = false): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean }; focused: boolean } | null => {
+  const holdCaret = (orRoot = false): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean }; focused: boolean } | null => {
     const { binding, prefix } = activeBinding();
     const snap = prefix.length === 0 && !orRoot ? null : binding.debugSnapshotCaretAsAnchor();
     return snap === null ? null : { prefix, snap, focused: binding.host.contains(rootEl.ownerDocument.activeElement) };
@@ -3331,7 +3331,7 @@ export const mount = (
   // A root change that redraws the table takes every cell out of the document for a moment, kept or
   // drawn afresh, and the browser drops a caret inside one. Put it back through its host's binding;
   // nothing when the cell is gone.
-  const restoreCellCaret = (held: ReturnType<typeof holdCellCaret>): void => {
+  const restoreHeldCaret = (held: ReturnType<typeof holdCaret>): void => {
     if (held === null) return;
     const host = bindingAt(held.prefix);
     if (host !== undefined) restoreCaretIfDisturbed(host, held.snap, docAtPath(loop.getDoc(), held.prefix), held.focused);
@@ -3342,7 +3342,7 @@ export const mount = (
   // own offsets, the committing host's, are not used. When the cell is gone (its row removed, or the
   // table), the caret goes just after the table, in the root, clamped to the doc's end (a deleted
   // table's offset is where it was).
-  const cellOwner = (held: NonNullable<ReturnType<typeof holdCellCaret>>): SelWriter => {
+  const heldCaretOwner = (held: NonNullable<ReturnType<typeof holdCaret>>): SelWriter => {
     const cell = () => bindingAt(held.prefix);
     return {
       get host() { return cell()?.host ?? rootBinding.host; },
@@ -3365,10 +3365,10 @@ export const mount = (
   // host keeps the caret, through the change, its undo and its redo, and `target` writes none;
   // with a named selection, only undo returns the caret to that host.
   const dispatchKeepingCaret = (target: ReturnType<typeof createBinding>, op: Op | readonly Op[], opts?: { select?: Sel }): void => {
-    const held = holdCellCaret(true);
+    const held = holdCaret(true);
     if (held === null || bindingAt(held.prefix) === target) return target.dispatch(op, opts);
     const focused = rootEl.ownerDocument.activeElement;
-    const owner = cellOwner(held);
+    const owner = heldCaretOwner(held);
     // The caller names where the caret goes: there; undo puts it back in its host.
     if (opts?.select !== undefined) return target.dispatch(op, { select: opts.select, caretFrom: owner });
     target.dispatch(op, { caretIn: owner });
@@ -3378,7 +3378,7 @@ export const mount = (
     // The focused element redrawn away with the change (a todo's box, focused by the click that
     // checked it): focus goes back to the caret's host, or typing and Mod-z go nowhere.
     if (focused !== null && !focused.isConnected) host.host.focus({ preventScroll: true });
-    restoreCellCaret(held);
+    restoreHeldCaret(held);
   };
 
   // THE REPAIR, installed here and not a line later: this is the last point before the observer
@@ -3484,7 +3484,7 @@ export const mount = (
     // table is not, so nothing disturbs it, while the root's reading of it, restored, put it
     // after the table.
     refresh: () => loop.runExclusive(() => {
-      const snap = holdCellCaret() === null ? rootBinding.debugSnapshotCaretAsAnchor() : null;
+      const snap = holdCaret() === null ? rootBinding.debugSnapshotCaretAsAnchor() : null;
       rootBinding.update();
       refreshCellLayer();
       if (snap !== null) restoreCaretIfDisturbed(rootBinding, snap, loop.getDoc(), false);
