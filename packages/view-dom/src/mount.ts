@@ -3054,17 +3054,18 @@ export const mount = (
   // island left the doc (an undo begun inside a cell that undoes the island's own insertion
   // reconciles the cell before `ensureCells` runs); that is safe because a deleted island stays
   // in the store as a tombstone and still resolves, and a missing slot reads as an empty doc. project
-  // uses the cell's OWN session projector (never the root's, whose cache follows the outer doc's
-  // lineage): it hands back the same BlockNodes for blocks that did not change, so redraw leaves an
-  // unchanged cell, or an unchanged paragraph in an edited one, untouched -- with the plain
-  // `project` every update redrew every block of every cell, taking each text node out and back
-  // (a caret in it dropped). applyHistory delegates to the whole-editor shared
+  // uses the PURE `project` (never the root's session projector, whose cache follows the outer
+  // doc's lineage), remembering the last slot doc and its tree: a cell whose doc did not change
+  // projects to the same BlockNodes, so redraw leaves it untouched. Without that every update
+  // redrew every block of every cell, taking each text node out and back (a caret in it dropped).
+  // A projector per cell did the same and also skipped unchanged chunks of an edited cell, for
+  // ~3.4 KB a cell in Chromium. applyHistory delegates to the whole-editor shared
   // history; onCommitted re-syncs the root shell + all cells.
   const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
-    const cellProjector = projector(schema);
+    let drawn: { doc: Doc; tree: ProjTree } | undefined;
     const binding = createBinding(host, {
       getDoc: () => docAtPath(loop.getDoc(), prefix),
-      project: (d) => cellProjector.project(d),
+      project: (d) => drawn?.doc === d ? drawn.tree : (drawn = { doc: d, tree: project(d, undefined, { schema }) }).tree,
       pathPrefix: prefix,
       commit: (txn, origin) => {
         const prefixed: Transaction = {
