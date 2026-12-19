@@ -273,14 +273,15 @@ test("a block named code that is not declared multiline splits on Enter, as a he
 });
 
 test("Enter after a fence's line break with a figure after the caret adds a line: the caret is not at the end of the fence", () => {
-  // code 0, "ab\n" 1..3, figure 4, paragraph 5: the caret after the "\n" is 4.
+  // code 0, "ab\n" 1..3, figure 4, paragraph 5: the caret after the "\n" is 4. The figure shares the
+  // fence's line here, so the typed line break takes it onto a line of its own (island-own-line.test.ts).
   const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "ab\n"), figureIsland(pid("f", 0), doc(marker(pid("m", 0), "paragraph")), doc(marker(pid("c", 0), "paragraph"))), marker(pid("a", 500), "paragraph"), text(pid("a", 501), "after"));
   handle = mount(root, d, { peer: "v", schema: testSchema, views: [...kit.views, ...builtinIslandsForTest] });
   probe(handle).debugWriteSelection({ lo: 4, hi: 4 });
   fire("insertParagraph");
   const after = handle.getDoc();
   expect([materializeRange(after, 1, 5), project(after, undefined, { schema: testSchema }).children.map((b) => b.blockType), handle.selectionOffsets()])
-    .toEqual(["ab\n\n", ["code", "paragraph"], { from: 5, to: 5 }]);
+    .toEqual(["ab\n\n", ["code", "paragraph", "paragraph"], { from: 5, to: 5 }]);
 });
 
 test("Shift+Enter on the empty last line of a fence leaves it, alone or as a keydown then its beforeinput, once", () => {

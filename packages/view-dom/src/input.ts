@@ -1,4 +1,73 @@
-import { spliceAt, text, marker, tx, positionCount, attributesAt, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Schema } from "@zettel/model";
+import { spliceAt, text, marker, tx, positionCount, positionIdAt, offsetOf, attributesAt, liveLength, ROOT, type Doc, type Allocator, type Transaction, type PositionId, type Run, type MarkerRun, type Schema } from "@zettel/model";
+
+// AN ISLAND OWNS ITS LINE: no edit planned here puts text in a block beside an island. The block
+// an island stands in is its line.
+
+// The block whose marker is at `markerOff`: the offset of its first live island (null when it holds
+// none), and the offset where it ends, the next block's marker or the document's end.
+const lineAt = (doc: Doc, markerOff: number): { island: number | null; end: number } => {
+  let at = markerOff, island: number | null = null;
+  for (const r of doc.store.runsFrom(positionIdAt(doc, markerOff))) {
+    if (r.deleted === true) continue;
+    if (r.kind === "marker" && at > markerOff) break;
+    if (r.kind === "island") island ??= at;
+    at += liveLength(r);
+  }
+  return { island, end: at };
+};
+
+/** The offset of the first live island in the block whose marker is at `markerOff`; null when it
+ *  holds none. */
+export const islandIn = (doc: Doc, markerOff: number): number | null => lineAt(doc, markerOff).island;
+
+const markerOf = (doc: Doc, id: PositionId): MarkerRun | undefined => {
+  const run = doc.store.runsFrom(id)[Symbol.iterator]().next().value;
+  return run?.kind === "marker" ? run : undefined;
+};
+
+// The marker of the block holding position `o`, and its offset (`blockAt` names the block of a
+// caret, so a marker counts from the position after it).
+const blockOf = (doc: Doc, o: number): { run: MarkerRun; off: number } | null => {
+  const id = o < 0 ? null : doc.store.blockAt(o + 1);
+  const run = id === null ? undefined : markerOf(doc, id);
+  return run === undefined ? null : { run, off: offsetOf(doc, id!)! };
+};
+
+// `[lo, hi)` cut back so it joins no island's line to another: a range that reaches an island's
+// line from before it ends before that line's marker; one that starts after an island, on its
+// line, starts after the marker that ends that line. Either can leave nothing.
+const clipAtIslands = (doc: Doc, lo: number, hi: number): { lo: number; hi: number } => {
+  const last = hi > lo ? blockOf(doc, hi - 1) : null;
+  const ahead = last === null ? null : islandIn(doc, last.off);
+  if (last !== null && last.off >= lo && ahead !== null && ahead >= hi) hi = last.off;
+  const first = hi > lo ? blockOf(doc, lo - 1) : null;
+  const line = first === null ? null : lineAt(doc, first.off);
+  if (line !== null && line.island !== null && line.island < lo && line.end < hi) lo = line.end + 1;
+  return { lo, hi };
+};
+
+// `content`, inserted at `lo` with `[lo, hi)` deleted, given a line of its own when it would land
+// beside an island: after the island, a new block before it; before the island, a new block after
+// it, which the island then stands in. The new block is the schema's text block where the line's
+// parent holds one, else the line's own type, under the same parent.
+// `build` makes the content; the new block's id is taken before it when the block comes first, as
+// inserted ids must ascend. `shift` is then 1: the caret after the content moves one on.
+const besideIsland = (doc: Doc, alloc: Allocator, schema: Schema, lo: number, hi: number, build: () => Run[]): { content: Run[]; shift: number } => {
+  const line = blockOf(doc, lo - 1);
+  const island = line === null ? null : islandIn(doc, line.off);
+  if (line === null || island === null || (island >= lo && island < hi)) return { content: build(), shift: 0 };
+  const parent = line.run.parent;
+  const parentType = parent === undefined ? ROOT : markerOf(doc, parent)?.markerType ?? ROOT;
+  const type = schema.canContain(parentType, schema.textBlock) ? schema.textBlock : line.run.markerType;
+  const boundary = (): Run => marker(alloc.alloc(1)[0]!, type, {}, parent);
+  if (island < lo) {
+    const first = boundary();
+    const content = build();
+    return content.length === 0 ? { content, shift: 0 } : { content: [first, ...content], shift: 1 };
+  }
+  const content = build();
+  return { content: content.length === 0 ? content : [...content, boundary()], shift: 0 };
+};
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -40,8 +109,9 @@ export const planEdit = (
 ): { txn: Transaction; caretAfter: number } | null => {
   const meta = group ? { origin: "user", peer: alloc.peer, undoGroup: group } : { origin: "user", peer: alloc.peer };
   const count = positionCount(doc);
-  const { lo, hi } = intent as { lo: number; hi: number };
-  if (lo < 0 || hi < lo || hi > count) return null;
+  const asked = intent as { lo: number; hi: number };
+  if (asked.lo < 0 || asked.hi < asked.lo || asked.hi > count) return null;
+  const { lo, hi } = clipAtIslands(doc, asked.lo, asked.hi);
   const del = hi - lo;
   // livenessId required iff deleting.
   const lid = del > 0 ? alloc.alloc(1)[0]! : undefined;
@@ -49,8 +119,8 @@ export const planEdit = (
   switch (intent.kind) {
     case "replace": {
       if (intent.text.length === 0 && del === 0) return null;
-      const content = intent.text.length ? [text(alloc.alloc(intent.text.length)[0]!, intent.text)] : undefined;
-      return { txn: tx(meta, spliceAt(doc, lo, del, content, undefined, undefined, lid)), caretAfter: lo + intent.text.length };
+      const { content, shift } = besideIsland(doc, alloc, schema, lo, hi, () => intent.text.length ? [text(alloc.alloc(intent.text.length)[0]!, intent.text)] : []);
+      return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)), caretAfter: lo + shift + intent.text.length };
     }
     case "paste": {
       // ONE splice for the whole paste, however many blocks it spans: the content
@@ -62,31 +132,34 @@ export const planEdit = (
       // clipboards both reach us verbatim), so line splitting is decided in one
       // place rather than three.
       const lines = intent.text.replace(/\r\n?/g, "\n").split("\n");
-      const content: Run[] = [];
       let inserted = 0; // positions added, = where the caret ends up relative to lo
-      for (const [i, line] of lines.entries()) {
-        if (i > 0) {
-          // The block boundary itself. Same shape as split's new marker, and for
-          // the same reason -- markerType/parent are FIELDS on the run, not marks.
-          const id = alloc.alloc(1)[0]!;
-          content.push(intent.sibling
-            ? marker(id, intent.sibling.type, {}, intent.sibling.parent)
-            : marker(id, schema.textBlock));
-          inserted += 1;
+      const placed = besideIsland(doc, alloc, schema, lo, hi, () => {
+        const content: Run[] = [];
+        for (const [i, line] of lines.entries()) {
+          if (i > 0) {
+            // The block boundary itself. Same shape as split's new marker, and for
+            // the same reason -- markerType/parent are FIELDS on the run, not marks.
+            const id = alloc.alloc(1)[0]!;
+            content.push(intent.sibling
+              ? marker(id, intent.sibling.type, {}, intent.sibling.parent)
+              : marker(id, schema.textBlock));
+            inserted += 1;
+          }
+          // A blank line contributes its boundary marker and no text run -- an empty
+          // block, exactly what two consecutive Enters produce.
+          if (line.length > 0) {
+            content.push(text(alloc.alloc(line.length)[0]!, line));
+            inserted += line.length;
+          }
         }
-        // A blank line contributes its boundary marker and no text run -- an empty
-        // block, exactly what two consecutive Enters produce.
-        if (line.length > 0) {
-          content.push(text(alloc.alloc(line.length)[0]!, line));
-          inserted += line.length;
-        }
-      }
+        return content;
+      });
       // Reachable only via a caller that built a paste intent from empty text
       // (intentOf declines to); with nothing to insert and nothing selected there
       // is no edit to make, and spliceAt with neither content nor deletes would be
       // an empty op.
-      if (content.length === 0 && del === 0) return null;
-      return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)), caretAfter: lo + inserted };
+      if (placed.content.length === 0 && del === 0) return null;
+      return { txn: tx(meta, spliceAt(doc, lo, del, placed.content.length ? placed.content : undefined, undefined, undefined, lid)), caretAfter: lo + placed.shift + inserted };
     }
     case "delete": {
       if (del === 0) return null; // nothing selected and no implied range -> no-op

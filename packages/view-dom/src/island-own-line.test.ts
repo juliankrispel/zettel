@@ -64,49 +64,48 @@ const input = (inputType: string, data?: string) => (root: HTMLElement) => {
 const type = (s: string) => input("insertText", s);
 const backspace = input("deleteContentBackward");
 const del = input("deleteContentForward");
-const gate = test.fails; // red on main; the change flips it
 
-gate("typing after the island starts a line of its own after it", () => {
+test("typing after the island starts a line of its own after it", () => {
   expect(edit(withTable(), at(P1, 1), type("X"))).toEqual({ after: "p Before | p {I} | p X | p After", caret: "line 2 @1", undone: true, redone: true });
 });
 
-gate("typing before the island keeps the text in its block and moves the island to a line of its own", () => {
+test("typing before the island keeps the text in its block and moves the island to a line of its own", () => {
   expect(edit(withTable(), at(P1, 0), type("X"))).toEqual({ after: "p Before | p X | p {I} | p After", caret: "line 1 @1", undone: true, redone: true });
 });
 
-gate("text put in through the handle after the island lands on a line of its own too", () => {
+test("text put in through the handle after the island lands on a line of its own too", () => {
   expect(edit(withTable(), at(P1, 1), (_r, h) => h.insertText("Z"))).toEqual({ after: "p Before | p {I} | p Z | p After", caret: "line 2 @1", undone: true, redone: true });
 });
 
-gate("a figure owns its line as a table does", () => {
+test("a figure owns its line as a table does", () => {
   expect(edit(withFigure(), at(P1, 1), type("X")).after).toBe("p Before | p {I} | p X | p After");
 });
 
-gate("Backspace at the start of the line after the island selects the island and joins nothing", () => {
+test("Backspace at the start of the line after the island selects the island and joins nothing", () => {
   expect(edit(withTable(), at(P2, 0), backspace)).toMatchObject({ after: "p Before | p {I} | p After", caret: "island" });
 });
 
-gate("Delete at the end of the line before the island selects the island and joins nothing", () => {
+test("Delete at the end of the line before the island selects the island and joins nothing", () => {
   expect(edit(withTable(), at(P0, 6), del)).toMatchObject({ after: "p Before | p {I} | p After", caret: "island" });
 });
 
-gate("Backspace before the island moves the caret to the end of the line before and joins nothing", () => {
+test("Backspace before the island moves the caret to the end of the line before and joins nothing", () => {
   expect(edit(withTable(), at(P1, 0), backspace)).toMatchObject({ after: "p Before | p {I} | p After", caret: "line 0 @6" });
 });
 
-gate("Delete after the island moves the caret to the start of the line after and joins nothing", () => {
+test("Delete after the island moves the caret to the start of the line after and joins nothing", () => {
   expect(edit(withTable(), at(P1, 1), del)).toMatchObject({ after: "p Before | p {I} | p After", caret: "line 2 @0" });
 });
 
-gate("a range from the line before up to the island's line deletes only within the line before", () => {
+test("a range from the line before up to the island's line deletes only within the line before", () => {
   expect(edit(withTable(), span(P0, 3, P1, 0), backspace)).toEqual({ after: "p Bef | p {I} | p After", caret: "line 0 @3", undone: true, redone: true });
 });
 
-gate("a range from after the island into the line after deletes only within the line after", () => {
+test("a range from after the island into the line after deletes only within the line after", () => {
   expect(edit(withTable(), span(P1, 1, P2, 2), backspace)).toEqual({ after: "p Before | p {I} | p ter", caret: "line 2 @0", undone: true, redone: true });
 });
 
-gate("typing over a range that ends at the island's line keeps the island's line", () => {
+test("typing over a range that ends at the island's line keeps the island's line", () => {
   expect(edit(withTable(), span(P0, 3, P1, 0), type("Y"))).toEqual({ after: "p BefY | p {I} | p After", caret: "line 0 @4", undone: true, redone: true });
 });
 
@@ -117,4 +116,9 @@ test("a range over the whole island still deletes it and joins its neighbours", 
 test("Enter on either side of the island adds an empty line there", () => {
   expect(edit(withTable(), at(P1, 1), input("insertParagraph")).after).toBe("p Before | p {I} | p  | p After");
   expect(edit(withTable(), at(P1, 0), input("insertParagraph")).after).toBe("p Before | p  | p {I} | p After");
+});
+
+test("a range from after the island across two lines below keeps only the island line's own end", () => {
+  const more = (): Doc => doc(...withTable().store.runs(), marker(pid("p", 3), "paragraph"), text(pid("c", 0), "More"));
+  expect(edit(more(), span(P1, 1, pid("p", 3), 2), backspace)).toEqual({ after: "p Before | p {I} | p re", caret: "line 2 @0", undone: true, redone: true });
 });

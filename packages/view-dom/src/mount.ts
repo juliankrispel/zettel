@@ -4,7 +4,7 @@ import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
 import { GROUP, NEAR, markNear, type Grouping, type GroupPass } from "./groups.js";
 import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, planEdit, isComposition, type Intent } from "./input.js";
+import { intentOf, rangeFullyMarked, planEdit, isComposition, islandIn, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -2388,6 +2388,22 @@ export const mount = (
       if (intent.kind === "delete" && hi - lo === 1 && blockInfo(hi)?.off === lo && (textless(blockInfo(lo)) || textless(blockInfo(hi)))) {
         bailed++;
         return;
+      }
+      // An island owns its line (input.ts): a Backspace or Delete across its line's edge joins
+      // nothing. Toward the island it selects it; away from it, the caret crosses the edge.
+      if (intent.kind === "delete" && hi - lo === 1 && blockInfo(hi)?.off === lo) {
+        const before = blockInfo(lo);
+        const behind = before === null ? null : islandIn(doc, before.off), ahead = islandIn(doc, lo);
+        if (behind !== null || ahead !== null) {
+          const backward = e.inputType.endsWith("Backward");
+          const into = backward ? behind : ahead;
+          if (into === null) writeCaret(backward ? lo : hi);
+          else {
+            renderedIsland(positionIdAt(doc, into))?.focus({ preventScroll: true });
+            writeSelection({ lo: into, hi: into + 1 });
+          }
+          return;
+        }
       }
       const plan = planEdit(doc, alloc, intent, group, schema);
       if (!plan) {
