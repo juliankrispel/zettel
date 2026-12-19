@@ -313,6 +313,10 @@ const fullRecompute = (
 // which ones a mark touches. No classes — a factory closing over mutable cache
 // state, returning a frozen object. A projector is bound to the schema it was created with:
 // every reading it returns, island slots included, corrects nesting against that schema.
+// The unit of reuse is the chunk (a store leaf, ~64 positions: sumtree.ts LEAF_TARGET): every
+// block fed by a dirty chunk is a new BlockNode, so a view redraws the blocks sharing a leaf with
+// an edited one, unchanged or not. Kept by choice (Julian, 2026-12-19): the cost is bounded by
+// the leaf, and keeping unchanged blocks in a dirty chunk would mean comparing their content.
 
 /** Where a block is drawn in a tree: the block it is drawn inside (undefined at the top level,
  *  inside a shadow container too) and the blocks drawn inside it, in order, by id. */
