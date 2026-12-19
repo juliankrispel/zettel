@@ -183,6 +183,27 @@ test("convergence (pin 6): two peers editing DIFFERENT cells converge order-inde
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
 
+// Where the caret is: which cell, its offset within that cell's text, and whether that cell has
+// focus.
+const caretOf = (page: Page) =>
+  page.evaluate(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return { key: null, offset: -1, focused: false, collapsed: false };
+    const r = sel.getRangeAt(0);
+    const n = r.startContainer;
+    const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
+    const cell = el?.closest("[data-z-slot]") ?? null;
+    let offset = -1;
+    if (cell) {
+      const before = document.createRange();
+      before.selectNodeContents(cell);
+      before.setEnd(r.startContainer, r.startOffset);
+      offset = before.toString().length;
+    }
+    const active = document.activeElement;
+    return { key: cell?.getAttribute("data-z-slot") ?? null, offset, focused: !!cell && !!active && (active === cell || active.contains(cell) || cell.contains(active)), collapsed: r.collapsed };
+  });
+
 // Puts the caret at the end of cell A (typing "L" there first when `edited`), adds a first row,
 // and checks the caret is where it was, then types "Q". Returns whether cell A is the same
 // element after the row is added.
@@ -197,26 +218,8 @@ const caretAcrossAddRow = async (page: Page, edited: boolean): Promise<boolean> 
   const text = edited ? "A0L" : "A0";
   await expect(cellA).toHaveText(text);
 
-  // Where the caret is: which host, its offset within that host's text, and whether that host
-  // has focus. Mark cell A's element so the check after can tell it is the same element.
-  const caret = () =>
-    page.evaluate(() => {
-      const sel = window.getSelection();
-      if (!sel || sel.rangeCount === 0) return { key: null, offset: -1, focused: false, collapsed: false };
-      const r = sel.getRangeAt(0);
-      const n = r.startContainer;
-      const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
-      const cell = el?.closest("[data-z-slot]") ?? null;
-      let offset = -1;
-      if (cell) {
-        const before = document.createRange();
-        before.selectNodeContents(cell);
-        before.setEnd(r.startContainer, r.startOffset);
-        offset = before.toString().length;
-      }
-      const active = document.activeElement;
-      return { key: cell?.getAttribute("data-z-slot") ?? null, offset, focused: !!cell && !!active && (active === cell || active.contains(cell) || cell.contains(active)), collapsed: r.collapsed };
-    });
+  // Mark cell A's element so the check after can tell it is the same element.
+  const caret = () => caretOf(page);
   await page.evaluate((key) => { (document.querySelector(`[data-z-slot="${key}"]`) as HTMLElement & { __mark?: true }).__mark = true; }, KEY_A);
   const rowsBefore = await page.locator("#table-editor tr").count();
   const at = { key: KEY_A, offset: text.length, focused: true, collapsed: true };
@@ -243,4 +246,29 @@ test("adding a row keeps an unedited cell's element, and the caret in it: same f
 
 test("adding a row rebuilds a cell edited since the table was drawn, and the caret stays in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
   expect(await caretAcrossAddRow(page, true)).toBe(false);
+});
+
+test("undo and redo of adding a row, pressed in the cell, put the caret back in it: same focus and offset, and the next keystroke lands there; 0 escapes", async ({ page }) => {
+  await page.goto("/table.html");
+  const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
+  await expect(cellA).toHaveText("A0");
+  await cellA.click();
+  await page.keyboard.press("End");
+  const rows = page.locator("#table-editor tr");
+  const rowsBefore = await rows.count();
+  const at = { key: KEY_A, offset: 2, focused: true, collapsed: true };
+  expect(await caretOf(page)).toEqual(at);
+
+  await page.evaluate(() => window.__addRow());
+  await expect(rows).toHaveCount(rowsBefore + 1);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(rows).toHaveCount(rowsBefore);
+  expect(await caretOf(page)).toEqual(at);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(rows).toHaveCount(rowsBefore + 1);
+  expect(await caretOf(page)).toEqual(at);
+
+  await page.keyboard.type("Q");
+  await expect(cellA).toHaveText("A0Q");
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
