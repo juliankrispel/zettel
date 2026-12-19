@@ -119,3 +119,6 @@ const converge = (sameCell: boolean, localFirst: boolean): string => {
 // Adds a first row to the table, as a toolbar would, without moving focus. dispatchRoot, since
 // with the caret in a cell dispatch would put the op under that cell's path.
 (window as unknown as { __addRow: () => void }).__addRow = () => handle.dispatchRoot(addRow(ISLAND, pid("row", 9), "start"));
+// The same, with the caller naming where the caret goes (a root offset).
+(window as unknown as { __addRowSelecting: (at: number) => void }).__addRowSelecting = (at) =>
+  handle.dispatchRoot(addRow(ISLAND, pid("row", 9), "start"), { select: { lo: at, hi: at } });

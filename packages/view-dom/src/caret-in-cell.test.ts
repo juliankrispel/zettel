@@ -309,39 +309,30 @@ test("deleting the table with the caret in it, then undo and redo, does not thro
   done();
 });
 
-// A root change whose caller names the selection after it, made with the caret in a cell: the caret
-// goes where the caller said, with the editor focused; undo puts it back in the cell, focused; redo
-// puts it where the caller said again, focused.
+// A root change whose caller names the selection after it, made with the caret in a cell: undo puts
+// the caret back in the cell, focused; redo puts it where the caller said again. Focus at the named
+// selection is checked in table.e2e.ts (Chromium focuses the root when the caret is written there;
+// jsdom does not).
 const namedFromCell = () => {
   const m = mounted();
   caretAt(m.td(), 1);
   m.handle.dispatchRoot(addRow(T, pid("a", 10), "start"), { select: { lo: 2, hi: 2 } });
   return m;
 };
-const atNamed = (root: HTMLElement): void => {
-  const r = window.getSelection()!.getRangeAt(0);
-  expect([r.startContainer.textContent, r.startOffset]).toEqual(["Outer", 1]);
-  expect(document.activeElement).toBe(root);
-};
 
-test("a root change with a named selection, made from a cell, focuses the editor at that selection", () => {
-  const { root, done } = namedFromCell();
-  atNamed(root);
-  done();
-});
-
-test("undoing it puts the caret back in the cell, focused", () => {
+test("undoing a root change with a named selection, made from a cell, puts the caret back in the cell, focused", () => {
   const { handle, td, done } = namedFromCell();
   handle.undo();
   inCellFocused(td, 1);
   done();
 });
 
-test("redoing it puts the caret at the named selection again, focused", () => {
-  const { root, handle, done } = namedFromCell();
+test("redoing it puts the caret at the named selection again", () => {
+  const { handle, done } = namedFromCell();
   handle.undo();
   handle.redo();
-  atNamed(root);
+  const r = window.getSelection()!.getRangeAt(0);
+  expect([r.startContainer.textContent, r.startOffset]).toEqual(["Outer", 1]);
   done();
 });
 

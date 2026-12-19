@@ -22,6 +22,8 @@ declare global {
     __apply(sameCell: boolean, localFirst: boolean): string;
     // Adds a first row (dispatchRoot), without moving focus.
     __addRow(): void;
+    // The same, naming where the caret goes (a root offset).
+    __addRowSelecting(at: number): void;
   }
 }
 
@@ -270,5 +272,28 @@ test("undo and redo of adding a row, pressed in the cell, put the caret back in 
 
   await page.keyboard.type("Q");
   await expect(cellA).toHaveText("A0Q");
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
+test("a row added with a named selection, from the caret in a cell: undo puts the caret back in the cell, focused; redo pressed there goes to the named selection, where typing lands; 0 escapes", async ({ page }) => {
+  await page.goto("/table.html");
+  const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
+  await expect(cellA).toHaveText("A0");
+  await cellA.click();
+  await page.keyboard.press("End");
+  const rows = page.locator("#table-editor tr");
+  const rowsBefore = await rows.count();
+  expect(await caretOf(page)).toEqual({ key: KEY_A, offset: 2, focused: true, collapsed: true });
+
+  await page.evaluate(() => window.__addRowSelecting(2));
+  await expect(rows).toHaveCount(rowsBefore + 1);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(rows).toHaveCount(rowsBefore);
+  expect(await caretOf(page)).toEqual({ key: KEY_A, offset: 2, focused: true, collapsed: true });
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(rows).toHaveCount(rowsBefore + 1);
+  await page.keyboard.type("Q");
+  await expect.poll(() => page.evaluate(() => window.__editor.getDoc())).toContain("top= OQuter");
+  await expect(cellA).toHaveText("A0");
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
