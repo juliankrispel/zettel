@@ -98,7 +98,7 @@ const writtenDuring = (run: () => void): Node[] => {
 
 const inCellA = { host: slot(A), offset: 2, focus: slot(A) };
 
-test.fails("a figure's width changed outside the table keeps the caret in cell A, through the change, undo and redo", () => {
+test("a figure's width changed outside the table keeps the caret in cell A, through the change, undo and redo", () => {
   const { root, handle, td, setAttr, commits, done } = mounted();
   caretAt(td(A), td(A).querySelector("p")!, 2);
   expect(at(root)).toEqual(inCellA);
@@ -115,7 +115,7 @@ test.fails("a figure's width changed outside the table keeps the caret in cell A
   done();
 });
 
-test.fails("a figure's width changed in cell B keeps the caret in cell A, through the change, undo and redo", () => {
+test("a figure's width changed in cell B keeps the caret in cell A, through the change, undo and redo", () => {
   const { root, handle, td, setAttr, commits, done } = mounted();
   caretAt(td(A), td(A).querySelector("p")!, 2);
   setAttr(F1, 300);
@@ -131,7 +131,7 @@ test.fails("a figure's width changed in cell B keeps the caret in cell A, throug
   done();
 });
 
-test.fails("a figure's width changed in cell B keeps a caret in the root where it was, through the change, undo and redo", () => {
+test("a figure's width changed in cell B keeps a caret in the root where it was, through the change, undo and redo", () => {
   const { root, handle, setAttr, commits, done } = mounted();
   const p = [...root.querySelectorAll(":scope > p")].find((el) => el.textContent?.startsWith("ab"))!;
   caretAt(root, p, 1);
@@ -150,7 +150,7 @@ test.fails("a figure's width changed in cell B keeps a caret in the root where i
   done();
 });
 
-test.fails("a click on a todo's box keeps the caret in cell A, and so does its undo", () => {
+test("a click on a todo's box keeps the caret in cell A, and so does its undo", () => {
   const { root, handle, td, commits, done } = mounted();
   caretAt(td(A), td(A).querySelector("p")!, 2);
   root.querySelector<HTMLInputElement>('input[data-z-task-checkbox="true"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -163,7 +163,7 @@ test.fails("a click on a todo's box keeps the caret in cell A, and so does its u
   done();
 });
 
-test.fails("a change made outside the caret's cell writes no caret outside that cell", () => {
+test("a change made outside the caret's cell writes no caret outside that cell", () => {
   const { td, setAttr, done } = mounted();
   caretAt(td(A), td(A).querySelector("p")!, 2);
   const written = [...writtenDuring(() => setAttr(F0, 300)), ...writtenDuring(() => setAttr(F1, 300))];
@@ -171,7 +171,7 @@ test.fails("a change made outside the caret's cell writes no caret outside that 
   done();
 });
 
-test.fails("undo from another host puts the caret back in the root it was in when the change was made", () => {
+test("undo from another host puts the caret back in the root it was in when the change was made", () => {
   const { root, handle, td, setAttr, done } = mounted();
   const p = [...root.querySelectorAll(":scope > p")].find((el) => el.textContent?.startsWith("ab"))!;
   caretAt(root, p, 1);
@@ -184,7 +184,7 @@ test.fails("undo from another host puts the caret back in the root it was in whe
   done();
 });
 
-test.fails("Mod-z pressed in cell A undoes a change made in cell B and leaves the caret in A", () => {
+test("Mod-z pressed in cell A undoes a change made in cell B and leaves the caret in A", () => {
   const { root, handle, td, setAttr, done } = mounted();
   caretAt(td(A), td(A).querySelector("p")!, 2);
   setAttr(F1, 300);

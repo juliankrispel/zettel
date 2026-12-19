@@ -496,7 +496,8 @@ export const mount = (
   // A view's `ctx.setAttr`: a commit through the binding that owns the element, at the block's or
   // island's path in it (a cell's binding adds its own prefix). A block's attribute is a mark over
   // its marker, the same op `setIslandAttr` writes from an island's id. An element no longer under
-  // this root (rebuilt, or deleted) changes nothing.
+  // this root (rebuilt, or deleted) changes nothing. A caret in another host stays there
+  // (dispatchKeepingCaret).
   const byType = viewsByType(views, (definition, el, id, name, value) => {
     if (definition.kind === "block" && !Object.hasOwn(own(schema.data.blocks, definition.name)?.attrs ?? {}, name)) {
       throw new Error(`setAttr: the schema declares no attribute "${name}" on block "${definition.name}"`);
@@ -506,7 +507,7 @@ export const mount = (
       if (path === undefined) return;
       const cell = path.length === 0 ? undefined : cellBindings.get(pathKey(path));
       const op = setIslandAttr(id, name, value, alloc.alloc(1)[0]!, cell === undefined ? path : []);
-      (cell?.binding ?? rootBinding).dispatch(op);
+      dispatchKeepingCaret(cell?.binding ?? rootBinding, op);
     });
   });
   // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
@@ -3310,30 +3311,33 @@ export const mount = (
     return { binding: rootBinding, prefix: [] };
   };
 
-  // A caret in a cell, held across a change at the root: the cell's path, an anchor snapshot in
-  // the cell's own offsets, and whether the cell had focus (a peer's change must not take it from
-  // elsewhere). Null when the caret is not in a cell.
-  const holdCellCaret = (): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean }; focused: boolean } | null => {
+  // The binding at `prefix`: the root's at [], else a cell's, found again by path (a cell drawn
+  // afresh has a new one); undefined when the cell is gone.
+  const bindingAt = (prefix: Path) => prefix.length === 0 ? rootBinding : cellBindings.get(pathKey(prefix))?.binding;
+  // A caret in a cell (with `orRoot`, in the root too), held across a change made through another
+  // host: its host's path, an anchor snapshot in that host's own offsets, and whether the host had
+  // focus (a peer's change must not take it from elsewhere). Null when the caret is in no such host.
+  const holdCellCaret = (orRoot = false): { prefix: Path; snap: { lo: Anchor; hi: Anchor; backward?: boolean }; focused: boolean } | null => {
     const { binding, prefix } = activeBinding();
-    const snap = prefix.length === 0 ? null : binding.debugSnapshotCaretAsAnchor();
+    const snap = prefix.length === 0 && !orRoot ? null : binding.debugSnapshotCaretAsAnchor();
     return snap === null ? null : { prefix, snap, focused: binding.host.contains(rootEl.ownerDocument.activeElement) };
   };
   // A root change that redraws the table takes every cell out of the document for a moment, kept or
-  // drawn afresh, and the browser drops a caret inside one. Put it back through the cell's binding,
-  // found again by path (a cell drawn afresh has a new one); nothing when the cell is gone.
+  // drawn afresh, and the browser drops a caret inside one. Put it back through its host's binding;
+  // nothing when the cell is gone.
   const restoreCellCaret = (held: ReturnType<typeof holdCellCaret>): void => {
     if (held === null) return;
-    const cell = cellBindings.get(pathKey(held.prefix))?.binding;
-    if (cell !== undefined) restoreCaretIfDisturbed(cell, held.snap, docAtPath(loop.getDoc(), held.prefix), held.focused);
+    const host = bindingAt(held.prefix);
+    if (host !== undefined) restoreCaretIfDisturbed(host, held.snap, docAtPath(loop.getDoc(), held.prefix), held.focused);
   };
-  // The owner of an undo step for a root change made with the caret in a cell: undo and redo put the
-  // caret back through that cell, found again by path (undoing the change redraws it), from the held
-  // anchors, which follow the cell's text through the change and its undo; the step's own offsets,
-  // the root's, are not used. When the cell is gone (its row removed, or the table), the caret goes
-  // just after the table, in the root, clamped to the doc's end (a deleted table's offset is where
-  // it was).
+  // The owner of an undo step for a change made through one host with the caret in another: undo and
+  // redo put the caret back through that host, found again by path (undoing the change redraws a
+  // cell), from the held anchors, which follow its text through the change and its undo; the step's
+  // own offsets, the committing host's, are not used. When the cell is gone (its row removed, or the
+  // table), the caret goes just after the table, in the root, clamped to the doc's end (a deleted
+  // table's offset is where it was).
   const cellOwner = (held: NonNullable<ReturnType<typeof holdCellCaret>>): SelWriter => {
-    const cell = () => cellBindings.get(pathKey(held.prefix))?.binding;
+    const cell = () => bindingAt(held.prefix);
     return {
       get host() { return cell()?.host ?? rootBinding.host; },
       writeSelection: () => {
@@ -3350,6 +3354,17 @@ export const mount = (
         rootBinding.focusSelection({ lo: after, hi: after });
       },
     };
+  };
+  // A change through `target` (the root's binding or a cell's) with the caret in another host: that
+  // host keeps the caret, through the change, its undo and its redo, and `target` writes none.
+  const dispatchKeepingCaret = (target: ReturnType<typeof createBinding>, op: Op | readonly Op[], opts?: { select?: Sel }): void => {
+    const held = opts?.select === undefined ? holdCellCaret(true) : null;
+    if (held === null || bindingAt(held.prefix) === target) return target.dispatch(op, opts);
+    const owner = cellOwner(held);
+    target.dispatch(op, { caretIn: owner });
+    // The cell gone with the change (its row removed): where its undo step's redo puts the caret.
+    if (bindingAt(held.prefix) !== undefined) restoreCellCaret(held);
+    else owner.writeSelection({ lo: 0, hi: 0 });
   };
 
   // THE REPAIR, installed here and not a line later: this is the last point before the observer
@@ -3430,15 +3445,7 @@ export const mount = (
     state: () => activeBinding().binding.state(),
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
-    dispatchRoot: (op, opts) => loop.runExclusive(() => {
-      const held = opts?.select === undefined ? holdCellCaret() : null;
-      if (held === null) return rootBinding.dispatch(op, opts);
-      const owner = cellOwner(held);
-      rootBinding.dispatch(op, { caretIn: owner });
-      // The cell gone with the change (its row removed): where its undo step's redo puts the caret.
-      if (cellBindings.has(pathKey(held.prefix))) restoreCellCaret(held);
-      else owner.writeSelection({ lo: 0, hi: 0 });
-    }),
+    dispatchRoot: (op, opts) => loop.runExclusive(() => dispatchKeepingCaret(rootBinding, op, opts)),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     // The caret snapshot/restore here uses the SAME primitives `applyExternal` does

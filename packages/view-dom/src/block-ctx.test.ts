@@ -340,15 +340,17 @@ test("checking a task keeps the caret where it was in another item, through undo
   expect(handle.selectionOffsets()).toEqual(before);
 });
 
-test("checking a task in a table cell, caret in a root paragraph: the caret moves into the cell, as it did before views", () => {
+test("checking a task in a table cell, caret in a root paragraph: the caret stays in the paragraph", () => {
   const T = pid("tbl", 0), R = pid("row", 0), K0 = pid("col", 0), L = pid("l", 0), I = pid("i", 0);
   let cell = doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "todo"));
   cell = applyOp(cell, addMark(cell, 1, 2, "checked", pid("m", 0), false));
   const d = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "abc"), tableIsland(T, [R], [K0], { [cellKey(R, K0)]: cell }));
   handle = mount(root, d, { schema: testSchema, views: [...kit.views, table] });
   caretAt(root.querySelector("p")!.firstChild!, 2);
+  const before = handle.selectionOffsets();
   click(root.querySelector("table input[data-z-task-checkbox]")!);
-  expect(root.querySelector("table")!.contains(window.getSelection()!.anchorNode)).toBe(true);
+  expect(root.querySelector("table")!.contains(window.getSelection()!.anchorNode)).toBe(false);
+  expect(handle.selectionOffsets()).toEqual(before);
 });
 
 const cmdZ = (target: EventTarget): KeyboardEvent => {
