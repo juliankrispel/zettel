@@ -4,7 +4,8 @@ import { text, marker, island } from "./fixtures.js";
 import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
 import { EMPTY_ATTRS } from "./attrs.js";
-import type { Run } from "./runs.js";
+import { runLength, type Run } from "./runs.js";
+import type { PositionId } from "./ids.js";
 
 test("arrayStore reports live/full length and iterates runs", () => {
   const s = arrayStore([text(pid("a", 0), "ab"), marker(pid("a", 2), "paragraph")]);
@@ -185,25 +186,43 @@ test("many id lookups on one array store read each run a bounded number of times
   expect(reads()).toBeLessThanOrEqual(3 * runs.length);
 });
 
-test("offsetOf and isDeleted on an array store agree with the sumtree for every id, deleted runs, atoms, absent ids and a peer's runs out of counter order included", () => {
-  const runs: Run[] = [
-    marker(pid("m", 0), "paragraph"),
-    text(pid("a", 20), "xy"),
-    marker(pid("m", 2), "paragraph"),
-    text(pid("a", 0), "abc"),
-    { ...text(pid("b", 0), "de"), deleted: true },
-    island(pid("i", 0), "fig"),
-    { ...marker(pid("m", 1), "paragraph"), deleted: true },
-    text(pid("a", 10), "fg"),
-    text(pid("b", 5), "h"),
-  ];
-  const arr = arrayStore(runs);
-  const sum = sumTree(runs);
-  const ids = [pid("m", 0), pid("a", 0), pid("a", 2), pid("b", 0), pid("b", 1), pid("i", 0), pid("m", 1),
-    pid("a", 10), pid("a", 11), pid("b", 5), pid("a", 3), pid("a", 12), pid("b", 2), pid("z", 0),
-    pid("a", 20), pid("a", 21), pid("m", 2)];
-  for (const id of ids) {
-    expect(arr.offsetOf(id), `${id.peer}:${id.counter}`).toBe(sum.offsetOf(id));
-    expect(arr.isDeleted(id), `${id.peer}:${id.counter}`).toBe(sum.isDeleted(id));
+// The plain scans the id lookup replaced, kept as the reference it is checked against.
+const covers = (r: Run, id: PositionId): boolean => r.kind === "text"
+  ? r.startId.peer === id.peer && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length
+  : r.id.peer === id.peer && r.id.counter === id.counter;
+const scanOffsetOf = (runs: readonly Run[], id: PositionId): number | null => {
+  let acc = 0;
+  for (const r of runs) {
+    if (covers(r, id)) return r.deleted ? acc : r.kind === "text" ? acc + id.counter - r.startId.counter : acc;
+    if (!r.deleted) acc += runLength(r);
+  }
+  return null;
+};
+const scanIsDeleted = (runs: readonly Run[], id: PositionId): boolean => runs.find((r) => covers(r, id))?.deleted === true;
+
+test("offsetOf and isDeleted on an array store agree with a plain scan, over generated stores: peers out of counter order, deleted runs, atoms, empty text runs inside and at the start of other runs", () => {
+  let seed = 7;
+  const rand = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let round = 0; round < 300; round++) {
+    const next: Record<string, number> = { a: 0, b: 0, c: 0 };
+    const runs: Run[] = [];
+    for (let i = 0, n = 1 + rand(12); i < n; i++) {
+      const peer = "abc"[rand(3)]!;
+      const counter = next[peer]!;
+      const kind = rand(5);
+      const run: Run = kind === 0 ? marker(pid(peer, counter), "paragraph")
+        : kind === 1 ? island(pid(peer, counter), "fig")
+        : kind === 2 ? text(pid(peer, rand(counter + 1)), "") // empty: may start inside or at another run
+        : text(pid(peer, counter), "x".repeat(1 + rand(4)));
+      if (kind !== 2) next[peer] = counter + runLength(run);
+      runs.splice(rand(runs.length + 1), 0, rand(4) === 0 ? { ...run, deleted: true } : run);
+    }
+    const s = arrayStore(runs);
+    for (const peer of "abcz")
+      for (let counter = 0; counter <= (next[peer] ?? 0) + 1; counter++) {
+        const id = pid(peer, counter);
+        expect(s.offsetOf(id), `round ${round} ${peer}:${counter}`).toBe(scanOffsetOf(runs, id));
+        expect(s.isDeleted(id), `round ${round} ${peer}:${counter}`).toBe(scanIsDeleted(runs, id));
+      }
   }
 });

@@ -66,10 +66,12 @@ const spansOf = (runs: readonly Run[]): ReadonlyMap<string, readonly Span[]> => 
   const byPeer = new Map<string, Span[]>();
   let at = 0;
   for (const run of runs) {
+    const len = runLength(run);
+    if (len === 0) continue; // an empty text run holds no id, and would hide one sharing its start
     const { peer, counter } = atomOrTextIdAt(run, 0);
     const own = byPeer.get(peer) ?? [];
     byPeer.set(peer, own);
-    own.push({ lo: counter, len: run.kind === "text" ? run.text.length : 1, at, run });
+    own.push({ lo: counter, len, at, run });
     at += runLiveLength(run);
   }
   for (const own of byPeer.values()) own.sort((p, q) => p.lo - q.lo);
