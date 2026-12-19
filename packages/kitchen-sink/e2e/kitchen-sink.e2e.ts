@@ -65,7 +65,7 @@ test("checking a todo with the caret in a table cell leaves the caret there: typ
   const cell = a.locator("td", { hasText: "A table" });
   const box = () => a.locator("li input[type=checkbox]").first();
   await cell.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
   const was = await box().isChecked();
   await box().click();
   await expect(box()).toBeChecked({ checked: !was });
