@@ -324,20 +324,20 @@ const atNamed = (root: HTMLElement): void => {
   expect(document.activeElement).toBe(root);
 };
 
-test.fails("a root change with a named selection, made from a cell, focuses the editor at that selection", () => {
+test("a root change with a named selection, made from a cell, focuses the editor at that selection", () => {
   const { root, done } = namedFromCell();
   atNamed(root);
   done();
 });
 
-test.fails("undoing it puts the caret back in the cell, focused", () => {
+test("undoing it puts the caret back in the cell, focused", () => {
   const { handle, td, done } = namedFromCell();
   handle.undo();
   inCellFocused(td, 1);
   done();
 });
 
-test.fails("redoing it puts the caret at the named selection again, focused", () => {
+test("redoing it puts the caret at the named selection again, focused", () => {
   const { root, handle, done } = namedFromCell();
   handle.undo();
   handle.redo();

@@ -53,12 +53,15 @@ interface SelWriter {
 // The view's own mirror of one History undo UNIT (history.ts's topUnitToUndo): a
 // coalesced burst of edits shares one `group` and hence one entry here,
 // carrying exactly the selection data the engine must never see. `owner` tags
-// which binding's offset space `selBefore`/`selAfter` live in (see SelWriter).
+// which binding's offset space `selBefore`/`selAfter` live in (see SelWriter); `ownerBefore`
+// differs only when the change moved the caret to another host (a named selection made from a
+// cell), and restores `selBefore`.
 interface UndoUnit {
   group: string;
   selBefore: Sel;
   selAfter: Sel;
   owner: SelWriter;
+  ownerBefore: SelWriter;
 }
 
 // `CommitOrigin` -- who "caused" a committed transaction -- now lives in txn-loop.ts
@@ -1420,8 +1423,8 @@ export const mount = (
     // Push an undo unit tagged with this binding as owner, evicting the oldest
     // to stay bounded with History (history.ts's tail-only evict). Every push
     // site funnels through here so no unit can ever be pushed untagged.
-    const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }, owner: SelWriter | undefined = selfWriter): void => {
-      undoStack.push({ ...u, owner });
+    const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }, owner: SelWriter | undefined = selfWriter, ownerBefore: SelWriter = owner): void => {
+      undoStack.push({ ...u, owner, ownerBefore });
       if (undoStack.length > loop.getHistory().maxDepth) undoStack.shift();
     };
 
@@ -1436,8 +1439,10 @@ export const mount = (
     // double-unwind (see urPaired). For a single-binding (flat) doc
     // owner.host === hostEl always, so no focus() fires and owner.writeSelection
     // IS this binding's writeSelection -- byte-identical to the pre-fix call.
-    const restoreSel = (owner: SelWriter, sel: Sel): void => {
-      if (owner.host !== hostEl && typeof owner.host.focus === "function") owner.host.focus();
+    // `focusAway`: focus was in another binding's host (a cell) before the change, which may have
+    // redrawn it away; with this binding owning the unit, focus it too.
+    const restoreSel = (owner: SelWriter, sel: Sel, focusAway: boolean): void => {
+      if ((owner.host !== hostEl || focusAway) && typeof owner.host.focus === "function") owner.host.focus();
       owner.writeSelection(sel);
     };
 
@@ -1526,13 +1531,15 @@ export const mount = (
       if (pendingMarks !== null) clearPending();
       const stackOf = (k: "undo" | "redo"): UndoUnit[] => (k === "undo" ? undoStack : redoStack);
       const snap = ctx.groups && stackOf(kind).length === 0 ? snapshotCaretAsAnchor() : null;
+      const focusAway = isForeign(hostEl.ownerDocument.activeElement);
       if (!ctx.applyHistory(kind)) return; // nothing to undo or redo -- exact no-op
       syncDom();
       const entry = stackOf(kind).pop();
       resetBurst();
       if (entry) {
         stackOf(kind === "undo" ? "redo" : "undo").push(entry);
-        restoreSel(entry.owner, kind === "undo" ? entry.selBefore : entry.selAfter);
+        if (kind === "undo") restoreSel(entry.ownerBefore, entry.selBefore, focusAway);
+        else restoreSel(entry.owner, entry.selAfter, focusAway);
       } else if (snap) restoreCaretFromAnchor(snap, ctx.getDoc());
     };
 
@@ -1915,7 +1922,9 @@ export const mount = (
     // unit -- mirrors insertText's `str.length === 0` early return.
     // `caretIn`: the caret is in another host (a table cell, or the root), which owns it.
     // This binding writes no caret of its own, and the undo step is that host's to restore.
-    const dispatch = (op: Op | readonly Op[], opts?: { select?: Sel; caretIn?: SelWriter }): void => {
+    // `caretFrom`: the caret was in another host and `select` moves it here: this host is focused,
+    // and undo puts the caret back through `caretFrom`.
+    const dispatch = (op: Op | readonly Op[], opts?: { select?: Sel; caretIn?: SelWriter; caretFrom?: SelWriter }): void => {
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
       if (ops.length === 0) return;
       const doc = ctx.getDoc();
@@ -1940,8 +1949,9 @@ export const mount = (
       // structural op knows where the caret belongs; nothing in here can.
       // Direction's headline site: `clampSel` spreads its source, so `backward` rides along.
       const selAfter = clampSel(opts?.select ?? before);
+      if (opts?.caretFrom !== undefined) hostEl.focus({ preventScroll: true });
       if (opts?.caretIn === undefined) writeSelection(selAfter);
-      pushUndo({ group, selBefore: before, selAfter }, opts?.caretIn);
+      pushUndo({ group, selBefore: before, selAfter }, opts?.caretIn, opts?.caretFrom);
       redoStack = [];
       resetBurst();
     };
@@ -3356,12 +3366,15 @@ export const mount = (
     };
   };
   // A change through `target` (the root's binding or a cell's) with the caret in another host: that
-  // host keeps the caret, through the change, its undo and its redo, and `target` writes none.
+  // host keeps the caret, through the change, its undo and its redo, and `target` writes none;
+  // with a named selection, only undo returns the caret to that host.
   const dispatchKeepingCaret = (target: ReturnType<typeof createBinding>, op: Op | readonly Op[], opts?: { select?: Sel }): void => {
-    const held = opts?.select === undefined ? holdCellCaret(true) : null;
+    const held = holdCellCaret(true);
     if (held === null || bindingAt(held.prefix) === target) return target.dispatch(op, opts);
     const focused = rootEl.ownerDocument.activeElement;
     const owner = cellOwner(held);
+    // The caller names where the caret goes: there, focused; undo puts it back in its host.
+    if (opts?.select !== undefined) return target.dispatch(op, { select: opts.select, caretFrom: owner });
     target.dispatch(op, { caretIn: owner });
     const host = bindingAt(held.prefix);
     // The cell gone with the change (its row removed): where its undo step's redo puts the caret.
