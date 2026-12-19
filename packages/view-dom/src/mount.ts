@@ -2053,20 +2053,22 @@ export const mount = (
     // -- measured on a copy made inside this editor: paste types=[text/plain,
     // text/html], beforeinput types=[text/plain]. Reading beforeinput alone turned every
     // in-editor copy into a plain-text paste there: formatting, nesting and todo state lost.
-    // WebKit carries both on beforeinput. The `paste` event always fires first, so its HTML
-    // is held for exactly the beforeinput it announces and dropped on the next task.
-    let pendingPasteHtml: string | undefined;
+    // WebKit carries both on beforeinput. And with an island selected, Chromium's beforeinput
+    // carries no clipboard at all (measured on the kitchen sink: a plain-text paste over a
+    // selected figure was refused). The `paste` event always fires first, so its text and HTML
+    // are held for exactly the beforeinput it announces and dropped on the next task.
+    let pendingPaste: { readonly text: string; readonly html: string } | undefined;
     // Set by a plain (unshifted, uncomposed) Enter keydown, for the beforeinput it produces.
     let plainEnterPending = false;
     const onPasteEvent = (e: ClipboardEvent): void => {
-      const html = e.clipboardData?.getData("text/html");
-      pendingPasteHtml = html || undefined;
-      if (pendingPasteHtml !== undefined) setTimeout(() => { pendingPasteHtml = undefined; }, 0);
+      const text = e.clipboardData?.getData("text/plain") ?? "", html = e.clipboardData?.getData("text/html") ?? "";
+      pendingPaste = text || html ? { text, html } : undefined;
+      if (pendingPaste !== undefined) setTimeout(() => { pendingPaste = undefined; }, 0);
     };
-    const takePasteHtml = (): string | undefined => {
-      const html = pendingPasteHtml;
-      pendingPasteHtml = undefined;
-      return html;
+    const takePaste = (): { readonly text: string; readonly html: string } | undefined => {
+      const held = pendingPaste;
+      pendingPaste = undefined;
+      return held;
     };
     // Whether the live caret is in a block that holds no line break: resolved as
     // `flushComposition` resolves it, from the DOM node, never from an offset, which a composition
@@ -2269,12 +2271,11 @@ export const mount = (
       // which is exactly where we are -- and the optional chaining is not
       // defensive dressing: jsdom's InputEvent has no such field at all, and a
       // clipboard carrying no requested flavour yields "".
-      const payload = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation"
-        ? e.dataTransfer?.getData("text/plain") ?? null
-        : e.data;
-      const htmlPayload = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation"
-        ? (e.dataTransfer?.getData("text/html") || takePasteHtml()) ?? undefined
-        : undefined;
+      // What the beforeinput lacks, the paste event before it held (see `pendingPaste`).
+      const pasteEvent = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation";
+      const held = pasteEvent ? takePaste() : undefined;
+      const payload = pasteEvent ? (e.dataTransfer?.getData("text/plain") || held?.text) ?? null : e.data;
+      const htmlPayload = pasteEvent ? e.dataTransfer?.getData("text/html") || held?.html || undefined : undefined;
 
       // Whether the caret's block holds line breaks — what Enter means depends on it (a fence
       // takes a line where a paragraph takes a split). `blockInfo` reads the marker the caret

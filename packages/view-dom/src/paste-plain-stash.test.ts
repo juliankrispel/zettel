@@ -44,11 +44,11 @@ const paste = async (lo: number, hi: number, onPaste: string, onInput: string | 
   return { after, caret, undone };
 };
 
-test.fails("plain text pasted over a selected figure, the beforeinput carrying no clipboard, replaces the figure", async () => {
+test("plain text pasted over a selected figure, the beforeinput carrying no clipboard, replaces the figure", async () => {
   expect(await paste(8, 9, "P", null)).toEqual({ after: "Before | P | The end.", caret: { from: 9, to: 9 }, undone: true });
 });
 
-test.fails("plain text pasted at a caret, the beforeinput carrying no clipboard, lands there", async () => {
+test("plain text pasted at a caret, the beforeinput carrying no clipboard, lands there", async () => {
   expect(await paste(7, 7, "P", null)).toEqual({ after: "BeforeP | {F} | The end.", caret: { from: 8, to: 8 }, undone: true });
 });
 
