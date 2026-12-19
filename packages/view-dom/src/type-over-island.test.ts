@@ -62,31 +62,31 @@ const chromium = (root: HTMLElement, own: Range): Range => {
   return { startContainer: first, startOffset: first.childNodes.length, endContainer: last, endOffset: 0, collapsed: false };
 };
 
-test.fails("typing over a selected figure after a table's line replaces the figure only", () => {
+test("typing over a selected figure after a table's line replaces the figure only", () => {
   const got = edit(tableThenFigure(), 3, 4, "insertText", "X", chromium);
   expect(got).toEqual(edit(tableThenFigure(), 3, 4, "insertText", "X"));
   expect(got.after).toBe("{T} | X | The end.");
 });
 
-test.fails("typing over a selected figure after a line of text replaces the figure only", () => {
+test("typing over a selected figure after a line of text replaces the figure only", () => {
   const got = edit(textThenFigure(), 8, 9, "insertText", "X", chromium);
   expect(got).toEqual(edit(textThenFigure(), 8, 9, "insertText", "X"));
   expect(got.after).toBe("Before | X | The end.");
 });
 
-test.fails("Backspace on a selected figure deletes the figure only", () => {
+test("Backspace on a selected figure deletes the figure only", () => {
   const got = edit(textThenFigure(), 8, 9, "deleteContentBackward", null, chromium);
   expect(got).toEqual(edit(textThenFigure(), 8, 9, "deleteContentBackward", null));
   expect(got.after).toBe("Before |  | The end.");
 });
 
-test.fails("pasting over a selected figure replaces the figure only", () => {
+test("pasting over a selected figure replaces the figure only", () => {
   const got = edit(textThenFigure(), 8, 9, "insertFromPaste", null, chromium);
   expect(got).toEqual(edit(textThenFigure(), 8, 9, "insertFromPaste", null));
   expect(got.after).toBe("Before | P | The end.");
 });
 
-test.fails("typing over two islands selected together keeps the lines either side", () => {
+test("typing over two islands selected together keeps the lines either side", () => {
   const got = edit(twoIslands(), 8, 11, "insertText", "X", chromium);
   expect(got).toEqual(edit(twoIslands(), 8, 11, "insertText", "X"));
   expect(got.after).toBe("Before | X | The end.");
@@ -96,4 +96,6 @@ test("a target range wider than the selection by text, not line breaks, is used 
   // "Before": the selection is "for"; the range takes the "e" after it too, as a smart delete may.
   const got = edit(textThenFigure(), 3, 6, "deleteContentBackward", null, (_root, own) => ({ ...own, endOffset: own.endOffset + 1 }));
   expect(got.after).toBe("Be | {F} | The end.");
+  // The "e" before it, the other side.
+  expect(edit(textThenFigure(), 3, 6, "deleteContentBackward", null, (_root, own) => ({ ...own, startOffset: own.startOffset - 1 })).after).toBe("Be | {F} | The end.");
 });
