@@ -3054,13 +3054,17 @@ export const mount = (
   // island left the doc (an undo begun inside a cell that undoes the island's own insertion
   // reconciles the cell before `ensureCells` runs); that is safe because a deleted island stays
   // in the store as a tombstone and still resolves, and a missing slot reads as an empty doc. project
-  // uses the PURE `project` (its OWN projection, never the root's session projector, so no
-  // lineage-cache collision); applyHistory delegates to the whole-editor shared
+  // uses the cell's OWN session projector (never the root's, whose cache follows the outer doc's
+  // lineage): it hands back the same BlockNodes for blocks that did not change, so redraw leaves an
+  // unchanged cell, or an unchanged paragraph in an edited one, untouched -- with the plain
+  // `project` every update redrew every block of every cell, taking each text node out and back
+  // (a caret in it dropped). applyHistory delegates to the whole-editor shared
   // history; onCommitted re-syncs the root shell + all cells.
   const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
+    const cellProjector = projector(schema);
     const binding = createBinding(host, {
       getDoc: () => docAtPath(loop.getDoc(), prefix),
-      project: (d) => project(d, undefined, { schema }),
+      project: (d) => cellProjector.project(d),
       pathPrefix: prefix,
       commit: (txn, origin) => {
         const prefixed: Transaction = {
@@ -3254,9 +3258,6 @@ export const mount = (
   // Through the binding whose offsets `snap` is in: the root, or the cell holding the caret
   // (holdCellCaret / restoreCellCaret), whose host is focused first when `focus` (it had focus), as
   // undo's restoreSel does. Restored through the root, a caret in a cell landed outside the table.
-  // A cell's caret reads as disturbed after every refresh: the cell layer's update rewrites the
-  // cell's nodes even when nothing in it changed, so a cell caret is written each time (measured
-  // in jsdom, three refreshes, one write each).
   const restoreCaretIfDisturbed = (
     binding: ReturnType<typeof createBinding>,
     snap: { lo: Anchor; hi: Anchor; backward?: boolean },

@@ -100,13 +100,14 @@ test("a peer adding a row keeps the caret in the cell, at the same place, and wr
   done();
 });
 
-test("a refresh keeps the caret in the cell, and writes no caret outside it", () => {
+// A refresh leaves the cell's DOM alone (cell-projector.test.ts), so the caret is never disturbed
+// and nothing needs writing.
+test("a refresh keeps the caret in the cell, and writes no caret", () => {
   const { handle, td, done } = mounted();
   caretAt(td(), 1);
   const written = writtenDuring(() => handle.refresh());
   expect(caret()).toEqual({ slot: slotA, offset: 1 });
-  expect(written.length).toBeGreaterThan(0);
-  expect(written.filter((n) => !td().contains(n))).toEqual([]);
+  expect(written).toEqual([]);
   done();
 });
 
