@@ -308,3 +308,61 @@ test("deleting the table with the caret in it, then undo and redo, does not thro
   afterTable(root);
   done();
 });
+
+// A root change whose caller names the selection after it, made with the caret in a cell: the caret
+// goes where the caller said, with the editor focused; undo puts it back in the cell, focused; redo
+// puts it where the caller said again, focused.
+const namedFromCell = () => {
+  const m = mounted();
+  caretAt(m.td(), 1);
+  m.handle.dispatchRoot(addRow(T, pid("a", 10), "start"), { select: { lo: 2, hi: 2 } });
+  return m;
+};
+const atNamed = (root: HTMLElement): void => {
+  const r = window.getSelection()!.getRangeAt(0);
+  expect([r.startContainer.textContent, r.startOffset]).toEqual(["Outer", 1]);
+  expect(document.activeElement).toBe(root);
+};
+
+test.fails("a root change with a named selection, made from a cell, focuses the editor at that selection", () => {
+  const { root, done } = namedFromCell();
+  atNamed(root);
+  done();
+});
+
+test.fails("undoing it puts the caret back in the cell, focused", () => {
+  const { handle, td, done } = namedFromCell();
+  handle.undo();
+  inCellFocused(td, 1);
+  done();
+});
+
+test.fails("redoing it puts the caret at the named selection again, focused", () => {
+  const { root, handle, done } = namedFromCell();
+  handle.undo();
+  handle.redo();
+  atNamed(root);
+  done();
+});
+
+// Direction rides the held anchors: a selection made right to left in a cell stays right to left.
+test("a backward selection in a cell stays backward, in place, through a root change, its undo and its redo", () => {
+  const { handle, td, done } = mounted();
+  const t = td().querySelector("p")!.firstChild!;
+  td().focus();
+  window.getSelection()!.setBaseAndExtent(t, 3, t, 1);
+  document.dispatchEvent(new Event("selectionchange"));
+  const backward = (): void => {
+    const s = window.getSelection()!;
+    expect([s.anchorNode?.parentElement?.closest("[data-z-slot]")?.getAttribute("data-z-slot"), s.anchorOffset, s.focusOffset]).toEqual([slotA, 3, 1]);
+    expect(s.focusNode).toBe(s.anchorNode);
+    expect(document.activeElement).toBe(td());
+  };
+  handle.dispatchRoot(addRow(T, pid("a", 10), "start"));
+  backward();
+  handle.undo();
+  backward();
+  handle.redo();
+  backward();
+  done();
+});
