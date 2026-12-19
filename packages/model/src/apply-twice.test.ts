@@ -126,29 +126,12 @@ test("partial overlap: an insert some of whose ids the doc holds is refused whol
   expect(serialize(after)).not.toContain("abcde");
 });
 
-// A doc of 2,000 one-character runs on the array store (as an island slot is), where each
-// `offsetOf` is a scan of every run: a check that asked it once per pasted position cost ~40 ms
-// for a 2,000-character paste.
+// A doc of 2,000 one-character runs on the array store (as an island slot is). How often its runs
+// are read is gated in array-store.test.ts.
 const manyRuns = (): Doc => {
   const runs = [marker(pid("m", 0), "paragraph"), ...Array.from({ length: 1999 }, (_, i) => text(pid(i % 2 === 0 ? "p" : "q", 10 + i), "a"))];
   return doc(...runs);
 };
-const counting = (d: Doc): { doc: Doc; calls: () => number } => {
-  let n = 0;
-  const store = Object.create(d.store, { offsetOf: { value: (id: Parameters<Doc["store"]["offsetOf"]>[0]) => (n++, d.store.offsetOf(id)) } }) as Doc["store"];
-  return { doc: { ...d, store }, calls: () => n };
-};
-
-test("a large paste asks the store where its ids are a bounded number of times, not once per position", () => {
-  const d = manyRuns();
-  const paste = t(spliceAt(d, 1000, 0, [text(pid("z", 1), "x".repeat(2000))]));
-  const c = counting(d);
-  const skips: Skip[] = [];
-  const after = apply(c.doc, paste, (s) => skips.push(s));
-  expect(skips).toEqual([]);
-  expect(serialize(after)).toContain("x".repeat(2000));
-  expect(c.calls()).toBeLessThan(10);
-});
 
 test("a large paste, re-sent or partly held, is still refused whole", () => {
   const d = manyRuns();
@@ -166,17 +149,6 @@ test("a large paste, re-sent or partly held, is still refused whole", () => {
   expect(serialize(after)).toBe(serialize(holding));
 });
 
-test("a mid-size paste into a big sumtree doc asks per position and never walks the store's runs", () => {
-  const big: Doc = { store: sumTree([marker(pid("m", 0), "paragraph"), ...Array.from({ length: 19999 }, (_, i) => text(pid(i % 2 === 0 ? "p" : "q", 10 + i), "a"))]), markOps: [] };
-  let walks = 0;
-  const store = Object.create(big.store, { runs: { value: () => { walks++; return big.store.runs(); } } }) as Doc["store"];
-  const paste = t(spliceAt(big, 1000, 0, [text(pid("z", 1), "x".repeat(500))]));
-  const skips: Skip[] = [];
-  const after = apply({ ...big, store }, paste, (s) => skips.push(s));
-  expect(skips).toEqual([]);
-  expect(materialize(after)).toContain("x".repeat(500));
-  expect(walks).toBe(0);
-});
 
 test("on the sumtree store too, a large paste re-sent is refused, and so is one re-sent after it was deleted", () => {
   const d: Doc = { store: sumTree([marker(pid("m", 0), "paragraph"), text(pid("p", 1), "ab")]), markOps: [] };

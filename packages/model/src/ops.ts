@@ -91,39 +91,14 @@ const placeSplice = (doc: Doc, op: Splice, onSkip?: SkipSink): Splice | undefine
 
 // A position of `content` the store has ever held (a tombstone counts), if any. Every position
 // counts, not only the first, so an insert only some of whose ids the doc holds is found too.
-// Two ways to ask: per position (`offsetOf`, an index lookup on either store; the array store
-// builds its lookup with one scan on first ask), or one walk of the store's runs against the
-// insert's id ranges. The walk is taken only when the insert is a large share of the store, so its
-// cost stays within a constant of the insert's size and never grows with a big document.
-const WALK_SHARE = 8;
+// Asked per position: `offsetOf` is an index lookup on either store (the array store builds its
+// lookup with one scan on first ask).
 const heldId = (store: RunStore, content: readonly Run[]): PositionId | undefined => {
-  const ranges = new Map<string, [number, number][]>(); // peer -> the insert's counter ranges
-  let positions = 0;
-  for (const r of content) {
-    const n = runLength(r);
-    if (n === 0) continue;
-    const id = idOfPositionInRun(r, 0);
-    const own = ranges.get(id.peer) ?? [];
-    const last = own[own.length - 1];
-    if (last !== undefined && last[1] + 1 === id.counter) last[1] += n; // runs split only by attrs
-    else ranges.set(id.peer, [...own, [id.counter, id.counter + n - 1]]);
-    positions += n;
-  }
-  if (positions * WALK_SHARE <= store.fullLength()) {
-    for (const r of content)
-      for (let i = 0; i < runLength(r); i++) {
-        const id = idOfPositionInRun(r, i);
-        if (store.offsetOf(id) !== null) return id;
-      }
-    return undefined;
-  }
-  for (const r of store.runs()) {
-    const n = runLength(r);
-    if (n === 0) continue;
-    const { peer, counter } = idOfPositionInRun(r, 0);
-    for (const [lo, hi] of ranges.get(peer) ?? [])
-      if (lo <= counter + n - 1 && counter <= hi) return { peer, counter: Math.max(lo, counter) };
-  }
+  for (const r of content)
+    for (let i = 0; i < runLength(r); i++) {
+      const id = idOfPositionInRun(r, i);
+      if (store.offsetOf(id) !== null) return id;
+    }
   return undefined;
 };
 
