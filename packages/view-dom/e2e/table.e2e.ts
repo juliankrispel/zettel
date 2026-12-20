@@ -5,9 +5,9 @@ import { end, home } from "./harness.js";
 // /table.html demo (a 2x2 table of distinct-author cells above/below one outer
 // text block — see ../demo/table.ts), and proves three things the jsdom unit
 // tests cannot on their own: (pin 4) the undo seam unwinds edits across cell
-// and outer hosts with the caret restored into the OWNING host; (pin 2) a
-// mouse drag from the outer text into a cell does NOT produce a selection
-// spanning both hosts — captured, not interpreted; (pin 6) two peers editing
+// and outer hosts with the caret restored into the OWNING host; (pin 2) the
+// selection a mouse drag from the outer text into a cell makes in each engine,
+// and that typing over it keeps the table; (pin 6) two peers editing
 // converge order-independently through the real bundled @zettel/model.
 
 declare global {
@@ -108,7 +108,7 @@ test("undo seam (pin 4): edits in cell A / outer / cell B unwind in reverse with
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
-test("cross-boundary selection (pin 2): a mouse drag from the outer text into a cell — the observed shape in each engine is recorded and asserted", async ({ page, browserName }) => {
+test("cross-boundary selection (pin 2): a mouse drag from the outer text into a cell — the observed shape in each engine is recorded and asserted, and typing over it keeps the table", async ({ page, browserName }) => {
   await page.goto("/table.html");
   const editor = page.locator("#table-editor");
   const outer = editor.locator("> p").first();
@@ -162,6 +162,13 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
   expect(shape.anchorHost).toBe("outer");
   expect(shape.focusHost).toBe(intoCell ? `cell:${KEY_A}` : "outer");
   expect(shape.spansHosts).toBe(intoCell);
+
+  // Typing over it replaces the outer text it holds and stops at the table (Julian 2026-12-20,
+  // 'Stop typing at the table'): Firefox and WebKit had deleted the table and all after "O".
+  await page.keyboard.type("Z");
+  await expect(outer).toHaveText(/^OZ/);
+  await expect(cellA).toHaveText("A0");
+  await expect(page.locator(`[data-z-slot="${KEY_B}"]`)).toHaveText("B0");
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });

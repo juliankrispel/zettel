@@ -169,14 +169,25 @@ const across = (a: (root: HTMLElement) => [Node, number], b: (root: HTMLElement)
 const intoCell = across((root) => [textOf(root, 0), 1], (root) => [cellText(root), 2]);
 const outOfCell = across((root) => [cellText(root), 2], (root) => [textOf(root, 2), 3]);
 
-test.fails("typing over a selection from text into a cell replaces the text and stops at the table", () => {
+test("typing over a selection from text into a cell replaces the text and stops at the table", () => {
   expect(edit(textThenTable(), 2, 7, "insertText", "X", intoCell)).toMatchObject({ after: "BX | {T} | The end.", undone: true, redone: true });
 });
 
-test.fails("Backspace over a selection from text into a cell deletes the text and stops at the table", () => {
+test("Backspace over a selection from text into a cell deletes the text and stops at the table", () => {
   expect(edit(textThenTable(), 2, 7, "deleteContentBackward", null, intoCell)).toMatchObject({ after: "B | {T} | The end.", undone: true, redone: true });
 });
 
-test.fails("typing over a selection from a cell into the text after the table starts after the table", () => {
+test("typing over a selection from a cell into the text after the table starts after the table", () => {
   expect(edit(textThenTable(), 10, 13, "insertText", "X", outOfCell)).toMatchObject({ after: "Before | {T} | X end.", undone: true, redone: true });
+});
+
+test("typing over a selection from one cell into another changes nothing", () => {
+  const c1 = pid("c", 1);
+  const twoCells = tableIsland(pid("t", 0), [r], [c, c1], {
+    [cellKey(r, c)]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "left")),
+    [cellKey(r, c1)]: doc(marker(pid("m", 1), "paragraph"), text(pid("x", 1), "right")),
+  });
+  const cells = (root: HTMLElement): Node[] => [...root.querySelectorAll("[data-z-slot] p")].map((p) => p.firstChild!);
+  const start = doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pt", 0), "paragraph"), twoCells, ...end());
+  expect(edit(start, 2, 7, "insertText", "X", across((root) => [cells(root)[0]!, 2], (root) => [cells(root)[1]!, 2])).after).toBe("Before | {T} | The end.");
 });

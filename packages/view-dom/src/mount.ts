@@ -982,14 +982,15 @@ export const mount = (
       return s.anchorNode !== r.startContainer || s.anchorOffset !== r.startOffset;
     };
 
-    // The live selection's anchor node, or null when there's no selection. The
-    // node a routing decision (below) is made against -- NOT the event target,
+    // The node holding both ends of the live selection, or null when there's no selection: a
+    // selection from a cell out into the text is the outer binding's (Julian 2026-12-20, 'Stop
+    // typing at the table'). The node a routing decision (below) is made against -- NOT the event target,
     // which in a real browser is the ce=true editing host but in jsdom tests is
     // wherever `dispatchEvent` was called, so the selection is the reliable
     // "where is this edit happening" signal both share.
-    const selAnchor = (): Node | null => {
+    const selContainer = (): Node | null => {
       const s = window.getSelection();
-      return s && s.rangeCount > 0 ? s.getRangeAt(0).startContainer : null;
+      return s && s.rangeCount > 0 ? s.getRangeAt(0).commonAncestorContainer : null;
     };
 
     // The exact DOM shape produced by an atomic island click: selectNode(islandEl) creates
@@ -1087,7 +1088,7 @@ export const mount = (
     // selection inside a table cell is foreign to the ROOT binding, so `handle`'s
     // root-delegated selectionOffsets() returns null for it rather than a bogus root offset.
     const selectionOffsets = (): { from: number; to: number; backward?: boolean } | null => {
-      if (isForeign(selAnchor())) return null;
+      if (isForeign(selContainer())) return null;
       const r = resolveRange();
       if (r === null) return null;
       return r.backward === true ? { from: r.lo, to: r.hi, backward: true } : { from: r.lo, to: r.hi };
@@ -1287,7 +1288,7 @@ export const mount = (
       // caret move anywhere. Only the binding that OWNS the current selection
       // should act on it (route to its own pending-format bookkeeping); a caret
       // that moved into another host only drops this binding's armed marks.
-      if (isForeign(selAnchor())) { if (pendingMarks !== null) clearPending(); return; }
+      if (isForeign(selContainer())) { if (pendingMarks !== null) clearPending(); return; }
       // A view's control is synthetic DOM before the block's text (a task's checkbox). Chromium can
       // expose `(block, 0)` as an extra keyboard stop; turn it into text-start.
       const s = window.getSelection();
@@ -1961,7 +1962,7 @@ export const mount = (
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
       // unless the selection is ours -- the owning binding handles it.
-      if (isForeign(selAnchor() ?? (e.target instanceof Node ? e.target : null))) return;
+      if (isForeign(selContainer() ?? (e.target instanceof Node ? e.target : null))) return;
       const key = e.key.toLowerCase();
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const islandEl = selectedAtomicIsland();
@@ -2096,7 +2097,7 @@ export const mount = (
       // owning binding already did (or will), and a foreign event is not this
       // binding's edit to control or count.
       // With no live selection, the event's target (its editing host) says whose it is.
-      if (isForeign(selAnchor() ?? (e.target instanceof Node ? e.target : null))) return;
+      if (isForeign(selContainer() ?? (e.target instanceof Node ? e.target : null))) return;
       if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
         // Routed straight to History -- NEVER through the range reader/valve
         // below: an undo/redo has no model span of its own to compute,
