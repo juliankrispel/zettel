@@ -81,19 +81,26 @@ test("undo weld: a caption edit reverts on Cmd/Ctrl+Z, caret restored into the c
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
-test("media slot is read-only: clicking into it and typing does not change its content", async ({ page }) => {
+// A click on the media selects the whole figure, and typing replaces it, in every engine (Julian
+// 2026-12-20, 'Replace the figure'); the media itself is never typed into. Chromium used to put the
+// text at the end of the line before and keep the figure. Undo brings the figure back.
+test("clicking the media selects the figure, and typing replaces the figure; undo brings it back", async ({ page }) => {
   await page.goto("/figure.html");
   const media = page.locator('[data-z-island="fig:0"] .fig-media');
+  const editor = page.locator("#figure-editor");
 
   await expect(media).toHaveAttribute("contenteditable", "false");
-  const before = await media.textContent();
-
   await media.click();
   await page.keyboard.type("hacked");
 
-  await expect(media).toHaveText(before ?? "");
-  const dump = await page.evaluate(() => window.__editor.getDoc());
-  expect(dump).toContain("media= 🖼 media");
+  await expect(page.locator('[data-z-island="fig:0"]')).toHaveCount(0);
+  await expect(editor.locator("> p").nth(0)).toHaveText("Outer text");
+  await expect(editor.locator("> p").nth(1)).toHaveText("hacked");
+  expect(await page.evaluate(() => window.__editor.getDoc())).toContain("top= Outer text hacked");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(media).toHaveText("🖼 media");
+  await expect(editor.locator("> p").nth(0)).toHaveText("Outer text");
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });

@@ -2227,16 +2227,17 @@ export const mount = (
       let { lo, hi } = placed;
       // SELECTION WINS (Julian 2026-12-19): over a selection around an island, Chromium widens the
       // target range out to the nearest caret places, the end of the line before and the start of
-      // the line after. When all it adds to the live selection is line breaks, the selection is
-      // the span; a range wider by text (a smart delete's space) is used as given.
-      if (source !== "fallback" && selRange !== null && hi > lo) {
-        let own: { lo: number; hi: number } | null = null;
-        try { own = targetRangeToModel(selRange, doc, map); } catch { /* unresolvable: the range stands */ }
+      // the line after; with an island selected by a click, it reports a point at the end of the
+      // line before (Julian 2026-12-20, 'Replace the figure'). When all that lies between the range
+      // and the live selection is line breaks, the selection is the span; a range apart from it by
+      // text (a smart delete's space) is used as given.
+      if (source !== "fallback" && selRange !== null) {
+        const own = place(selRange);
         const breaksOnly = (a: number, b: number): boolean => {
           for (let o = a; o < b; o++) if (kindAt(doc, o) !== "marker") return false;
           return true;
         };
-        if (own !== null && own.lo < own.hi && lo <= own.lo && own.hi <= hi && breaksOnly(lo, own.lo) && breaksOnly(own.hi, hi)) ({ lo, hi } = own);
+        if (own !== null && own.lo < own.hi && breaksOnly(Math.min(lo, own.lo), own.lo) && breaksOnly(own.hi, Math.max(hi, own.hi))) ({ lo, hi } = own);
       }
 
       // FALLBACK-ARM DEGRADATION: when the valve had to fall back to

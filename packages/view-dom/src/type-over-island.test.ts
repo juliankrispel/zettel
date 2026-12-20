@@ -128,22 +128,22 @@ const pointBefore = (root: HTMLElement, own: Range): Range => {
   return { startContainer: at, startOffset: offset, endContainer: at, endOffset: offset, collapsed: true };
 };
 
-test.fails("typing over a figure selected by a click, with Chromium's point at the end of the line before, replaces the figure", () => {
+test("typing over a figure selected by a click, with Chromium's point at the end of the line before, replaces the figure", () => {
   const got = edit(textThenFigure(), 8, 9, "insertText", "X", pointBefore);
   expect(got).toEqual(edit(textThenFigure(), 8, 9, "insertText", "X"));
   expect(got.after).toBe("Before | X | The end.");
 });
 
-test.fails("the same after a table's line replaces the figure", () => {
+test("the same after a table's line replaces the figure", () => {
   const got = edit(tableThenFigure(), 3, 4, "insertText", "X", pointBefore);
   expect(got).toEqual(edit(tableThenFigure(), 3, 4, "insertText", "X"));
   expect(got.after).toBe("{T} | X | The end.");
 });
 
-test.fails("a point at a text selection's start types over the selection", () => {
+test("a point at a text selection's start types over the selection", () => {
   // "Before": the selection is "for"; the point is just before it.
   const got = edit(textThenFigure(), 3, 6, "insertText", "X", (_root, own) => ({ ...own, endContainer: own.startContainer, endOffset: own.startOffset, collapsed: true }));
-  expect(got.after).toBe("BeX | {F} | The end.");
+  expect(got.after).toBe("BeXe | {F} | The end.");
 });
 
 test("a point with text between it and the selection is used as given", () => {
