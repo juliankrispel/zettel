@@ -1961,7 +1961,7 @@ export const mount = (
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
       // unless the selection is ours -- the owning binding handles it.
-      if (isForeign(selAnchor())) return;
+      if (isForeign(selAnchor() ?? (e.target instanceof Node ? e.target : null))) return;
       const key = e.key.toLowerCase();
       if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const islandEl = selectedAtomicIsland();
@@ -2087,14 +2087,16 @@ export const mount = (
     };
 
     const onInput = (e: InputEvent): void => {
-      if (isViewOwnedEvent(e.target)) return;
+      // A form control (an island's own <input>, say) edits itself, never the document.
+      if (isViewOwnedEvent(e.target) || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       // ROUTING: a beforeinput fired at a cell host bubbles to
       // rootEl, so the root binding's listener also fires. Bail unless the
       // selection is inside THIS binding's host -- the owning binding acts (and
       // preventDefault()s) alone. Bailing here does NOT preventDefault: the
       // owning binding already did (or will), and a foreign event is not this
       // binding's edit to control or count.
-      if (isForeign(selAnchor())) return;
+      // With no live selection, the event's target (its editing host) says whose it is.
+      if (isForeign(selAnchor() ?? (e.target instanceof Node ? e.target : null))) return;
       if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
         // Routed straight to History -- NEVER through the range reader/valve
         // below: an undo/redo has no model span of its own to compute,

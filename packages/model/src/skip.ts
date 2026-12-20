@@ -25,7 +25,8 @@ export type SkipCode =
   // about it, and the two diverge until the next reconcile silently discards the difference.
   // Refusing keeps the invariant (the DOM is a projection of the model, never a second source of
   // truth) and makes the gap a visible no-op. `detail` names the inputType, which is what a
-  // consumer needs to decide whether to implement it.
+  // consumer needs to decide whether to implement it. An edit whose range the surface cannot
+  // place in the document (no range, or one on a node no block holds) is refused the same way.
   | "unsupported-input"
   // A mark or block type the markdown vocabulary cannot express. The prose is
   // exported; the formatting is not, and saying so is what stops the export being

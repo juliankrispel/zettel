@@ -5,7 +5,9 @@
 // document diverged. Found in WebKit and Firefox on the grouped page: their target ranges name a
 // group element by child index ("(<div data-z-group>, 95)"), which maps to no block.
 import { test, expect, afterEach } from "vitest";
-import { doc, marker, text, pid, type Run, type Skip } from "@zettel/model";
+import { doc, marker, text, pid, materialize, type Run, type Skip } from "@zettel/model";
+import { tableIsland, cellKey, builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { kit } from "@zettel/kit";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { probe } from "./testing.js";
@@ -57,4 +59,46 @@ test("a target range in a block's text still types there", () => {
   expect(typeAt((r) => r.querySelector('[data-z="a:30"]')!.firstChild!, 2)).toEqual({
     cancelled: true, blocks: ["p0", "p1", "p2", "p3x", "p4"], skips: [],
   });
+});
+
+// What the refusal must not reach. A table island: "top", then a 1x1 table whose cell holds "A".
+const ISLAND = pid("t", 0), ROW0 = pid("r", 0), COL0 = pid("c", 0);
+const atTable = (setup: (root: HTMLElement) => { target: HTMLElement; sel?: readonly [Node, number] }) => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  const skips: Skip[] = [];
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
+  const start = doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "top"), marker(pid("p", 2), "paragraph"), tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }));
+  handle = mount(root, start, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema, onSkip: (s) => skips.push(s) });
+  const { target, sel } = setup(root);
+  const s = window.getSelection()!;
+  s.removeAllRanges();
+  if (sel) s.collapse(sel[0], sel[1]);
+  const e = new InputEvent("beforeinput", { inputType: "insertText", data: "x", cancelable: true, bubbles: true });
+  Object.defineProperty(e, "getTargetRanges", { value: () => [] });
+  target.dispatchEvent(e);
+  return { cancelled: e.defaultPrevented, skips: skips.map((k) => k.code), changed: materialize(handle.getDoc()) !== materialize(start) };
+};
+const td = (r: HTMLElement): HTMLElement => r.querySelector<HTMLElement>("[data-z-slot]")!;
+const islandInput = (r: HTMLElement): HTMLInputElement => {
+  const input = document.createElement("input");
+  td(r).closest('[contenteditable="false"]')!.appendChild(input);
+  return input;
+};
+
+// Both the cell's binding and the root's hear the event; it is one gesture, reported once.
+test("an unplaceable edit in a table cell is refused once, not by each binding it bubbles through", () => {
+  expect(atTable((r) => ({ target: td(r) }))).toEqual({ cancelled: true, skips: ["unsupported-input"], changed: false });
+});
+
+// An island's own form control edits itself, never the document: neither refused nor modelled.
+test("typing in an island's own input, with no live selection, is left to the input", () => {
+  expect(atTable((r) => ({ target: islandInput(r) }))).toEqual({ cancelled: false, skips: [], changed: false });
+});
+
+test("typing in an island's own input, with the selection in the island, is left to the input", () => {
+  expect(atTable((r) => {
+    const input = islandInput(r);
+    return { target: input, sel: [input.parentElement!, 0] };
+  })).toEqual({ cancelled: false, skips: [], changed: false });
 });
