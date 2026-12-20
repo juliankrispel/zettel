@@ -20,17 +20,19 @@ afterEach(() => {
 
 const paragraphs = (n: number): Run[] => Array.from({ length: n }, (_, i) => [marker(pid("a", i * 10), "paragraph"), text(pid("a", i * 10 + 1), `p${i}`)]).flat();
 
-// Types "x" with the caret at the end of "p3" and the browser's target range at (node, offset).
-const typeAt = (node: (root: HTMLElement) => Node, offset: number) => {
+// Types "x" with the caret at the end of "p3" and the browser's target range at (node, offset);
+// with no node, the browser gives no target range and there is no live selection.
+const typeAt = (node?: (root: HTMLElement) => Node, offset = 0) => {
   root = document.createElement("div");
   document.body.appendChild(root);
   const skips: Skip[] = [];
   handle = mount(root, doc(...paragraphs(5)), { groups: { size: 2 }, onSkip: (s) => skips.push(s) });
   probe(handle).debugWriteSelection({ lo: 12, hi: 12 });
-  const at = node(root);
-  const range = { startContainer: at, startOffset: offset, endContainer: at, endOffset: offset, collapsed: true };
+  const at = node?.(root);
+  if (at === undefined) window.getSelection()!.removeAllRanges();
+  const ranges = at === undefined ? [] : [{ startContainer: at, startOffset: offset, endContainer: at, endOffset: offset, collapsed: true }];
   const e = new InputEvent("beforeinput", { inputType: "insertText", data: "x", cancelable: true, bubbles: true });
-  Object.defineProperty(e, "getTargetRanges", { value: () => [range] });
+  Object.defineProperty(e, "getTargetRanges", { value: () => ranges });
   root.dispatchEvent(e);
   const blocks = [...root.querySelectorAll("[data-z]")].map((el) => el.textContent);
   return { cancelled: e.defaultPrevented, blocks, skips: skips.map((s) => s.code) };
@@ -44,6 +46,10 @@ test("a target range on a group element is refused, not left to the browser", ()
 
 test("a target range on a node outside every block is refused", () => {
   expect(typeAt((r) => r, 0)).toEqual({ cancelled: true, blocks: ["p0", "p1", "p2", "p3", "p4"], skips: ["unsupported-input"] });
+});
+
+test("an edit with no target range and no live selection is refused", () => {
+  expect(typeAt()).toEqual({ cancelled: true, blocks: ["p0", "p1", "p2", "p3", "p4"], skips: ["unsupported-input"] });
 });
 
 // Holds on main.
