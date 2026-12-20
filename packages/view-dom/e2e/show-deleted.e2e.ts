@@ -9,8 +9,10 @@ import { home } from "./harness.js";
 // LOCAL peer is "user" (mount()'s default), so text it deletes is del[data-deleted-by="user"],
 // which the playground's CSS colours.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: { escapes(): number; bailed(): number };
   }
 }

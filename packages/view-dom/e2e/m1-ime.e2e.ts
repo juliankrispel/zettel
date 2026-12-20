@@ -7,8 +7,10 @@ import { test, expect } from "@playwright/test";
 // is the one place that risk actually gets killed. Fixture:
 // ../demo/m1-ime-fixture.ts, doc shape borrowed verbatim from
 // mount.composition.test.ts's `twoParas()`. The fixture is kept deliberately minimal.
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __zettel: {
       materialize(): string;
       escapes(): number;

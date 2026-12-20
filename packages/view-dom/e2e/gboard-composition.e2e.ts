@@ -15,8 +15,10 @@ import { test, expect } from "@playwright/test";
 // If you are reading this green eighteen months from now and wondering whether the device
 // pass happened: it did not happen here. This file cannot tell you that; go read the
 // runsheet and its recorded outcome.
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __zettel: {
       materialize(): string;
       escapes(): number;

@@ -30,6 +30,8 @@ import { spawnSync } from "node:child_process";
 // verification commands already use.
 const TARGETS = [
   { label: "root (packages/*)", args: ["tsc", "-b", "tsconfig.json"] },
+  // The browser specs and Playwright configs, outside the package graph (tsconfig.e2e.json).
+  { label: "e2e (packages/*/e2e, playwright.config.ts)", args: ["tsc", "-p", "tsconfig.e2e.json"] },
 ];
 
 const countErrors = (output) => (output.match(/error TS\d+/g) ?? []).length;

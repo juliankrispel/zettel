@@ -15,8 +15,10 @@ const SHIFT_ENTER = "Playwright's WebKit reports Shift+Enter as insertParagraph,
 // unfixed code: a drop produced escapes=14 with the text in the DOM and absent
 // from the model, and Shift+Enter produced escapes=2 with a stray "\n\n".
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: { escapes(): number; bailed(): number };
     __materialize(): string;
   }

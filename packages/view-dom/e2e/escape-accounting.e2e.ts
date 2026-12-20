@@ -14,8 +14,10 @@ import { test, expect } from "@playwright/test";
 // dispatched in this test) and composing-window traffic is expected, not an escape. So
 // `escapes()` now reads 0 for a real reason, and `composedMutations()` carries the count
 // that used to (mis)report as an escape.
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __zettel: {
       materialize(): string; escapes(): number;
       composedMutations(): number; crossBlockDeclines(): number;

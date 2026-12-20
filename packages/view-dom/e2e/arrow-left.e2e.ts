@@ -5,8 +5,10 @@ import { end, home } from "./harness.js";
 // character typed next lands. The playground holds a paragraph, a list of three items (the third
 // empty) and a quote.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __editor: { todoList(): void };
     __materialize(): string;
   }

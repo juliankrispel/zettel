@@ -1,0 +1,7 @@
+// The browser specs and the Playwright configs: run by Playwright, outside the package graph that
+// tsconfig.json builds, so typechecked here (scripts/typecheck-all.mjs).
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "composite": false, "declaration": false, "noEmit": true, "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["node"] },
+  "include": ["playwright.config.ts", "packages/*/e2e/**/*.ts"]
+}

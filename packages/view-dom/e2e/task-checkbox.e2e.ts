@@ -4,8 +4,10 @@ import { end } from "./harness.js";
 // A task item's checkbox is drawn by the default list-item view. Checking it replaces the
 // item's element, which only a real browser can show the focus consequences of.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: { escapes(): number };
     __editor: { todoList(): void; undo(): void };
     __materialize(): string;

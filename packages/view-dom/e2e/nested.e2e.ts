@@ -55,8 +55,10 @@ import { home } from "./harness.js";
 //     <li></li>            -- empty, <br> filler only
 //   </ul>
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: {
       escapes(): number;
       bailed(): number;

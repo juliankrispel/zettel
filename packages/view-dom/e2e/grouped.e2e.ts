@@ -7,8 +7,10 @@ import { clipboardTest, readClipboard } from "./harness.js";
 // grouped is the grouping's fault. Where the control's own answer is the oracle (PageDown,
 // select-all, paste), one test runs both pages and compares.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __grouped: {
       blocks(): number; texts(): string[]; focusBlock(): number; caretIn(i: number, where?: "start" | "end"): void;
       groups(): { blocks: number; near: boolean }[]; materialize(): string;

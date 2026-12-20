@@ -11,8 +11,10 @@ import { end } from "./harness.js";
 // keystrokes are dispatched at it; and the loop has zero escaped (unintercepted)
 // DOM mutations throughout.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __editor: {
       escapes(): number;
       bailed(): number;

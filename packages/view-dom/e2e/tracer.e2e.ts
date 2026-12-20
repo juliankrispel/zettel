@@ -19,8 +19,10 @@ import { end, home } from "./harness.js";
 // Finally we assert window.__probe.escapes() === 0: zero DOM mutations
 // slipped past our preventDefault() control for the whole scenario.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __editor: {
       getDoc(): unknown;
       // Task 3's session undo/redo, routed here via keydown (Cmd/Ctrl+Z) --

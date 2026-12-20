@@ -23,8 +23,10 @@ import { clipboardTest as test, end, readClipboard, writeClipboard } from "./har
 // paragraph below and whose `window.__editor` / `window.__materialize` hooks the
 // sibling e2e files already use.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: { escapes(): number; bailed(): number };
     __editor: { undo(): void };
     __materialize(): string;

@@ -18,8 +18,10 @@ import { end, home } from "./harness.js";
 // None of these five blocks contain a keyword at mount time, so the doc
 // starts with ZERO `.tok-kw` spans anywhere.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: {
       escapes(): number;
       bailed(): number;

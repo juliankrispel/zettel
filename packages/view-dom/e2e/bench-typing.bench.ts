@@ -22,7 +22,8 @@ interface Bench {
   n: number; blocks: number; domBlocks(): number; setup: { buildMs: number; mountMs: number };
   place(kind: Kind, where: Place, k: number): void; arm(): void; result(): Promise<Sample>;
 }
-declare global { interface Window { __bench: Bench } }
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & { __bench: Bench };
 
 const SCENARIOS: readonly { name: string; kind: Kind; where: Place }[] = [
   { name: "type start", kind: "type", where: "start" },
@@ -149,7 +150,8 @@ const breakdown = (events: readonly TraceEvent[], keystrokesTraced: number) => {
 
 const traceKeystrokes = async (page: Page, cdp: CDPSession, count: number): Promise<TraceEvent[]> => {
   const events: TraceEvent[] = [];
-  cdp.on("Tracing.dataCollected", (d: { value: TraceEvent[] }) => { events.push(...d.value); });
+  // The protocol's types give each trace event as a map of strings; Chrome sends numbers (ts, pid, dur).
+  cdp.on("Tracing.dataCollected", (d) => { events.push(...(d.value as unknown as TraceEvent[])); });
   const done = new Promise<void>((r) => cdp.once("Tracing.tracingComplete", () => r()));
   await cdp.send("Tracing.start", {
     categories: "devtools.timeline,disabled-by-default-devtools.timeline,v8,blink,blink.user_timing,disabled-by-default-v8.gc",

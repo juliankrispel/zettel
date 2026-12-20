@@ -16,8 +16,10 @@ import { end } from "./harness.js";
 // which the demo's peer->class map intentionally leaves UNCOLORED -- so this e2e can
 // assert those blocks carry zero author-* spans as a control.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: {
       escapes(): number;
       bailed(): number;

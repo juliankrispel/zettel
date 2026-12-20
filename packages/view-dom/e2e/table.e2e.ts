@@ -10,8 +10,10 @@ import { end, home } from "./harness.js";
 // and that typing over it keeps the table; (pin 6) two peers editing
 // converge order-independently through the real bundled @zettel/model.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __editor: {
       escapes(): number;
       bailed(): number;

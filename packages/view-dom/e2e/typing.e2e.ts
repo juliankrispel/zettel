@@ -2,8 +2,10 @@ import { test, expect, type Page } from "@playwright/test";
 
 // The markdown typing rules, typed on a real keyboard into `createEditor`'s default keys.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: { escapes(): number };
     __materialize(): string;
   }

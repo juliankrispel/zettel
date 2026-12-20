@@ -19,8 +19,10 @@ import { end, home } from "./harness.js";
 //   with that fixture list, so the browser scenarios also pin that there is
 //   one container rather than two adjacent <ul>s.
 
-declare global {
-  interface Window {
+// What this page exposes on window, typed for this file only (a global declaration would meet every other spec's).
+declare const window: Window & Page.Hooks;
+declare namespace Page {
+  interface Hooks {
     __probe: {
       escapes(): number;
       bailed(): number;
