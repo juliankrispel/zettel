@@ -39,7 +39,7 @@ const onText = (root: HTMLElement): void => {
   window.getSelection()!.setBaseAndExtent(texts[0]!, 0, last, last.textContent!.length);
 };
 
-for (const groups of [false, true]) for (const inputType of ["insertText", "deleteContentBackward"]) {
+for (const groups of [false, true]) for (const inputType of ["insertText", "deleteContentBackward", "deleteByCut"]) {
   test(`${groups ? "grouped, " : ""}${inputType} over a select-all addressed to the editor element does what it does over the same text`, () => {
     const host = edit(doc(...paragraphs(5)), groups, onHost, inputType), byText = edit(doc(...paragraphs(5)), groups, onText, inputType);
     expect(byText.blocks).toEqual([inputType === "insertText" ? "Q" : ""]);
