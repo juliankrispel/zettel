@@ -103,6 +103,12 @@ test("over a range from a line's start into a later line, the first line is repl
   expect(paste(code(), 1, 7, P, "P").after).toBe("paragraph:P | paragraph:y");
 });
 
+test("loose text ahead of the pasted blocks gets a block of its own, not the line before's", () => {
+  // At the start of "The end.", the line before is the figure's.
+  expect(paste(page(), 10, 10, "x<p>P</p>", "x\nP").after)
+    .toBe("paragraph:Before@p0 | paragraph:{island}@pf | paragraph:x | paragraph:P | paragraph:The end.@pe | paragraph:@pz");
+});
+
 test("in a blockquote, the paste goes before its first paragraph, or replaces it", () => {
   expect(paste(quote(), 2, 2, P, "P").after).toBe("blockquote:@bq [paragraph:P | paragraph:quoted@qp] | paragraph:after@pa");
   expect(paste(quote(), 2, 8, P, "P").after).toBe("blockquote:@bq [paragraph:P] | paragraph:after@pa");
