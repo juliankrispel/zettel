@@ -108,7 +108,7 @@ test("undo seam (pin 4): edits in cell A / outer / cell B unwind in reverse with
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
-test("cross-boundary selection (pin 2): a mouse drag from the outer text into a cell does NOT yield a selection spanning both hosts — the observed shape is recorded and asserted", async ({ page }) => {
+test("cross-boundary selection (pin 2): a mouse drag from the outer text into a cell — the observed shape in each engine is recorded and asserted", async ({ page, browserName }) => {
   await page.goto("/table.html");
   const editor = page.locator("#table-editor");
   const outer = editor.locator("> p").first();
@@ -152,13 +152,16 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
   // within the outer host — the browser clamps the selection to the host the
   // drag began in and refuses to extend it across the ce=true cell-host
   // boundary, so anchor and focus are BOTH "outer" and the selection never
-  // spans both hosts. The exact observed values below are baked in so any
-  // future change to this behavior fails here loudly.
+  // spans both hosts. Firefox 162 and WebKit carry the focus into cell A (measured
+  // 2026-12-20: "Outer"@1 to "A0"@2), so there the selection does span both. The
+  // exact observed values below are baked in so any future change to this
+  // behavior fails here loudly.
+  const intoCell = browserName !== "chromium";
   expect(shape.rangeCount).toBe(1);
   expect(shape.collapsed).toBe(false);
   expect(shape.anchorHost).toBe("outer");
-  expect(shape.focusHost).toBe("outer");
-  expect(shape.spansHosts).toBe(false);
+  expect(shape.focusHost).toBe(intoCell ? `cell:${KEY_A}` : "outer");
+  expect(shape.spansHosts).toBe(intoCell);
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });

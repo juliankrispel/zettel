@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { buildSync } from "esbuild";
 import { fileURLToPath } from "node:url";
+import { clipboardTest } from "./harness.js";
 
 // A real contenteditable and real key events, with no live record or server involved.
 const bundle = buildSync({
@@ -64,7 +65,7 @@ for (const nested of [false, true]) {
     });
   }
 
-  test(`${nested ? 'container' : 'leaf'} quote: copy a headline in the same editor and paste into quote`, async ({ page }) => {
+  clipboardTest(`${nested ? 'container' : 'leaf'} quote: copy a headline in the same editor and paste into quote`, async ({ page }) => {
     await setup(page, nested);
     await page.locator('h2').evaluate(el => {
       (document.querySelector('#editor') as HTMLElement).focus();
