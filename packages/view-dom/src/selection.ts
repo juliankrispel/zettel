@@ -1,4 +1,6 @@
-import { offsetOf } from "@zettel/model";
+import { offsetOf, positionCount } from "@zettel/model";
+import { kindAt } from "./input.js";
+import { GROUP } from "./groups.js";
 import type { Doc, PositionId } from "@zettel/model";
 import { hostOf, kidsOf, viewOwned, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
@@ -28,6 +30,12 @@ const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
 // re-exporting this -- mount.ts needs the ENTRY itself (for blockTextOf/
 // blockModelTextOf), not just the resolved offset, so it calls this directly.
 export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockEntry } => {
+  const found = blockAt(map, node);
+  if (found === undefined) throw new Error("no block for DOM node");
+  return found;
+};
+export const inBlock = (map: OffsetMap, node: Node): boolean => blockAt(map, node) !== undefined;
+const blockAt = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockEntry } | undefined => {
   // `node` IS a registered block element (not one of ITS OWN recorded inline
   // nodes, and not necessarily addressed via any inline content at all --
   // e.g. a leaf block's <li> itself, or a container's <ul>). Resolve to it
@@ -57,12 +65,33 @@ export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry:
     if (direct || entry.inlines.length === 0) return { el, entry };
     nearest ??= { el, entry };
   }
-  if (nearest !== undefined) return nearest;
-  throw new Error("no block for DOM node");
+  return nearest;
 };
 
 export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset: number): number => {
-  const { el, entry } = findBlock(map, node);
+  const found = blockAt(map, node);
+  // A point above every block, on the editor's own element or a group element by child index, as
+  // Firefox's select-all makes (Julian 2026-12-20, 'The point reader'): before child k is the start
+  // of the first block from there on; with none, the end of the last block before it.
+  // Only blocks and group elements are looked into, so a point on an element holding the editor
+  // still places nowhere.
+  if (found === undefined) {
+    const isBlock = (b: Node): b is HTMLElement => b instanceof HTMLElement && map.blocks.has(b);
+    const blocksIn = (n: Node): HTMLElement[] => isBlock(n) ? [n] : n instanceof HTMLElement && n.hasAttribute(GROUP) ? childBlocksOf(map, n) : [];
+    const kids = kidsOf(node);
+    for (const k of kids.slice(domOffset)) {
+      const next = blocksIn(k)[0];
+      if (next !== undefined) return domPointToOffset(doc, map, next, 0);
+    }
+    const top = kids.slice(0, domOffset).flatMap(blocksIn).at(-1);
+    if (top === undefined) throw new Error("no block for DOM node");
+    // The end of its last line: the deepest last block's text runs to the next line break.
+    const last = [...top.querySelectorAll("*")].filter(isBlock).at(-1) ?? top;
+    let end = blockStartOffset(doc, map.blocks.get(last)!.markerId);
+    while (end < positionCount(doc) && kindAt(doc, end) !== "marker") end++;
+    return end;
+  }
+  const { el, entry } = found;
   const start = blockStartOffset(doc, entry.markerId);
 
   if (node === el) {

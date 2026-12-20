@@ -3,7 +3,7 @@ import { project, projector, type Decoration, type ProjTree, type ChildNode } fr
 import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
 import { GROUP, NEAR, markNear, type Grouping, type GroupPass } from "./groups.js";
-import { offsetToDomPoint, domPointToOffset, findBlock } from "./selection.js";
+import { offsetToDomPoint, domPointToOffset, findBlock, inBlock } from "./selection.js";
 import { intentOf, rangeFullyMarked, planEdit, isComposition, keptMarker, kindAt, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
@@ -2230,8 +2230,9 @@ export const mount = (
         try { return targetRangeToModel(r, doc, map); } catch { return null; }
       };
       // A target range naming a node no block holds (Firefox's on a group element, by child index)
-      // gives way to the live selection, as when the browser gives none (Julian 2026-12-20).
-      let placed = place(range);
+      // gives way to the live selection, as when the browser gives none (Julian 2026-12-20). The
+      // live selection is placed even there: Firefox's select-all is on the editor's own element.
+      let placed = source === "fallback" || range === null || (inBlock(map, range.startContainer) && inBlock(map, range.endContainer)) ? place(range) : null;
       if (placed === null && source !== "fallback") {
         range = selRange;
         source = "fallback";
