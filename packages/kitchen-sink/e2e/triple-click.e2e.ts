@@ -22,8 +22,8 @@ for (const c of cases) {
     const target = a.getByText(c.click, { exact: true });
     await target.scrollIntoViewIfNeeded();
     await target.click({ clickCount: 3 });
-    await page.keyboard.type("Q");
-    await expect(a.getByText("Q", { exact: true })).toHaveCount(1);
+    await page.keyboard.type("QR");
+    await expect(a.getByText("QR", { exact: true })).toHaveCount(1);
     await expect(a.getByText(c.click, { exact: true })).toHaveCount(0);
     await expect(a.getByText(c.next, { exact: true })).toHaveCount(1);
   });

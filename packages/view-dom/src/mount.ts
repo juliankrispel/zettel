@@ -1064,7 +1064,7 @@ export const mount = (
     // start of the next block, so typing joined the two, and in WebKit a cell's or a caption's ran
     // into the next host. A click inside an island, or on what a view drew, is left to the browser.
     const onMouseDown = (e: MouseEvent): void => {
-      if (e.detail !== 3 || e.button !== 0 || !(e.target instanceof Node) || isViewOwnedEvent(e.target)) return;
+      if (e.detail !== 3 || !(e.target instanceof Node) || isViewOwnedEvent(e.target)) return;
       let el: Node | null = e.target;
       for (; el !== null && el !== hostEl && !(el instanceof HTMLElement && map.blocks.has(el)); el = el.parentNode)
         if (el instanceof Element && el.hasAttribute("data-z-island")) return;
