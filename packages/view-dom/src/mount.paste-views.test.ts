@@ -532,3 +532,25 @@ test("KNOWN LIMIT: a callout inside a pasted list item is written under the item
 
   expect(drawn()).toBe(`<p>x</p><ul><li>a</li></ul><aside class="callout">b</aside>`);
 });
+
+// WebKit's copy of a selection ending at the start of a block inside a group closes that group with a
+// stray </p> in place of its </div> (measured 2026-12-20, grouped.e2e.ts), and an HTML parser makes a
+// stray </p> an empty <p>: the grouped paste gained an empty line the ungrouped one did not. Each
+// grouped copy lands as the same copy ungrouped does.
+const pasteOf = (html: string): string => {
+  handle?.destroy();
+  root.replaceChildren();
+  handle = mount(root, xDoc(), { schema, views: hostViews });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("a\nb\n", html);
+  return drawn();
+};
+const TAIL = `<br class="Apple-interchange-newline">`;
+test.fails("WebKit's copy across two groups, closed by a stray </p>, lands as its ungrouped copy does", () => {
+  const grouped = pasteOf(`<!DOCTYPE html><div data-z-group="" data-z-near=""><p data-z="seed:1">a</p></div><div data-z-group="" data-z-near=""><p data-z="seed:2">b</p></p>${TAIL}`);
+  expect(grouped).toBe(pasteOf(`<!DOCTYPE html><p data-z="seed:1">a</p><p data-z="seed:2">b</p>${TAIL}`));
+});
+test("Firefox's copy across two groups, carrying the next block's empty start, lands as its ungrouped copy does", () => {
+  const grouped = pasteOf(`<div data-z-group="" data-z-near=""><p data-z="seed:1">a</p></div><div data-z-group="" data-z-near=""><p data-z="seed:2">b</p><p data-z="seed:3"></p></div>`);
+  expect(grouped).toBe(pasteOf(`<p data-z="seed:1">a</p><p data-z="seed:2">b</p><p data-z="seed:3"></p>`));
+});
