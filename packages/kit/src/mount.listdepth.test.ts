@@ -228,23 +228,6 @@ test("Tab on the FIRST item of a list bails (no previous sibling to indent under
   expect(root.querySelectorAll("li")).toHaveLength(2);
 });
 
-test("Tab in a non-list paragraph bails", () => {
-  handle = mount(root, oneBlockDoc("abc"));
-  const p = root.querySelector("p")!;
-  selectIn(p, 1);
-
-  const docBefore = handle.getDoc();
-  const bailedBefore = probe(handle).bailed();
-
-  fireTab();
-
-  expect(handle.getDoc()).toBe(docBefore);
-  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
-  // Focus/caret preserved -- still resolvable inside the paragraph.
-  const sel = window.getSelection()!;
-  expect(p.contains(sel.anchorNode)).toBe(true);
-});
-
 // Task 2: Shift+Tab now OUTDENTS a top-level list-item (updates the Task-1
 // placeholder test, which only asserted the temporary bail). item2 here is
 // TOP-LEVEL (flat 2-item list, not nested) and shares its list with item1 --
@@ -375,22 +358,6 @@ test("Round-trip: Tab then Shift+Tab on the same item restores the original flat
 
   // Textual content round-trips exactly.
   expect(materialize(handle.getDoc())).toBe(beforeMaterialize);
-});
-
-test("Shift+Tab in a non-list paragraph bails", () => {
-  handle = mount(root, oneBlockDoc("abc"));
-  const p = root.querySelector("p")!;
-  selectIn(p, 1);
-
-  const docBefore = handle.getDoc();
-  const bailedBefore = probe(handle).bailed();
-
-  fireTab(true); // Shift+Tab
-
-  expect(handle.getDoc()).toBe(docBefore);
-  expect(probe(handle).bailed()).toBe(bailedBefore + 1);
-  const sel = window.getSelection()!;
-  expect(p.contains(sel.anchorNode)).toBe(true);
 });
 
 // Minor fix (folded in from the Task-1 review): the Tab branch used to fire

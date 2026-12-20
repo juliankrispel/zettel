@@ -1,4 +1,4 @@
-import { atBlockEnd, atBlockStart, attrsOf, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, stay, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { atBlockEnd, atBlockStart, attrsOf, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
 import { blocks as kitBlocks, marks } from "./vocabulary.js";
 
@@ -186,7 +186,8 @@ const kept = (state: EditorState, edit: Edit | null = {}): Edit | null => {
   };
 };
 
-/** Tab nests each selected list item under the item before it; a first item stays. */
+/** Tab nests each selected list item under the item before it; a first item stays. Outside a list
+ *  it does nothing, so the browser keeps the key and focus can leave the editor. */
 export const indentListItem: Command = (state) => moveItems(state, (items) => items, indent);
 
 /** Shift-Tab moves each selected list item one level out, the last first. */
@@ -365,8 +366,8 @@ export const bindings = {
   "input:formatItalic": [italic],
   "input:formatUnderline": [underline],
   "input:formatStrikeThrough": [strikethrough],
-  Tab: [indentListItem, stay],
-  "Shift-Tab": [outdentListItem, stay],
+  Tab: [indentListItem],
+  "Shift-Tab": [outdentListItem],
   Backspace: [joinListItem, outdentFirstListItem, joinAfterDetails],
   "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
   Delete: [pullIntoListItem],

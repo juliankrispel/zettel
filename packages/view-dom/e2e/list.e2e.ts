@@ -476,41 +476,30 @@ test("List depth: Tab in the FIRST fixture item (no previous sibling to indent u
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
 
-test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- doc/DOM unchanged, focus stays in #editor, 0 escapes", async ({
-  page,
-}) => {
+// Outside a list Tab and Shift-Tab are the browser's, so a keyboard user can leave the editor
+// (Julian 2026-12-20, 'Only claim it in lists').
+test("Tab and Shift-Tab in a paragraph move focus out of the editor and change nothing, 0 escapes", async ({ page }) => {
   await page.goto("/playground.html");
   const host = page.locator("#editor");
   const block0 = host.locator("[data-z]").first();
+  const html = () => host.innerHTML();
 
   await clickBlock0End(page, host);
-
+  const before = await html();
   const bailedBefore = await page.evaluate(() => window.__probe.bailed());
-  const activeElementBefore = await page.evaluate(() => document.activeElement?.id);
-  expect(activeElementBefore).toBe("editor");
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("editor");
 
   await page.keyboard.press("Tab");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).not.toBe("editor");
 
-  // --- doc/DOM unchanged: still exactly the fixture's ONE <ul>, block 0 is
-  // still the SAME single plain paragraph with its original text, no list
-  // was created from it ---
-  await expect(host.locator("ul")).toHaveCount(1);
-  await expect(host.locator("p")).toHaveCount(1); // block 0 itself -- unchanged, still the only <p>
+  await clickBlock0End(page, host);
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe("tb-list");
+
+  expect(await html()).toBe(before);
   await expect(block0).toHaveText(START_TEXT);
-  await expect.poll(() => page.evaluate(() => window.__probe.bailed())).toBe(bailedBefore + 1);
-  await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
-
-  // --- focus NOT lost to the next focusable element ---
-  const activeElementAfter = await page.evaluate(() => document.activeElement?.id);
-  expect(activeElementAfter).toBe("editor");
-
-  // --- caret survived: a subsequent keystroke still lands in the paragraph ---
-  await page.keyboard.type("Z");
-  await expect(block0).toHaveText(START_TEXT + "Z");
-
-  const escapesFinal = await page.evaluate(() => window.__probe.escapes());
-  const bailedFinal = await page.evaluate(() => window.__probe.bailed());
-  expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
+  expect(await page.evaluate(() => window.__probe.bailed())).toBe(bailedBefore);
+  expect(await page.evaluate(() => window.__probe.escapes())).toBe(0);
 });
 
 // M3.1c bug-fix slice ("list-outdent-split"): reproduces the EXACT reported

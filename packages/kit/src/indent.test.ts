@@ -72,14 +72,14 @@ const nested = (kind = "list"): Doc => doc(
 
 // Outside a list Tab and Shift-Tab are the browser's, so a keyboard user can move focus out of the
 // editor (Julian 2026-12-20, 'Only claim it in lists'). In a list they stay the editor's.
-test.fails("Tab in a paragraph is left to the browser and changes nothing", () => {
+test("Tab in a paragraph is left to the browser and changes nothing", () => {
   const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
   start(d);
   select(1);
   expect([tab().defaultPrevented, h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([false, d, { from: 1, to: 1 }, 0]);
 });
 
-test.fails("Shift-Tab in a paragraph is left to the browser and changes nothing", () => {
+test("Shift-Tab in a paragraph is left to the browser and changes nothing", () => {
   const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
   start(d);
   select(1);
