@@ -186,12 +186,16 @@ const kept = (state: EditorState, edit: Edit | null = {}): Edit | null => {
   };
 };
 
-/** Tab nests each selected list item under the item before it; a first item stays. Outside a list
- *  it does nothing, so the browser keeps the key and focus can leave the editor. */
+/** Tab nests each selected list item under the item before it; a first item stays. */
 export const indentListItem: Command = (state) => moveItems(state, (items) => items, indent);
 
 /** Shift-Tab moves each selected list item one level out, the last first. */
 export const outdentListItem: Command = (state) => moveItems(state, (items) => [...items].reverse(), outdent);
+
+// Claims the key and changes nothing in a block inside a list item. Outside a list Tab and
+// Shift-Tab are the browser's, so focus can leave the editor.
+const inItem = (block: BlockHandle | undefined): boolean => block !== undefined && (block.type === listItem.name || inItem(block.parent));
+const stayInList: Command = (state) => (selectedBlocks(state).some(inItem) ? {} : null);
 
 /** Backspace at the start of a list's first item moves it one level out. An item is first when the
  *  block before it is its own list. */
@@ -366,8 +370,8 @@ export const bindings = {
   "input:formatItalic": [italic],
   "input:formatUnderline": [underline],
   "input:formatStrikeThrough": [strikethrough],
-  Tab: [indentListItem],
-  "Shift-Tab": [outdentListItem],
+  Tab: [indentListItem, stayInList],
+  "Shift-Tab": [outdentListItem, stayInList],
   Backspace: [joinListItem, outdentFirstListItem, joinAfterDetails],
   "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
