@@ -36,13 +36,13 @@ const typeAt = (node: (root: HTMLElement) => Node, offset: number) => {
   return { cancelled: e.defaultPrevented, blocks, skips: skips.map((s) => s.code) };
 };
 
-test.fails("a target range on a group element is refused, not left to the browser", () => {
+test("a target range on a group element is refused, not left to the browser", () => {
   expect(typeAt((r) => r.querySelectorAll("[data-z-group]")[1]!, 1)).toEqual({
     cancelled: true, blocks: ["p0", "p1", "p2", "p3", "p4"], skips: ["unsupported-input"],
   });
 });
 
-test.fails("a target range on a node outside every block is refused", () => {
+test("a target range on a node outside every block is refused", () => {
   expect(typeAt((r) => r, 0)).toEqual({ cancelled: true, blocks: ["p0", "p1", "p2", "p3", "p4"], skips: ["unsupported-input"] });
 });
 

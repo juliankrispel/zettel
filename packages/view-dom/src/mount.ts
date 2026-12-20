@@ -2176,10 +2176,14 @@ export const mount = (
       // Still composing: a Shift+Enter in a block that holds no line break, refused as the
       // `!intent` arm below refuses it, but here, before any offset is read against a model the
       // composition has moved past (one read past this block's end lands in the next block).
-      if (enterKey !== undefined && gate.composing()) {
+      // A refused edit is cancelled, so the browser's default never runs (see the `!intent` arm).
+      const refuse = (detail: string): void => {
         e.preventDefault();
         bailed++;
-        opts?.onSkip?.({ code: "unsupported-input", detail: `beforeinput inputType "${e.inputType}" is not modelled by this surface; the gesture was cancelled` });
+        opts?.onSkip?.({ code: "unsupported-input", detail: `${detail}; the gesture was cancelled` });
+      };
+      if (enterKey !== undefined && gate.composing()) {
+        refuse(`beforeinput inputType "${e.inputType}" is not modelled by this surface`);
         return;
       }
       const doc = ctx.getDoc();
@@ -2200,13 +2204,17 @@ export const mount = (
       const { range, source } = chooseRange(targetRanges, selRange);
       if (source === "fallback" && !flushed) fallbacks++;
       else if (source === "multi-first") multiRange++;
-      if (range === null) return; // no target range and no live selection -> no-op, not an escape
+      // A range the surface cannot place (none at all, or one naming a node no block holds, as
+      // WebKit's and Firefox's ranges on a group element do) is refused, not left to the browser,
+      // whose edit the model would never see (Julian 2026-12-20).
       let lo: number;
       let hi: number;
       try {
+        if (range === null) throw new Error("no range");
         ({ lo, hi } = targetRangeToModel(range, doc, map));
       } catch {
-        return; // unresolvable container-addressed range -> degrade to no-op, not a throw
+        refuse(`beforeinput inputType "${e.inputType}" names a range this surface cannot place in the document`);
+        return;
       }
       // SELECTION WINS (Julian 2026-12-19): over a selection around an island, Chromium widens the
       // target range out to the nearest caret places, the end of the line before and the start of
@@ -2317,14 +2325,9 @@ export const mount = (
         // composition and non-cancelable events return EARLIER (see the gate
         // above), so IME is untouched and nothing is preventDefault()'d that
         // cannot be.
-        e.preventDefault();
-        bailed++;
-        opts?.onSkip?.({
-          code: "unsupported-input",
-          detail: pasting
-            ? `the clipboard held no text to paste, and no paste handler claimed it; the gesture was cancelled`
-            : `beforeinput inputType "${e.inputType}" is not modelled by this surface; the gesture was cancelled`,
-        });
+        refuse(pasting
+          ? `the clipboard held no text to paste, and no paste handler claimed it`
+          : `beforeinput inputType "${e.inputType}" is not modelled by this surface`);
         return;
       }
 
