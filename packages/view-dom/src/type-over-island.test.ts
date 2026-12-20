@@ -115,3 +115,39 @@ test("Delete on a selected figure deletes the figure only", () => {
   expect(got).toEqual(edit(textThenFigure(), 8, 9, "deleteContentForward", null));
   expect(got.after).toBe("Before |  | The end.");
 });
+
+// A click on a figure's media selects the figure, and Chromium then reports the keystroke's range
+// as a point at the end of the line before (measured 2026-12-20: "Outer text"@10 with the figure
+// selected), so the letter went there and the figure stayed; Firefox reports the selection and
+// replaces it (Julian 2026-12-20, 'Replace the figure'). Only a line break lies between the point
+// and the selection, so the selection is the span, as it is for Chromium's widened range.
+const pointBefore = (root: HTMLElement, own: Range): Range => {
+  const prev = [...root.children].find((p) => p.contains(own.startContainer))!.previousElementSibling!;
+  const at = prev.lastChild!.nodeType === Node.TEXT_NODE ? prev.lastChild! : prev;
+  const offset = at === prev ? prev.childNodes.length : at.textContent!.length;
+  return { startContainer: at, startOffset: offset, endContainer: at, endOffset: offset, collapsed: true };
+};
+
+test.fails("typing over a figure selected by a click, with Chromium's point at the end of the line before, replaces the figure", () => {
+  const got = edit(textThenFigure(), 8, 9, "insertText", "X", pointBefore);
+  expect(got).toEqual(edit(textThenFigure(), 8, 9, "insertText", "X"));
+  expect(got.after).toBe("Before | X | The end.");
+});
+
+test.fails("the same after a table's line replaces the figure", () => {
+  const got = edit(tableThenFigure(), 3, 4, "insertText", "X", pointBefore);
+  expect(got).toEqual(edit(tableThenFigure(), 3, 4, "insertText", "X"));
+  expect(got.after).toBe("{T} | X | The end.");
+});
+
+test.fails("a point at a text selection's start types over the selection", () => {
+  // "Before": the selection is "for"; the point is just before it.
+  const got = edit(textThenFigure(), 3, 6, "insertText", "X", (_root, own) => ({ ...own, endContainer: own.startContainer, endOffset: own.startOffset, collapsed: true }));
+  expect(got.after).toBe("BeX | {F} | The end.");
+});
+
+test("a point with text between it and the selection is used as given", () => {
+  // "Before": the selection is "for"; the point is after the "B".
+  const got = edit(textThenFigure(), 3, 6, "insertText", "X", (_root, own) => ({ startContainer: own.startContainer, startOffset: 1, endContainer: own.startContainer, endOffset: 1, collapsed: true }));
+  expect(got.after).toBe("BXefore | {F} | The end.");
+});
