@@ -3076,8 +3076,19 @@ export const mount = (
 
   // The groups marked near the caret (groups.ts), marked again on every selection change, after
   // every root pass and when the root binding writes the selection. Only a grouped mount listens.
+  // WebKit settles a selection when it is set: one set into a group the host's CSS skips lands at
+  // the next drawn place, and stays there once the group is drawn. So a selection whose focus has
+  // come to rest in a group that was not near is set again once it is (not mid-composition, which
+  // a selection write would end); the write's own selectionchange finds the marks unchanged.
   let near: readonly HTMLElement[] = [];
-  const markNearFocus = (): void => { near = markNear(rootEl, document.getSelection()?.focusNode ?? null, near); };
+  const markNearFocus = (): void => {
+    const s = document.getSelection();
+    const focus = s?.focusNode ?? null;
+    const was = near;
+    near = markNear(rootEl, focus, near);
+    if (s === null || focus === null || s.anchorNode === null || gate.composing()) return;
+    if (near.some((g) => g.contains(focus) && !was.includes(g))) s.setBaseAndExtent(s.anchorNode, s.anchorOffset, focus, s.focusOffset);
+  };
 
   // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
   // session projector against the current decorations, commit/applyHistory via

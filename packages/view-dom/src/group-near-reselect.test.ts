@@ -38,12 +38,12 @@ const grouped = (): MountHandle => (handle = mount(root, doc(...paragraphs(8)), 
 const textOf = (i: number): Node => root.querySelector(`[data-z="a:${i * 10}"]`)!.firstChild!;
 const selectionchange = (): void => { document.dispatchEvent(new Event("selectionchange")); };
 
-test.fails("the editor's select() into a far group ends with the selection set while that group is near", () => {
+test("the editor's select() into a far group ends with the selection set while that group is near", () => {
   grouped().select({ anchor: { block: pid("a", 60), offset: 1 } });
   expect(writes.at(-1)).toBe(true);
 });
 
-test.fails("a host's selection into a far group is set again once that group is near", () => {
+test("a host's selection into a far group is set again once that group is near", () => {
   grouped();
   window.getSelection()!.collapse(textOf(6), 1);
   writes = [];
