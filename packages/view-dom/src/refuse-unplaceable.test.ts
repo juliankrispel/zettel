@@ -26,7 +26,7 @@ const paragraphs = (n: number): Run[] => Array.from({ length: n }, (_, i) => [ma
 
 // Types "x" with the caret at the end of "p3" and the browser's target range at (node, offset);
 // with no node, the browser gives no target range. With no node, or `bare`, there is no live selection.
-const typeAt = (node?: (root: HTMLElement) => Node, offset = 0, bare = false) => {
+const typeAt = (node?: (root: HTMLElement) => Node, offset = 0, bare = false, inputType = "insertText") => {
   root = document.createElement("div");
   document.body.appendChild(root);
   const skips: Skip[] = [];
@@ -35,7 +35,7 @@ const typeAt = (node?: (root: HTMLElement) => Node, offset = 0, bare = false) =>
   const at = node?.(root);
   if (at === undefined || bare) window.getSelection()!.removeAllRanges();
   const ranges = at === undefined ? [] : [{ startContainer: at, startOffset: offset, endContainer: at, endOffset: offset, collapsed: true }];
-  const e = new InputEvent("beforeinput", { inputType: "insertText", data: "x", cancelable: true, bubbles: true });
+  const e = new InputEvent("beforeinput", { inputType, data: inputType === "insertText" ? "x" : null, cancelable: true, bubbles: true });
   Object.defineProperty(e, "getTargetRanges", { value: () => ranges });
   root.dispatchEvent(e);
   const blocks = [...root.querySelectorAll("[data-z]")].map((el) => el.textContent);
@@ -51,6 +51,13 @@ test("a target range on a group element gives way to the live selection", () => 
 
 test("a target range on a node outside every block gives way to the live selection", () => {
   expect(typeAt((r) => r, 0)).toEqual({ cancelled: true, blocks: ["p0", "p1", "p2", "p3x", "p4"], skips: [] });
+});
+
+// The selection is collapsed, so the span is the one character before it, as with no range at all.
+test("a Backspace whose target range is on a group element deletes the character before the live caret", () => {
+  expect(typeAt((r) => r.querySelectorAll("[data-z-group]")[1]!, 1, false, "deleteContentBackward")).toEqual({
+    cancelled: true, blocks: ["p0", "p1", "p2", "p", "p4"], skips: [],
+  });
 });
 
 test("a target range on a group element, with no live selection, is refused", () => {
