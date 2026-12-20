@@ -151,3 +151,32 @@ test("a point with text between it and the selection is used as given", () => {
   const got = edit(textThenFigure(), 3, 6, "insertText", "X", (_root, own) => ({ startContainer: own.startContainer, startOffset: 1, endContainer: own.startContainer, endOffset: 1, collapsed: true }));
   expect(got.after).toBe("BXefore | {F} | The end.");
 });
+
+// Firefox and WebKit let a mouse drag carry a selection from text into a table's cell (measured
+// 2026-12-20: "Outer"@1 to "A0"@2), and an edit over it took everything from the text to the
+// document's end, the table with it. Typing stops at the table (Julian 2026-12-20): the text the
+// selection holds is replaced, the table and its line are kept. Each case sets the live selection
+// and the target range to that shape.
+// "Before" 1..6 | table line 7, table 8 | "The end." 10..17.
+const textThenTable = (): Doc => doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pt", 0), "paragraph"), table(), ...end());
+const cellText = (root: HTMLElement): Node => root.querySelector("[data-z-slot] p")!.firstChild!;
+const textOf = (root: HTMLElement, line: number): Node => root.children[line]!.firstChild!;
+const across = (a: (root: HTMLElement) => [Node, number], b: (root: HTMLElement) => [Node, number]) => (root: HTMLElement): Range => {
+  const [startContainer, startOffset] = a(root), [endContainer, endOffset] = b(root);
+  window.getSelection()!.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+  return { startContainer, startOffset, endContainer, endOffset, collapsed: false };
+};
+const intoCell = across((root) => [textOf(root, 0), 1], (root) => [cellText(root), 2]);
+const outOfCell = across((root) => [cellText(root), 2], (root) => [textOf(root, 2), 3]);
+
+test.fails("typing over a selection from text into a cell replaces the text and stops at the table", () => {
+  expect(edit(textThenTable(), 2, 7, "insertText", "X", intoCell)).toMatchObject({ after: "BX | {T} | The end.", undone: true, redone: true });
+});
+
+test.fails("Backspace over a selection from text into a cell deletes the text and stops at the table", () => {
+  expect(edit(textThenTable(), 2, 7, "deleteContentBackward", null, intoCell)).toMatchObject({ after: "B | {T} | The end.", undone: true, redone: true });
+});
+
+test.fails("typing over a selection from a cell into the text after the table starts after the table", () => {
+  expect(edit(textThenTable(), 10, 13, "insertText", "X", outOfCell)).toMatchObject({ after: "Before | {T} | X end.", undone: true, redone: true });
+});
