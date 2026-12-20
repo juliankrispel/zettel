@@ -2203,21 +2203,28 @@ export const mount = (
       const targetRanges: readonly StaticRangeLike[] =
         !flushed && typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
       const selRange = readSelectionRange();
-      const { range, source } = chooseRange(targetRanges, selRange);
+      let { range, source } = chooseRange(targetRanges, selRange);
+      const place = (r: StaticRangeLike | null): { lo: number; hi: number } | null => {
+        if (r === null) return null;
+        try { return targetRangeToModel(r, doc, map); } catch { return null; }
+      };
+      // A target range naming a node no block holds (Firefox's on a group element, by child index)
+      // gives way to the live selection, as when the browser gives none (Julian 2026-12-20).
+      let placed = place(range);
+      if (placed === null && source !== "fallback") {
+        range = selRange;
+        source = "fallback";
+        placed = place(selRange);
+      }
       if (source === "fallback" && !flushed) fallbacks++;
       else if (source === "multi-first") multiRange++;
-      // A range the surface cannot place (none at all, or one naming a node no block holds, as
-      // WebKit's and Firefox's ranges on a group element do) is refused, not left to the browser,
-      // whose edit the model would never see (Julian 2026-12-20).
-      let lo: number;
-      let hi: number;
-      try {
-        if (range === null) throw new Error("no range");
-        ({ lo, hi } = targetRangeToModel(range, doc, map));
-      } catch {
+      // Neither placed, the edit is refused, not left to the browser, whose edit the model would
+      // never see (Julian 2026-12-20).
+      if (placed === null || range === null) {
         refuse(`beforeinput inputType "${e.inputType}" names a range this surface cannot place in the document`);
         return;
       }
+      let { lo, hi } = placed;
       // SELECTION WINS (Julian 2026-12-19): over a selection around an island, Chromium widens the
       // target range out to the nearest caret places, the end of the line before and the start of
       // the line after. When all it adds to the live selection is line breaks, the selection is

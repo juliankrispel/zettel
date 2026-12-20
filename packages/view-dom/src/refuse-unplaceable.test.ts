@@ -43,13 +43,13 @@ const typeAt = (node?: (root: HTMLElement) => Node, offset = 0, bare = false) =>
 };
 
 // (group 1, child 1) read by index would be p3's start; the live selection is p3's end.
-test.fails("a target range on a group element gives way to the live selection", () => {
+test("a target range on a group element gives way to the live selection", () => {
   expect(typeAt((r) => r.querySelectorAll("[data-z-group]")[1]!, 1)).toEqual({
     cancelled: true, blocks: ["p0", "p1", "p2", "p3x", "p4"], skips: [],
   });
 });
 
-test.fails("a target range on a node outside every block gives way to the live selection", () => {
+test("a target range on a node outside every block gives way to the live selection", () => {
   expect(typeAt((r) => r, 0)).toEqual({ cancelled: true, blocks: ["p0", "p1", "p2", "p3x", "p4"], skips: [] });
 });
 
