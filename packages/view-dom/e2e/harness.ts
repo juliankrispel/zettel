@@ -52,7 +52,8 @@ const lock = join(tmpdir(), "zettel-e2e-clipboard.lock");
 const held = (): boolean => {
   try { process.kill(Number(readFileSync(join(lock, "pid"), "utf8")), 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; }
 };
-/** `test`, holding the clipboard for the whole of each test. */
+/** `test`, holding the clipboard for the whole of each test. Waiting for it has its own timeout, so
+ *  a queue of clipboard tests does not spend the test's. */
 export const clipboardTest = test.extend<{ clipboard: void }>({
   clipboard: [async ({}, use) => {
     for (;;) {
@@ -60,5 +61,5 @@ export const clipboardTest = test.extend<{ clipboard: void }>({
     }
     writeFileSync(join(lock, "pid"), String(process.pid));
     try { await use(); } finally { rmSync(lock, { recursive: true, force: true }); }
-  }, { auto: true }],
+  }, { auto: true, timeout: 120_000 }],
 });

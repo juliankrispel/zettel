@@ -398,6 +398,8 @@ node scripts/typecheck-all.mjs
 pnpm test:e2e
 ```
 
+The browser tests run in Chromium, Firefox and WebKit. Firefox is the one installed on the machine (Playwright's `moz-firefox` channel), so Firefox must be installed. The paste tests use the system clipboard and overwrite it.
+
 The packages:
 
 - `editor`: `createEditor` and the public surface; start here. It also exports the low-level model names packages like `review` build on: `resolveAnchor`, `retiredSet`, `isLiveClaim`, `stampCompare`, `MarkOp`, `Anchor` and `Stamp`.
