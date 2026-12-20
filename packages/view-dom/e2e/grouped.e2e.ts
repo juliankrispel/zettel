@@ -252,9 +252,8 @@ clipboardTest("select-all copies exactly what it copies ungrouped", async ({ pag
   expect(grouped).toEqual(control);
 });
 
-clipboardTest("a paste of a copy spanning two groups lands as it does ungrouped", async ({ page, browserName }) => {
-  // Measured 2026-12-20: in WebKit the grouped page gains one empty line the control does not.
-  clipboardTest.fail(browserName === "webkit", "WebKit: the grouped paste adds an empty line");
+// WebKit closes the second group with a stray </p>, which paste drops (clipboard-html.ts parsedBody).
+clipboardTest("a paste of a copy spanning two groups lands as it does ungrouped", async ({ page }) => {
   const [grouped, control] = await both(page, async () => {
     await caretIn(page, 195, "start");
     await press(page, "Shift+ArrowDown", 10);

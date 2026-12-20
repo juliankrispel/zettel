@@ -39,12 +39,13 @@ const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s
 
 // The pasted body, with every group (groups.ts) a native copy across a grouped mount carried
 // replaced by its children: a group is this editor's drawing, not the document's, so no view may
-// read it as a block.
+// read it as a block. A bare empty <p> in a group is dropped: WebKit closes a group its copy ends
+// inside with a stray </p>, which parses as one (Julian 2026-12-20); a copied empty line carries data-z.
 const parsedBody = (source: string): HTMLElement | null => {
   let body: HTMLElement;
   try { body = new DOMParser().parseFromString(source, "text/html").body; }
   catch { return null; }
-  for (const g of body.querySelectorAll(`[${GROUP}]`)) g.replaceWith(...kidsOf(g));
+  for (const g of body.querySelectorAll(`[${GROUP}]`)) g.replaceWith(...kidsOf(g).filter((n) => !(n instanceof HTMLParagraphElement && n.attributes.length === 0 && !n.hasChildNodes())));
   return body;
 };
 

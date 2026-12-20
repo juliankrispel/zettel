@@ -546,7 +546,7 @@ const pasteOf = (html: string): string => {
   return drawn();
 };
 const TAIL = `<br class="Apple-interchange-newline">`;
-test.fails("WebKit's copy across two groups, closed by a stray </p>, lands as its ungrouped copy does", () => {
+test("WebKit's copy across two groups, closed by a stray </p>, lands as its ungrouped copy does", () => {
   const grouped = pasteOf(`<!DOCTYPE html><div data-z-group="" data-z-near=""><p data-z="seed:1">a</p></div><div data-z-group="" data-z-near=""><p data-z="seed:2">b</p></p>${TAIL}`);
   expect(grouped).toBe(pasteOf(`<!DOCTYPE html><p data-z="seed:1">a</p><p data-z="seed:2">b</p>${TAIL}`));
 });
