@@ -170,15 +170,15 @@ const intoCell = across((root) => [textOf(root, 0), 1], (root) => [cellText(root
 const outOfCell = across((root) => [cellText(root), 2], (root) => [textOf(root, 2), 3]);
 
 test("typing over a selection from text into a cell replaces the text and stops at the table", () => {
-  expect(edit(textThenTable(), 2, 7, "insertText", "X", intoCell)).toMatchObject({ after: "BX | {T} | The end.", undone: true, redone: true });
+  expect(edit(textThenTable(), 2, 7, "insertText", "X", intoCell)).toMatchObject({ after: "BX | {T} | The end.", caret: { from: 3, to: 3 }, undone: true, redone: true });
 });
 
 test("Backspace over a selection from text into a cell deletes the text and stops at the table", () => {
-  expect(edit(textThenTable(), 2, 7, "deleteContentBackward", null, intoCell)).toMatchObject({ after: "B | {T} | The end.", undone: true, redone: true });
+  expect(edit(textThenTable(), 2, 7, "deleteContentBackward", null, intoCell)).toMatchObject({ after: "B | {T} | The end.", caret: { from: 2, to: 2 }, undone: true, redone: true });
 });
 
 test("typing over a selection from a cell into the text after the table starts after the table", () => {
-  expect(edit(textThenTable(), 10, 13, "insertText", "X", outOfCell)).toMatchObject({ after: "Before | {T} | X end.", undone: true, redone: true });
+  expect(edit(textThenTable(), 10, 13, "insertText", "X", outOfCell)).toMatchObject({ after: "Before | {T} | X end.", caret: { from: 11, to: 11 }, undone: true, redone: true });
 });
 
 test("typing over a selection from one cell into another changes nothing", () => {
@@ -190,4 +190,30 @@ test("typing over a selection from one cell into another changes nothing", () =>
   const cells = (root: HTMLElement): Node[] => [...root.querySelectorAll("[data-z-slot] p")].map((p) => p.firstChild!);
   const start = doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pt", 0), "paragraph"), twoCells, ...end());
   expect(edit(start, 2, 7, "insertText", "X", across((root) => [cells(root)[0]!, 2], (root) => [cells(root)[1]!, 2])).after).toBe("Before | {T} | The end.");
+});
+
+// The point stopped at the island steps over the island's own line break only, never past the
+// other point: a selection from an empty line into a cell types into that line, one across an
+// empty line takes the empty line, and one from a table's cell into the next table's is refused.
+const slotText = (root: HTMLElement, k: number): Node => [...root.querySelectorAll("[data-z-slot] p")].at(k)!.firstChild!;
+const emptyLine = (root: HTMLElement): Node => root.children[1]!;
+
+test("typing over a selection from an empty line into a cell types into the empty line", () => {
+  const start = doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pe0", 0), "paragraph"), marker(pid("pt", 0), "paragraph"), table(), ...end());
+  expect(edit(start, 8, 8, "insertText", "X", across((root) => [emptyLine(root), 0], (root) => [slotText(root, 0), 2]))).toMatchObject({ after: "Before | X | {T} | The end.", caret: { from: 9, to: 9 } });
+});
+
+test("typing over a selection from text across an empty line into a cell takes the empty line", () => {
+  const start = doc(marker(pid("p0", 0), "paragraph"), text(pid("a", 0), "Before"), marker(pid("pe0", 0), "paragraph"), marker(pid("pt", 0), "paragraph"), table(), ...end());
+  expect(edit(start, 2, 8, "insertText", "X", across((root) => [textOf(root, 0), 1], (root) => [slotText(root, 0), 2]))).toMatchObject({ after: "BX | {T} | The end.", caret: { from: 3, to: 3 } });
+});
+
+test("typing over a selection from one table's cell into the next table's changes nothing", () => {
+  const second = tableIsland(pid("t", 1), [pid("r", 1)], [pid("c", 1)], { [cellKey(pid("r", 1), pid("c", 1))]: doc(marker(pid("m", 1), "paragraph"), text(pid("x", 1), "two")) });
+  const start = doc(marker(pid("p0", 0), "paragraph"), table(), marker(pid("p1", 0), "paragraph"), second, ...end());
+  expect(edit(start, 5, 5, "insertText", "X", across((root) => [slotText(root, 0), 2], (root) => [slotText(root, 1), 2])).after).toBe("{T} | {T} | The end.");
+});
+
+test("typing over a selection from text into a figure's caption stops at the figure", () => {
+  expect(edit(textThenFigure(), 2, 7, "insertText", "X", across((root) => [textOf(root, 0), 1], (root) => [slotText(root, -1), 2]))).toMatchObject({ after: "BX | {F} | The end.", caret: { from: 3, to: 3 }, undone: true, redone: true });
 });

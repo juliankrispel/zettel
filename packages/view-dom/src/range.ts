@@ -23,20 +23,16 @@ const islandOf = (map: OffsetMap, node: Node): Element | null => {
   return island;
 };
 
-// A point inside an island, with the other point outside it, stops at the island: it moves to the
-// island's edge on the other point's side, then over the line breaks toward that point, so the
-// island's line is kept (Julian 2026-12-20, 'Stop typing at the table'; Firefox and WebKit carry a
-// mouse drag from text into a cell). A range with both points in one island (from cell to cell) is
-// not this surface's to place.
-const offsetOf = (doc: Doc, map: OffsetMap, node: Node, at: number, other: Node): number => {
+// A point inside an island, with the other point outside it, stops at the island (Julian 2026-12-20,
+// 'Stop typing at the table'; Firefox and WebKit carry a mouse drag from text into a cell): it is
+// the island's edge on the other point's side (side -1 before it, 1 after it). A range with both
+// points in one island (from cell to cell) is not this surface's to place.
+const pointOf = (doc: Doc, map: OffsetMap, node: Node, at: number, other: Node): { o: number; side: -1 | 0 | 1 } => {
   const island = islandOf(map, node);
-  if (island === null) return domPointToOffset(doc, map, node, at);
+  if (island === null) return { o: domPointToOffset(doc, map, node, at), side: 0 };
   if (island.contains(other)) throw new Error("a range inside an island");
   const before = (island.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
-  let o = domPointToOffset(doc, map, island.parentNode!, [...island.parentNode!.childNodes].indexOf(island) + (before ? 0 : 1));
-  if (before) while (kindAt(doc, o - 1) === "marker") o--;
-  else while (kindAt(doc, o) === "marker") o++;
-  return o;
+  return { o: domPointToOffset(doc, map, island.parentNode!, [...island.parentNode!.childNodes].indexOf(island) + (before ? 0 : 1)), side: before ? -1 : 1 };
 };
 
 // Pure: maps a DOM-reported affected range to model offsets. Both endpoints
@@ -46,7 +42,14 @@ const offsetOf = (doc: Doc, map: OffsetMap, node: Node, at: number, other: Node)
 // order, but callers constructing one by hand -- e.g. from a reversed
 // Selection -- should not have to pre-sort).
 export const targetRangeToModel = (r: StaticRangeLike, doc: Doc, map: OffsetMap): { lo: number; hi: number } => {
-  const a = offsetOf(doc, map, r.startContainer, r.startOffset, r.endContainer);
-  const b = offsetOf(doc, map, r.endContainer, r.endOffset, r.startContainer);
+  const s = pointOf(doc, map, r.startContainer, r.startOffset, r.endContainer);
+  const e = pointOf(doc, map, r.endContainer, r.endOffset, r.startContainer);
+  // A point stopped at an island steps over one line break toward the other point, never past it,
+  // so the island keeps its line; a range left with nothing between two islands is refused.
+  const step = (p: { o: number; side: -1 | 0 | 1 }, bound: number): number =>
+    p.side < 0 && p.o > bound && kindAt(doc, p.o - 1) === "marker" ? p.o - 1 : p.side > 0 && p.o < bound && kindAt(doc, p.o) === "marker" ? p.o + 1 : p.o;
+  const a = step(s, e.o);
+  const b = step(e, a);
+  if (s.side !== 0 && e.side !== 0 && a === b) throw new Error("a range between islands");
   return a <= b ? { lo: a, hi: b } : { lo: b, hi: a };
 };

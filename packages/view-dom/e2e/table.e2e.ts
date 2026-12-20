@@ -164,9 +164,10 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
   expect(shape.spansHosts).toBe(intoCell);
 
   // Typing over it replaces the outer text it holds and stops at the table (Julian 2026-12-20,
-  // 'Stop typing at the table'): Firefox and WebKit had deleted the table and all after "O".
-  await page.keyboard.type("Z");
-  await expect(outer).toHaveText(/^OZ/);
+  // 'Stop typing at the table'): Firefox and WebKit had deleted the table and all after "O". The
+  // second letter lands after the first, so the caret was left there.
+  await page.keyboard.type("ZY");
+  await expect(outer).toHaveText(/^OZY/);
   await expect(cellA).toHaveText("A0");
   await expect(page.locator(`[data-z-slot="${KEY_B}"]`)).toHaveText("B0");
 
