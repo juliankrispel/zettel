@@ -28,10 +28,10 @@ const lines = (root: HTMLElement): string => [...root.children].map((el) => {
 
 // The browser's triple-click selection (from `from`'s text to the start of `to`), then a third
 // mousedown on `from`'s text and a typed Q; the lines and the cells' and caption's text after.
-const tripleClick = (pick: (root: HTMLElement) => { from: Element; to: Element }) => {
+const tripleClick = (pick: (root: HTMLElement) => { from: Element; to: Element }, d: Doc = start()) => {
   const root = document.createElement("div");
   document.body.appendChild(root);
-  const h = mount(root, start(), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+  const h = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const { from, to } = pick(root);
   window.getSelection()!.setBaseAndExtent(from.firstChild!, 0, to, 0);
   const down = new MouseEvent("mousedown", { detail: 3, button: 0, bubbles: true, cancelable: true });
@@ -43,27 +43,43 @@ const tripleClick = (pick: (root: HTMLElement) => { from: Element; to: Element }
     lines: lines(root),
     cells: [...root.querySelectorAll("td")].map((td) => td.textContent),
     caption: root.querySelector("figcaption")?.textContent,
+    items: [...root.querySelectorAll("li")].map((li) => li.firstChild?.textContent),
   };
   h.destroy();
   root.remove();
   return got;
 };
-const block = (root: HTMLElement, s: string): Element => [...root.querySelectorAll("p, td *, figcaption *")].find((el) => el.textContent === s && el.firstChild?.nodeType === Node.TEXT_NODE)!;
+// The element whose first child is the text `s`.
+const block = (root: HTMLElement, s: string): Element => [...root.querySelectorAll("*")].find((el) => el.firstChild?.nodeType === Node.TEXT_NODE && el.firstChild.textContent === s)!;
 
-test.fails("a triple-click on a paragraph, then typing, replaces the paragraph and keeps the next", () => {
+test("a triple-click on a paragraph, then typing, replaces the paragraph and keeps the next", () => {
   const got = tripleClick((root) => ({ from: block(root, "Two lines"), to: block(root, "Marks") }));
   expect(got.lines).toBe("Q | Marks | {T} | {F} | The end.");
   expect(got.prevented).toBe(true);
 });
 
-test.fails("a triple-click in a cell, then typing, replaces the cell's text and keeps the next cell", () => {
+test("a triple-click in a cell, then typing, replaces the cell's text and keeps the next cell", () => {
   const got = tripleClick((root) => ({ from: block(root, "left"), to: block(root, "right") }));
   expect(got.cells).toEqual(["Q", "right"]);
   expect(got.lines).toBe("Two lines | Marks | {T} | {F} | The end.");
 });
 
-test.fails("a triple-click in a figure's caption, then typing, replaces the caption and keeps the next line", () => {
+test("a triple-click in a figure's caption, then typing, replaces the caption and keeps the next line", () => {
   const got = tripleClick((root) => ({ from: block(root, "CAP"), to: block(root, "The end.") }));
   expect(got.caption).toBe("Q");
   expect(got.lines).toBe("Two lines | Marks | {T} | {F} | The end.");
+});
+
+test("a triple-click on a list item, then typing, replaces its own text and keeps its nested item", () => {
+  const L = pid("l", 0), A = pid("a", 0), L2 = pid("l", 1);
+  const list = doc(
+    marker(L, "list"),
+    marker(A, "list-item", {}, L), text(pid("a", 1), "ab"),
+    marker(L2, "list", {}, A),
+    marker(pid("c", 0), "list-item", {}, L2), text(pid("c", 1), "c"),
+    ...para("pe", "after"),
+  );
+  const got = tripleClick((root) => ({ from: block(root, "ab"), to: block(root, "c") }), list);
+  expect(got.items).toEqual(["Q", "c"]);
+  expect(got.lines).toBe("Qc | after");
 });

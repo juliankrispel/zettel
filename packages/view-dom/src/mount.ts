@@ -1059,6 +1059,24 @@ export const mount = (
       return false;
     };
 
+    // A triple-click selects the clicked block's text, from its start to the next line break
+    // (Julian 2026-12-20, 'Handle the triple-click'): Chromium and WebKit end its selection at the
+    // start of the next block, so typing joined the two, and in WebKit a cell's or a caption's ran
+    // into the next host. A click inside an island, or on what a view drew, is left to the browser.
+    const onMouseDown = (e: MouseEvent): void => {
+      if (e.detail !== 3 || e.button !== 0 || !(e.target instanceof Node) || isForeign(e.target) || isViewOwnedEvent(e.target)) return;
+      let el: Node | null = e.target;
+      for (; el !== null && el !== hostEl && !(el instanceof HTMLElement && map.blocks.has(el)); el = el.parentNode)
+        if (el instanceof Element && el.hasAttribute("data-z-island")) return;
+      if (!(el instanceof HTMLElement) || !map.blocks.has(el)) return;
+      const doc = ctx.getDoc();
+      const lo = domPointToOffset(doc, map, el, 0);
+      let hi = lo;
+      while (hi < positionCount(doc) && kindAt(doc, hi) !== "marker") hi++;
+      e.preventDefault();
+      writeSelection({ lo, hi });
+    };
+
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
     // selections resolve to lo === hi (NOT null).
@@ -2712,6 +2730,7 @@ export const mount = (
     };
 
     hostEl.addEventListener("paste", onPasteEvent);
+    hostEl.addEventListener("mousedown", onMouseDown);
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
@@ -3046,6 +3065,7 @@ export const mount = (
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("paste", onPasteEvent);
+        hostEl.removeEventListener("mousedown", onMouseDown);
         hostEl.removeEventListener("keydown", onKeyDown);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
         hostEl.removeEventListener("compositionend", onCompositionEnd);
