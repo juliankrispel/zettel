@@ -34,7 +34,8 @@ export const richHtml = (clipboard: Clipboard, state: EditorState): boolean =>
  *  type, the first joining it; where the caret block holds text and the text block, they are its
  *  children, after its own text; else they are beside it: at the start of a line, before its block,
  *  which keeps its id, type and attributes. An empty block is replaced (not one that takes its paste
- *  as children), and so is a block beside which a paste would leave nothing. The text after a range is a text block under the range's last
+ *  as children), and so is a block beside which a paste would leave nothing or which a range from
+ *  its start leaves for a later block. The text after a range is a text block under the range's last
  *  block when that block holds text and the text block, else a block of the last block's type
  *  beside it; the caret ends the pasted content. `block` says whether the content is blocks or inline text. Each block
  *  of the caret block's type the paste makes among its siblings gets `siblingAttrs` (none when omitted), where it
@@ -53,9 +54,11 @@ export const landPaste = (
     ? (modeOf(last, schema) === "inside" ? { type: schema.textBlock, parent: last.id } : { type: last.type, parent: last.parent?.id })
     : undefined;
   // Blocks pasted at the start of a line go in before its block (Julian 2026-12-19), and replace it
-  // when they would leave it with nothing; an empty list item is replaced too.
+  // when they would leave it with nothing, or when the range reaches into a later block, whose rest
+  // keeps that block's type (Julian 2026-12-20); an empty list item is replaced too.
   const atStart = block && mode === "beside" && lo === offAt(first) + 1;
-  const replace = (atStart || (block && mode === "siblings" && lo === hi && first.isEmpty)) && tail === undefined && first.children.length === 0;
+  const replace = (atStart || (block && mode === "siblings" && lo === hi && first.isEmpty))
+    && (tail === undefined || offAt(last) !== offAt(first)) && first.children.length === 0;
   const front = atStart && !replace;
 
   const lid = replace || hi > lo ? alloc.alloc(1)[0]! : undefined;
