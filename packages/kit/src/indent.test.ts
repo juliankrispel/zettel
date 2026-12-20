@@ -70,18 +70,26 @@ const nested = (kind = "list"): Doc => doc(
   marker(L2, kind, {}, A), ...item(B, "bb", L2), ...item(C, "cc", L2), ...item(D, "dd", L2),
 );
 
-test("Tab in a paragraph is prevented and changes nothing", () => {
+// Outside a list Tab and Shift-Tab are the browser's, so a keyboard user can move focus out of the
+// editor (Julian 2026-12-20, 'Only claim it in lists'). In a list they stay the editor's.
+test.fails("Tab in a paragraph is left to the browser and changes nothing", () => {
   const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
   start(d);
   select(1);
-  expect([tab().defaultPrevented, h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([true, d, { from: 1, to: 1 }, 1]);
+  expect([tab().defaultPrevented, h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([false, d, { from: 1, to: 1 }, 0]);
 });
 
-test("Shift-Tab in a paragraph is prevented and changes nothing", () => {
+test.fails("Shift-Tab in a paragraph is left to the browser and changes nothing", () => {
   const d = doc(marker(P, "paragraph"), text(pid("p", 1), "ab"));
   start(d);
   select(1);
-  expect([shiftTab().defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([true, d, 1]);
+  expect([shiftTab().defaultPrevented, h().getDoc(), probe(h()).bailed()]).toEqual([false, d, 0]);
+});
+
+test("Shift-Tab on a top-level list item is still the editor's", () => {
+  start(fourItems());
+  select(3);
+  expect(shiftTab().defaultPrevented).toBe(true);
 });
 
 test("Tab on a first list item is prevented and changes nothing", () => {
