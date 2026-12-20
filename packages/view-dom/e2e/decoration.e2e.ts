@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { end, home } from "./harness.js";
 
 // Syntax highlighting as a paint decoration, in a real Chromium. The playground
 // (../demo/playground.ts) mounts with a `decorations` provider that marks every
@@ -48,7 +49,7 @@ test("syntax highlight: typing a keyword renders a colored <span class=\"tok-kw\
   // text (the same click-then-End technique ../e2e/toolbar.e2e.ts's pending-
   // bold tests use), then type text containing a keyword ---
   await block0.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type(" const x");
 
   // --- the keyword renders inside a colored span, and only that word is
@@ -104,7 +105,7 @@ test("syntax highlight: an edit to an UNDECORATED-text block (no keyword before 
 
   // --- introduce a keyword in block 0 first ---
   await block0.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type(" return y");
   await expect.poll(() => block0.locator("span.tok-kw").innerText()).toBe("return");
 
@@ -113,7 +114,7 @@ test("syntax highlight: an edit to an UNDECORATED-text block (no keyword before 
   // not perturb block 0's already-rendered "return" span ---
   const before = await page.evaluate(() => window.__editor.retokenized());
   await items.nth(0).click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await page.keyboard.type("Z");
   const after = await page.evaluate(() => window.__editor.retokenized());
   expect(after).toBe(before + 1);

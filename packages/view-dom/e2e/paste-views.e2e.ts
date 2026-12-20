@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { clipboardTest as test, end, writeClipboard } from "./harness.js";
 
 // A host's own block and mark read back from pasted HTML by the views that draw them, through a
 // REAL clipboard and REAL copy and paste keys, against ../demo/paste-views.ts: paragraph "before",
@@ -21,12 +22,11 @@ const clean = async (page: Page): Promise<void> => {
 
 const caretAtEnd = async (page: Page, index: number): Promise<void> => {
   await blocks(page).nth(index).click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
 };
 
 test("copy from inside \"before\" to inside \"after\" and paste at the end of \"after\": a second callout, its tone and its highlight kept", async ({ page }) => {
   await page.goto("/paste-views.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.locator("#editor").click();
   await page.evaluate(() => {
     const all = document.querySelectorAll("#editor > [data-z]");
@@ -49,15 +49,7 @@ test("copy from inside \"before\" to inside \"after\" and paste at the end of \"
 
 test("a callout written to the clipboard as HTML pastes as a callout with its tone", async ({ page }) => {
   await page.goto("/paste-views.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.locator("#editor").click();
-  await page.evaluate(async () => {
-    const html = `<aside class="callout" data-tone="info">hi <mark>there</mark></aside>`;
-    await navigator.clipboard.write([new ClipboardItem({
-      "text/html": new Blob([html], { type: "text/html" }),
-      "text/plain": new Blob(["hi there"], { type: "text/plain" }),
-    })]);
-  });
+  await writeClipboard(page, "hi there", `<aside class="callout" data-tone="info">hi <mark>there</mark></aside>`);
   await caretAtEnd(page, 2);
   await page.keyboard.press("ControlOrMeta+v");
 
@@ -72,7 +64,6 @@ test("a callout written to the clipboard as HTML pastes as a callout with its to
 // plan's measured fact): the highlight view is never asked, so the text lands without it.
 test("text copied from wholly inside the highlight pastes into \"before\" without the highlight", async ({ page }) => {
   await page.goto("/paste-views.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.locator("#editor").click();
   await page.evaluate(() => {
     const mark = document.querySelector("#editor mark")!;

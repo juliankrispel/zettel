@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { end } from "./harness.js";
 
 // A task item's checkbox is drawn by the default list-item view. Checking it replaces the
 // item's element, which only a real browser can show the focus consequences of.
@@ -16,7 +17,7 @@ const mod = process.platform === "darwin" ? "Meta" : "Control";
 const taskFromFirstItem = async (page: Page): Promise<void> => {
   await page.goto("/playground.html");
   await page.locator("#editor li").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.evaluate(() => window.__editor.todoList());
   await expect(page.locator("#editor li input[type=checkbox]").first()).not.toBeChecked();
 };
@@ -67,7 +68,7 @@ test("checking a task from the keyboard (focus on the box, Space) checks it, and
 test("checking a task with the caret in another block leaves the caret there", async ({ page }) => {
   await taskFromFirstItem(page);
   await page.locator("#editor li").nth(1).click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.locator("#editor li input[type=checkbox]").first().click();
   await expect(page.locator("#editor li input[type=checkbox]").first()).toBeChecked();
   await page.keyboard.type("!");

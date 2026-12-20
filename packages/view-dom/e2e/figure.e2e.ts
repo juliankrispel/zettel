@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { end } from "./harness.js";
 
 // Editable-figure slice, real-Chromium e2e (Task 5). Loads the SEPARATE
 // /figure.html demo (a figure island -- read-only media + editable caption --
@@ -35,7 +36,7 @@ test("caption is editable and the edit sticks (in the DOM and the model doc); 0 
   await expect(outer).toHaveText("Outer text");
 
   await caption.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type("!");
   await expect(caption).toHaveText("A caption!");
 
@@ -54,7 +55,7 @@ test("undo weld: a caption edit reverts on Cmd/Ctrl+Z, caret restored into the c
   await expect(caption).toHaveText("A caption");
 
   await caption.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type("X");
   await expect(caption).toHaveText("A captionX");
 

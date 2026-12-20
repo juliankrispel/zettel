@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { end, home } from "./harness.js";
 
 // M3.0 risk-kill: proves the model-authoritative contenteditable loop in a
 // REAL Chromium (not jsdom). Every action below drives the DOM through
@@ -128,7 +129,7 @@ test("co-ownership loop: type, split, merge, type across the join — DOM/model/
   // block is closest to the click point (no longer necessarily block 1, unlike the
   // original single-block doc where host and block 1 were the same click target).
   await page.locator('[data-z="base:0"]').click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect.poll(() => readModelCaret(page)).toBe(6);
 
   // --- type " world" -> block 1 becomes "hello world" ---
@@ -138,7 +139,7 @@ test("co-ownership loop: type, split, merge, type across the join — DOM/model/
   await expect.poll(() => readModelCaret(page)).toBe(12);
 
   // --- move caret to right after "hello" (model offset 6): Home, then 5x Right ---
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await expect.poll(() => readModelCaret(page)).toBe(1);
   for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
   await expect.poll(() => readModelCaret(page)).toBe(6);
@@ -202,7 +203,7 @@ test("incremental loop: a same-length edit inside the MIDDLE block touches exact
   // spot regardless of where the click itself resolved ---
   const block2 = host.locator('[data-z="base:10"]');
   await block2.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowRight");
 
   // block 2's content starts right after its marker (model offset 6 -> +1 = 7); +30 domOffset.
@@ -278,7 +279,7 @@ test("range selection: select a word (Shift+Arrow) + type over it REPLACES the s
   // key-binding asymmetry unrelated to view-dom. Shift+ArrowRight has none of
   // that ambiguity and is exactly the brief's own "Shift+Arrow" option.) ---
   await block1.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
 
@@ -306,7 +307,7 @@ test("range selection: select a span inside a block + Backspace removes exactly 
   // start of the span, 5x Shift+Right to extend the (real, non-collapsed)
   // Selection over it ---
   await block2.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(MID_TEXT.slice(10, 15));
@@ -338,7 +339,7 @@ test("range selection: a CROSS-BLOCK selection + Backspace merges the two blocks
   const block1 = host.locator('[data-z="base:0"]');
 
   await block1.click();
-  await page.keyboard.press("End"); // caret at model offset 6, end of "hello"
+  await page.keyboard.press(end); // caret at model offset 6, end of "hello"
 
   // --- extend the selection across the block boundary into block 2's text:
   // block 1's <p> and block 2's <p> are separate DOM elements, so ONE
@@ -389,7 +390,7 @@ test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exac
   // --- select "hello" (model offsets [1,6), block 1's entire content) via
   // keyboard, exactly as the format-toggle scenario below ---
   await block1.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
   await expect.poll(() => readModelCaret(page)).toBe(1); // start of "hello"
@@ -445,7 +446,7 @@ test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exac
   // block it: an <a> still renders (so text/selection stay intact) but with
   // NO href attribute, never letting the unsafe scheme reach the DOM ---
   await block1.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
 
@@ -478,7 +479,7 @@ test("the undo gesture: select a word, type over it, Cmd/Ctrl+Z REVIVES the orig
   // identical note on the type-over test above for why a mouse dblclick and
   // Shift+End were both dropped in favor of this deterministic gesture.
   await block1.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
 
@@ -524,7 +525,7 @@ test("format toggle: select a word, Ctrl+B bolds it, Ctrl+I nests <em> inside <s
   // --- select "hello" (model offsets [1,6), block 1's entire content) via
   // keyboard, exactly as the range-selection scenarios above ---
   await block1.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
   const caretStartBefore = await readModelCaret(page);
@@ -605,7 +606,7 @@ test("within-burst coalescing: typing 3 chars + ONE Cmd/Ctrl+Z removes all 3 as 
   const block1 = host.locator('[data-z="base:0"]');
 
   await block1.click();
-  await page.keyboard.press("End"); // caret at model offset 6, end of "hello"
+  await page.keyboard.press(end); // caret at model offset 6, end of "hello"
   await page.keyboard.type("abc"); // 3 separate keystrokes, same block, carets adjacent -> one burst
   await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "helloabc" }, ...TAIL_BLOCKS]);
 

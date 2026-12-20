@@ -1,7 +1,8 @@
-import { test, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { clipboardTest as test, end, readClipboard, writeClipboard } from "./harness.js";
 
-// Paste and cut, driven by a REAL system clipboard and a REAL Cmd/Ctrl+V in
-// Chromium -- the half of the loop jsdom structurally cannot reach.
+// Paste and cut, driven by a REAL system clipboard and a REAL Cmd/Ctrl+V in a
+// real browser -- the half of the loop jsdom structurally cannot reach.
 // ../src/mount.paste.test.ts proves what the model does GIVEN a beforeinput
 // carrying clipboard text; it has to hand-build that event, because jsdom has no
 // clipboard, no DataTransfer, and no key-to-inputType translation at all. So the
@@ -32,27 +33,17 @@ declare global {
 
 const START_TEXT = "Select me and use the toolbar.";
 
-// Chromium refuses clipboard access without these, and `writeText` additionally
-// requires the document to be focused -- hence the click before every write.
-const setClipboard = async (page: Page, value: string): Promise<void> => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.locator("#editor").click();
-  await page.evaluate((v) => navigator.clipboard.writeText(v), value);
-};
-
-const readClipboard = (page: Page): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
-
 // A deterministic collapsed caret at the absolute end of block 0's text, the
 // same way ../e2e/list.e2e.ts gets one -- click the block, then End -- rather
 // than depending on click pixel geometry.
 const caretAtEndOfBlock0 = async (page: Page): Promise<void> => {
   await page.locator("#editor").locator("[data-z]").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
 };
 
 test("a real Cmd/Ctrl+V inserts the clipboard text through the MODEL: text lands, 0 escapes, 0 bails", async ({ page }) => {
   await page.goto("/playground.html");
-  await setClipboard(page, " PASTED");
+  await writeClipboard(page, " PASTED");
   await caretAtEndOfBlock0(page);
 
   await page.keyboard.press("ControlOrMeta+v");
@@ -71,7 +62,6 @@ test("a real Cmd/Ctrl+V inserts the clipboard text through the MODEL: text lands
 
 test("a real copy and paste round-trip keeps inline formatting", async ({ page }) => {
   await page.goto("/playground.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const block0 = page.locator("#editor").locator("[data-z]").first();
   await block0.evaluate((el) => {
     const range = document.createRange();
@@ -83,7 +73,7 @@ test("a real copy and paste round-trip keeps inline formatting", async ({ page }
   });
   await page.keyboard.press("ControlOrMeta+b");
   await page.keyboard.press("ControlOrMeta+c");
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type(" ");
   await page.keyboard.press("ControlOrMeta+v");
 
@@ -95,7 +85,6 @@ test("a real copy and paste round-trip keeps inline formatting", async ({ page }
 
 test("a real copy and paste round-trip keeps block structure", async ({ page }) => {
   await page.goto("/playground.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.locator("#editor ul").first().evaluate((list) => {
     const range = document.createRange();
     range.selectNode(list);
@@ -118,7 +107,7 @@ test("a real copy and paste round-trip keeps block structure", async ({ page }) 
 
 test("a real multi-line paste makes real blocks, and the whole paste is ONE undo", async ({ page }) => {
   await page.goto("/playground.html");
-  await setClipboard(page, "\nsecond line\nthird line");
+  await writeClipboard(page, "\nsecond line\nthird line");
   await caretAtEndOfBlock0(page);
 
   await page.keyboard.press("ControlOrMeta+v");
@@ -141,11 +130,11 @@ test("a real multi-line paste makes real blocks, and the whole paste is ONE undo
 
 test("a real multi-line paste inside a list item makes sibling ITEMS, not paragraphs", async ({ page }) => {
   await page.goto("/playground.html");
-  await setClipboard(page, "\nfrom clipboard");
+  await writeClipboard(page, "\nfrom clipboard");
   // The playground's fixture list: "first item" / "second item" / (empty).
   const list = page.locator("#editor ul").first();
   await list.locator("li").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
 
   await page.keyboard.press("ControlOrMeta+v");
 
@@ -159,7 +148,6 @@ test("a real multi-line paste inside a list item makes sibling ITEMS, not paragr
 
 test("a real Cmd/Ctrl+X deletes through the model AND still writes the clipboard", async ({ page }) => {
   await page.goto("/playground.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await caretAtEndOfBlock0(page);
   // Select the trailing "toolbar." -- 8 characters back from the end, minus the
   // period, so the assertion below names an exact string.
@@ -183,7 +171,6 @@ test("a real Cmd/Ctrl+X deletes through the model AND still writes the clipboard
 
 test("what was cut can be pasted back, restoring the text", async ({ page }) => {
   await page.goto("/playground.html");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await caretAtEndOfBlock0(page);
   for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+ArrowLeft");
 

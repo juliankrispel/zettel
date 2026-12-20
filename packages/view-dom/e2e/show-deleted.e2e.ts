@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { home } from "./harness.js";
 
 // showDeleted slice: track-changes as a READING. The playground renders a read-only
 // #track-changes panel = project(liveDoc, …, {showDeleted:true}) beside the live
@@ -29,7 +30,7 @@ test("deleting live text surfaces it struck-through & deleter-coloured in the re
   // select the leading word "Local" in the two-author blockquote and delete it.
   const para = editor.locator("blockquote", { hasText: "Remote wrote this." });
   await para.click();
-  await page.keyboard.press("Home"); // caret to start of the blockquote's line
+  await page.keyboard.press(home); // caret to start of the blockquote's line
   // select "Local" (5 chars) with the keyboard, then delete.
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Delete");

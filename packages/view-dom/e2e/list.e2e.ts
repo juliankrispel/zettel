@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
+import { end, home } from "./harness.js";
 
 // M3.1c Task 3: the playground's List toolbar button (../demo/playground.ts's
 // #tb-list, wired to handle.run(toggleList)) driven end to end in a REAL
@@ -41,7 +42,7 @@ const START_TEXT = "Select me and use the toolbar.";
 const clickBlock0End = async (page: Page, host: Locator): Promise<void> => {
   const block0 = host.locator("[data-z]").first(); // pre-toggle, block 0 is still a <p>
   await block0.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
 };
 
 test("List: click #tb-list on a paragraph turns it into a bullet list -- <ul><li> renders, #tb-list is active, the state's block type agrees, caret stays in the item, 0 escapes", async ({
@@ -243,7 +244,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
 
   // --- caret in the PARAGRAPH: #tb-list starts (and stays) inactive ---
   await block0.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect(tbList).toHaveAttribute("aria-pressed", "false");
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
 
@@ -271,7 +272,7 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
   // --- move the caret back OUT to the paragraph -- another pure caret move,
   // still no typing/toggleList() in between -- #tb-list goes inactive again ---
   await block0.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect.poll(() => tbList.getAttribute("aria-pressed")).toBe("false");
   await expect.poll(() => tbList.evaluate((el) => el.classList.contains("active"))).toBe(false);
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().blockType)).toBe("paragraph");
@@ -655,7 +656,7 @@ test("List: Backspace at the START of a LATER fixture item merges it into the it
   // text) -- polled and confirmed (anchorOffset === 0, inside item 1) before
   // pressing Backspace ---
   await clickFixtureItem(host, 1);
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -714,7 +715,7 @@ test("List: Backspace at the START of the FIRST fixture item outdents it to a pa
   // --- real click into the FIRST item, then Home to land the caret at its
   // own START -- polled and confirmed before pressing Backspace ---
   await clickFixtureItem(host, 0);
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -861,7 +862,7 @@ test("List: Backspace at the START of a LATER item that OWNS a nested sub-list r
   // item but NOT inside its nested <ul>) before pressing Backspace ---
   const secondItem = host.locator("ul li").nth(1);
   await secondItem.click({ position: { x: 2, y: 2 } });
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -975,7 +976,7 @@ test("List: Delete at the END of an EARLIER fixture item pulls the NEXT item up 
   // confirmed (collapsed, anchor inside item 0, anchorOffset === its text
   // length) before pressing Delete ---
   await clickFixtureItem(host, 0);
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect
     .poll(() =>
       page.evaluate(() => {

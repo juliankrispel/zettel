@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { home } from "./harness.js";
 
 // M3.1c Task 3: nested-block selection/editing proven in a REAL Chromium,
 // against the playground's appended list (see ../demo/playground.ts --
@@ -103,7 +104,7 @@ test("type inside a nested <li>: a real click places the caret in that item's te
   // same technique ../e2e/toolbar.e2e.ts's selectWord helper relies on),
   // landing at a deterministic offset instead of wherever the click's exact
   // pixel happened to hit-test into the middle of "second item" ---
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
 
   // --- type a word: it must land inside item 1 only, at that item's start ---
   await page.keyboard.type("XYZ");

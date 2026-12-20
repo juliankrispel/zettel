@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { end, home } from "./harness.js";
 
 // Editable-tables slice, real-Chromium e2e (Task 7). Loads the SEPARATE
 // /table.html demo (a 2x2 table of distinct-author cells above/below one outer
@@ -58,7 +59,7 @@ test("undo seam (pin 4): edits in cell A / outer / cell B unwind in reverse with
 
   // --- three edits across three hosts (End first so each char appends) ---
   await cellA.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type("L");
   await expect(cellA).toHaveText("A0L");
 
@@ -68,12 +69,12 @@ test("undo seam (pin 4): edits in cell A / outer / cell B unwind in reverse with
   // unambiguously inside the outer text node, so the undo's restored caret is a
   // clean "outer host" signal.
   await outer.click();
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await page.keyboard.type("Z");
   await expect(outer).toHaveText("ZOuter");
 
   await cellB.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type("R");
   await expect(cellB).toHaveText("B0R");
 
@@ -215,7 +216,7 @@ const caretAcrossAddRow = async (page: Page, edited: boolean): Promise<boolean> 
   await expect(cellA).toHaveText("A0");
 
   await cellA.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   if (edited) await page.keyboard.type("L");
   const text = edited ? "A0L" : "A0";
   await expect(cellA).toHaveText(text);
@@ -255,7 +256,7 @@ test("undo and redo of adding a row, pressed in the cell, put the caret back in 
   const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
   await expect(cellA).toHaveText("A0");
   await cellA.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   const rows = page.locator("#table-editor tr");
   const rowsBefore = await rows.count();
   const at = { key: KEY_A, offset: 2, focused: true, collapsed: true };
@@ -280,7 +281,7 @@ test("a row added with a named selection, from the caret in a cell: undo puts th
   const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
   await expect(cellA).toHaveText("A0");
   await cellA.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   const rows = page.locator("#table-editor tr");
   const rowsBefore = await rows.count();
   expect(await caretOf(page)).toEqual({ key: KEY_A, offset: 2, focused: true, collapsed: true });

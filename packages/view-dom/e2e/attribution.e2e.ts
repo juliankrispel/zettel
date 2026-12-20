@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { end } from "./harness.js";
 
 // Per-author colouring from `authorship` (@zettel/review) as a paint decoration, in a real
 // Chromium. The playground's `authorDecorationsProvider` maps peer "user" (the local peer
@@ -76,7 +77,7 @@ test("per-author coloring: typing as the local peer colors the NEW text in that 
   // same click-then-End technique ../e2e/decoration.e2e.ts and ../e2e/toolbar.e2e.ts
   // use), then type as the LOCAL peer ---
   await authorPara.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await page.keyboard.type(" more text");
 
   // --- typing produced a SECOND author-a span (the new text is authored "user", same

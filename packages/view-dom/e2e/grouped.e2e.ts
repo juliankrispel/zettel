@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clipboardTest, readClipboard } from "./harness.js";
 
-// Grouped top-level blocks in a real Chromium (../demo/grouped.ts): 2,000 blocks in groups of 100
+// Grouped top-level blocks in a real browser (../demo/grouped.ts): 2,000 blocks in groups of 100
 // with the kit's `groupCss`, so every group the caret is not near skips rendering. Each scenario
 // also runs on the same page ungrouped, its control: a scenario that passes there and fails
 // grouped is the grouping's fault. Where the control's own answer is the oracle (PageDown,
@@ -38,8 +39,6 @@ const skipped = (page: Page, i: number): Promise<boolean> => page.evaluate((b) =
   const blocks = [...host.children].flatMap((c) => c.hasAttribute("data-z-group") ? [...c.children] : [c]);
   return !blocks[b]!.checkVisibility({ contentVisibilityAuto: true });
 }, i);
-const clipboard = async (page: Page): Promise<void> => { await page.context().grantPermissions(["clipboard-read", "clipboard-write"]); };
-const copied = (page: Page): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
 
 test("the page is grouped as the scenarios assume: groups of 100, the list ending the first and the table beginning the second", async ({ page }) => {
   await open(page, 100);
@@ -118,7 +117,8 @@ for (const [mode, groups] of MODES) {
       expect((await texts(page))[0]).toBe("!Paragraph 0.");
     });
 
-    test(`an IME composition at the last block of a group commits there, and Enter after it [${mode}]`, async ({ page }) => {
+    test(`an IME composition at the last block of a group commits there, and Enter after it [${mode}]`, async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "the composition is driven through Chromium's DevTools protocol");
       await open(page, groups);
       await caretIn(page, 199);
       const cdp = await page.context().newCDPSession(page);
@@ -192,13 +192,12 @@ for (const [mode, groups] of MODES) {
       expect((await texts(page))[150]).toBe("Paragraph 150.twenty characters ok");
     });
 
-    test(`a selection across three groups copies exactly and is typed over [${mode}]`, async ({ page }) => {
-      await clipboard(page);
+    clipboardTest(`a selection across three groups copies exactly and is typed over [${mode}]`, async ({ page }) => {
       await open(page, groups);
       await caretIn(page, 150, "start");
       expect((await press(page, "Shift+ArrowDown", 260)).at(-1)).toBe(410);
       await page.keyboard.press("ControlOrMeta+C");
-      const text = await copied(page);
+      const text = await readClipboard(page);
       expect(text.split(/\n+/).filter((l) => l !== "")).toEqual(Array.from({ length: 260 }, (_, k) => `Paragraph ${150 + k}.`));
       await page.keyboard.type("x");
       const t = await texts(page);
@@ -238,21 +237,19 @@ test("PageDown lands where it lands ungrouped", async ({ page }) => {
   expect(grouped).toEqual(control);
 });
 
-test("select-all copies exactly what it copies ungrouped", async ({ page }) => {
-  await clipboard(page);
+clipboardTest("select-all copies exactly what it copies ungrouped", async ({ page }) => {
   const [grouped, control] = await both(page, async () => {
     await caretIn(page, 5);
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.press("ControlOrMeta+C");
-    return copied(page);
+    return readClipboard(page);
   });
   expect(control).toContain(`Paragraph ${N - 1}.`);
   expect((control as string).length).toBeGreaterThan(30_000);
   expect(grouped).toEqual(control);
 });
 
-test("a paste of a copy spanning two groups lands as it does ungrouped", async ({ page }) => {
-  await clipboard(page);
+clipboardTest("a paste of a copy spanning two groups lands as it does ungrouped", async ({ page }) => {
   const [grouped, control] = await both(page, async () => {
     await caretIn(page, 195, "start");
     await press(page, "Shift+ArrowDown", 10);
@@ -269,8 +266,7 @@ test("a paste of a copy spanning two groups lands as it does ungrouped", async (
 // the paste event before the editor's handler. It carries the group elements around the blocks, so
 // paste (clipboard-html.ts parsedBody) must read a group as its children, never as a block;
 // mount.paste-views.test.ts holds that rule with a view that claims a plain div.
-test("a copy spanning two groups hands paste the group elements around the blocks", async ({ page }) => {
-  await clipboard(page);
+clipboardTest("a copy spanning two groups hands paste the group elements around the blocks", async ({ page }) => {
   await open(page, 100);
   await caretIn(page, 195, "start");
   await press(page, "Shift+ArrowDown", 10);

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { end, home } from "./harness.js";
 
 // ArrowLeft at the start of a block, in a real browser: where the caret goes, read off where a
 // character typed next lands. The playground holds a paragraph, a list of three items (the third
@@ -10,9 +11,6 @@ declare global {
     __materialize(): string;
   }
 }
-
-const home = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
-const end = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 
 const leftThenType = async (page: Page): Promise<string> => {
   await page.keyboard.press("ArrowLeft");

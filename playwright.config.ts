@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Real-Chromium e2e. Vitest only globs packages/*/src/**/*.test.ts and scripts/**/*.test.ts,
+// Real-browser e2e. Vitest only globs packages/*/src/**/*.test.ts and scripts/**/*.test.ts,
 // so the e2e directories (and their *.e2e.ts files) are naturally outside its reach -- no
 // separate exclude needed.
 //
@@ -11,9 +11,22 @@ import { defineConfig, devices } from "@playwright/test";
 // configs is also the same shape of mistake as two grammars: the second one drifts, and the
 // drift is invisible until it matters.
 //
+// Every suite runs in Chromium, Firefox and WebKit (Julian 2026-12-20): an engine only one browser
+// is tested in hides a whole class of defect, since engines disagree about what they report to the
+// page at all. Firefox is the installed one (channel "moz-firefox", driven over WebDriver BiDi),
+// so a machine running this needs Firefox in its applications. A spec written for every engine
+// takes its line keys and clipboard from e2e/harness.ts; a test that fails in one engine for a
+// real editor reason is marked `test.fail` for that engine with the reason, so it goes red the
+// moment it is fixed. The clipboard tests use the system clipboard: a run overwrites it.
+//
 // Focused runs: `pnpm test:e2e --project=view-dom` or `pnpm test:e2e --project=view-dom-webkit`.
 // Before a merge, `pnpm test:e2e:repeat` runs every test three times, so a test that fails only
 // sometimes shows up as a red rather than passing once by luck.
+const chromium = devices["Desktop Chrome"];
+const firefox = { ...devices["Desktop Firefox"], channel: "moz-firefox" };
+const webkit = devices["Desktop Safari"];
+const kitchenSink = "http://127.0.0.1:5600";
+
 export default defineConfig({
   testMatch: "**/*.e2e.ts",
   fullyParallel: true,
@@ -24,23 +37,13 @@ export default defineConfig({
   projects: [
     // The model-authoritative contenteditable loop (M3.0 risk-kill), against the demo pages
     // the `webServer` below builds and serves.
-    {
-      name: "view-dom",
-      testDir: "packages/view-dom/e2e",
-      use: { ...devices["Desktop Chrome"] },
-    },
-    {
-      name: "view-dom-webkit",
-      testDir: "packages/view-dom/e2e",
-      testMatch: ["**/quote-boundaries.e2e.ts", "**/task-checkbox.e2e.ts", "**/typing.e2e.ts"],
-      use: { ...devices["Desktop Safari"] },
-    },
+    { name: "view-dom", testDir: "packages/view-dom/e2e", use: chromium },
+    { name: "view-dom-firefox", testDir: "packages/view-dom/e2e", use: firefox },
+    { name: "view-dom-webkit", testDir: "packages/view-dom/e2e", use: webkit },
     // The kitchen-sink page, built on request by its own esbuild server below.
-    {
-      name: "kitchen-sink",
-      testDir: "packages/kitchen-sink/e2e",
-      use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:5600" },
-    },
+    { name: "kitchen-sink", testDir: "packages/kitchen-sink/e2e", use: { ...chromium, baseURL: kitchenSink } },
+    { name: "kitchen-sink-firefox", testDir: "packages/kitchen-sink/e2e", use: { ...firefox, baseURL: kitchenSink } },
+    { name: "kitchen-sink-webkit", testDir: "packages/kitchen-sink/e2e", use: { ...webkit, baseURL: kitchenSink } },
   ],
   // Serves the view-dom demo pages only.
   //

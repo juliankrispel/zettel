@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { end } from "./harness.js";
 
 // The refusal, driven by REAL gestures in real Chromium -- a genuine HTML5 drag
 // and a genuine Shift+Enter, not a synthesized InputEvent.
@@ -53,7 +54,7 @@ test("a real drag-drop into the editor is refused: DOM and model both untouched,
 test("a real Shift+Enter is refused rather than leaving a phantom line break", async ({ page }) => {
   await page.goto("/playground.html");
   await page.locator("#editor").locator("[data-z]").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
 
   await page.keyboard.press("Shift+Enter");
 
@@ -72,7 +73,7 @@ test("a real Shift+Enter is refused rather than leaving a phantom line break", a
 test("refusing does not break ordinary editing in the same session", async ({ page }) => {
   await page.goto("/playground.html");
   await page.locator("#editor").locator("[data-z]").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
 
   await page.keyboard.press("Shift+Enter"); // refused
   await page.keyboard.type(" still typing"); // must still work

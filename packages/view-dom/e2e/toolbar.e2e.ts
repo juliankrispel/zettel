@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { end, home } from "./harness.js";
 
 // M3.2b Task 2: the readable playground's toolbar (bold/italic/link) driven
 // end to end in a REAL Chromium, against the handle's `run` with the
@@ -32,7 +33,7 @@ declare global {
 // selection technique tracer.e2e.ts uses (see its own comment on why a mouse
 // dblclick/Shift+End were both dropped in favor of this).
 const selectWord = async (page: Page, skip: number, len: number): Promise<void> => {
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < skip; i++) await page.keyboard.press("ArrowRight");
   for (let i = 0; i < len; i++) await page.keyboard.press("Shift+ArrowRight");
 };
@@ -94,7 +95,7 @@ test("bold: moving the caret out of the bold run flips #tb-bold back to inactive
   // --- move the caret well clear of the bold run: End lands at the
   // absolute end of the block's single line ("...toolbar."), unambiguously
   // outside "Select"'s mark boundary ---
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
 
   // --- the toolbar's selectionchange listener (../demo/playground.ts)
@@ -170,7 +171,7 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   // --- place a COLLAPSED caret (no selection) at the end of the block's
   // text -- End lands at the absolute end of the block's single line ---
   await block.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect.poll(() => page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
 
@@ -198,7 +199,7 @@ test("pending bold (toolbar click): collapsed caret arms a pending mark (view st
   // the bold run: Home lands right after the block's own marker, before
   // "Select" -- the selectionchange-driven lifecycle (../demo/playground.ts's
   // `refresh`, mount.ts's onSelectionChange) clears the pending mark ---
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   await expect.poll(() => tbBold.getAttribute("aria-pressed")).toBe("false");
   await expect.poll(() => page.evaluate(() => window.__editor.toolbar().bold)).toBe(false);
 
@@ -223,7 +224,7 @@ test("bold off inside bold text (Control+b): the typed character is not bold, re
   await expect.poll(() => block.locator("strong").innerText()).toBe("Select");
 
   // --- a collapsed caret inside "Select", after "Sel" ---
-  await page.keyboard.press("Home");
+  await page.keyboard.press(home);
   for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+b");
   await page.keyboard.type("x");
@@ -242,7 +243,7 @@ test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collaps
 
   // --- place a COLLAPSED caret at the end of the block's text ---
   await block.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(end);
   await expect.poll(() => page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
 
   // --- Control+b: a real browser can fire BOTH a keydown AND a formatBold
