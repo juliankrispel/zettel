@@ -1062,13 +1062,15 @@ export const mount = (
     // A triple-click selects the clicked block's text, from its start to the next line break
     // (Julian 2026-12-20, 'Handle the triple-click'): Chromium and WebKit end its selection at the
     // start of the next block, so typing joined the two, and in WebKit a cell's or a caption's ran
-    // into the next host. A click inside an island, or on what a view drew, is left to the browser.
+    // into the next host. A click inside an island, on what a view drew, or in a block holding line
+    // breaks (a code block's lines, where WebKit selects the clicked line) is left to the browser.
     const onMouseDown = (e: MouseEvent): void => {
       if (e.detail !== 3 || !(e.target instanceof Node) || isViewOwnedEvent(e.target)) return;
       let el: Node | null = e.target;
       for (; el !== null && el !== hostEl && !(el instanceof HTMLElement && map.blocks.has(el)); el = el.parentNode)
         if (el instanceof Element && el.hasAttribute("data-z-island")) return;
-      if (!(el instanceof HTMLElement) || !map.blocks.has(el)) return;
+      const entry = el instanceof HTMLElement ? map.blocks.get(el) : undefined;
+      if (el === null || entry === undefined || blockTextOf(entry).includes("\n")) return;
       const doc = ctx.getDoc();
       const lo = domPointToOffset(doc, map, el, 0);
       let hi = lo;

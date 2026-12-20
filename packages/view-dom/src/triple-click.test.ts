@@ -102,3 +102,14 @@ test("a triple-click on what a view drew (a todo's checkbox) is left to the brow
   root.remove();
   expect(prevented).toBe(false);
 });
+
+test("a triple-click in a block holding line breaks (a code block's lines) is left to the browser", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const h = mount(root, doc(marker(pid("k", 0), "code"), text(pid("k", 1), "one\ntwo"), ...para("pe", "after")), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+  const down = new MouseEvent("mousedown", { detail: 3, button: 0, bubbles: true, cancelable: true });
+  block(root, "one\ntwo").dispatchEvent(down);
+  const prevented = down.defaultPrevented;
+  h.destroy();
+  root.remove();
+  expect(prevented).toBe(false);
+});
