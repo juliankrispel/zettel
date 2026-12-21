@@ -59,14 +59,18 @@ test("Backspace at the start of the paragraph after a figure selects it; typing 
 // the line's end'). Measured on main: Chromium and WebKit select only the line break, from the end
 // of the quote's text to the start of the code block, and typing pulled the code into the quote;
 // past a cell's or the caption's text WebKit selects out of the slot, into the next cell (the
-// letter was lost) or to the start of "The end." (the letter landed there). (Playwright's
-// double-click in Firefox is two single clicks, so Firefox's cases show only that.)
-for (const [past, kept] of [
-  ["A quotation, set apart.", 'const editor = createCalloutEditor({ peer: "a" });'],
-  ["A table", "of two columns"],
-  ["A figure and its caption", "The end."],
+// letter was lost) or to the start of "The end." (the letter landed there); past the closed
+// details block's summary WebKit selects across the hidden body, and typing deleted it and the
+// callout's title (Julian 2026-12-21, 'WebKit details data loss'). (Playwright's double-click in
+// Firefox is two single clicks, so Firefox's cases show only that.)
+for (const [past, kept, gate] of [
+  ["A quotation, set apart.", 'const editor = createCalloutEditor({ peer: "a" });', false],
+  ["A table", "of two columns", false],
+  ["A figure and its caption", "The end.", false],
+  ["A details block", "Hidden until opened.", true],
 ] as const) {
-  test(`a double-click past the text of '${past}', then typing, types at its end and keeps '${kept}'`, async ({ page }) => {
+  test(`a double-click past the text of '${past}', then typing, types at its end and keeps '${kept}'`, async ({ page, browserName }) => {
+    test.fail(gate && browserName === "webkit", "gate: WebKit's selection runs across the hidden body");
     await page.goto("/");
     const a = page.locator("#a .editor"), b = page.locator("#b .editor");
     const line = a.getByText(past, { exact: true });

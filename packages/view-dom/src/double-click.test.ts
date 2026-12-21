@@ -106,3 +106,29 @@ test("a double-click selection from a caption to the line after, with the mouseu
   root.remove();
   expect(got).toEqual(["CAP", 3, false]);
 });
+
+// WebKit's double-click past a closed details block's summary selects from the summary's end past
+// the hidden body (measured in the kitchen sink, Julian 2026-12-21, 'WebKit details data loss'):
+// it reads as a line break, and typing deleted the hidden paragraph and the callout's title after
+// it. The selection holds no text that is drawn, so the caret goes to its start. jsdom draws
+// nothing, so the body's paragraph is made to report itself not drawn.
+test.fails("a double-click past a closed details block's summary, selecting across its hidden body, then typing, types at the summary's end", () => {
+  const proto = HTMLElement.prototype as { checkVisibility?: () => boolean };
+  proto.checkVisibility = function (this: HTMLElement) { return this.textContent !== "Hidden"; };
+  try {
+    const root = document.body.appendChild(document.createElement("div"));
+    const D = pid("d", 0);
+    const h = mount(root, doc(
+      marker(D, "details"), text(pid("d", 1), "Why"),
+      marker(pid("d", 2), "paragraph", {}, D), text(pid("d", 3), "Hidden"),
+      marker(pid("p", 0), "paragraph"), text(pid("e", 0), "After"),
+    ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+    window.getSelection()!.setBaseAndExtent(textNode(root, "Why"), 3, textNode(root, "After").parentElement!, 0);
+    textNode(root, "Why").parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
+    textNode(root, "Why").dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
+    const got = [...root.querySelectorAll("summary, p")].map((el) => el.textContent);
+    h.destroy();
+    root.remove();
+    expect(got).toEqual(["WhyX", "Hidden", "After"]);
+  } finally { delete proto.checkVisibility; }
+});
