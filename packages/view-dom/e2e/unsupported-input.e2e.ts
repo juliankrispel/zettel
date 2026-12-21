@@ -1,9 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { end } from "./harness.js";
 
-// Measured 2026-12-20: Playwright's WebKit reports Shift+Enter as insertParagraph, so the editor
-// splits the line as it does for Enter; what Safari itself reports is not known here.
-const SHIFT_ENTER = "Playwright's WebKit reports Shift+Enter as insertParagraph, not insertLineBreak";
+// Playwright's WebKit reports Shift+Enter as insertParagraph (measured 2026-12-20 and 2026-12-21);
+// the editor reads the keydown before it, so it is refused there too ('Mirror the Enter rule').
 
 // The refusal, driven by REAL gestures in real Chromium -- a genuine HTML5 drag
 // and a genuine Shift+Enter, not a synthesized InputEvent.
@@ -57,8 +56,7 @@ test("a real drag-drop into the editor is refused: DOM and model both untouched,
   await expect(page.locator("#editor [data-z]").first()).toHaveText(START_TEXT);
 });
 
-test("a real Shift+Enter is refused rather than leaving a phantom line break", async ({ page, browserName }) => {
-  test.fail(browserName === "webkit", SHIFT_ENTER);
+test("a real Shift+Enter is refused rather than leaving a phantom line break", async ({ page }) => {
   await page.goto("/playground.html");
   await page.locator("#editor").locator("[data-z]").first().click();
   await page.keyboard.press(end);
@@ -77,8 +75,7 @@ test("a real Shift+Enter is refused rather than leaving a phantom line break", a
   expect(await page.evaluate(() => window.__probe.bailed())).toBeGreaterThan(0);
 });
 
-test("refusing does not break ordinary editing in the same session", async ({ page, browserName }) => {
-  test.fail(browserName === "webkit", SHIFT_ENTER);
+test("refusing does not break ordinary editing in the same session", async ({ page }) => {
   await page.goto("/playground.html");
   await page.locator("#editor").locator("[data-z]").first().click();
   await page.keyboard.press(end);

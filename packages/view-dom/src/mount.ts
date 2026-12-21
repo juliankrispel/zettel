@@ -1974,9 +1974,9 @@ export const mount = (
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-        plainEnterPending = true;
-        setTimeout(() => { plainEnterPending = false; }, 0);
+      if (e.key === "Enter" && !e.isComposing) {
+        enterPending = e.shiftKey ? "Shift-Enter" : "Enter";
+        setTimeout(() => { enterPending = undefined; }, 0);
       }
       if (isViewOwnedEvent(e.target) && !(e.target instanceof HTMLInputElement && e.target.type === "checkbox")) return;
       // ROUTING: a keydown while the caret is in another binding's host bubbles
@@ -2079,8 +2079,8 @@ export const mount = (
     // selected figure was refused). The `paste` event always fires first, so its text and HTML
     // are held for exactly the beforeinput it announces and dropped on the next task.
     let pendingPaste: { readonly text: string; readonly html: string } | undefined;
-    // Set by a plain (unshifted, uncomposed) Enter keydown, for the beforeinput it produces.
-    let plainEnterPending = false;
+    // Set by an uncomposed Enter keydown, for the beforeinput it produces: which Enter it was.
+    let enterPending: "Enter" | "Shift-Enter" | undefined;
     const onPasteEvent = (e: ClipboardEvent): void => {
       const text = e.clipboardData?.getData("text/plain") ?? "", html = e.clipboardData?.getData("text/html") ?? "";
       pendingPaste = text || html ? { text, html } : undefined;
@@ -2170,10 +2170,13 @@ export const mount = (
       // A PLAIN Enter is a paragraph break whatever inputType the engine chose for it. Chromium
       // reports Enter in an empty todo item -- caret beside the item's non-editable checkbox -- as
       // `insertLineBreak` (measured), which this surface refuses as Shift+Enter; the
-      // Enter did nothing and the todo list could not be left. The keydown just before says which
-      // key it really was.
-      const inputType = e.inputType === "insertLineBreak" && plainEnterPending ? "insertParagraph" : e.inputType;
-      plainEnterPending = false;
+      // Enter did nothing and the todo list could not be left. Playwright's WebKit reports
+      // Shift+Enter as `insertParagraph`, even in a bare contenteditable (measured 2026-12-21,
+      // 'Mirror the Enter rule'), so it split the line. The keydown just before says which key it
+      // really was.
+      const inputType = e.inputType === "insertLineBreak" && enterPending === "Enter" ? "insertParagraph"
+        : e.inputType === "insertParagraph" && enterPending === "Shift-Enter" ? "insertLineBreak" : e.inputType;
+      enterPending = undefined;
       // An Enter while a composition is open, that will split or take a line (Enter anywhere,
       // Shift+Enter in a block declared multiline), with commands bound or not: the DOM is ahead
       // of the model, so the composed text is committed first and the composition ends, and

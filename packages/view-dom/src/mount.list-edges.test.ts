@@ -240,7 +240,7 @@ test("Shift+Enter (insertLineBreak with Shift held) is still refused in a list i
 
 // Playwright's WebKit reports Shift+Enter as insertParagraph, even in a bare contenteditable
 // (measured 2026-12-21; real Safari unmeasured): the keydown just before says it was Shift+Enter.
-test.fails("WebKit's shape: Shift+Enter reported as insertParagraph is still refused in a list item", () => {
+test("WebKit's shape: Shift+Enter reported as insertParagraph is still refused in a list item", () => {
   handle = mount(root, fruitList());
   caretInText("apple", 5);
   root.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
