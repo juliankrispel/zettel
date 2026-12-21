@@ -2,12 +2,11 @@
 // A double-click past a line's text puts the caret at the line's end (Julian 2026-12-21, 'Caret at
 // the line's end'). Measured on main in the kitchen sink: Chromium and WebKit select only the line
 // break there, from the end of the quote's text to the start of the code block, so typing pulled
-// the code block's text into the quote; Firefox puts the caret at the line's end. jsdom makes no
-// selection of its own on a click, so each case sets the selection the browser makes before the
-// double-click's mouseup.
+// the code block's text into the quote. jsdom makes no selection of its own on a click, so each
+// case sets the selection the browser makes before the double-click's mouseup.
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, type Doc } from "@zettel/model";
-import { builtinIslandsForTest, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
 
@@ -50,4 +49,22 @@ test("a selection holding text and the line break is left as it is", () => {
 
 test("a mouse drag that selects only the line break is left as it is", () => {
   expect(doubleClick((root) => [textNode(root, "One two"), 7, root.children[1]!, 0], 1)).toBe("p One twoXconst x");
+});
+
+// A selection from a figure's caption to the start of the line after (WebKit runs one there) is
+// the caption's, not the editor's: the editor reads it as a caret on the line after, and must not
+// move the selection out of the caption to put it there.
+test("a double-click selection from a caption into the line after is left where it is", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const h = mount(root, doc(
+    marker(pid("p", 0), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
+    marker(pid("p", 1), "paragraph"), text(pid("e", 0), "After"),
+  ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+  window.getSelection()!.setBaseAndExtent(textNode(root, "CAP"), 3, textNode(root, "After"), 0);
+  textNode(root, "CAP").parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
+  const s = window.getSelection()!;
+  const got = [s.anchorNode?.textContent, s.anchorOffset, s.focusNode?.textContent, s.focusOffset];
+  h.destroy();
+  root.remove();
+  expect(got).toEqual(["CAP", 3, "After", 0]);
 });

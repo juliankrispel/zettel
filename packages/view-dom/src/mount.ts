@@ -1078,13 +1078,14 @@ export const mount = (
       e.preventDefault();
       writeSelection({ lo, hi });
     };
-    // A double-click past a line's text puts the caret at the line's end, as in Firefox (Julian
-    // 2026-12-21, 'Caret at the line's end'): Chromium and WebKit select only the line break there,
-    // so typing joined the next block to the line.
+    // A double-click past a line's text puts the caret at the line's end (Julian 2026-12-21, 'Caret
+    // at the line's end'): Chromium and WebKit select only the line break there, so typing joined
+    // the next block to the line. A selection read as a caret is left alone: one from a caption to
+    // the line after reads so here, and is not this binding's to move.
     const onMouseUp = (e: MouseEvent): void => {
       if (e.detail !== 2 || isForeign(selContainer())) return;
       const sel = resolveRange();
-      if (sel === null) return;
+      if (sel === null || sel.lo === sel.hi) return;
       for (let o = sel.lo; o < sel.hi; o++) if (kindAt(ctx.getDoc(), o) !== "marker") return;
       writeCaret(sel.lo);
     };
