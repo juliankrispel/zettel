@@ -476,3 +476,23 @@ test("Enter at the start of a heading in a block that cannot hold the text block
   enter();
   expect(shape(undefined, banners)).toBe('banner\n  heading\nparagraph "Marks"');
 });
+
+// Backspace at the start of a block right after an empty text block deletes that block, so Enter then
+// Backspace at a heading's start gives the heading back (Julian 2026-12-21, 'Fix Backspace first');
+// joined, the heading became a paragraph.
+for (const [where, d, at, after] of [
+  ["a heading", doc(marker(pid("g", 0), "heading"), text(pid("g", 1), "Marks")), 1, 'heading "XMarks"'],
+  ["a heading in a quote", doc(
+    marker(Q, "blockquote"),
+    marker(pid("g", 0), "heading", {}, Q), text(pid("g", 1), "Marks"),
+  ), 2, 'blockquote\n  heading "XMarks"'],
+] as const) {
+  test.fails(`Enter then Backspace at the start of ${where}, then typing, gives the heading back`, () => {
+    start(d);
+    select(at);
+    enter();
+    input("deleteContentBackward");
+    type("X");
+    expect(shape()).toBe(after);
+  });
+}
