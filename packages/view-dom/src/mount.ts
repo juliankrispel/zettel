@@ -1078,6 +1078,16 @@ export const mount = (
       e.preventDefault();
       writeSelection({ lo, hi });
     };
+    // A double-click past a line's text puts the caret at the line's end, as in Firefox (Julian
+    // 2026-12-21, 'Caret at the line's end'): Chromium and WebKit select only the line break there,
+    // so typing joined the next block to the line.
+    const onMouseUp = (e: MouseEvent): void => {
+      if (e.detail !== 2 || isForeign(selContainer())) return;
+      const sel = resolveRange();
+      if (sel === null) return;
+      for (let o = sel.lo; o < sel.hi; o++) if (kindAt(ctx.getDoc(), o) !== "marker") return;
+      writeCaret(sel.lo);
+    };
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
@@ -2738,6 +2748,7 @@ export const mount = (
 
     hostEl.addEventListener("paste", onPasteEvent);
     hostEl.addEventListener("mousedown", onMouseDown);
+    hostEl.addEventListener("mouseup", onMouseUp);
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
@@ -3073,6 +3084,7 @@ export const mount = (
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("paste", onPasteEvent);
         hostEl.removeEventListener("mousedown", onMouseDown);
+        hostEl.removeEventListener("mouseup", onMouseUp);
         hostEl.removeEventListener("keydown", onKeyDown);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
         hostEl.removeEventListener("compositionend", onCompositionEnd);

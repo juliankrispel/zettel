@@ -59,8 +59,7 @@ test("Backspace at the start of the paragraph after a figure selects it; typing 
 // the line's end'). Measured on main: Chromium and WebKit select only the line break, from the end
 // of the quote's text to the start of the code block, and typing pulled the code into the quote.
 // (Playwright's double-click in Firefox is two single clicks, so Firefox's case shows only that.)
-test("a double-click past the quote's text, then typing, types at its end and keeps the code block", async ({ page, browserName }) => {
-  test.fail(browserName !== "firefox", "gate: Chromium and WebKit select the line break");
+test("a double-click past the quote's text, then typing, types at its end and keeps the code block", async ({ page }) => {
   await page.goto("/");
   const a = page.locator("#a .editor"), b = page.locator("#b .editor");
   const quote = a.getByText("A quotation, set apart.", { exact: true });
