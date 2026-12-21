@@ -445,6 +445,8 @@ for (const [where, d, at, after] of [
     marker(pid("g", 0), "heading"), text(pid("g", 1), "Marks"),
     marker(pid("z", 0), "paragraph"), text(pid("z", 1), "after"),
   ), 1, 'paragraph\nheading "XMarks"\nparagraph "after"'],
+  ["a level-2 heading", doc(marker(pid("g", 0), "heading-2"), text(pid("g", 1), "Marks")), 1, 'paragraph\nheading-2 "XMarks"'],
+  ["a level-3 heading", doc(marker(pid("g", 0), "heading-3"), text(pid("g", 1), "Marks")), 1, 'paragraph\nheading-3 "XMarks"'],
   ["a heading in a quote", doc(
     marker(Q, "blockquote"),
     marker(pid("g", 0), "heading", {}, Q), text(pid("g", 1), "Marks"),
