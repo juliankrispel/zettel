@@ -5,7 +5,6 @@ import { test, expect } from "@playwright/test";
 // the focused editing host, and a click focuses the slot's own host, so no arrow key moved it out,
 // not even to the next cell; Chromium and WebKit moved it. Each case types after the move, and the
 // second editor, kept in step, shows where the typing landed.
-test.fail(({ browserName }) => browserName === "firefox", "gate: Firefox keeps the caret in a clicked slot");
 
 const lineStart = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 const lineEnd = process.platform === "darwin" ? "Meta+ArrowRight" : "End";

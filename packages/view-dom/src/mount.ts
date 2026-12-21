@@ -3134,6 +3134,38 @@ export const mount = (
   });
   if (opts.groups !== undefined) document.addEventListener("selectionchange", markNearFocus);
 
+  // Firefox keeps the caret inside the focused editing host, and a click into an island slot
+  // focuses the slot's own host, so no arrow key moved the caret out of a cell or a caption.
+  // After a plain arrow in a slot that left the caret where it was, the caret goes to the next
+  // (Down, Right) or previous (Up, Left) editable text outside that host, and its host is focused.
+  // Engines that move the caret themselves never leave it unmoved at a slot's edge.
+  const editingHost = (n: Node | null | undefined): HTMLElement | null => {
+    const host = (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[contenteditable]") ?? null;
+    return host?.getAttribute("contenteditable") === "true" && rootEl.contains(host) ? host : null;
+  };
+  const onSlotArrow = (e: KeyboardEvent): void => {
+    const forward = e.key === "ArrowDown" || e.key === "ArrowRight";
+    if ((!forward && e.key !== "ArrowUp" && e.key !== "ArrowLeft") || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    const s = document.getSelection();
+    const host = editingHost(s?.focusNode);
+    if (s === null || host === null || host === rootEl || !s.isCollapsed) return;
+    const [node, offset] = [s.focusNode, s.focusOffset];
+    setTimeout(() => {
+      if (s.focusNode !== node || s.focusOffset !== offset || !s.isCollapsed || !host.isConnected) return;
+      const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+      const texts: Text[] = [];
+      while (walker.nextNode()) texts.push(walker.currentNode as Text);
+      const outside = texts.filter((t) => !host.contains(t) && editingHost(t) !== null);
+      const next = forward
+        ? outside.find((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)
+        : outside.filter((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING).at(-1);
+      if (next === undefined) return;
+      editingHost(next)!.focus({ preventScroll: true });
+      s.collapse(next, forward ? 0 : next.length);
+    }, 0);
+  };
+  rootEl.addEventListener("keydown", onSlotArrow);
+
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
   // `prefix` (`[{ islandId, slotId }]` for a region a top-level island declared). The
   // path-prefixing lives in THIS commit CLOSURE: each op the binding built
@@ -3591,6 +3623,7 @@ export const mount = (
       observer.disconnect();
       document.removeEventListener("selectionchange", markNearFocus);
       document.removeEventListener("selectionchange", onDocumentSelectionChange);
+      rootEl.removeEventListener("keydown", onSlotArrow);
       for (const entry of cellBindings.values()) {
         entry.cleanup?.();
         entry.binding.destroy();
