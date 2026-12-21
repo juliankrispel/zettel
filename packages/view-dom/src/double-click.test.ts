@@ -88,3 +88,21 @@ test("a double-click past a caption's text that WebKit runs to the line after, t
 test("a double-click selection from the middle of a cell's text out of the cell is left as it is", () => {
   expect(slotDoubleClick("left", "right", 2)).toMatchObject({ selection: [2, false] });
 });
+
+// The same caption selection with the mouseup on the figure's shell, outside the caption: the
+// editor reads it as a caret on the line after and must not move it there. (Pins the guard; no
+// probe has shown a browser send the mouseup there.)
+test("a double-click selection from a caption to the line after, with the mouseup outside the caption, is left where it is", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const h = mount(root, doc(
+    marker(pid("p", 0), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
+    marker(pid("p", 1), "paragraph"), text(pid("e", 0), "After"),
+  ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
+  const s = window.getSelection()!;
+  s.setBaseAndExtent(textNode(root, "CAP"), 3, textNode(root, "After").parentElement!, 0);
+  root.querySelector("[data-z-island]")!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
+  const got = [s.anchorNode?.textContent, s.anchorOffset, s.isCollapsed];
+  h.destroy();
+  root.remove();
+  expect(got).toEqual(["CAP", 3, false]);
+});
