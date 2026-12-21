@@ -58,7 +58,7 @@ test("an arrow the browser moved the caret for is left alone", async () => {
   expect(await press(cap, 3, { key: "ArrowLeft" }, () => window.getSelection()!.collapse(cap, 2))).toBe("CAP@2");
 });
 
-test.each([{ shiftKey: true }, { metaKey: true }, { altKey: true }, { ctrlKey: true }])("an arrow with a modifier (%o) is left to the browser", async (mods) => {
+test.each([{ shiftKey: true }, { altKey: true }, { ctrlKey: true }])("an arrow with a modifier (%o) is left to the browser", async (mods) => {
   expect(await press(textNode("CAP"), 3, { key: "ArrowDown", ...mods })).toBe("CAP@3");
 });
 
@@ -82,4 +82,60 @@ test("ArrowDown from the caption reaches an empty line after the figure, a place
   ), { views: [...kit.views, figure], schema: testSchema });
   expect(await press(textNode("CAP"), 3, { key: "ArrowDown" })).toBe("<P>@0");
   expect(handle.selectionOffsets()).not.toBeNull();
+});
+
+// The caret's measured line, as a browser reports it: jsdom measures nothing, so each test says
+// which line the caret's box is on before and after the browser's own move.
+const onLine = (lines: number[]): (() => void) => {
+  const real = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = function () { return { top: lines.shift() ?? 0, height: 18 } as DOMRect; };
+  return () => { Range.prototype.getBoundingClientRect = real; };
+};
+
+// From mid-line, Firefox's first Down or Up only moves the caret to the line's end or start,
+// keeping it on the same line (measured after 829abad): that press is stuck too.
+test.fails.each([
+  ["ArrowDown", 3, "After@0"],
+  ["ArrowUp", 0, "Before@6"],
+] as const)("%s that only moved the caret along its line, to the slot's edge, moves it out to %s", async (key, edge, landed) => {
+  const restore = onLine([10, 10]);
+  try {
+    const cap = textNode("CAP");
+    expect(await press(cap, 1, { key }, () => window.getSelection()!.collapse(cap, edge))).toBe(landed);
+  } finally { restore(); }
+});
+
+test("a vertical arrow the browser moved to another line is left alone", async () => {
+  const restore = onLine([10, 30]);
+  try {
+    const cap = textNode("CAP");
+    expect(await press(cap, 1, { key: "ArrowDown" }, () => window.getSelection()!.collapse(cap, 3))).toBe("CAP@3");
+  } finally { restore(); }
+});
+
+// The document-end and -start keys (Cmd+Down/Up on a Mac, Ctrl+End/Home elsewhere) that left the
+// caret in the slot go to the document's end and start, as Chromium and WebKit do.
+test.fails.each([
+  [{ key: "ArrowDown", metaKey: true }, "After@5"],
+  [{ key: "ArrowUp", metaKey: true }, "Before@0"],
+  [{ key: "End", ctrlKey: true }, "After@5"],
+  [{ key: "Home", ctrlKey: true }, "Before@0"],
+])("%o in a slot goes to the document's edge, %s", async (init, landed) => {
+  expect(await press(textNode("CAP"), 1, init)).toBe(landed);
+});
+
+// Text the browser does not draw (a closed <details>' body, a skipped group) is no place to step to.
+test.fails("ArrowDown passes over text the browser does not draw", async () => {
+  handle!.destroy();
+  handle = mount(root, doc(
+    marker(pid("p", 0), "paragraph"), text(pid("b", 0), "Before"),
+    figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
+    marker(pid("q", 0), "paragraph"), text(pid("a", 0), "After"),
+    marker(pid("r", 0), "paragraph"), text(pid("l", 0), "Later"),
+  ), { views: [...kit.views, figure], schema: testSchema });
+  const proto = HTMLElement.prototype as { checkVisibility?: () => boolean };
+  proto.checkVisibility = function (this: HTMLElement) { return this.textContent !== "After"; };
+  try {
+    expect(await press(textNode("CAP"), 3, { key: "ArrowDown" })).toBe("Later@0");
+  } finally { delete proto.checkVisibility; }
 });
