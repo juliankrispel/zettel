@@ -41,7 +41,7 @@ const press = async (at: Text, offset: number, init: KeyboardEventInit, move?: (
   at.parentElement!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
   move?.(); // the browser's own caret move, run after the listeners as a default action would be
   await new Promise((r) => setTimeout(r, 0));
-  return `${s.focusNode?.textContent}@${s.focusOffset}`;
+  return `${s.focusNode instanceof Text ? s.focusNode.data : `<${s.focusNode?.nodeName}>`}@${s.focusOffset}`;
 };
 
 test.each([
@@ -64,4 +64,22 @@ test.each([{ shiftKey: true }, { metaKey: true }, { altKey: true }, { ctrlKey: t
 
 test("an arrow outside any slot is left to the browser", async () => {
   expect(await press(textNode("Before"), 6, { key: "ArrowDown" })).toBe("Before@6");
+});
+
+test("an arrow a keymap claimed is left alone, though the caret did not move", async () => {
+  const cap = textNode("CAP");
+  cap.parentElement!.addEventListener("keydown", (e) => e.preventDefault(), { once: true });
+  expect(await press(cap, 3, { key: "ArrowDown" })).toBe("CAP@3");
+});
+
+test("ArrowDown from the caption reaches an empty line after the figure, a place the editor reads", async () => {
+  handle!.destroy();
+  handle = mount(root, doc(
+    marker(pid("p", 0), "paragraph"), text(pid("b", 0), "Before"),
+    figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
+    marker(pid("e", 0), "paragraph"),
+    marker(pid("q", 0), "paragraph"), text(pid("a", 0), "After"),
+  ), { views: [...kit.views, figure], schema: testSchema });
+  expect(await press(textNode("CAP"), 3, { key: "ArrowDown" })).toBe("<P>@0");
+  expect(handle.selectionOffsets()).not.toBeNull();
 });

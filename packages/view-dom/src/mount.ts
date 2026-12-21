@@ -3136,9 +3136,10 @@ export const mount = (
 
   // Firefox keeps the caret inside the focused editing host, and a click into an island slot
   // focuses the slot's own host, so no arrow key moved the caret out of a cell or a caption.
-  // After a plain arrow in a slot that left the caret where it was, the caret goes to the next
-  // (Down, Right) or previous (Up, Left) editable text outside that host, and its host is focused.
-  // Engines that move the caret themselves never leave it unmoved at a slot's edge.
+  // After a plain arrow in a slot that left the caret where it was (and that nothing claimed), the
+  // caret goes to the next (Down, Right) or previous (Up, Left) editable line outside that host --
+  // a text, or an empty line's caret-filler <br> -- and its host is focused. Engines that move the
+  // caret themselves never leave it unmoved at a slot's edge.
   const editingHost = (n: Node | null | undefined): HTMLElement | null => {
     const host = (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[contenteditable]") ?? null;
     return host?.getAttribute("contenteditable") === "true" && rootEl.contains(host) ? host : null;
@@ -3151,17 +3152,21 @@ export const mount = (
     if (s === null || host === null || !s.isCollapsed) return;
     const [node, offset] = [s.focusNode, s.focusOffset];
     setTimeout(() => {
-      if (s.focusNode !== node || s.focusOffset !== offset || !s.isCollapsed || !host.isConnected) return;
-      const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
-      const texts: Text[] = [];
-      while (walker.nextNode()) texts.push(walker.currentNode as Text);
-      const outside = texts.filter((t) => !host.contains(t) && editingHost(t) !== null);
+      if (e.defaultPrevented || s.focusNode !== node || s.focusOffset !== offset || !s.isCollapsed || !host.isConnected) return;
+      const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      const places: Node[] = [];
+      while (walker.nextNode()) {
+        const n = walker.currentNode;
+        if (n instanceof Text || (n.nodeName === "BR" && n.parentElement?.textContent === "")) places.push(n);
+      }
+      const outside = places.filter((t) => !host.contains(t) && editingHost(t) !== null);
       const next = forward
         ? outside.find((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)
         : outside.filter((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING).at(-1);
       if (next === undefined) return;
       editingHost(next)!.focus({ preventScroll: true });
-      s.collapse(next, forward ? 0 : next.length);
+      if (next instanceof Text) s.collapse(next, forward ? 0 : next.length);
+      else s.collapse(next.parentNode, 0); // an empty line's caret-filler <br> is its only inline
     }, 0);
   };
   rootEl.addEventListener("keydown", onSlotArrow);

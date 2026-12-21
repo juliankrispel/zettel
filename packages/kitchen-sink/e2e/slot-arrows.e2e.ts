@@ -13,6 +13,7 @@ const cases = [
   { name: "ArrowDown from the figure caption reaches the line after the figure", from: "A figure and its caption", edge: lineEnd, key: "ArrowDown", landed: /^(XThe end\.|The end\.X)$/ },
   { name: "ArrowUp from the table's first row reaches the callout above", from: "A table", edge: lineStart, key: "ArrowUp", landed: /^(XA callout with a paragraph inside it\.|A callout with a paragraph inside it\.X)$/ },
   { name: "ArrowRight from the end of a cell reaches the next cell", from: "A table", edge: lineEnd, key: "ArrowRight", landed: /^Xof two columns$/ },
+  { name: "ArrowDown from the end of the table's last row reaches the next cell", from: "and two", edge: lineEnd, key: "ArrowDown", landed: /^Xrows$/ },
 ] as const;
 
 for (const { name, from, edge, key, landed } of cases) {
