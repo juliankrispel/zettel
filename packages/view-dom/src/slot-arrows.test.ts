@@ -139,3 +139,8 @@ test("ArrowDown passes over text the browser does not draw", async () => {
     expect(await press(textNode("CAP"), 3, { key: "ArrowDown" })).toBe("Later@0");
   } finally { delete proto.checkVisibility; }
 });
+
+test("a document-edge key the browser already took out of the slot is left alone", async () => {
+  const before = textNode("Before");
+  expect(await press(textNode("CAP"), 1, { key: "ArrowUp", metaKey: true }, () => window.getSelection()!.collapse(before, 2))).toBe("Before@2");
+});
