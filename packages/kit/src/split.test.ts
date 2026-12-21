@@ -436,3 +436,25 @@ test("Enter in a details summary opens the details", async () => {
   await new Promise((r) => setTimeout(r, 0));
   expect(root.querySelector("details")!.open).toBe(true);
 });
+
+// Enter at the start of a heading's text keeps the heading: an empty text block goes before it and
+// the caret stays at the heading's start (Julian 2026-12-21, 'Enter at a heading's start'). The
+// plain split left an empty heading above and made the heading's text a paragraph.
+for (const [where, d, at, after] of [
+  ["a heading", doc(
+    marker(pid("g", 0), "heading"), text(pid("g", 1), "Marks"),
+    marker(pid("z", 0), "paragraph"), text(pid("z", 1), "after"),
+  ), 1, 'paragraph\nheading "XMarks"\nparagraph "after"'],
+  ["a heading in a quote", doc(
+    marker(Q, "blockquote"),
+    marker(pid("g", 0), "heading", {}, Q), text(pid("g", 1), "Marks"),
+  ), 2, 'blockquote\n  paragraph\n  heading "XMarks"'],
+] as const) {
+  test.fails(`Enter at the start of ${where}, then typing, keeps the heading and types into it`, () => {
+    start(d);
+    select(at);
+    enter();
+    type("X");
+    expect(shape()).toBe(after);
+  });
+}

@@ -88,6 +88,21 @@ for (const [past, kept] of [
   });
 }
 
+// Enter at the start of a heading's text keeps the heading and puts an empty line before it
+// (Julian 2026-12-21, 'Enter at a heading's start'). Measured on main in every engine: an empty
+// heading was left above and the heading's text became a paragraph.
+test("Enter at the start of a heading, then typing, keeps the heading and types into it", async ({ page }) => {
+  test.fail(true, "gate: the plain split leaves an empty heading above");
+  await page.goto("/");
+  const b = page.locator("#b .editor");
+  await page.locator("#a .editor h2").getByText("Marks", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("X");
+  await expect(b.locator("h2")).toHaveText(["XMarks"]);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
 test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {
