@@ -54,8 +54,9 @@ test("a mouse drag that selects only the line break is left as it is", () => {
 // WebKit's double-click past a slot's text selects out of the slot (measured in the kitchen sink):
 // past a cell's text into the next cell, where typing was refused and the letter lost, and past a
 // caption's text to the start of the line after, where the letter landed. The caret goes to the
-// end of the slot's text, so typing goes there.
-const slotDoubleClick = (from: string, out: string) => {
+// end of the slot's text, so typing goes there. `offset` is where in `from` the selection starts
+// (its end when absent); `selection` is where it is after the mouseup.
+const slotDoubleClick = (from: string, out: string, offset?: number) => {
   const root = document.body.appendChild(document.createElement("div"));
   const r = pid("r", 0), c1 = pid("c", 1), c2 = pid("c", 2);
   const cell = (m: string, s: string): Doc => doc(marker(pid(m, 0), "paragraph"), text(pid(`${m}x`, 0), s));
@@ -65,19 +66,25 @@ const slotDoubleClick = (from: string, out: string) => {
     marker(pid("p", 2), "paragraph"), text(pid("e", 0), "After"),
   ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const at = textNode(root, from);
-  window.getSelection()!.setBaseAndExtent(at, at.length, textNode(root, out).parentElement!, 0);
+  const s = window.getSelection()!;
+  s.setBaseAndExtent(at, offset ?? at.length, textNode(root, out).parentElement!, 0);
   at.parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
+  const selection = [s.anchorOffset, s.isCollapsed];
   at.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
-  const got = { cells: [...root.querySelectorAll("td")].map((td) => td.textContent), caption: root.querySelector("figcaption")?.textContent, last: root.lastElementChild?.textContent };
+  const got = { selection, cells: [...root.querySelectorAll("td")].map((td) => td.textContent), caption: root.querySelector("figcaption")?.textContent, last: root.lastElementChild?.textContent };
   h.destroy();
   root.remove();
   return got;
 };
 
-test.fails("a double-click past a cell's text that WebKit runs into the next cell, then typing, types at the cell's end", () => {
-  expect(slotDoubleClick("left", "right")).toEqual({ cells: ["leftX", "right"], caption: "CAP", last: "After" });
+test("a double-click past a cell's text that WebKit runs into the next cell, then typing, types at the cell's end", () => {
+  expect(slotDoubleClick("left", "right")).toEqual({ selection: [4, true], cells: ["leftX", "right"], caption: "CAP", last: "After" });
 });
 
-test.fails("a double-click past a caption's text that WebKit runs to the line after, then typing, types at the caption's end", () => {
-  expect(slotDoubleClick("CAP", "After")).toEqual({ cells: ["left", "right"], caption: "CAPX", last: "After" });
+test("a double-click past a caption's text that WebKit runs to the line after, then typing, types at the caption's end", () => {
+  expect(slotDoubleClick("CAP", "After")).toEqual({ selection: [3, true], cells: ["left", "right"], caption: "CAPX", last: "After" });
+});
+
+test("a double-click selection from the middle of a cell's text out of the cell is left as it is", () => {
+  expect(slotDoubleClick("left", "right", 2)).toMatchObject({ selection: [2, false] });
 });

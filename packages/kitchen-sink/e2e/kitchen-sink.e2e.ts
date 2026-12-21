@@ -61,13 +61,12 @@ test("Backspace at the start of the paragraph after a figure selects it; typing 
 // past a cell's or the caption's text WebKit selects out of the slot, into the next cell (the
 // letter was lost) or to the start of "The end." (the letter landed there). (Playwright's
 // double-click in Firefox is two single clicks, so Firefox's cases show only that.)
-for (const [past, kept, slot] of [
-  ["A quotation, set apart.", 'const editor = createCalloutEditor({ peer: "a" });', false],
-  ["A table", "of two columns", true],
-  ["A figure and its caption", "The end.", true],
+for (const [past, kept] of [
+  ["A quotation, set apart.", 'const editor = createCalloutEditor({ peer: "a" });'],
+  ["A table", "of two columns"],
+  ["A figure and its caption", "The end."],
 ] as const) {
-  test(`a double-click past the text of '${past}', then typing, types at its end and keeps '${kept}'`, async ({ page, browserName }) => {
-    test.fail(slot && browserName === "webkit", "gate: WebKit's double-click selects out of the slot");
+  test(`a double-click past the text of '${past}', then typing, types at its end and keeps '${kept}'`, async ({ page }) => {
     await page.goto("/");
     const a = page.locator("#a .editor"), b = page.locator("#b .editor");
     const line = a.getByText(past, { exact: true });

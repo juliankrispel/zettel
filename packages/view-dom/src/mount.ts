@@ -1080,10 +1080,18 @@ export const mount = (
     };
     // A double-click past a line's text puts the caret at the line's end (Julian 2026-12-21, 'Caret
     // at the line's end'): Chromium and WebKit select only the line break there, so typing joined
-    // the next block to the line. A selection read as a caret is left alone: one from a caption to
-    // the line after reads so here, and is not this binding's to move.
+    // the next block to the line. Past a cell's or a caption's text WebKit selects out of the slot
+    // (Julian 2026-12-21, 'Extend the fix to slots'): one leaving this host from the end of a line
+    // in it is a caret there. A selection read as a caret is left alone.
     const onMouseUp = (e: MouseEvent): void => {
-      if (e.detail !== 2 || isForeign(selContainer())) return;
+      if (e.detail !== 2) return;
+      const s = window.getSelection();
+      if (s?.anchorNode && !isForeign(s.anchorNode) && isForeign(s.focusNode)) {
+        const doc = ctx.getDoc(), at = domPointToOffset(doc, map, s.anchorNode, s.anchorOffset);
+        if (at === positionCount(doc) || kindAt(doc, at) === "marker") writeCaret(at);
+        return;
+      }
+      if (isForeign(selContainer())) return;
       const sel = resolveRange();
       if (sel === null || sel.lo === sel.hi) return;
       for (let o = sel.lo; o < sel.hi; o++) if (kindAt(ctx.getDoc(), o) !== "marker") return;
