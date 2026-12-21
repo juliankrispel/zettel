@@ -3200,14 +3200,14 @@ export const mount = (
   // at the line's end'). Chromium and WebKit select only what follows it: the line break, and in
   // WebKit a cell's or caption's selection runs out of the slot, and a closed details block's runs
   // across its hidden body ('WebKit details data loss'), so typing joined lines, was lost, or
-  // deleted what could not be seen. A selection between two nodes that holds no drawn text and
-  // runs into no island from outside goes to its start; a word, and anything else, are left alone.
+  // deleted what could not be seen. A selection between two nodes that holds no drawn text and no
+  // whole island goes to its start; a word, and anything else, are left alone.
   const onDoubleClickUp = (e: MouseEvent): void => {
     const s = document.getSelection();
     const range = e.detail !== 2 || s === null || s.rangeCount === 0 ? null : s.getRangeAt(0);
     if (range === null || range.startContainer === range.endContainer) return;
     for (const island of rootEl.querySelectorAll("[data-z-island]")) {
-      if (range.intersectsNode(island) && !island.contains(range.startContainer)) return;
+      if (range.intersectsNode(island) && !island.contains(range.startContainer) && !island.contains(range.endContainer)) return;
     }
     const texts = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
     for (let t = texts.nextNode() as Text | null; t !== null; t = texts.nextNode() as Text | null) {

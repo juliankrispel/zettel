@@ -85,6 +85,12 @@ test("a double-click past a caption's text that WebKit runs to the line after, t
   expect(slotDoubleClick("CAP", "After")).toEqual({ selection: [3, true], cells: ["left", "right"], caption: "CAPX", last: "After" });
 });
 
+// The same selection run on into the next island: it ends inside an island, so it holds none whole.
+// (Not measured in a browser; on main the cell's binding collapsed it.)
+test("a double-click past a cell's text that runs into the next island, then typing, types at the cell's end", () => {
+  expect(slotDoubleClick("right", "IMG")).toEqual({ selection: [5, true], cells: ["left", "rightX"], caption: "CAP", last: "After" });
+});
+
 test("a double-click selection from the middle of a cell's text out of the cell is left as it is", () => {
   expect(slotDoubleClick("left", "right", 2)).toMatchObject({ selection: [2, false] });
 });
