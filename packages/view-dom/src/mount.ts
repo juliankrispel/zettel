@@ -1078,25 +1078,6 @@ export const mount = (
       e.preventDefault();
       writeSelection({ lo, hi });
     };
-    // A double-click past a line's text puts the caret at the line's end (Julian 2026-12-21, 'Caret
-    // at the line's end'): Chromium and WebKit select only the line break there, so typing joined
-    // the next block to the line. Past a cell's or a caption's text WebKit selects out of the slot
-    // (Julian 2026-12-21, 'Extend the fix to slots'): one leaving this host from the end of a line
-    // in it is a caret there. A selection read as a caret is left alone.
-    const onMouseUp = (e: MouseEvent): void => {
-      if (e.detail !== 2) return;
-      const s = window.getSelection();
-      if (s?.anchorNode && !isForeign(s.anchorNode) && isForeign(s.focusNode)) {
-        const doc = ctx.getDoc(), at = domPointToOffset(doc, map, s.anchorNode, s.anchorOffset);
-        if (at === positionCount(doc) || kindAt(doc, at) === "marker") writeCaret(at);
-        return;
-      }
-      if (isForeign(selContainer())) return;
-      const sel = resolveRange();
-      if (sel === null || sel.lo === sel.hi) return;
-      for (let o = sel.lo; o < sel.hi; o++) if (kindAt(ctx.getDoc(), o) !== "marker") return;
-      writeCaret(sel.lo);
-    };
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
@@ -2757,7 +2738,6 @@ export const mount = (
 
     hostEl.addEventListener("paste", onPasteEvent);
     hostEl.addEventListener("mousedown", onMouseDown);
-    hostEl.addEventListener("mouseup", onMouseUp);
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
@@ -3093,7 +3073,6 @@ export const mount = (
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("paste", onPasteEvent);
         hostEl.removeEventListener("mousedown", onMouseDown);
-        hostEl.removeEventListener("mouseup", onMouseUp);
         hostEl.removeEventListener("keydown", onKeyDown);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
         hostEl.removeEventListener("compositionend", onCompositionEnd);
@@ -3216,6 +3195,28 @@ export const mount = (
     }, 0);
   };
   rootEl.addEventListener("keydown", onSlotArrow);
+
+  // A double-click past a line's text puts the caret at the line's end (Julian 2026-12-21, 'Caret
+  // at the line's end'). Chromium and WebKit select only what follows it: the line break, and in
+  // WebKit a cell's or caption's selection runs out of the slot, and a closed details block's runs
+  // across its hidden body ('WebKit details data loss'), so typing joined lines, was lost, or
+  // deleted what could not be seen. A selection between two nodes that holds no drawn text and
+  // runs into no island from outside goes to its start; a word, and anything else, are left alone.
+  const onDoubleClickUp = (e: MouseEvent): void => {
+    const s = document.getSelection();
+    const range = e.detail !== 2 || s === null || s.rangeCount === 0 ? null : s.getRangeAt(0);
+    if (range === null || range.startContainer === range.endContainer) return;
+    for (const island of rootEl.querySelectorAll("[data-z-island]")) {
+      if (range.intersectsNode(island) && !island.contains(range.startContainer)) return;
+    }
+    const texts = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+    for (let t = texts.nextNode() as Text | null; t !== null; t = texts.nextNode() as Text | null) {
+      const own = t.data.slice(t === range.startContainer ? range.startOffset : 0, t === range.endContainer ? range.endOffset : t.length);
+      if (range.intersectsNode(t) && own !== "" && (t.parentElement?.checkVisibility?.() ?? true)) return;
+    }
+    s!.collapseToStart();
+  };
+  rootEl.addEventListener("mouseup", onDoubleClickUp);
 
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
   // `prefix` (`[{ islandId, slotId }]` for a region a top-level island declared). The
@@ -3675,6 +3676,7 @@ export const mount = (
       document.removeEventListener("selectionchange", markNearFocus);
       document.removeEventListener("selectionchange", onDocumentSelectionChange);
       rootEl.removeEventListener("keydown", onSlotArrow);
+      rootEl.removeEventListener("mouseup", onDoubleClickUp);
       for (const entry of cellBindings.values()) {
         entry.cleanup?.();
         entry.binding.destroy();

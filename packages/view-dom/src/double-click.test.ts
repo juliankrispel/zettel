@@ -89,30 +89,31 @@ test("a double-click selection from the middle of a cell's text out of the cell 
   expect(slotDoubleClick("left", "right", 2)).toMatchObject({ selection: [2, false] });
 });
 
-// The same caption selection with the mouseup on the figure's shell, outside the caption: the
-// editor reads it as a caret on the line after and must not move it there. (Pins the guard; no
-// probe has shown a browser send the mouseup there.)
-test("a double-click selection from a caption to the line after, with the mouseup outside the caption, is left where it is", () => {
+// A selection holding a whole island holds something, though no text: here a figure whose media
+// and caption are empty.
+test("a double-click selection across a whole island with no text is left as it is", () => {
   const root = document.body.appendChild(document.createElement("div"));
   const h = mount(root, doc(
-    marker(pid("p", 0), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
-    marker(pid("p", 1), "paragraph"), text(pid("e", 0), "After"),
+    marker(pid("p", 0), "paragraph"), text(pid("b", 0), "Before"),
+    marker(pid("p", 1), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph")), doc(marker(pid("cm", 0), "paragraph"))),
+    marker(pid("p", 2), "paragraph"), text(pid("e", 0), "After"),
   ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const s = window.getSelection()!;
-  s.setBaseAndExtent(textNode(root, "CAP"), 3, textNode(root, "After").parentElement!, 0);
-  root.querySelector("[data-z-island]")!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
-  const got = [s.anchorNode?.textContent, s.anchorOffset, s.isCollapsed];
+  s.setBaseAndExtent(textNode(root, "Before"), 6, textNode(root, "After").parentElement!, 0);
+  textNode(root, "Before").parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
+  const got = [s.anchorOffset, s.isCollapsed];
   h.destroy();
   root.remove();
-  expect(got).toEqual(["CAP", 3, false]);
+  expect(got).toEqual([6, false]);
 });
+
 
 // WebKit's double-click past a closed details block's summary selects from the summary's end past
 // the hidden body (measured in the kitchen sink, Julian 2026-12-21, 'WebKit details data loss'):
 // it reads as a line break, and typing deleted the hidden paragraph and the callout's title after
 // it. The selection holds no text that is drawn, so the caret goes to its start. jsdom draws
 // nothing, so the body's paragraph is made to report itself not drawn.
-test.fails("a double-click past a closed details block's summary, selecting across its hidden body, then typing, types at the summary's end", () => {
+test("a double-click past a closed details block's summary, selecting across its hidden body, then typing, types at the summary's end", () => {
   const proto = HTMLElement.prototype as { checkVisibility?: () => boolean };
   proto.checkVisibility = function (this: HTMLElement) { return this.textContent !== "Hidden"; };
   try {
@@ -120,7 +121,7 @@ test.fails("a double-click past a closed details block's summary, selecting acro
     const D = pid("d", 0);
     const h = mount(root, doc(
       marker(D, "details"), text(pid("d", 1), "Why"),
-      marker(pid("d", 2), "paragraph", {}, D), text(pid("d", 3), "Hidden"),
+      marker(pid("d", 10), "paragraph", {}, D), text(pid("d", 11), "Hidden"),
       marker(pid("p", 0), "paragraph"), text(pid("e", 0), "After"),
     ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
     window.getSelection()!.setBaseAndExtent(textNode(root, "Why"), 3, textNode(root, "After").parentElement!, 0);
