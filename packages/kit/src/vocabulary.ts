@@ -2,7 +2,7 @@
 // that were hard-coded before, row for row; tests pin it against those tables.
 import { defineBlock, defineMark } from "@zettel/editor";
 
-const HEADINGS = ["heading", "heading-2", "heading-3"] as const;
+export const HEADINGS = ["heading", "heading-2", "heading-3"] as const;
 
 /** Each definition by name, keeping what it declares; `code` is both a block and a mark. */
 export const blocks = {

@@ -24,7 +24,7 @@ export { blocks, marks } from "./vocabulary.js";
 export { safeHref } from "./views.js";
 export {
   bindings, indentListItem, outdentListItem, outdentFirstListItem, leaveMultiline, leaveEmptyListItem, leftOutOfListItem, joinListItem, joinAfterDetails,
-  pullIntoListItem, splitListItem, leaveContainer, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink,
+  pullIntoListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink,
   intoList, todoSiblings,
 } from "./keys.js";
 export { adjacentCompatibleLists, listFamilyOf, type ListFamily, type AdjacentCompatibleLists } from "./adjacent-lists.js";

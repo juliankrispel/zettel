@@ -92,7 +92,6 @@ for (const [past, kept] of [
 // (Julian 2026-12-21, 'Enter at a heading's start'). Measured on main in every engine: an empty
 // heading was left above and the heading's text became a paragraph.
 test("Enter at the start of a heading, then typing, keeps the heading and types into it", async ({ page }) => {
-  test.fail(true, "gate: the plain split leaves an empty heading above");
   await page.goto("/");
   const b = page.locator("#b .editor");
   await page.locator("#a .editor h2").getByText("Marks", { exact: true }).click();

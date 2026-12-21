@@ -449,8 +449,13 @@ for (const [where, d, at, after] of [
     marker(Q, "blockquote"),
     marker(pid("g", 0), "heading", {}, Q), text(pid("g", 1), "Marks"),
   ), 2, 'blockquote\n  paragraph\n  heading "XMarks"'],
+  // An empty heading is left to the plain split: the caret goes on to a text block after it.
+  ["an empty heading", doc(
+    marker(pid("g", 0), "heading"),
+    marker(pid("z", 0), "paragraph"), text(pid("z", 1), "after"),
+  ), 1, 'heading\nparagraph "X"\nparagraph "after"'],
 ] as const) {
-  test.fails(`Enter at the start of ${where}, then typing, keeps the heading and types into it`, () => {
+  test(`Enter at the start of ${where}, then typing`, () => {
     start(d);
     select(at);
     enter();
@@ -458,3 +463,14 @@ for (const [where, d, at, after] of [
     expect(shape()).toBe(after);
   });
 }
+
+// A host's block that holds headings but not the text block gets none before its heading: the Enter
+// is left to the plain split, as before. (Without the check a paragraph is stored inside the banner,
+// which the schema does not allow, and drawn after it.)
+test("Enter at the start of a heading in a block that cannot hold the text block is left to the plain split", () => {
+  const banners = createSchema({ name: "banners", version: 1, textBlock: "paragraph", root: ["paragraph", "banner"], use: [kitDefinitions, defineBlock("banner", { contains: ["heading"] })] });
+  start(doc(marker(pid("n", 0), "banner"), marker(pid("g", 0), "heading", {}, pid("n", 0)), text(pid("g", 1), "Marks")), { schema: banners, views: kit.views });
+  select(2);
+  enter();
+  expect(shape(undefined, banners)).toBe('banner\n  heading\nparagraph "Marks"');
+});

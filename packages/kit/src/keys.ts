@@ -1,6 +1,6 @@
 import { atBlockEnd, atBlockStart, attrsOf, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
-import { blocks as kitBlocks, marks } from "./vocabulary.js";
+import { HEADINGS, blocks as kitBlocks, marks } from "./vocabulary.js";
 
 const bold = toggleMark(marks.bold);
 const italic = toggleMark(marks.italic);
@@ -271,6 +271,16 @@ export const leaveContainer: Command = (state) => {
   return leave(state, block, undefined, up);
 };
 
+/** Enter at a caret at the start of a heading's text keeps the heading: an empty text block goes
+ *  before it, in its parent, and the caret stays where it is (Julian 2026-12-21, 'Enter at a
+ *  heading's start'). Null for an empty heading, and where the parent cannot hold the text block. */
+export const enterBeforeHeading: Command = (state) => {
+  const s = state.selection, t = state.schema.block(state.schema.textBlock);
+  if (s.kind !== "cursor" || !atBlockStart(s) || s.block.isEmpty || !(HEADINGS as readonly string[]).includes(s.block.type)) return null;
+  const made = t === undefined || !holdsText(state, s.block.parent) ? null : insertBlock(state, s.block, t, { parent: s.block.parent });
+  return made === null ? null : { ops: made.ops, selection: { anchor: { block: s.block.id, offset: 0 } } };
+};
+
 /** Enter in a block that can hold the schema's text block makes one first inside it, of what
  *  follows the caret, after an empty one when the caret is at the start of its own text; in a block
  *  inside one, one after it there. Elsewhere it is left to the plain split. */
@@ -376,7 +386,7 @@ export const bindings = {
   "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
-  Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, splitInContainer],
+  Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftOutOfListItem],
   "Mod-k": [promptLink()],
