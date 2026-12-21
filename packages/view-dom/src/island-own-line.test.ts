@@ -86,6 +86,26 @@ test("Backspace at the start of the line after the island selects the island and
   expect(edit(withTable(), at(P2, 0), backspace)).toMatchObject({ after: "p Before | p {I} | p After", caret: "island" });
 });
 
+// WebKit's target range for that Backspace starts inside the figure's caption, at its text's end,
+// and ends at the start of the line after, where the caret is (measured in the kitchen sink,
+// Julian 2026-12-21, 'WebKit figure Backspace'): WebKit kept the figure and typing went before "The end.".
+const textOf = (root: HTMLElement, s: string): Text => {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) if (walker.currentNode.textContent === s) return walker.currentNode as Text;
+  throw new Error(`no text ${s}`);
+};
+const backspaceFrom = (start: (root: HTMLElement) => [Node, number]) => (root: HTMLElement) => {
+  const [node, offset] = start(root);
+  const end = textOf(root, "After");
+  const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
+  Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: node, startOffset: offset, endContainer: end, endOffset: 0, collapsed: false }] });
+  root.dispatchEvent(e);
+};
+
+test.fails("Backspace at the start of the line after a figure, with WebKit's target range from the caption's end, selects the figure", () => {
+  expect(edit(withFigure(), at(P2, 0), backspaceFrom((r) => [textOf(r, "CAP"), 3]))).toMatchObject({ after: "p Before | p {I} | p After", caret: "island" });
+});
+
 test("Delete at the end of the line before the island selects the island and joins nothing", () => {
   expect(edit(withTable(), at(P0, 6), del)).toMatchObject({ after: "p Before | p {I} | p After", caret: "island" });
 });

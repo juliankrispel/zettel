@@ -39,6 +39,23 @@ test("ArrowLeft at the start of the paragraph after a figure goes to the end of 
   await expect(a.locator("p", { hasText: "The end." })).toHaveText("The end.");
 });
 
+// Backspace at the start of the paragraph after a figure selects the figure, and typing replaces
+// it (Julian 2026-12-21, 'WebKit figure Backspace'). Measured on main: WebKit's target range
+// starts inside the caption, the editor selected nothing, and typing went before "The end.".
+test("Backspace at the start of the paragraph after a figure selects it; typing replaces the figure", async ({ page, browserName }) => {
+  test.fail(browserName === "webkit", "gate: WebKit's target range starts in the caption");
+  await page.goto("/");
+  const a = page.locator("#a .editor"), b = page.locator("#b .editor");
+  await a.getByText("The end.", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("X");
+  await expect(b.locator("figure")).toHaveCount(0);
+  await expect(b.getByText("X", { exact: true })).toHaveCount(1);
+  await expect(b.getByText("The end.", { exact: true })).toHaveCount(1);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
 test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {
