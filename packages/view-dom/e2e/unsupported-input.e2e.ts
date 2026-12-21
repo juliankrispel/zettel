@@ -58,7 +58,7 @@ test("a real drag-drop into the editor is refused: DOM and model both untouched,
 });
 
 test("a real Shift+Enter is refused rather than leaving a phantom line break", async ({ page, browserName }) => {
-  test.skip(browserName === "webkit", SHIFT_ENTER);
+  test.fail(browserName === "webkit", SHIFT_ENTER);
   await page.goto("/playground.html");
   await page.locator("#editor").locator("[data-z]").first().click();
   await page.keyboard.press(end);
@@ -78,7 +78,7 @@ test("a real Shift+Enter is refused rather than leaving a phantom line break", a
 });
 
 test("refusing does not break ordinary editing in the same session", async ({ page, browserName }) => {
-  test.skip(browserName === "webkit", SHIFT_ENTER);
+  test.fail(browserName === "webkit", SHIFT_ENTER);
   await page.goto("/playground.html");
   await page.locator("#editor").locator("[data-z]").first().click();
   await page.keyboard.press(end);
