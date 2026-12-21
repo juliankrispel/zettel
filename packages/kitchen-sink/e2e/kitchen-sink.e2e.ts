@@ -42,8 +42,7 @@ test("ArrowLeft at the start of the paragraph after a figure goes to the end of 
 // Backspace at the start of the paragraph after a figure selects the figure, and typing replaces
 // it (Julian 2026-12-21, 'WebKit figure Backspace'). Measured on main: WebKit's target range
 // starts inside the caption, the editor selected nothing, and typing went before "The end.".
-test("Backspace at the start of the paragraph after a figure selects it; typing replaces the figure", async ({ page, browserName }) => {
-  test.fail(browserName === "webkit", "gate: WebKit's target range starts in the caption");
+test("Backspace at the start of the paragraph after a figure selects it; typing replaces the figure", async ({ page }) => {
   await page.goto("/");
   const a = page.locator("#a .editor"), b = page.locator("#b .editor");
   await a.getByText("The end.", { exact: true }).click();

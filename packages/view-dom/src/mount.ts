@@ -2232,7 +2232,11 @@ export const mount = (
       // A target range naming a node no block holds (Firefox's on a group element, by child index)
       // gives way to the live selection, as when the browser gives none (Julian 2026-12-20). The
       // live selection is placed even there: Firefox's select-all is on the editor's own element.
-      let placed = source === "fallback" || range === null || (inBlock(map, range.startContainer) && inBlock(map, range.endContainer)) ? place(range) : null;
+      // So does one with an end in another binding's host (Julian 2026-12-21, 'WebKit figure
+      // Backspace'): WebKit's Backspace after a figure starts at its caption's end, which this
+      // binding reads as its own caret, so the delete was empty and selected nothing.
+      const readable = (n: Node): boolean => inBlock(map, n) && !isForeign(n);
+      let placed = source === "fallback" || range === null || (readable(range.startContainer) && readable(range.endContainer)) ? place(range) : null;
       if (placed === null && source !== "fallback") {
         range = selRange;
         source = "fallback";

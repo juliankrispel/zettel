@@ -102,7 +102,7 @@ const backspaceFrom = (start: (root: HTMLElement) => [Node, number]) => (root: H
   root.dispatchEvent(e);
 };
 
-test.fails("Backspace at the start of the line after a figure, with WebKit's target range from the caption's end, selects the figure", () => {
+test("Backspace at the start of the line after a figure, with WebKit's target range from the caption's end, selects the figure", () => {
   expect(edit(withFigure(), at(P2, 0), backspaceFrom((r) => [textOf(r, "CAP"), 3]))).toMatchObject({ after: "p Before | p {I} | p After", caret: "island" });
 });
 
