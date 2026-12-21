@@ -31,8 +31,9 @@ const lines = (root: HTMLElement): string => [...root.children].map((el) => {
 
 type Range = { startContainer: Node; startOffset: number; endContainer: Node; endOffset: number; collapsed: boolean };
 // Selects [lo, hi), then sends `inputType` with the target range `widen` makes from the selection's
-// own (the selection's when absent); the lines after, the caret, and whether undo and redo land.
-const edit = (start: Doc, lo: number, hi: number, inputType: string, data: string | null, widen?: (root: HTMLElement, own: Range) => Range) => {
+// own (the selection's when absent; none when it gives null), at `fireAt` (the editor when absent);
+// the lines after, the caret, and whether undo and redo land.
+const edit = (start: Doc, lo: number, hi: number, inputType: string, data: string | null, widen?: (root: HTMLElement, own: Range) => Range | null, fireAt?: (root: HTMLElement) => Element) => {
   const root = document.createElement("div");
   document.body.appendChild(root);
   const h = mount(root, start, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
@@ -42,9 +43,9 @@ const edit = (start: Doc, lo: number, hi: number, inputType: string, data: strin
   const own: Range = { startContainer: s.startContainer, startOffset: s.startOffset, endContainer: s.endContainer, endOffset: s.endOffset, collapsed: false };
   const range = widen ? widen(root, own) : own;
   const e = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
-  Object.defineProperty(e, "getTargetRanges", { value: () => [range] });
+  Object.defineProperty(e, "getTargetRanges", { value: () => range === null ? [] : [range] });
   if (inputType === "insertFromPaste") Object.defineProperty(e, "dataTransfer", { value: { getData: (t: string) => t === "text/plain" ? "P" : "" } });
-  root.dispatchEvent(e);
+  (fireAt?.(root) ?? root).dispatchEvent(e);
   const after = lines(root);
   const caret = h.selectionOffsets();
   h.undo();
@@ -214,6 +215,18 @@ test("typing over a selection from one table's cell into the next table's change
   expect(edit(start, 5, 5, "insertText", "X", across((root) => [slotText(root, 0), 2], (root) => [slotText(root, 1), 2])).after).toBe("{T} | {T} | The end.");
 });
 
+const intoCaption = across((root) => [textOf(root, 0), 1], (root) => [slotText(root, -1), 2]);
 test("typing over a selection from text into a figure's caption stops at the figure", () => {
-  expect(edit(textThenFigure(), 2, 7, "insertText", "X", across((root) => [textOf(root, 0), 1], (root) => [slotText(root, -1), 2]))).toMatchObject({ after: "BX | {F} | The end.", caret: { from: 3, to: 3 }, undone: true, redone: true });
+  expect(edit(textThenFigure(), 2, 7, "insertText", "X", intoCaption)).toMatchObject({ after: "BX | {F} | The end.", caret: { from: 3, to: 3 }, undone: true, redone: true });
+});
+
+// The same drag as each engine sends it (measured in the kitchen sink, Julian 2026-12-21, 'Pin
+// text-into-slot ranges'): Firefox gives no target range, so the live selection is read; WebKit
+// fires at the caption the drag ended in, which leaves the edit to the editor's own binding.
+test("Backspace over a selection from text into a caption, with no target range as Firefox sends it, stops at the figure", () => {
+  expect(edit(textThenFigure(), 2, 7, "deleteContentBackward", null, (root) => { intoCaption(root); return null; })).toMatchObject({ after: "B | {F} | The end.", undone: true, redone: true });
+});
+
+test("typing over a selection from text into a caption, fired at the caption as WebKit does, stops at the figure", () => {
+  expect(edit(textThenFigure(), 2, 7, "insertText", "X", intoCaption, (root) => slotText(root, -1).parentElement!.closest('[contenteditable="true"]')!)).toMatchObject({ after: "BX | {F} | The end.", undone: true, redone: true });
 });
