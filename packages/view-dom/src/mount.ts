@@ -3139,20 +3139,20 @@ export const mount = (
   // After a plain arrow in a slot that nothing claimed and that left the caret where it was -- or,
   // for Down and Up, only moved it along its line (Firefox's first press from mid-line goes to the
   // line's end or start) -- the caret goes to the next (Down, Right) or previous (Up, Left) drawn,
-  // editable line outside that host: a text, or an empty line's caret-filler <br>. The document-end
-  // and -start keys (Cmd+Down/Up, Ctrl+End/Home) that left it in the slot go to the document's
-  // last or first such line. That line's host is focused. Engines that move the caret themselves
-  // never leave it in place, or on its line, at a slot's edge.
+  // editable line outside that host: a text, or an empty line's caret-filler <br>; that line's
+  // host is focused. The document-end and -start keys (Cmd+Down/Up, Ctrl+End/Home) that left it in
+  // the slot write the document's end or start, as the root's own Cmd+Down does. Engines that move
+  // the caret themselves never leave it in place, or on its line, at a slot's edge.
   const editingHost = (n: Node | null | undefined): HTMLElement | null => {
     const host = (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[contenteditable]") ?? null;
     return host?.getAttribute("contenteditable") === "true" && rootEl.contains(host) ? host : null;
   };
-  // The top of the caret's box, or null where none is measured (some empty lines; jsdom's Range
-  // has no getBoundingClientRect at all).
-  const caretTop = (s: Selection): number | null => {
+  // The caret's line: the top of its box against the host's, so a scroll cannot fake one; null
+  // where none is measured (some empty lines; jsdom's Range has no getBoundingClientRect at all).
+  const caretLine = (s: Selection, host: HTMLElement): number | null => {
     const range = s.rangeCount === 0 ? null : s.getRangeAt(0);
     const box = typeof range?.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null;
-    return box === null || box.height === 0 ? null : box.top;
+    return box === null || box.height === 0 ? null : box.top - host.getBoundingClientRect().top;
   };
   const onSlotArrow = (e: KeyboardEvent): void => {
     const vertical = e.key === "ArrowDown" || e.key === "ArrowUp";
@@ -3162,27 +3162,31 @@ export const mount = (
     if (!(toEdge || plain) || e.shiftKey || e.altKey || e.isComposing) return;
     const s = document.getSelection();
     const host = editingHost(s?.focusNode);
-    if (s === null || host === null || !s.isCollapsed) return;
-    const [node, offset, top] = [s.focusNode, s.focusOffset, caretTop(s)];
+    if (s === null || host === null || host === rootEl || !s.isCollapsed) return;
+    const [node, offset, line] = [s.focusNode, s.focusOffset, caretLine(s, host)];
     setTimeout(() => {
       if (e.defaultPrevented || !s.isCollapsed || !host.isConnected) return;
+      if (toEdge) {
+        const at = forward ? positionCount(loop.getDoc()) : 1; // 1: the first block's start, after its marker
+        if (host.contains(s.focusNode)) rootBinding.focusSelection({ lo: at, hi: at });
+        return;
+      }
       const unmoved = s.focusNode === node && s.focusOffset === offset;
-      const alongLine = vertical && host.contains(s.focusNode) && top !== null && caretTop(s) === top;
-      if (toEdge ? !host.contains(s.focusNode) : !unmoved && !alongLine) return;
+      const alongLine = vertical && host.contains(s.focusNode) && line !== null && caretLine(s, host) === line;
+      if (!unmoved && !alongLine) return;
       const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
       const places: Node[] = [];
       while (walker.nextNode()) {
         const n = walker.currentNode;
         if (n instanceof Text || (n.nodeName === "BR" && n.parentElement?.textContent === "")) places.push(n);
       }
-      const drawn = places.filter((t) => editingHost(t) !== null && (t.parentElement?.checkVisibility?.() ?? true));
-      const outside = drawn.filter((t) => !host.contains(t));
-      const next = toEdge ? (forward ? drawn.at(-1) : drawn[0])
-        : forward ? outside.find((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)
+      const outside = places.filter((t) => !host.contains(t) && editingHost(t) !== null && (t.parentElement?.checkVisibility?.() ?? true));
+      const next = forward
+        ? outside.find((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)
         : outside.filter((t) => host.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING).at(-1);
       if (next === undefined) return;
       editingHost(next)!.focus({ preventScroll: true });
-      if (next instanceof Text) s.collapse(next, forward === toEdge ? next.length : 0);
+      if (next instanceof Text) s.collapse(next, forward ? 0 : next.length);
       else s.collapse(next.parentNode, 0); // an empty line's caret-filler <br> is its only inline
     }, 0);
   };

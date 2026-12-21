@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { doc, marker, text, pid, positionCount } from "@zettel/model";
 import { testSchema } from "@zettel/test-islands";
 import { kit } from "@zettel/kit";
 import { figureIsland, figure } from "@zettel/island-figure";
@@ -143,4 +143,30 @@ test("ArrowDown passes over text the browser does not draw", async () => {
 test("a document-edge key the browser already took out of the slot is left alone", async () => {
   const before = textNode("Before");
   expect(await press(textNode("CAP"), 1, { key: "ArrowUp", metaKey: true }, () => window.getSelection()!.collapse(before, 2))).toBe("Before@2");
+});
+
+test.each([{ key: "ArrowDown", metaKey: true }, { key: "ArrowUp", metaKey: true }])("%o outside any slot is left to the browser", async (init) => {
+  expect(await press(textNode("Before"), 2, init)).toBe("Before@2");
+});
+
+test("the document-end key in the caption of a final figure writes the document's end, past the figure", async () => {
+  handle!.destroy();
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("b", 0), "Before"),
+    figureIsland(FIG, doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
+  );
+  handle = mount(root, d, { views: [...kit.views, figure], schema: testSchema });
+  await press(textNode("CAP"), 1, { key: "ArrowDown", metaKey: true });
+  expect(handle.selectionOffsets()).toEqual({ from: positionCount(d), to: positionCount(d) });
+});
+
+test("a Down that moved one line while the page scrolled one line is left alone", async () => {
+  const restore = onLine([10, 10]); // the caret's box did not move on screen...
+  const proto = HTMLElement.prototype as { getBoundingClientRect?: () => DOMRect };
+  const hostTops = [0, -18]; // ...because the slot scrolled up by one line
+  proto.getBoundingClientRect = function () { return { top: hostTops.shift() ?? 0, height: 18 } as DOMRect; };
+  try {
+    const cap = textNode("CAP");
+    expect(await press(cap, 1, { key: "ArrowDown" }, () => window.getSelection()!.collapse(cap, 3))).toBe("CAP@3");
+  } finally { restore(); delete proto.getBoundingClientRect; }
 });
