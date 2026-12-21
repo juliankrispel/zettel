@@ -55,6 +55,29 @@ test("Backspace at the start of the paragraph after a figure selects it; typing 
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// A double-click past a line's text puts the caret at the line's end (Julian 2026-12-21, 'Caret at
+// the line's end'). Measured on main: Chromium and WebKit select only the line break, from the end
+// of the quote's text to the start of the code block, and typing pulled the code into the quote.
+// (Playwright's double-click in Firefox is two single clicks, so Firefox's case shows only that.)
+test("a double-click past the quote's text, then typing, types at its end and keeps the code block", async ({ page, browserName }) => {
+  test.fail(browserName !== "firefox", "gate: Chromium and WebKit select the line break");
+  await page.goto("/");
+  const a = page.locator("#a .editor"), b = page.locator("#b .editor");
+  const quote = a.getByText("A quotation, set apart.", { exact: true });
+  await quote.scrollIntoViewIfNeeded();
+  const end = await quote.evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const box = r.getBoundingClientRect();
+    return { x: box.right + 20, y: box.top + box.height / 2 };
+  });
+  await page.mouse.dblclick(end.x, end.y);
+  await page.keyboard.type("X");
+  await expect(b.getByText("A quotation, set apart.X", { exact: true })).toHaveCount(1);
+  await expect(b.locator("pre")).toHaveText('const editor = createCalloutEditor({ peer: "a" });');
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
 test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {
