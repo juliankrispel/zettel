@@ -3148,7 +3148,7 @@ export const mount = (
     if ((!forward && e.key !== "ArrowUp" && e.key !== "ArrowLeft") || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const s = document.getSelection();
     const host = editingHost(s?.focusNode);
-    if (s === null || host === null || host === rootEl || !s.isCollapsed) return;
+    if (s === null || host === null || !s.isCollapsed) return;
     const [node, offset] = [s.focusNode, s.focusOffset];
     setTimeout(() => {
       if (s.focusNode !== node || s.focusOffset !== offset || !s.isCollapsed || !host.isConnected) return;
