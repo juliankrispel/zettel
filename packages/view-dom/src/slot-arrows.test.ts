@@ -87,14 +87,14 @@ test("ArrowDown from the caption reaches an empty line after the figure, a place
 // The caret's measured line, as a browser reports it: jsdom measures nothing, so each test says
 // which line the caret's box is on before and after the browser's own move.
 const onLine = (lines: number[]): (() => void) => {
-  const real = Range.prototype.getBoundingClientRect;
-  Range.prototype.getBoundingClientRect = function () { return { top: lines.shift() ?? 0, height: 18 } as DOMRect; };
-  return () => { Range.prototype.getBoundingClientRect = real; };
+  const proto = Range.prototype as { getBoundingClientRect?: () => DOMRect };
+  proto.getBoundingClientRect = function () { return { top: lines.shift() ?? 0, height: 18 } as DOMRect; };
+  return () => { delete proto.getBoundingClientRect; }; // jsdom's Range has none of its own
 };
 
 // From mid-line, Firefox's first Down or Up only moves the caret to the line's end or start,
 // keeping it on the same line (measured after 829abad): that press is stuck too.
-test.fails.each([
+test.each([
   ["ArrowDown", 3, "After@0"],
   ["ArrowUp", 0, "Before@6"],
 ] as const)("%s that only moved the caret along its line, to the slot's edge, moves it out to %s", async (key, edge, landed) => {
@@ -115,7 +115,7 @@ test("a vertical arrow the browser moved to another line is left alone", async (
 
 // The document-end and -start keys (Cmd+Down/Up on a Mac, Ctrl+End/Home elsewhere) that left the
 // caret in the slot go to the document's end and start, as Chromium and WebKit do.
-test.fails.each([
+test.each([
   [{ key: "ArrowDown", metaKey: true }, "After@5"],
   [{ key: "ArrowUp", metaKey: true }, "Before@0"],
   [{ key: "End", ctrlKey: true }, "After@5"],
@@ -125,7 +125,7 @@ test.fails.each([
 });
 
 // Text the browser does not draw (a closed <details>' body, a skipped group) is no place to step to.
-test.fails("ArrowDown passes over text the browser does not draw", async () => {
+test("ArrowDown passes over text the browser does not draw", async () => {
   handle!.destroy();
   handle = mount(root, doc(
     marker(pid("p", 0), "paragraph"), text(pid("b", 0), "Before"),

@@ -17,20 +17,19 @@ const lineEnd = mac ? "Meta+ArrowRight" : "End";
 const docStart = mac ? "Meta+ArrowUp" : "Control+Home";
 const docEnd = mac ? "Meta+ArrowDown" : "Control+End";
 
-const cases: { name: string; from: string; edge?: string; key: string; landed: RegExp; gate?: true }[] = [
+const cases: { name: string; from: string; edge?: string; key: string; landed: RegExp }[] = [
   { name: "ArrowDown from the figure caption reaches the line after the figure", from: "A figure and its caption", edge: lineEnd, key: "ArrowDown", landed: /^(XThe end\.|The end\.X)$/ },
   { name: "ArrowUp from the table's first row reaches the callout above", from: "A table", edge: lineStart, key: "ArrowUp", landed: /^(XA callout with a paragraph inside it\.|A callout with a paragraph inside it\.X)$/ },
   { name: "ArrowRight from the end of a cell reaches the next cell", from: "A table", edge: lineEnd, key: "ArrowRight", landed: /^Xof two columns$/ },
   { name: "ArrowDown from the end of the table's last row reaches the next cell", from: "and two", edge: lineEnd, key: "ArrowDown", landed: /^Xrows$/ },
-  { name: "ArrowDown from mid-line in the table's last row reaches the next cell", from: "and two", key: "ArrowDown", landed: /^Xrows$/, gate: true },
-  { name: "ArrowUp from mid-line in the table's first row reaches the callout above", from: "A table", key: "ArrowUp", landed: /^(?=.*X).*paragraph inside it\.X?$/, gate: true },
-  { name: "the document-end key in a cell reaches the document's end", from: "and two", key: docEnd, landed: /^The end\.X$/, gate: true },
-  { name: "the document-start key in a cell reaches the document's start", from: "and two", key: docStart, landed: /^XZettel kitchen sink$/, gate: true },
+  { name: "ArrowDown from mid-line in the table's last row reaches the next cell", from: "and two", key: "ArrowDown", landed: /^Xrows$/ },
+  { name: "ArrowUp from mid-line in the table's first row reaches the callout above", from: "A table", key: "ArrowUp", landed: /^(?=.*X).*paragraph inside it\.X?$/ },
+  { name: "the document-end key in a cell reaches the document's end", from: "and two", key: docEnd, landed: /^The end\.X$/ },
+  { name: "the document-start key in a cell reaches the document's start", from: "and two", key: docStart, landed: /^XZettel kitchen sink$/ },
 ];
 
-for (const { name, from, edge, key, landed, gate } of cases) {
-  test(name, async ({ page, browserName }) => {
-    test.fail(gate === true && browserName === "firefox", "gate: Firefox's first press stays in the cell");
+for (const { name, from, edge, key, landed } of cases) {
+  test(name, async ({ page }) => {
     await page.goto("/");
     const a = page.locator("#a .editor"), b = page.locator("#b .editor");
     await a.getByText(from, { exact: true }).click(); // lands mid-text
