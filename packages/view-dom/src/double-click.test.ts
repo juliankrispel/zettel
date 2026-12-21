@@ -6,7 +6,7 @@
 // case sets the selection the browser makes before the double-click's mouseup.
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, type Doc } from "@zettel/model";
-import { builtinIslandsForTest, figureIsland, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
 
@@ -51,20 +51,33 @@ test("a mouse drag that selects only the line break is left as it is", () => {
   expect(doubleClick((root) => [textNode(root, "One two"), 7, root.children[1]!, 0], 1)).toBe("p One twoXconst x");
 });
 
-// A selection from a figure's caption to the start of the line after (WebKit runs one there) is
-// the caption's, not the editor's: the editor reads it as a caret on the line after, and must not
-// move the selection out of the caption to put it there.
-test("a double-click selection from a caption into the line after is left where it is", () => {
+// WebKit's double-click past a slot's text selects out of the slot (measured in the kitchen sink):
+// past a cell's text into the next cell, where typing was refused and the letter lost, and past a
+// caption's text to the start of the line after, where the letter landed. The caret goes to the
+// end of the slot's text, so typing goes there.
+const slotDoubleClick = (from: string, out: string) => {
   const root = document.body.appendChild(document.createElement("div"));
+  const r = pid("r", 0), c1 = pid("c", 1), c2 = pid("c", 2);
+  const cell = (m: string, s: string): Doc => doc(marker(pid(m, 0), "paragraph"), text(pid(`${m}x`, 0), s));
   const h = mount(root, doc(
-    marker(pid("p", 0), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG")), doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"))),
-    marker(pid("p", 1), "paragraph"), text(pid("e", 0), "After"),
+    marker(pid("p", 0), "paragraph"), tableIsland(pid("t", 0), [r], [c1, c2], { [cellKey(r, c1)]: cell("ma", "left"), [cellKey(r, c2)]: cell("mb", "right") }),
+    marker(pid("p", 1), "paragraph"), figureIsland(pid("f", 0), cell("mm", "IMG"), cell("cm", "CAP")),
+    marker(pid("p", 2), "paragraph"), text(pid("e", 0), "After"),
   ), { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
-  window.getSelection()!.setBaseAndExtent(textNode(root, "CAP"), 3, textNode(root, "After"), 0);
-  textNode(root, "CAP").parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
-  const s = window.getSelection()!;
-  const got = [s.anchorNode?.textContent, s.anchorOffset, s.focusNode?.textContent, s.focusOffset];
+  const at = textNode(root, from);
+  window.getSelection()!.setBaseAndExtent(at, at.length, textNode(root, out).parentElement!, 0);
+  at.parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
+  at.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
+  const got = { cells: [...root.querySelectorAll("td")].map((td) => td.textContent), caption: root.querySelector("figcaption")?.textContent, last: root.lastElementChild?.textContent };
   h.destroy();
   root.remove();
-  expect(got).toEqual(["CAP", 3, "After", 0]);
+  return got;
+};
+
+test.fails("a double-click past a cell's text that WebKit runs into the next cell, then typing, types at the cell's end", () => {
+  expect(slotDoubleClick("left", "right")).toEqual({ cells: ["leftX", "right"], caption: "CAP", last: "After" });
+});
+
+test.fails("a double-click past a caption's text that WebKit runs to the line after, then typing, types at the caption's end", () => {
+  expect(slotDoubleClick("CAP", "After")).toEqual({ cells: ["left", "right"], caption: "CAPX", last: "After" });
 });
