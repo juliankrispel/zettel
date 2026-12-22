@@ -45,6 +45,21 @@ export const removeEmptyBefore: Command = (state) => {
   return removeBlock(state, before);
 };
 
+/** Backspace at the start of a details' summary, and Delete at the end of a block just before a
+ *  details, change nothing: joined, the details would be gone and its body moved out of it (Julian
+ *  2026-12-22, 'Refuse both keys'). With an island at the seam the key is left to the editor, which
+ *  selects the island or moves the caret across, as it does without a details. */
+export const keepDetailsBack: Command = (state) => {
+  const s = state.selection;
+  const before = s.kind === "cursor" && atBlockStart(s) && s.block.type === details.name ? blockBefore(state, s.block) : null;
+  return s.kind !== "cursor" || before === null ? null : before !== undefined && islandAtSeam(state, before, s.block) ? null : {};
+};
+export const keepDetailsForward: Command = (state) => {
+  const s = state.selection;
+  const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;
+  return s.kind !== "cursor" || next?.type !== details.name || islandAtSeam(state, s.block, next) ? null : {};
+};
+
 /** Delete at the end of a list item pulls the block that follows it into it when that block holds
  *  its own text: a list item, paragraph or heading. Before anything else (a nested list, a quote,
  *  a level-2 or level-3 heading) nothing changes. */
@@ -394,10 +409,10 @@ export const bindings = {
   "input:formatStrikeThrough": [strikethrough],
   Tab: [indentListItem, stayInList],
   "Shift-Tab": [outdentListItem, stayInList],
-  Backspace: [joinListItem, outdentFirstListItem, joinAfterDetails, removeEmptyBefore],
-  "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails, removeEmptyBefore],
-  Delete: [pullIntoListItem],
-  "Shift-Delete": [pullIntoListItem],
+  Backspace: [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
+  "Shift-Backspace": [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
+  Delete: [pullIntoListItem, keepDetailsForward],
+  "Shift-Delete": [pullIntoListItem, keepDetailsForward],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftOutOfListItem],

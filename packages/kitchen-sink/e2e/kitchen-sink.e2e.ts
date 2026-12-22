@@ -117,6 +117,21 @@ test("Enter then Backspace at the start of a heading, then typing, gives the hea
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// Delete at the end of the code block leaves the details after it whole (Julian 2026-12-22,
+// 'Refuse both keys'): joined, its summary went onto the code line and its hidden body came out.
+test("Delete at the end of the code block, then typing, leaves the details after it whole", async ({ page }) => {
+  await page.goto("/");
+  const b = page.locator("#b .editor");
+  await page.locator("#a .editor pre").click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type("X");
+  await expect(b.locator("pre")).toHaveText(['const editor = createCalloutEditor({ peer: "a" });X']);
+  await expect(b.locator("details")).toHaveCount(1);
+  await expect(b.locator("details p")).toHaveText(["Hidden until opened."]);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
 test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {

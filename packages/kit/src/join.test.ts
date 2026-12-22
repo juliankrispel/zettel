@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { doc, docAtPath, marker, pid, text, type Doc, type Schema } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { builtinIslandsForTest, cellKey, tableIsland, testSchema } from "@zettel/test-islands";
+import { builtinIslandsForTest, cellKey, figureIsland, tableIsland, testSchema } from "@zettel/test-islands";
 import type { MountHandle } from "@zettel/view-dom";
 import { probe } from "@zettel/view-dom/testing";
 import { mount } from "@zettel/test-islands/bound";
@@ -215,14 +215,14 @@ const beforeDetails = (type: string): Doc => doc(
 // Julian 2026-12-22 ('Refuse both keys'): joined, the summary went onto the line above, the
 // details was gone and its hidden body became a top-level paragraph.
 for (const type of ["paragraph", "code"]) {
-  test.fails(`Delete at the end of a ${type} before a details changes nothing and is prevented`, () => {
+  test(`Delete at the end of a ${type} before a details changes nothing and is prevented`, () => {
     const d = beforeDetails(type);
     for (const shift of [false, true]) {
       expect(deleteAtEnd(d, 7, shift).defaultPrevented).toBe(true);
       expect(h().getDoc()).toEqual(d);
     }
   });
-  test.fails(`Backspace at the start of a details' summary after a ${type} changes nothing and is prevented`, () => {
+  test(`Backspace at the start of a details' summary after a ${type} changes nothing and is prevented`, () => {
     const d = beforeDetails(type);
     for (const shift of [false, true]) {
       start(d);
@@ -232,3 +232,75 @@ for (const type of ["paragraph", "code"]) {
     }
   });
 }
+
+// Inside the text the keys delete a letter, a details next to it or not.
+test("Backspace inside a details' summary deletes a letter", () => {
+  start(beforeDetails("paragraph"));
+  caretAt(9);
+  if (!key("Backspace").defaultPrevented) root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+  expect(shape()).toBe('paragraph "Before"\ndetails "um"\n  paragraph "Hidden"\nparagraph "After"');
+});
+test("Delete inside the block before a details deletes a letter", () => {
+  start(beforeDetails("paragraph"));
+  caretAt(6);
+  if (!key("Delete").defaultPrevented) deleteForward();
+  expect(shape()).toBe('paragraph "Befor"\ndetails "Sum"\n  paragraph "Hidden"\nparagraph "After"');
+});
+
+// An empty line before a details still goes on Backspace at the summary's start (removeEmptyBefore
+// comes first).
+test("Backspace at the start of a details' summary after an empty paragraph removes that paragraph", () => {
+  start(doc(
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "Before"),
+    marker(pid("e", 0), "paragraph"),
+    marker(pid("d", 0), "details"), text(pid("d", 10), "Sum"),
+    marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
+  ));
+  caretAt(9);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect(shape()).toBe('paragraph "Before"\ndetails "Sum"\n  paragraph "Hidden"');
+});
+
+// A figure (1) on its own line, then a details (2) "Sum" (3..5) holding "Hidden", or with no summary.
+const figureThenDetails = (summary: boolean): Doc => doc(
+  marker(pid("b", 0), "paragraph"),
+  figureIsland(pid("f", 0), doc(marker(pid("fm", 0), "paragraph"), text(pid("fm", 1), "image")), doc(marker(pid("fc", 0), "paragraph"))),
+  marker(pid("d", 0), "details"), ...(summary ? [text(pid("d", 10), "Sum")] : []),
+  marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
+);
+
+// With an island at the seam the keys are left to the editor, as without a details: Backspace
+// selects the figure, Delete moves the caret into the summary. With no summary there is no seam.
+test("next to a figure, Backspace at a details' summary selects the figure and Delete before it moves into the summary", async () => {
+  const d = figureThenDetails(true);
+  start(d);
+  caretAt(3);
+  if (!key("Backspace").defaultPrevented) root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+  expect([h().getDoc(), h().selectionOffsets()]).toEqual([d, { from: 1, to: 2 }]);
+  await Promise.resolve();
+  caretAt(2);
+  if (!key("Delete").defaultPrevented) deleteForward();
+  expect([h().getDoc(), h().selectionOffsets()]).toEqual([d, { from: 3, to: 3 }]);
+});
+test("next to a figure, a details with no summary is kept by Backspace and by Delete", () => {
+  const d = figureThenDetails(false);
+  for (const [at, k] of [[3, "Backspace"], [2, "Delete"]] as const) {
+    start(d);
+    caretAt(at);
+    expect(key(k).defaultPrevented).toBe(true);
+    expect(h().getDoc()).toEqual(d);
+  }
+});
+
+// joinAfterDetails would join a childless details onto the last line of the details before it.
+test("Backspace at the summary of a childless details right after another details changes nothing", () => {
+  const D = pid("d", 0), E = pid("e", 0);
+  const d = doc(
+    marker(D, "details"), text(pid("d", 10), "One"), marker(pid("h", 0), "paragraph", {}, D), text(pid("h", 1), "Body"),
+    marker(E, "details"), text(pid("e", 10), "Two"),
+  );
+  start(d);
+  caretAt(10);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect(h().getDoc()).toEqual(d);
+});
