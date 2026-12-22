@@ -33,6 +33,18 @@ export const joinAfterDetails: Command = (state) => {
   return s.block.isEmpty && drawn ? null : join(state, s.block);
 };
 
+/** Backspace at the start of a block right after an empty text block in the same parent deletes
+ *  that block and keeps this one as it is, so Enter then Backspace at a heading's start gives the
+ *  heading back (Julian 2026-12-21, 'Fix Backspace first'). (A block before this one in the
+ *  same parent has no children: the block before would be its last child instead.) */
+export const removeEmptyBefore: Command = (state) => {
+  const s = state.selection;
+  const before = s.kind === "cursor" && atBlockStart(s) ? blockBefore(state, s.block) : undefined;
+  if (s.kind !== "cursor" || before === undefined || before.type !== state.schema.textBlock || !before.isEmpty) return null;
+  if (before.parent === undefined ? s.block.parent !== undefined : s.block.parent === undefined || !pidEquals(before.parent.id, s.block.parent.id)) return null;
+  return removeBlock(state, before);
+};
+
 /** Delete at the end of a list item pulls the block that follows it into it when that block holds
  *  its own text: a list item, paragraph or heading. Before anything else (a nested list, a quote,
  *  a level-2 or level-3 heading) nothing changes. */
@@ -382,8 +394,8 @@ export const bindings = {
   "input:formatStrikeThrough": [strikethrough],
   Tab: [indentListItem, stayInList],
   "Shift-Tab": [outdentListItem, stayInList],
-  Backspace: [joinListItem, outdentFirstListItem, joinAfterDetails],
-  "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails],
+  Backspace: [joinListItem, outdentFirstListItem, joinAfterDetails, removeEmptyBefore],
+  "Shift-Backspace": [joinListItem, outdentFirstListItem, joinAfterDetails, removeEmptyBefore],
   Delete: [pullIntoListItem],
   "Shift-Delete": [pullIntoListItem],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],

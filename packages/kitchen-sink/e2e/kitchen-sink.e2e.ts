@@ -102,6 +102,21 @@ test("Enter at the start of a heading, then typing, keeps the heading and types 
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// Then Backspace takes the empty line away again and leaves the heading as it was (Julian
+// 2026-12-21, 'Fix Backspace first'): joined, the heading had become a paragraph.
+test("Enter then Backspace at the start of a heading, then typing, gives the heading back", async ({ page }) => {
+  await page.goto("/");
+  const b = page.locator("#b .editor");
+  await page.locator("#a .editor h2").getByText("Marks", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("X");
+  await expect(b.locator("h2")).toHaveText(["XMarks"]);
+  await expect(b.locator("p").getByText("XMarks", { exact: true })).toHaveCount(0);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
 test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {

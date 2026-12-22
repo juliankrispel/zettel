@@ -487,12 +487,70 @@ for (const [where, d, at, after] of [
     marker(pid("g", 0), "heading", {}, Q), text(pid("g", 1), "Marks"),
   ), 2, 'blockquote\n  heading "XMarks"'],
 ] as const) {
-  test.fails(`Enter then Backspace at the start of ${where}, then typing, gives the heading back`, () => {
+  test(`Enter then Backspace at the start of ${where}, then typing, gives the heading back`, async () => {
     start(d);
     select(at);
     enter();
-    input("deleteContentBackward");
+    // As a browser sends it: the keydown, and its beforeinput only when the keydown is not claimed.
+    const key = new KeyboardEvent("keydown", { key: "Backspace", cancelable: true, bubbles: true });
+    root.dispatchEvent(key);
+    if (!key.defaultPrevented) input("deleteContentBackward");
+    // A claimed keydown's typing waits a microtask, as a real next key does (cf. the bold toggle in
+    // view-dom's mount.fence-enter.test.ts): typed in the same turn, the X was dropped.
+    await Promise.resolve();
     type("X");
     expect(shape()).toBe(after);
   });
 }
+
+// An empty text block in another parent is left to Backspace as it was: here the last line of a quote,
+// before a heading at the top level.
+test("Backspace at the start of a heading after an empty paragraph ending a quote is left as it was", async () => {
+  start(doc(
+    marker(Q, "blockquote"), marker(pid("q", 1), "paragraph", {}, Q),
+    marker(pid("g", 0), "heading"), text(pid("g", 1), "Marks"),
+  ));
+  select(3);
+  const key = new KeyboardEvent("keydown", { key: "Backspace", cancelable: true, bubbles: true });
+  root.dispatchEvent(key);
+  if (!key.defaultPrevented) input("deleteContentBackward");
+  await Promise.resolve();
+  expect(shape()).toBe('blockquote\n  paragraph "Marks"');
+});
+
+// After a text block that holds text, Backspace joins as it did: the heading's text follows "abc".
+test("Backspace at the start of a heading after a paragraph with text joins it onto that paragraph", async () => {
+  start(doc(
+    marker(pid("o", 0), "paragraph"), text(pid("o", 1), "One"),
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "abc"),
+    marker(pid("g", 0), "heading"), text(pid("g", 1), "Marks"),
+  ));
+  select(9);
+  const key = new KeyboardEvent("keydown", { key: "Backspace", cancelable: true, bubbles: true });
+  root.dispatchEvent(key);
+  if (!key.defaultPrevented) input("deleteContentBackward");
+  await Promise.resolve();
+  expect(shape()).toBe('paragraph "One"\nparagraph "abcMarks"');
+});
+
+// After an empty heading, Backspace joins as it did: the paragraph's text becomes the heading's.
+test("Backspace at the start of a paragraph after an empty heading joins it into the heading", async () => {
+  start(doc(marker(pid("g", 0), "heading"), marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Marks")));
+  select(2);
+  const key = new KeyboardEvent("keydown", { key: "Backspace", cancelable: true, bubbles: true });
+  root.dispatchEvent(key);
+  if (!key.defaultPrevented) input("deleteContentBackward");
+  await Promise.resolve();
+  expect(shape()).toBe('heading "Marks"');
+});
+
+// Inside the heading's text Backspace deletes a letter, an empty text block before it or not.
+test("Backspace inside a heading's text after an empty paragraph deletes a letter", async () => {
+  start(doc(marker(pid("p", 0), "paragraph"), marker(pid("g", 0), "heading"), text(pid("g", 1), "Marks")));
+  select(4);
+  const key = new KeyboardEvent("keydown", { key: "Backspace", cancelable: true, bubbles: true });
+  root.dispatchEvent(key);
+  if (!key.defaultPrevented) input("deleteContentBackward");
+  await Promise.resolve();
+  expect(shape()).toBe('paragraph\nheading "Mrks"');
+});
