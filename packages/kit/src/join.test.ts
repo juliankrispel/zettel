@@ -304,3 +304,31 @@ test("Backspace at the summary of a childless details right after another detail
   expect(key("Backspace").defaultPrevented).toBe(true);
   expect(h().getDoc()).toEqual(d);
 });
+
+// Julian 2026-12-22 ('Fix bug B', 'List items and paragraphs'): Delete at the end of a line just
+// before a list pulls that list's first item onto the line. Found in hunt 3: Delete at the end of
+// 'Another bullet', before the numbered list, changed nothing.
+const L = pid("l", 0), O = pid("o", 0);
+// list > "Bullet" (its end at 8), then ordered-list > "First", "Second".
+const bulletThenNumbers = (): Doc => doc(
+  marker(L, "list"), marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "Bullet"),
+  marker(O, "ordered-list"), marker(pid("f", 0), "list-item", {}, O), text(pid("f", 1), "First"),
+  marker(pid("s", 0), "list-item", {}, O), text(pid("s", 1), "Second"),
+);
+// "p" (its end at 2), then a list of `items`.
+const paragraphThenList = (...items: string[]): Doc => doc(
+  marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+  marker(L, "list"), ...items.flatMap((t, i) => [marker(pid("i", 10 * i), "list-item", {}, L), text(pid("i", 10 * i + 1), t)]),
+);
+for (const [where, make, at, after] of [
+  ["a list item before a numbered list", bulletThenNumbers, 8, 'list\n  list-item "BulletFirst"\nordered-list\n  list-item "Second"'],
+  ["a paragraph before a two-item list", () => paragraphThenList("a", "b"), 2, 'paragraph "pa"\nlist\n  list-item "b"'],
+  ["a paragraph before a one-item list", () => paragraphThenList("a"), 2, 'paragraph "pa"'],
+] as const) {
+  test.fails(`Delete at the end of ${where} pulls its first item onto the line`, () => {
+    for (const shift of [false, true]) {
+      expect(deleteAtEnd(make(), at, shift).defaultPrevented).toBe(true);
+      expect([shape(), h().selectionOffsets()]).toEqual([after, { from: at, to: at }]);
+    }
+  });
+}
