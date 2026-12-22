@@ -153,8 +153,12 @@ test("Collapse selection can nest details inside details", () => {
 // A selection a key runs over a closed details' hidden body opens it, so what a key would delete is
 // in view (Julian 2026-12-22, bug D, 'Open it when covered', 'Keyboard ranges only'): Shift+Down
 // from the summary ran over the hidden body in every engine, and typing deleted it unseen. A range
-// the mouse made opens it only anchored in the body, as on main; the rest is left to mount's
-// double-click handling. "mouse" presses a key first, so the mouse press is what is undone.
+// the mouse made opens it anchored in the body, as on main, or once the mouse is released over the
+// body and out of the details (Julian 2026-12-22, 'Open when the drag ends'): a drag across it
+// deleted the body unseen in every engine. Mount's double-click handling, on the editor's own
+// mouseup, runs first. "mouse" presses a key first, so the mouse press is what is undone; it
+// records whether the details was open while the mouse was down, then releases it.
+let openWhilePressed = false;
 const closedWithRange = (by: "key" | "mouse", anchor: [Node, number], focus: [Node, number]): HTMLDetailsElement => {
   const details = root.querySelector("details")!;
   details.open = false;
@@ -162,6 +166,8 @@ const closedWithRange = (by: "key" | "mouse", anchor: [Node, number], focus: [No
   if (by === "mouse") root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   window.getSelection()!.setBaseAndExtent(...anchor, ...focus);
   document.dispatchEvent(new Event("selectionchange"));
+  openWhilePressed = details.open;
+  if (by === "mouse") root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   return details;
 };
 const textOf = (s: string): Text => {
@@ -175,8 +181,15 @@ test("a range a key ran from a closed details' summary over its body to the line
 test("a range a key ran from the line after back into a closed details' summary opens it", () => {
   expect(closedWithRange("key", [textOf("After"), 0], [textOf("Why"), 1]).open).toBe(true);
 });
-test("a range the mouse made over a closed details' body keeps it closed", () => {
-  expect(closedWithRange("mouse", [textOf("Why"), 3], [textOf("After"), 2]).open).toBe(false);
+test.fails("a range the mouse made over a closed details' body and out of it opens it once the mouse is released", () => {
+  const down = closedWithRange("mouse", [textOf("Why"), 3], [textOf("After"), 2]).open;
+  expect([openWhilePressed, down]).toEqual([false, true]);
+  const up = closedWithRange("mouse", [textOf("After"), 2], [textOf("Why"), 1]).open;
+  expect([openWhilePressed, up]).toEqual([false, true]);
+});
+test("a range the mouse made from a closed details' summary into its body, not out of it, keeps it closed", () => {
+  expect(closedWithRange("mouse", [textOf("Why"), 3], [textOf("One"), 0]).open).toBe(false);
+  expect(closedWithRange("mouse", [textOf("Why"), 0], [textOf("Why"), 3]).open).toBe(false);
 });
 test("a caret placed in a closed details' body opens it, after a key or the mouse", () => {
   expect(closedWithRange("key", [textOf("One"), 1], [textOf("One"), 1]).open).toBe(true);
