@@ -431,6 +431,11 @@ export const bindings = {
   "Shift-Backspace": [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
   Delete: [pullFirstItem, pullIntoListItem, keepDetailsForward],
   "Shift-Delete": [pullFirstItem, pullIntoListItem, keepDetailsForward],
+  // The word and line deletes would dissolve a details just as well (hunt 3, 2026-12-22).
+  "Alt-Backspace": [keepDetailsBack],
+  "Mod-Backspace": [keepDetailsBack],
+  "Alt-Delete": [keepDetailsForward],
+  "Mod-Delete": [keepDetailsForward],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftOutOfListItem],

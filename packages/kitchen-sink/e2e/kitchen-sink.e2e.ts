@@ -180,20 +180,30 @@ test("typing over a range that ends in the callout's tone button keeps the callo
 
 // Word deletes at a details' seam change nothing, as Backspace and Delete there do (2026-12-22, hunt
 // 3): Alt+Backspace at the summary's start and Alt+Delete before the details dissolved it in every
-// engine, and Chromium's Alt+Delete took the hidden body and the callout with it.
-for (const [where, keys] of [["at the start of a details' summary", "Alt+Backspace"], ["at the end of the line before a details", "Alt+Delete"]] as const) {
-  test.fail(`${keys} ${where} changes nothing`, async ({ page }) => {
+// engine, and Chromium's Alt+Delete took the hidden body and the callout with it. Chromium crosses
+// the seam on Alt+Backspace only from a caret on the summary itself, before its toggle, where Home
+// puts it.
+const seamCases = [
+  ["with the caret on a details' summary, before its toggle", "Alt+Backspace", "summary"],
+  ["at the start of a details' summary text", "Alt+Backspace", "summary text"],
+  ["at the end of the line before a details", "Alt+Delete", "pre text"],
+] as const;
+for (const [where, keys, point] of seamCases) {
+  test(`${keys} ${where} changes nothing`, async ({ page, browserName }) => {
+    test.skip(browserName === "webkit" && point === "summary", "WebKit moves a caret before the toggle out of the summary, as its Home does");
     await page.goto("/");
     const a = page.locator("#a .editor");
     await a.locator("pre").click();
-    await page.evaluate((atSummary) => {
-      const walker = document.createTreeWalker(document.querySelector(`#a .editor ${atSummary ? "summary" : "pre"}`)!, NodeFilter.SHOW_TEXT);
+    await page.evaluate((point) => {
+      const host = document.querySelector(`#a .editor ${point === "pre text" ? "pre" : "summary"}`)!;
+      if (point === "summary") return window.getSelection()!.setBaseAndExtent(host, 0, host, 0);
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
       const texts: Text[] = [];
       for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) texts.push(n as Text);
       const t = texts.at(-1)!;
-      const at = atSummary ? 0 : t.length;
+      const at = point === "pre text" ? t.length : 0;
       window.getSelection()!.setBaseAndExtent(t, at, t, at);
-    }, keys === "Alt+Backspace");
+    }, point);
     await page.keyboard.press(keys);
     await page.keyboard.type("X");
     const b = page.locator("#b .editor");

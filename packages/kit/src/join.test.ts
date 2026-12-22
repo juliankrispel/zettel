@@ -222,7 +222,7 @@ for (const type of ["paragraph", "code"]) {
 // at the summary's start and Alt+Delete before the details dissolved it in every engine, and
 // Chromium's Alt+Delete deleted the hidden body with it. Mod is Cmd or Ctrl, Windows' word delete.
 for (const held of ["altKey", "metaKey", "ctrlKey"] as const) {
-  test.fails(`Backspace and Delete with ${held} at a details' seam change nothing and are prevented`, () => {
+  test(`Backspace and Delete with ${held} at a details' seam change nothing and are prevented`, () => {
     const d = beforeDetails("paragraph");
     start(d);
     caretAt(8);
@@ -232,6 +232,16 @@ for (const held of ["altKey", "metaKey", "ctrlKey"] as const) {
     const forward = new KeyboardEvent("keydown", { key: "Delete", [held]: true, cancelable: true, bubbles: true });
     root.dispatchEvent(forward);
     expect([back.defaultPrevented, forward.defaultPrevented, h().getDoc()]).toEqual([true, true, d]);
+  });
+  test(`Backspace and Delete with ${held} away from a details' seam are left to the browser`, () => {
+    start(beforeDetails("paragraph"));
+    caretAt(9);
+    const back = new KeyboardEvent("keydown", { key: "Backspace", [held]: true, cancelable: true, bubbles: true });
+    root.dispatchEvent(back);
+    caretAt(6);
+    const forward = new KeyboardEvent("keydown", { key: "Delete", [held]: true, cancelable: true, bubbles: true });
+    root.dispatchEvent(forward);
+    expect([back.defaultPrevented, forward.defaultPrevented]).toEqual([false, false]);
   });
 }
 
