@@ -178,6 +178,31 @@ test("typing over a range that ends in the callout's tone button keeps the callo
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// Word deletes at a details' seam change nothing, as Backspace and Delete there do (2026-12-22, hunt
+// 3): Alt+Backspace at the summary's start and Alt+Delete before the details dissolved it in every
+// engine, and Chromium's Alt+Delete took the hidden body and the callout with it.
+for (const [where, keys] of [["at the start of a details' summary", "Alt+Backspace"], ["at the end of the line before a details", "Alt+Delete"]] as const) {
+  test.fail(`${keys} ${where} changes nothing`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("pre").click();
+    await page.evaluate((atSummary) => {
+      const walker = document.createTreeWalker(document.querySelector(`#a .editor ${atSummary ? "summary" : "pre"}`)!, NodeFilter.SHOW_TEXT);
+      const texts: Text[] = [];
+      for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) texts.push(n as Text);
+      const t = texts.at(-1)!;
+      const at = atSummary ? 0 : t.length;
+      window.getSelection()!.setBaseAndExtent(t, at, t, at);
+    }, keys === "Alt+Backspace");
+    await page.keyboard.press(keys);
+    await page.keyboard.type("X");
+    const b = page.locator("#b .editor");
+    await expect(b.locator("details summary")).toHaveText(keys === "Alt+Backspace" ? "XA details block" : "A details block");
+    await expect(b.locator("details p")).toHaveText("Hidden until opened.");
+    await expect(b.locator("pre")).toHaveText(`const editor = createCalloutEditor({ peer: "a" });${keys === "Alt+Delete" ? "X" : ""}`);
+  });
+}
+
 // Shift+Down from the end of a closed details' summary runs over its hidden body in every engine; the
 // details opens, so what a key would delete is in view (Julian 2026-12-22, bug D, 'Open it when
 // covered'). Typing deleted the body unseen.
