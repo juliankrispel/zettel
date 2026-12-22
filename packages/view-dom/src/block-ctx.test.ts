@@ -241,6 +241,30 @@ test("a point just after a leading control maps to the start of the block's text
   expect(domPointToOffset(d, map, drawn.querySelector("section")!, 1)).toBe(1);
 });
 
+// A point inside a view's own nodes reads as the gap they sit in (2026-12-22, hunt 3): Chromium
+// and WebKit end a target range inside a leading button, which read as the end of the text, so
+// typing over the range deleted it.
+test("a point inside a view's own nodes maps to the gap they sit in: before the text, or after it", () => {
+  const noteDef = defineBlock("note", { contains: [] });
+  const noted = createSchema({ name: "t", version: 1, textBlock: "paragraph", use: [kitDefinitions, noteDef] });
+  const note = view(noteDef, (_attrs, ctx) => {
+    const el = document.createElement("section");
+    const lead = Object.assign(document.createElement("button"), { textContent: "lead", className: "lead" });
+    const place = document.createElement("div");
+    const tail = Object.assign(document.createElement("button"), { textContent: "tail", className: "tail" });
+    el.append(lead, place, tail);
+    ctx.text(place);
+    return el;
+  });
+  const d = doc(marker(pid("n", 0), "note"), text(pid("n", 1), "ab"));
+  const { root: drawn, map } = render(project(d, undefined, { schema: noted }), { views: [...kit.views, note] });
+  const lead = drawn.querySelector(".lead")!, tail = drawn.querySelector(".tail")!;
+  expect([
+    domPointToOffset(d, map, lead, 0), domPointToOffset(d, map, lead.firstChild!, 2),
+    domPointToOffset(d, map, tail, 0), domPointToOffset(d, map, tail.firstChild!, 2),
+  ]).toEqual([1, 1, 3, 3]);
+});
+
 test("ctx.setAttr from an element that has left the mount does nothing", () => {
   handle = mount(root, calloutDoc(), { schema, views: [...kit.views, callout] });
   const first = ctxs[ctxs.length - 1]!;

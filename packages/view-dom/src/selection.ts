@@ -177,10 +177,11 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     if (inl.node === node) return acc + domOffset;
     acc += inl.len;
   }
-  // node is inside this block (findBlock matched it) but isn't one of its
-  // tracked inlines and isn't the block element -- defensive fallback to
-  // content start; not reachable from render.ts's output today.
-  return acc;
+  // node is in this block but is none of its inlines: a view's own nodes, such as a callout's tone
+  // button or the label text in it, where Chromium and WebKit end a target range. It reads as the
+  // gap it sits in, after the inlines before it; it read as the block's end, so typing over a range
+  // ending in the button deleted the block's text (hunt 3, side finding of bug D).
+  return entry.inlines.reduce((at, inl) => inl.node.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING ? at + inl.len : at, start);
 };
 
 export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { node: Node; offset: number } => {

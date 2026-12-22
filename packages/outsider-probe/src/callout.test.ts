@@ -83,13 +83,14 @@ test("the tone button sets the tone attribute as one undo step", async () => {
   expect(shape(ed())).toBe('callout "hello"');
 });
 
-// Yet a caret inside the editable label is read as a place in the block's text: no corruption,
-// though the text lands at the end of the block's text, not where the caret was drawn.
+// Yet a caret inside the editable label is read as a place in the block's text: no corruption.
+// It is the gap the button sits in, so the text lands at the start of the block's text, just after
+// the button (it landed at the end until 2026-12-22, when a range ending in the button deleted it).
 test("typing with the caret inside the tone button's label writes into the callout's text, not the label", async () => {
   await calloutOf("hello");
   caret(el.querySelector("button")!, 2);
   type(el, "x");
-  expect([shape(ed()), drawn(el)]).toEqual(['callout "hellox"', '<aside class="callout" data-tone="info"><button type="button" class="callout-tone">info</button>hellox</aside>']);
+  expect([shape(ed()), drawn(el)]).toEqual(['callout "xhello"', '<aside class="callout" data-tone="info"><button type="button" class="callout-tone">info</button>xhello</aside>']);
 });
 
 test("Enter in the callout's own text makes a paragraph inside it", async () => {
@@ -298,7 +299,7 @@ const pText = (): Text => el.querySelector("p")!.firstChild as Text;
 const tone = (): HTMLButtonElement => el.querySelector("aside button")!;
 const inButton: [string, () => Node][] = [["the button", () => tone()], ["the button's label", () => tone().firstChild!]];
 for (const [where, node] of inButton) {
-  test.fails(`typing over a range from a line's end into ${where} keeps the callout's text`, () => {
+  test(`typing over a range from a line's end into ${where} keeps the callout's text`, () => {
     beforeCallout();
     window.getSelection()!.setBaseAndExtent(pText(), 1, node(), 0);
     expect(ed().selectionOffsets()).toEqual({ from: 2, to: 3 });
@@ -306,7 +307,7 @@ for (const [where, node] of inButton) {
     expect(shape(ed())).toBe('paragraph "pXCareful"\nparagraph "Inside"');
   });
 }
-test.fails("a caret in the tone button types at the start of the callout's text", () => {
+test("a caret in the tone button types at the start of the callout's text", () => {
   beforeCallout();
   window.getSelection()!.setBaseAndExtent(tone(), 0, tone(), 0);
   type(el, "X");

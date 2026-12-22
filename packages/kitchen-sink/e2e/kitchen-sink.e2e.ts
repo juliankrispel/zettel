@@ -146,6 +146,38 @@ test("Delete at the end of the code block, then typing, leaves the details after
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// After Shift+Down onto the callout's line, Chromium's and WebKit's target range ends inside the
+// callout's tone button, which read as the end of the callout's text: typing deleted "Careful"
+// (2026-12-22, hunt 3). A point in a view's own nodes reads as the gap they sit in. Firefox's own
+// Shift+Down selects through "Careful", so there the line goes because it was selected.
+const openedToCallout = async (page: import("@playwright/test").Page) => {
+  await page.goto("/");
+  await page.locator("#a .editor [data-z-details-toggle]").click();
+  await page.locator("#a .editor").getByText("Hidden until opened.", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+};
+test("Shift+Down from the end of a details' body onto the callout, then typing, keeps the callout's text", async ({ page, browserName }) => {
+  test.skip(browserName === "firefox", "Firefox's Shift+Down selects the callout's text itself");
+  await openedToCallout(page);
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.type("X");
+  const b = page.locator("#b .editor");
+  await expect(b.getByText("Hidden until opened.XCareful", { exact: true })).toHaveCount(1);
+  await expect(b.getByText("A callout with a paragraph inside it.", { exact: true })).toHaveCount(1);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+test("typing over a range that ends in the callout's tone button keeps the callout's text", async ({ page }) => {
+  await openedToCallout(page);
+  await page.evaluate(() => {
+    const t = [...document.querySelectorAll("#a .editor details p")].at(-1)!.firstChild as Text;
+    window.getSelection()!.setBaseAndExtent(t, t.length, document.querySelector("#a .editor aside button")!, 0);
+  });
+  await page.keyboard.type("X");
+  const b = page.locator("#b .editor");
+  await expect(b.getByText("Hidden until opened.XCareful", { exact: true })).toHaveCount(1);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // Shift+Down from the end of a closed details' summary runs over its hidden body in every engine; the
 // details opens, so what a key would delete is in view (Julian 2026-12-22, bug D, 'Open it when
 // covered'). Typing deleted the body unseen.
