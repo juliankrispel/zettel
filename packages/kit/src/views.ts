@@ -70,6 +70,10 @@ const listItem = view(blocks["list-item"], ({ checked }, ctx) => {
   },
 });
 
+// Whether the last input was a key rather than a mouse press, for the details' reveal below.
+let byKey = false;
+let tracking = false;
+
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
 // it places the caret. `data-z-card-part` is kept so the default DOM is unchanged; paste already strips every `button`.
 const details = view(blocks.details, (_attrs, ctx) => {
@@ -96,11 +100,22 @@ const details = view(blocks.details, (_attrs, ctx) => {
     sync();
   });
   sync();
-  // A selection that lands in the closed body, as after Enter in the summary, opens it.
+  // A selection that touches the closed body opens it: one anchored there, as the caret after Enter
+  // in the summary, or a range a key ran over it, as Shift+Down from the summary does, so nothing hidden
+  // is selected, and so deleted, unseen (Julian 2026-12-22, bug D, 'Open it when covered', 'Keyboard
+  // ranges only'). A range the mouse made is left to mount's double-click handling, which collapses
+  // one that holds no drawn text: opened first, the body would be drawn and typing replaced it.
+  if (!tracking) {
+    tracking = true;
+    document.addEventListener("keydown", () => { byKey = true; }, true);
+    document.addEventListener("mousedown", () => { byKey = false; }, true);
+  }
   const reveal = (): void => {
     if (!el.isConnected) return document.removeEventListener("selectionchange", reveal);
-    const at = document.getSelection()?.anchorNode;
-    if (!el.open && at && el.contains(at) && !summary.contains(at)) { el.open = true; sync(); }
+    const s = document.getSelection();
+    const range = el.open || s === null || s.rangeCount === 0 ? null : s.getRangeAt(0);
+    const at = s?.anchorNode;
+    if (range !== null && ((at && el.contains(at) && !summary.contains(at)) || (byKey && [...el.children].some((c) => c !== summary && range.intersectsNode(c))))) { el.open = true; sync(); }
   };
   document.addEventListener("selectionchange", reveal);
   summary.addEventListener("click", (event) => event.preventDefault());

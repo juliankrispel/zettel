@@ -146,6 +146,38 @@ test("Delete at the end of the code block, then typing, leaves the details after
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// Shift+Down from the end of a closed details' summary runs over its hidden body in every engine; the
+// details opens, so what a key would delete is in view (Julian 2026-12-22, bug D, 'Open it when
+// covered'). Typing deleted the body unseen.
+test("Shift+Down from the end of a closed details' summary opens it, the selected body in view", async ({ page }) => {
+  await page.goto("/");
+  const details = page.locator("#a .editor details");
+  await expect(details).not.toHaveAttribute("open");
+  await page.locator("#a .editor").getByText("A details block", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(details).toHaveAttribute("open");
+  await expect(details.locator("p")).toBeVisible();
+  expect(await page.evaluate(() => window.getSelection()!.getRangeAt(0).intersectsNode(document.querySelector("#a .editor details p")!))).toBe(true);
+});
+test("Shift+Up from the callout over a closed details' body opens it", async ({ page }) => {
+  await page.goto("/");
+  const details = page.locator("#a .editor details");
+  await page.locator("#a .editor").getByText("A callout with a paragraph inside it.", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  const covers = () => page.evaluate(() => window.getSelection()!.getRangeAt(0).intersectsNode(document.querySelector("#a .editor details p")!));
+  for (let i = 0; i < 3 && !(await covers()); i++) await page.keyboard.press("Shift+ArrowUp");
+  expect(await covers()).toBe(true);
+  await expect(details).toHaveAttribute("open");
+});
+test("a triple-click on a closed details' summary keeps it closed", async ({ page }) => {
+  await page.goto("/");
+  const details = page.locator("#a .editor details");
+  await page.locator("#a .editor").getByText("A details block", { exact: true }).click({ clickCount: 3 });
+  await page.waitForTimeout(100);
+  await expect(details).not.toHaveAttribute("open");
+});
+
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
 test("a callout with no text of its own and a paragraph inside keeps its own line: typing there lands in the callout", async ({ page }) => {
