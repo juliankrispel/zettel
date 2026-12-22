@@ -149,3 +149,32 @@ test("Collapse selection can nest details inside details", () => {
   expect([...inner.querySelectorAll(":scope > p")].map((p) => p.textContent)).toEqual(["One", "Two"]);
   expect(root.querySelectorAll(":scope > details")).toHaveLength(1);
 });
+
+// A selection that covers a closed details' hidden body opens it, so what a key would delete is in
+// view (Julian 2026-12-22, bug D, 'Open it when covered'): Shift+Down from the summary ran over the
+// hidden body in every engine, and typing deleted it unseen.
+const closedWithRange = (anchor: [Node, number], focus: [Node, number]): HTMLDetailsElement => {
+  const details = root.querySelector("details")!;
+  details.open = false;
+  window.getSelection()!.setBaseAndExtent(...anchor, ...focus);
+  document.dispatchEvent(new Event("selectionchange"));
+  return details;
+};
+const textOf = (s: string): Text => {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let t = walk.nextNode(); t !== null; t = walk.nextNode()) if (t.textContent === s) return t as Text;
+  throw new Error(`no text ${s}`);
+};
+test.fails("a range from a closed details' summary over its body to the line after opens it", () => {
+  expect(closedWithRange([textOf("Why"), 3], [textOf("After"), 2]).open).toBe(true);
+});
+test.fails("a range from the line after back into a closed details' summary opens it", () => {
+  expect(closedWithRange([textOf("After"), 0], [textOf("Why"), 1]).open).toBe(true);
+});
+test("a caret placed in a closed details' body opens it", () => {
+  expect(closedWithRange([textOf("One"), 1], [textOf("One"), 1]).open).toBe(true);
+});
+test("a range inside a closed details' summary, or a caret after it, keeps it closed", () => {
+  expect(closedWithRange([textOf("Why"), 0], [textOf("Why"), 3]).open).toBe(false);
+  expect(closedWithRange([textOf("After"), 1], [textOf("After"), 1]).open).toBe(false);
+});
