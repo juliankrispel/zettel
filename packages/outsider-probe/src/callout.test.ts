@@ -278,3 +278,37 @@ test("typing !!! and a space at the start of a paragraph makes a callout", async
   ed().undo();
   expect(shape(ed())).toBe('paragraph "!!!"');
 });
+
+// A point inside the tone button, where Chromium's and WebKit's target range ends after Shift+Down
+// onto the callout's line, read as the end of the callout's text, so typing over the range deleted
+// "Careful" too (hunt 3, side finding of bug D). It reads as the gap the button sits in: the start
+// of the callout's own text.
+const beforeCallout = (): Editor => {
+  editor = createCalloutEditor({
+    peer: "me",
+    doc: doc(
+      marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+      marker(pid("c", 0), "callout"), text(pid("c", 1), "Careful"),
+      marker(pid("i", 0), "paragraph", {}, pid("c", 0)), text(pid("i", 1), "Inside"),
+    ),
+  }).mount(el);
+  return editor;
+};
+const pText = (): Text => el.querySelector("p")!.firstChild as Text;
+const tone = (): HTMLButtonElement => el.querySelector("aside button")!;
+const inButton: [string, () => Node][] = [["the button", () => tone()], ["the button's label", () => tone().firstChild!]];
+for (const [where, node] of inButton) {
+  test.fails(`typing over a range from a line's end into ${where} keeps the callout's text`, () => {
+    beforeCallout();
+    window.getSelection()!.setBaseAndExtent(pText(), 1, node(), 0);
+    expect(ed().selectionOffsets()).toEqual({ from: 2, to: 3 });
+    type(el, "X");
+    expect(shape(ed())).toBe('paragraph "pXCareful"\nparagraph "Inside"');
+  });
+}
+test.fails("a caret in the tone button types at the start of the callout's text", () => {
+  beforeCallout();
+  window.getSelection()!.setBaseAndExtent(tone(), 0, tone(), 0);
+  type(el, "X");
+  expect(shape(ed())).toBe('paragraph "p"\ncallout "XCareful"\n  paragraph "Inside"');
+});
