@@ -60,6 +60,24 @@ export const keepDetailsForward: Command = (state) => {
   return s.kind !== "cursor" || next?.type !== details.name || islandAtSeam(state, s.block, next) ? null : {};
 };
 
+/** Delete at the end of a line just before a list, one that is not inside this line's block, pulls
+ *  the list's first item onto the line: the item leaves its list, as Backspace at its start does,
+ *  then joins, in one step (Julian 2026-12-22, 'Fix bug B'). Null where either step is refused, and
+ *  where a list would change depth: the first item has children, or the list is inside an item. */
+export const pullFirstItem: Command = (state) => {
+  const s = state.selection;
+  const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;
+  const first = next?.children[0];
+  if (s.kind !== "cursor" || next === undefined || first === undefined || first.children.length > 0 || next.parent?.type === listItem.name) return null;
+  if ((next.parent !== undefined && pidEquals(next.parent.id, s.block.id)) || (next.type !== kitBlocks.list.name && next.type !== kitBlocks["ordered-list"].name)) return null;
+  const out = outdent(state, first)?.ops;
+  if (out === undefined) return null;
+  const after = state.after(out);
+  const moved = after.block(first.id);
+  const joined = moved === undefined ? null : join(after, moved);
+  return joined?.ops === undefined ? null : { ops: [...out, ...joined.ops], ...(joined.selection === undefined ? {} : { selection: joined.selection }) };
+};
+
 /** Delete at the end of a list item pulls the block that follows it into it when that block holds
  *  its own text: a list item, paragraph or heading. Before anything else (a nested list, a quote,
  *  a level-2 or level-3 heading) nothing changes. */
@@ -411,8 +429,8 @@ export const bindings = {
   "Shift-Tab": [outdentListItem, stayInList],
   Backspace: [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
   "Shift-Backspace": [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
-  Delete: [pullIntoListItem, keepDetailsForward],
-  "Shift-Delete": [pullIntoListItem, keepDetailsForward],
+  Delete: [pullFirstItem, pullIntoListItem, keepDetailsForward],
+  "Shift-Delete": [pullFirstItem, pullIntoListItem, keepDetailsForward],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftOutOfListItem],

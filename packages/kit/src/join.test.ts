@@ -86,21 +86,6 @@ test("Shift-Backspace at a list item's start joins as Backspace does", () => {
   expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "ab"', { from: 3, to: 3 }]);
 });
 
-test("default keys and Delete at the end of a paragraph before a two-item list", () => {
-  const d = doc(
-    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
-    marker(pid("i", 0), "list"),
-    marker(pid("i", 10), "list-item", {}, pid("i", 0)), text(pid("i", 11), "a"),
-    marker(pid("i", 20), "list-item", {}, pid("i", 0)), text(pid("i", 21), "b"),
-  );
-  start(d);
-  caretAt(2);
-  // No default command claims it, so the plain delete is asked, and core refuses it as with
-  // `keys: []`: deleting the list's marker alone would orphan its items.
-  expect([key("Delete").defaultPrevented, deleteForward().defaultPrevented]).toEqual([false, true]);
-  expect([h().getDoc(), h().selectionOffsets(), probe(h()).bailed()]).toEqual([d, { from: 2, to: 2 }, 1]);
-});
-
 test("Backspace in a list inside a table cell joins in that cell", () => {
   const T = pid("t", 0), ROW = pid("r", 0), COL = pid("c", 0);
   start(doc(marker(pid("p", 0), "paragraph"), tableIsland(T, [ROW], [COL], { [cellKey(ROW, COL)]: twoItems("s") })));
@@ -325,10 +310,88 @@ for (const [where, make, at, after] of [
   ["a paragraph before a two-item list", () => paragraphThenList("a", "b"), 2, 'paragraph "pa"\nlist\n  list-item "b"'],
   ["a paragraph before a one-item list", () => paragraphThenList("a"), 2, 'paragraph "pa"'],
 ] as const) {
-  test.fails(`Delete at the end of ${where} pulls its first item onto the line`, () => {
+  test(`Delete at the end of ${where} pulls its first item onto the line`, () => {
     for (const shift of [false, true]) {
       expect(deleteAtEnd(make(), at, shift).defaultPrevented).toBe(true);
       expect([shape(), h().selectionOffsets()]).toEqual([after, { from: at, to: at }]);
     }
   });
 }
+test("Delete inside a list item before a numbered list deletes a letter", () => {
+  start(bulletThenNumbers());
+  caretAt(7);
+  if (!key("Delete").defaultPrevented) deleteForward();
+  expect(shape()).toBe('list\n  list-item "Bulle"\nordered-list\n  list-item "First"\n  list-item "Second"');
+});
+test("one undo after Delete pulls a list's first item gives the lists back", () => {
+  start(bulletThenNumbers());
+  caretAt(8);
+  key("Delete");
+  expect(shape()).toBe('list\n  list-item "BulletFirst"\nordered-list\n  list-item "Second"');
+  h().undo();
+  expect(shape()).toBe('list\n  list-item "Bullet"\nordered-list\n  list-item "First"\n  list-item "Second"');
+});
+
+// Where a list would change depth Delete stays as it was: the first item holds a sub-list, or the
+// list sits inside an item. A list inside a quote is pulled from within the quote.
+const N = pid("n", 0), I = pid("i", 0), B = pid("bl", 0), Q = pid("q", 0);
+test("Delete at the end of a paragraph before a list whose first item has a sub-list changes nothing", () => {
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(L, "list"), marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(N, "list", {}, pid("a", 0)), marker(pid("na", 0), "list-item", {}, N), text(pid("na", 1), "n"),
+  );
+  deleteAtEnd(d, 2);
+  deleteForward();
+  expect(h().getDoc()).toEqual(d);
+});
+test("Delete at the end of a sub-bullet before a numbered list in the same item changes nothing", () => {
+  const d = doc(
+    marker(L, "list"), marker(I, "list-item", {}, L), text(pid("i", 1), "i"),
+    marker(B, "list", {}, I), marker(pid("s", 0), "list-item", {}, B), text(pid("s", 1), "s"),
+    marker(O, "ordered-list", {}, I), marker(pid("f", 0), "list-item", {}, O), text(pid("f", 1), "f"),
+    marker(pid("g", 0), "list-item", {}, O), text(pid("g", 1), "g"),
+  );
+  deleteAtEnd(d, 6);
+  deleteForward();
+  expect(h().getDoc()).toEqual(d);
+});
+test("Delete at the end of a quote's paragraph before a list in the quote pulls its first item", () => {
+  start(doc(
+    marker(Q, "blockquote"), marker(pid("p", 0), "paragraph", {}, Q), text(pid("p", 1), "q"),
+    marker(L, "list", {}, Q), marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(pid("b", 0), "list-item", {}, L), text(pid("b", 1), "b"),
+  ));
+  caretAt(3);
+  expect(key("Delete").defaultPrevented).toBe(true);
+  expect(shape()).toBe('blockquote\n  paragraph "qa"\n  list\n    list-item "b"');
+});
+test("Delete at the end of a details' summary before the list it holds changes nothing", () => {
+  const d = doc(
+    marker(pid("d", 0), "details"), text(pid("d", 1), "Sum"),
+    marker(L, "list", {}, pid("d", 0)), marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"),
+    marker(pid("b", 0), "list-item", {}, L), text(pid("b", 1), "b"),
+  );
+  deleteAtEnd(d, 4);
+  deleteForward();
+  expect(h().getDoc()).toEqual(d);
+});
+
+// With an island at the seam the key is left to the editor: join refuses, so nothing is pulled.
+const figure = (k: string) => figureIsland(pid(k, 0), doc(marker(pid(k + "m", 0), "paragraph"), text(pid(k + "m", 1), "image")), doc(marker(pid(k + "c", 0), "paragraph")));
+test("Delete after a figure line, before a list, leaves the key to the editor", () => {
+  const d = doc(marker(pid("p", 0), "paragraph"), figure("f"), marker(L, "list"), marker(pid("a", 0), "list-item", {}, L), text(pid("a", 1), "a"));
+  start(d);
+  caretAt(2);
+  expect([key("Delete").defaultPrevented, h().getDoc()]).toEqual([false, d]);
+});
+test("Delete before a list whose first item is a figure leaves the key to the editor", () => {
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "p"),
+    marker(L, "list"), marker(pid("a", 0), "list-item", {}, L), figure("g"),
+    marker(pid("b", 0), "list-item", {}, L), text(pid("b", 1), "b"),
+  );
+  start(d);
+  caretAt(2);
+  expect([key("Delete").defaultPrevented, h().getDoc()]).toEqual([false, d]);
+});

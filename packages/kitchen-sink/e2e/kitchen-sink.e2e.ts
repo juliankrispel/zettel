@@ -117,6 +117,20 @@ test("Enter then Backspace at the start of a heading, then typing, gives the hea
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
+// Delete at the end of the last bullet pulls the numbered list's first item onto its line (Julian
+// 2026-12-22, 'Fix bug B'): it changed nothing.
+test("Delete at the end of the last bullet, then typing, pulls 'First' onto its line", async ({ page }) => {
+  await page.goto("/");
+  const b = page.locator("#b .editor");
+  await page.locator("#a .editor").getByText("Another bullet", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type("X");
+  await expect(b.getByText("Another bulletXFirst", { exact: true })).toHaveCount(1);
+  await expect(b.locator("ol > li")).toHaveText(["Second"]);
+  await expect(page.locator("#sync")).toHaveText("in sync");
+});
+
 // Delete at the end of the code block leaves the details after it whole (Julian 2026-12-22,
 // 'Refuse both keys'): joined, its summary went onto the code line and its hidden body came out.
 test("Delete at the end of the code block, then typing, leaves the details after it whole", async ({ page }) => {
