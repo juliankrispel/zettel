@@ -203,3 +203,32 @@ test("Delete at the end of a list item before a level-2 heading changes nothing 
   expect(deleteAtEnd(heading, 3, true).defaultPrevented).toBe(true);
   expect([shape(), h().selectionOffsets()]).toEqual(['list\n  list-item "ah"', { from: 3, to: 3 }]);
 });
+
+// "Before" (its end at 7), a details "Sum" (its start at 8) holding "Hidden", then "After".
+const beforeDetails = (type: string): Doc => doc(
+  marker(pid("b", 0), type), text(pid("b", 1), "Before"),
+  marker(pid("d", 0), "details"), text(pid("d", 10), "Sum"),
+  marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
+  marker(pid("a", 0), "paragraph"), text(pid("a", 1), "After"),
+);
+
+// Julian 2026-12-22 ('Refuse both keys'): joined, the summary went onto the line above, the
+// details was gone and its hidden body became a top-level paragraph.
+for (const type of ["paragraph", "code"]) {
+  test.fails(`Delete at the end of a ${type} before a details changes nothing and is prevented`, () => {
+    const d = beforeDetails(type);
+    for (const shift of [false, true]) {
+      expect(deleteAtEnd(d, 7, shift).defaultPrevented).toBe(true);
+      expect(h().getDoc()).toEqual(d);
+    }
+  });
+  test.fails(`Backspace at the start of a details' summary after a ${type} changes nothing and is prevented`, () => {
+    const d = beforeDetails(type);
+    for (const shift of [false, true]) {
+      start(d);
+      caretAt(8);
+      expect(key("Backspace", root, shift).defaultPrevented).toBe(true);
+      expect(h().getDoc()).toEqual(d);
+    }
+  });
+}
