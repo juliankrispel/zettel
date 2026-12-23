@@ -54,10 +54,15 @@ export const keepDetailsBack: Command = (state) => {
   const before = s.kind === "cursor" && atBlockStart(s) && s.block.type === details.name ? blockBefore(state, s.block) : null;
   return s.kind !== "cursor" || before === null ? null : before !== undefined && islandAtSeam(state, before, s.block) ? null : {};
 };
+// An empty line just before a details in the same parent goes on Delete, the caret to the
+// summary's start, as Backspace there removes it (Julian 2026-12-23, 'Remove the empty line').
 export const keepDetailsForward: Command = (state) => {
   const s = state.selection;
   const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;
-  return s.kind !== "cursor" || next?.type !== details.name || islandAtSeam(state, s.block, next) ? null : {};
+  if (s.kind !== "cursor" || next?.type !== details.name || islandAtSeam(state, s.block, next)) return null;
+  const sibling = s.block.parent === undefined ? next.parent === undefined : next.parent !== undefined && pidEquals(s.block.parent.id, next.parent.id);
+  const gone = sibling && s.block.type === state.schema.textBlock && s.block.isEmpty ? removeBlock(state, s.block) : null;
+  return gone === null ? {} : { ...gone, selection: { anchor: { block: next.id, offset: 0 } } };
 };
 
 /** Delete at the end of a line just before a list, one that is not inside this line's block, pulls

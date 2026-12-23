@@ -213,6 +213,33 @@ for (const [where, keys, point] of seamCases) {
   });
 }
 
+// Delete in an empty line just before a details removes the line and typing lands in the summary
+// (Julian 2026-12-23, 'Remove the empty line'); since 'Refuse both keys' it did nothing.
+test("Delete in an empty line before a details removes the line", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("pre").click();
+  await page.evaluate(() => {
+    const pre = document.querySelector("#a .editor pre")!;
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    let t: Text | null = null;
+    for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) t = n as Text;
+    window.getSelection()!.setBaseAndExtent(t!, t!.length, t!, t!.length);
+  });
+  // Enter twice at the code block's end leaves it: an empty line before the details.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  const between = () => a.evaluate((el) => { const s = el.querySelector("pre")!.nextElementSibling!; return s.tagName === "P" ? `P ${JSON.stringify(s.textContent)}` : s.tagName; });
+  await expect.poll(between).toBe('P ""');
+  await page.keyboard.press("Delete");
+  await page.keyboard.type("X");
+  const b = page.locator("#b .editor");
+  await expect(b.locator("details summary")).toHaveText("XA details block");
+  await expect(b.locator("details p")).toHaveText("Hidden until opened.");
+  await expect(b.locator("pre")).toHaveText('const editor = createCalloutEditor({ peer: "a" });');
+  await expect.poll(between).toBe("DETAILS");
+});
+
 // Shift+Down from the end of a closed details' summary runs over its hidden body in every engine; the
 // details opens, so what a key would delete is in view (Julian 2026-12-22, bug D, 'Open it when
 // covered'). Typing deleted the body unseen.

@@ -281,7 +281,7 @@ const emptyBeforeDetails = (lead: boolean, type = "paragraph"): Doc => doc(
   marker(pid("d", 0), "details"), text(pid("d", 10), "Sum"),
   marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
 );
-test.fails("Delete in an empty line before a details removes the line, and typing lands at the summary's start", () => {
+test("Delete in an empty line before a details removes the line, and typing lands at the summary's start", async () => {
   const out: string[] = [];
   for (const [lead, at] of [[true, 8], [false, 1]] as const) {
     for (const shift of [false, true]) {
@@ -289,6 +289,8 @@ test.fails("Delete in an empty line before a details removes the line, and typin
       caretAt(at);
       const e = key("Delete", root, shift);
       const removed = shape();
+      // A typed letter is a later task: in the same one, a claimed key takes the input as its pair.
+      await Promise.resolve();
       const t = new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true });
       root.dispatchEvent(t);
       out.push(`${e.defaultPrevented} | ${removed} | ${shape()}`);
@@ -305,6 +307,46 @@ test("Delete in an empty code block before a details still changes nothing: only
   const d = emptyBeforeDetails(true, "code");
   expect(deleteAtEnd(d, 8).defaultPrevented).toBe(true);
   expect(h().getDoc()).toEqual(d);
+});
+test("Delete at the end of a line with text, after another line and before a details, still changes nothing", () => {
+  // "Before" 0..6, "Line" 7..11 (its end at 12), then the details.
+  const d = doc(
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "Before"),
+    marker(pid("l", 0), "paragraph"), text(pid("l", 1), "Line"),
+    marker(pid("d", 0), "details"), text(pid("d", 10), "Sum"),
+    marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
+  );
+  expect(deleteAtEnd(d, 12).defaultPrevented).toBe(true);
+  expect(h().getDoc()).toEqual(d);
+});
+// Only an empty line in the details' own parent goes, as Backspace at the summary removes only that
+// one: the last line of a quote or of a details' body stays, so a quote is never left empty.
+test("Delete in an empty last line of a quote or a details' body, before a details, still changes nothing", () => {
+  const next = [marker(pid("d", 0), "details"), text(pid("d", 10), "Sum"), marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden")];
+  for (const [d, at] of [
+    // A quote 0 holding only the empty line 1: its caret at 2.
+    [doc(marker(pid("q", 0), "blockquote"), marker(pid("e", 0), "paragraph", {}, pid("q", 0)), ...next), 2],
+    // A details "S1" (0..2) whose body is "B" (3..4) then the empty line 5: its caret at 6.
+    [doc(marker(pid("x", 0), "details"), text(pid("x", 10), "S1"), marker(pid("b", 0), "paragraph", {}, pid("x", 0)), text(pid("b", 1), "B"), marker(pid("e", 0), "paragraph", {}, pid("x", 0)), ...next), 6],
+  ] as const) {
+    expect(deleteAtEnd(d, at).defaultPrevented).toBe(true);
+    expect(h().getDoc()).toEqual(d);
+  }
+});
+test("one undo after Delete removes the empty line before a details gives the line back", () => {
+  const d = emptyBeforeDetails(true);
+  deleteAtEnd(d, 8);
+  expect(shape()).toBe('paragraph "Before"\ndetails "Sum"\n  paragraph "Hidden"');
+  h().undo();
+  expect(shape()).toBe('paragraph "Before"\nparagraph\ndetails "Sum"\n  paragraph "Hidden"');
+});
+// Alt-Delete and Mod-Delete ask the same command, so the word and line deletes remove the line too.
+test("Alt+Delete in an empty line before a details removes the line, as Delete does", () => {
+  start(emptyBeforeDetails(true));
+  caretAt(8);
+  const e = new KeyboardEvent("keydown", { key: "Delete", altKey: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  expect([e.defaultPrevented, shape()]).toEqual([true, 'paragraph "Before"\ndetails "Sum"\n  paragraph "Hidden"']);
 });
 
 // A figure (1) on its own line, then a details (2) "Sum" (3..5) holding "Hidden", or with no summary.
