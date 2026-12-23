@@ -235,3 +235,27 @@ test("a range inside a closed details' summary, or a caret after it, keeps it cl
   expect(closedWithRange("key", [textOf("Why"), 0], [textOf("Why"), 3]).open).toBe(false);
   expect(closedWithRange("key", [textOf("After"), 1], [textOf("After"), 1]).open).toBe(false);
 });
+
+// The editor writes an emptied summary's caret just before its line filler, after the toggle
+// (hunt 3, item I; Julian 2026-12-23, 'Wrong-block typing first'). Before the toggle, WebKit typed
+// the next letter at the end of the block above: it takes no caret before a contenteditable=false.
+test.fails("deleting all of a summary's text leaves the caret after its toggle, before its filler", () => {
+  const summary = root.querySelector("summary")!;
+  const t = summaryText(summary);
+  window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
+  beforeInput("deleteContentBackward");
+  const s = window.getSelection()!;
+  const after = root.querySelector("summary")!;
+  const at = after.childNodes[s.anchorOffset];
+  expect([after.textContent, s.isCollapsed, s.anchorNode === after, at?.nodeName, at?.previousSibling === after.querySelector("[data-z-details-toggle]")]).toEqual(["", true, true, "BR", true]);
+});
+// An empty line with nothing drawn before its filler keeps the caret at its start, as before.
+test("an emptied paragraph's caret stays at its start, before its filler", () => {
+  const p = [...root.querySelectorAll("p")].at(-1)!;
+  const t = p.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
+  beforeInput("deleteContentBackward");
+  const s = window.getSelection()!;
+  const after = [...root.querySelectorAll("p")].at(-1)!;
+  expect([after.textContent, s.anchorNode === after, s.anchorOffset, after.childNodes[0]?.nodeName]).toEqual(["", true, 0, "BR"]);
+});
