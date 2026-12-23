@@ -65,11 +65,13 @@ const paste = (start: Doc, lo: number, hi: number, html: string, plain: string, 
   return { after, caret, undone };
 };
 
-const P = "<p>P</p>";
+// Two paragraphs: one alone joins the line as text (Julian 2026-12-23, 'Join one paragraph').
+const P = "<p>P</p><p>Q</p>";
+const PQ = "P\nQ";
 const TAIL = "paragraph:{island}@pf | paragraph:The end.@pe | paragraph:@pz";
 
 test("at the start of a line, the pasted block goes before it, and the line keeps its id", () => {
-  expect(paste(page(), 1, 1, P, "P")).toEqual({ after: `paragraph:P | paragraph:Before@p0 | ${TAIL}`, caret: { from: 2, to: 2 }, undone: true });
+  expect(paste(page(), 1, 1, P, PQ)).toEqual({ after: `paragraph:P | paragraph:Q | paragraph:Before@p0 | ${TAIL}`, caret: { from: 4, to: 4 }, undone: true });
 });
 
 test("two paragraphs at the start of a line go before it", () => {
@@ -81,26 +83,26 @@ test("a heading at the start of a line goes before it", () => {
 });
 
 test("a code block keeps its language when a paragraph is pasted at its start", () => {
-  expect(paste(code(), 1, 1, P, "P").after).toBe("paragraph:P | code[lang=js]:let x@c0 | paragraph:y@py");
+  expect(paste(code(), 1, 1, P, PQ).after).toBe("paragraph:P | paragraph:Q | code[lang=js]:let x@c0 | paragraph:y@py");
 });
 
 test("over a whole line, the paste replaces it", () => {
-  expect(paste(page(), 1, 7, P, "P")).toEqual({ after: `paragraph:P | ${TAIL}`, caret: { from: 2, to: 2 }, undone: true });
+  expect(paste(page(), 1, 7, P, PQ)).toEqual({ after: `paragraph:P | paragraph:Q | ${TAIL}`, caret: { from: 4, to: 4 }, undone: true });
 });
 
 test("over a selected island alone on its line, the paste replaces the line", () => {
-  expect(paste(page(), 8, 9, P, "P")).toEqual({ after: "paragraph:Before@p0 | paragraph:P | paragraph:The end.@pe | paragraph:@pz", caret: { from: 9, to: 9 }, undone: true });
+  expect(paste(page(), 8, 9, P, PQ)).toEqual({ after: "paragraph:Before@p0 | paragraph:P | paragraph:Q | paragraph:The end.@pe | paragraph:@pz", caret: { from: 11, to: 11 }, undone: true });
 });
 
 test("over the start of a line, the paste goes before what is left of it", () => {
-  expect(paste(page(), 1, 3, P, "P")).toEqual({ after: `paragraph:P | paragraph:fore@p0 | ${TAIL}`, caret: { from: 2, to: 2 }, undone: true });
+  expect(paste(page(), 1, 3, P, PQ)).toEqual({ after: `paragraph:P | paragraph:Q | paragraph:fore@p0 | ${TAIL}`, caret: { from: 4, to: 4 }, undone: true });
 });
 
 test("over a range from a line's start into a later line, the first line is replaced and the rest keeps the later line's type", () => {
   // "Before", the figure's line and "The" go; " end." stays a paragraph, in a block of its own.
-  expect(paste(page(), 1, 13, P, "P")).toEqual({ after: "paragraph:P | paragraph: end. | paragraph:@pz", caret: { from: 2, to: 2 }, undone: true });
-  expect(paste(paraThenHeading(), 1, 5, P, "P").after).toBe("paragraph:P | heading:tle");
-  expect(paste(code(), 1, 7, P, "P").after).toBe("paragraph:P | paragraph:y");
+  expect(paste(page(), 1, 13, P, PQ)).toEqual({ after: "paragraph:P | paragraph:Q | paragraph: end. | paragraph:@pz", caret: { from: 4, to: 4 }, undone: true });
+  expect(paste(paraThenHeading(), 1, 5, P, PQ).after).toBe("paragraph:P | paragraph:Q | heading:tle");
+  expect(paste(code(), 1, 7, P, PQ).after).toBe("paragraph:P | paragraph:Q | paragraph:y");
 });
 
 test("loose text ahead of the pasted blocks gets a block of its own, not the line before's", () => {
@@ -110,15 +112,15 @@ test("loose text ahead of the pasted blocks gets a block of its own, not the lin
 });
 
 test("in a blockquote, the paste goes before its first paragraph, or replaces it", () => {
-  expect(paste(quote(), 2, 2, P, "P").after).toBe("blockquote:@bq [paragraph:P | paragraph:quoted@qp] | paragraph:after@pa");
-  expect(paste(quote(), 2, 8, P, "P").after).toBe("blockquote:@bq [paragraph:P] | paragraph:after@pa");
+  expect(paste(quote(), 2, 2, P, PQ).after).toBe("blockquote:@bq [paragraph:P | paragraph:Q | paragraph:quoted@qp] | paragraph:after@pa");
+  expect(paste(quote(), 2, 8, P, PQ).after).toBe("blockquote:@bq [paragraph:P | paragraph:Q] | paragraph:after@pa");
 });
 
 test("a pasted mark stays on the pasted text when the range goes in a splice of its own", () => {
-  expect(paste(page(), 1, 13, "<p><b>P</b></p>", "P").after).toBe("paragraph:*P* | paragraph: end. | paragraph:@pz");
-  expect(paste(page(), 1, 3, "<p><b>P</b></p>", "P").after).toBe(`paragraph:*P* | paragraph:fore@p0 | ${TAIL}`);
+  expect(paste(page(), 1, 13, "<p><b>P</b></p><p>Q</p>", PQ).after).toBe("paragraph:*P* | paragraph:Q | paragraph: end. | paragraph:@pz");
+  expect(paste(page(), 1, 3, "<p>Q</p><p><b>P</b></p>", "Q\nP").after).toBe(`paragraph:Q | paragraph:*P* | paragraph:fore@p0 | ${TAIL}`);
   // The bold ends before the line's marker, so text typed at the line's start is plain.
-  expect(paste(page(), 1, 3, "<p><b>P</b></p>", "P", 3).after).toBe(`paragraph:*P* | paragraph:Xfore@p0 | ${TAIL}`);
+  expect(paste(page(), 1, 3, "<p>Q</p><p><b>P</b></p>", "Q\nP", 5).after).toBe(`paragraph:Q | paragraph:*P* | paragraph:Xfore@p0 | ${TAIL}`);
 });
 
 // These hold on main.
@@ -133,24 +135,24 @@ test("an empty list item holding a nested list is not replaced", () => {
   const h = mount(root, nested, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   probe(h).debugWriteSelection({ lo: 2, hi: 2 });
   const input = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
-  Object.defineProperty(input, "dataTransfer", { value: { getData: (t: string) => t === "text/html" ? "<p>P</p>" : t === "text/plain" ? "P" : "" } });
+  Object.defineProperty(input, "dataTransfer", { value: { getData: (t: string) => t === "text/html" ? P : t === "text/plain" ? PQ : "" } });
   root.dispatchEvent(input);
   const after = blocks(h.getDoc());
   h.destroy();
   root.remove();
-  expect(after).toBe("list:@l0 [list-item:P@i1 [list:@n0 [list-item:child@i2]]]");
+  expect(after).toBe("list:@l0 [list-item:P@i1 [list:@n0 [list-item:child@i2]] | list-item:Q]");
 });
 
 test("in the middle of a line, the paste splits it", () => {
-  expect(paste(page(), 4, 4, P, "P").after).toBe(`paragraph:Bef@p0 | paragraph:P | paragraph:ore | ${TAIL}`);
+  expect(paste(page(), 4, 4, P, PQ).after).toBe(`paragraph:Bef@p0 | paragraph:P | paragraph:Q | paragraph:ore | ${TAIL}`);
 });
 
 test("at the end of a line, the paste goes after it", () => {
-  expect(paste(page(), 7, 7, P, "P").after).toBe(`paragraph:Before@p0 | paragraph:P | ${TAIL}`);
+  expect(paste(page(), 7, 7, P, PQ).after).toBe(`paragraph:Before@p0 | paragraph:P | paragraph:Q | ${TAIL}`);
 });
 
 test("on an empty line, the paste replaces it", () => {
-  expect(paste(page(), 19, 19, P, "P").after).toBe("paragraph:Before@p0 | paragraph:{island}@pf | paragraph:The end.@pe | paragraph:P");
+  expect(paste(page(), 19, 19, P, PQ).after).toBe("paragraph:Before@p0 | paragraph:{island}@pf | paragraph:The end.@pe | paragraph:P | paragraph:Q");
 });
 
 test("inline HTML at the start of a line joins the line", () => {

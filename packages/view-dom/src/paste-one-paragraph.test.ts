@@ -41,18 +41,46 @@ const paste = (html: string, plain: string, at: number): string => {
   return out;
 };
 
-test.fails("one pasted paragraph lands in the line as text: at its start, in its middle, at its end", () => {
+test("one pasted paragraph lands in the line as text: at its start, in its middle, at its end", () => {
   expect([0, 2, 5].map((at) => paste("<p>X</p>", "X", at))).toEqual([
     'paragraph "Xhello", paragraph "next"',
     'paragraph "heXllo", paragraph "next"',
     'paragraph "helloX", paragraph "next"',
   ]);
 });
-test.fails("one pasted paragraph keeps its marks in the line", () => {
+test("one pasted paragraph keeps its marks in the line", () => {
   expect(paste("<p>a <strong>X</strong></p>", "a X", 2)).toBe('paragraph "hea Xllo", paragraph "next" || bold: X');
 });
-test("two pasted paragraphs stay blocks", () => {
+test("in one pasted paragraph, the source's newlines and indents are one space each, as HTML draws them", () => {
+  expect(paste("<p>\n  one\n  <strong>two\n    three</strong> four\n</p>", "one two three four", 2))
+    .toBe('paragraph "heone two three fourllo", paragraph "next" || bold: two three');
+});
+// A paragraph triple-clicked on a page and copied, measured 2026-12-23 (styles left out): its
+// wrapper and the <br> that says the copy ended at the paragraph's end do not make it a block.
+// The spaces either side of a mark are non-breaking (U+00A0) in both engines' HTML, and stay so.
+test("a paragraph triple-clicked on a page lands in the line as text, as Chromium and WebKit copy it", () => {
+  const joined = 'paragraph "heOutside\u00a0bold\u00a0words.llo", paragraph "next" || bold: bold';
+  expect(paste(`<div id="outside"><p>Outside<span>\u00a0</span><b>bold</b><span>\u00a0</span>words.</p></div><br class="Apple-interchange-newline">`, "Outside bold words.\n\n", 2)).toBe(joined);
+  expect(paste(`<!DOCTYPE html><head><meta charset="UTF-8"></head><div id="outside"><p>Outside<span class="Apple-converted-space">\u00a0</span><b>bold</b><span class="Apple-converted-space">\u00a0</span>words.</p></div><br class="Apple-interchange-newline">`, "Outside bold words.\n", 2)).toBe(joined);
+});
+// Hand-written in the shape Google Docs puts on the clipboard, not measured.
+test("one paragraph in an inline wrapper, in Google Docs' shape, lands in the line as text", () => {
+  expect(paste(`<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span>X</span></p></b>`, "X", 2)).toBe('paragraph "heXllo", paragraph "next"');
+});
+test("one paragraph in a page's <section> or <article> lands in the line as text", () => {
+  expect(paste("<section><p>X</p></section>", "X", 2)).toBe('paragraph "heXllo", paragraph "next"');
+  expect(paste("<article><p>X</p></article>", "X", 2)).toBe('paragraph "heXllo", paragraph "next"');
+});
+test("one empty pasted paragraph adds no empty line: it is its plain text", () => {
+  expect(paste("<p></p>", "", 2)).toBe('paragraph "hello", paragraph "next"');
+  expect(paste("<p> </p>", "\n", 2)).toBe('paragraph "he", paragraph "llo", paragraph "next"');
+});
+test("one pasted paragraph whose white-space keeps newlines has lines: it stays blocks", () => {
+  expect(paste(`<p style="white-space: pre-wrap">a\nb</p>`, "a\nb", 2)).toBe('paragraph "he", paragraph "a", paragraph "b", paragraph "llo", paragraph "next"');
+});
+test("two pasted paragraphs stay blocks, in a wrapper or not", () => {
   expect(paste("<p>X</p><p>Y</p>", "X\nY", 2)).toBe('paragraph "he", paragraph "X", paragraph "Y", paragraph "llo", paragraph "next"');
+  expect(paste(`<div><p>X</p><p>Y</p></div><br class="Apple-interchange-newline">`, "X\nY\n", 2)).toBe('paragraph "he", paragraph "X", paragraph "Y", paragraph "llo", paragraph "next"');
 });
 test("one pasted heading, or a paragraph holding a line break, stays a block", () => {
   expect(paste("<h2>X</h2>", "X", 2)).toBe('paragraph "he", heading-2 "X", paragraph "llo", paragraph "next"');

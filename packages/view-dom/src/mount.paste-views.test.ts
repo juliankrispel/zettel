@@ -296,6 +296,8 @@ const throwers: readonly [string, View, string, string, string][] = [
   ["a block's fromHtml", view(callout, drawCallout, { fromHtml: threw }), "one\ntwo", "<p>one</p><aside>two</aside>", "<p>xone</p><p>two</p>"],
   ["a mark's fromHtml", view(highlight, drawHighlight, { fromHtml: threw }), "one", "<mark>one</mark>", "<p>xone</p>"],
   ["an island's fromHtml", noteView(threw), "one\ntwo", "<p>one</p><p>two</p>", "<p>xone</p><p>two</p>"],
+  // One paragraph is asked of its islands before the paste is read as text or blocks.
+  ["an island's fromHtml, asked of one paragraph", noteView(threw), "one", "<p>one</p>", "<p>xone</p>"],
   ["an island's builder", noteView((el) => el.tagName === "ASIDE" ? threw : null), "one\ntwo", "<p>one</p><aside>two</aside>", "<p>xone</p><p>two</p>"],
 ];
 
@@ -319,6 +321,63 @@ for (const [what, thrower, plain, html, lands] of throwers) {
     expect(drawn()).toBe("<p>x</p>");
   });
 }
+
+// ---------------------------------------------------------------- one pasted paragraph
+
+// One paragraph joins the line as text (Julian 2026-12-23, 'Join one paragraph') only when it is
+// the text block and nothing more: what a host's view reads into it stays.
+test("one pasted paragraph a host's view reads as another block stays that block", () => {
+  // No attributes: the block's type alone keeps it a block.
+  const readsLead = view(callout, drawCallout, { fromHtml: (el) => el.matches("p.lead") ? {} : null });
+  handle = mountPage(xDoc(), [readsLead, ...kit.views]);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", `<p class="lead">hi</p>`);
+  expect(drawn()).toBe(`<p>x</p><aside class="callout">hi</aside>`);
+});
+
+test("one pasted paragraph whose text block a host's view reads attributes into stays a block, keeping them", () => {
+  const para = defineBlock("para", { attrs: { align: "string" } });
+  const own = createSchema({ name: "one-paragraph-attrs", version: 1, textBlock: "para", use: [para] });
+  const drawPara = ({ align }: { readonly align?: string }): HTMLElement => {
+    const el = document.createElement("p");
+    if (align !== undefined) el.style.textAlign = align;
+    return el;
+  };
+  const readsPara = view(para, drawPara, { fromHtml: (el) => el.tagName === "P" ? { align: el.style.textAlign || undefined } : null });
+  handle = mount(root, doc(marker(pid("a", 0), "para"), text(pid("a", 1), "x")), { schema: own, views: [readsPara] });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", `<p style="text-align: center">hi</p>`);
+  expect(drawn()).toBe(`<p>x</p><p style="text-align: center;">hi</p>`);
+  handle.undo();
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", `<p>hi</p>`);
+  expect(drawn()).toBe(`<p>xhi</p>`);
+});
+
+test("one pasted paragraph in a wrapper a host's view claims stays in that block", () => {
+  const box = defineBlock("box", { text: false, contains: ["paragraph"] });
+  const boxView = view(box, () => document.createElement("section"), { fromHtml: (el) => el.tagName === "DIV" ? {} : null });
+  handle = mount(root, xDoc(), { schema: createSchema({ name: "box", version: 1, textBlock: "paragraph", use: [kitDefinitions, box] }), views: [...kit.views, boxView] });
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("hi", `<div><p>hi</p></div>`);
+  expect(drawn()).toBe(`<p>x</p><section><p>hi</p></section>`);
+});
+
+test("one pasted paragraph in a wrapper an island claims is that island", () => {
+  const note = noteView((el) => el.matches("div.note") ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "note", {}, {}) : null);
+  handle = mountPage(xDoc(), [...kit.views, note]);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("n", `<div class="note"><p>n</p></div>`);
+  expect([...handle.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : [])).toEqual(["note"]);
+});
+
+test("one pasted paragraph holding an island stays a block, so the island is built", () => {
+  const note = noteView((el) => el.matches("span.note") ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "note", {}, {}) : null);
+  handle = mountPage(xDoc(), [...kit.views, note]);
+  caretIn(root.querySelector("p")!, 1);
+  firePaste("a n", `<p>a <span class="note">n</span></p>`);
+  expect([...handle.getDoc().store.runs()].flatMap((r) => r.kind === "island" ? [r.islandType] : [])).toEqual(["note"]);
+});
 
 test("core's own refusal of what an island built is contained as a view's throw is: one skip, and the plain text lands", () => {
   const rogue = noteView((el) => el.tagName === "ASIDE" ? (ctx) => island(ctx.alloc.alloc(1)[0]!, "undeclared", {}, {}) : null);

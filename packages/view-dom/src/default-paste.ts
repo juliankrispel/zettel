@@ -15,7 +15,7 @@ export const defaultPaste = (opts?: {
   readonly siblingAttrs?: ((state: EditorState) => AttrValues<AttrTypes>) | undefined;
 }): PasteHandler => (clipboard, state) => {
   const siblingAttrs = opts?.siblingAttrs?.(state) ?? {};
-  const html = htmlPasteOf(clipboard.html, clipboard.text, state.views);
+  const html = htmlPasteOf(clipboard.html, clipboard.text, state.views, state.schema.textBlock);
   const read = html && landPaste(state, html.block, (alloc, at, parent) => htmlContent(html, alloc, at, parent, state.schema, state.views), siblingAttrs);
   // HTML that builds no content at all (markup with nothing this editor can place) is not a
   // paste of nothing: the plain text beside it still holds the words. An empty transaction is
@@ -26,7 +26,7 @@ export const defaultPaste = (opts?: {
 /** Whether the clipboard's HTML is rich for the surface's views: what `defaultPaste()` reads
  *  before any text. */
 export const richHtml = (clipboard: Clipboard, state: EditorState): boolean =>
-  htmlPasteOf(clipboard.html, clipboard.text, state.views) !== undefined;
+  htmlPasteOf(clipboard.html, clipboard.text, state.views, state.schema.textBlock) !== undefined;
 
 /** Lands pasted content at the selection. `build` writes the content at document offset `at`, its
  *  top-level blocks under `parent`; what it builds is then fitted to the place, by the schema alone.

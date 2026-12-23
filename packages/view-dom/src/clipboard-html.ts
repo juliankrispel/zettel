@@ -34,6 +34,8 @@ const boundary = (el: HTMLElement): boolean =>
   (el.tagName === "LI" && el.parentElement?.matches("ul,ol") === true) ||
   (el.tagName === "SUMMARY" && el.parentElement?.tagName === "DETAILS");
 const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
+// The block tags that only group what they hold: one around a lone paragraph is no block of its own.
+const WRAPPERS = new Set(["DIV", "SECTION", "ARTICLE"]);
 const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
 
@@ -41,11 +43,14 @@ const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s
 // replaced by its children: a group is this editor's drawing, not the document's, so no view may
 // read it as a block. A bare empty <p> in a group is dropped: WebKit closes a group its copy ends
 // inside with a stray </p>, which parses as one (Julian 2026-12-20); a copied empty line carries data-z.
+// The <br> Chromium and WebKit end a copy with when it ends at a paragraph's end says where the
+// copy ended, not a line the author made (Julian 2026-12-23): a triple-clicked paragraph is one.
 const parsedBody = (source: string): HTMLElement | null => {
   let body: HTMLElement;
   try { body = new DOMParser().parseFromString(source, "text/html").body; }
   catch { return null; }
   for (const g of body.querySelectorAll(`[${GROUP}]`)) g.replaceWith(...kidsOf(g).filter((n) => !(n instanceof HTMLParagraphElement && n.attributes.length === 0 && !n.hasChildNodes())));
+  for (const br of body.querySelectorAll("br.Apple-interchange-newline")) br.remove();
   return body;
 };
 
@@ -57,6 +62,24 @@ const soleImage = (node: Node): HTMLElement | null => {
   if (!(node instanceof HTMLElement) || (node.tagName !== "P" && node.tagName !== "ADDRESS")) return null;
   const image = node.querySelector<HTMLElement>(":scope > img");
   return image && kidsOf(node).every((child) => child === image || !meaningful(child)) ? image : null;
+};
+
+/** The one paragraph a paste is, if it is one: a <p> read as the text block with no attributes,
+ *  holding no block, image or island, alone or in wrappers holding nothing else (a page's <div>,
+ *  <section> or <article>, Google Docs' <b>) that no view claims. Such a paste lands in the line as
+ *  text, as plain text does (Julian 2026-12-23, 'Join one paragraph'): read as a block, mid-line it
+ *  split the line in three. A <p> whose white-space keeps newlines has lines, and stays blocks. */
+const soleParagraph = (body: HTMLElement, reader: Reader, textBlock: string): HTMLElement | undefined => {
+  const wrapper = (el: HTMLElement): boolean => (WRAPPERS.has(el.tagName) || reader.wrapsBlocks(el)) && reader.block(el) === null && reader.island(el) === null;
+  let p: Node | undefined = body;
+  while (p instanceof HTMLElement && !(p instanceof HTMLParagraphElement) && (p === body || wrapper(p))) {
+    const top: Node[] = kidsOf(p).filter(meaningful);
+    p = top.length === 1 ? top[0] : undefined;
+  }
+  if (!(p instanceof HTMLParagraphElement) || p.style.whiteSpace.startsWith("pre") || reader.holdsBlocks(p)) return undefined;
+  const claim = reader.block(p);
+  if (claim !== null && (claim.definition.name !== textBlock || Object.keys(claim.attrs).length > 0)) return undefined;
+  return [p, ...p.querySelectorAll<HTMLElement>("*")].some((el) => reader.island(el) !== null) ? undefined : p;
 };
 
 interface InlineContent {
@@ -183,7 +206,7 @@ class Reader {
   }
 }
 
-export const htmlPasteOf = (source: string, plain: string, views: readonly View[]): HtmlPaste | undefined => {
+export const htmlPasteOf = (source: string, plain: string, views: readonly View[], textBlock: string): HtmlPaste | undefined => {
   if (source.length === 0) return undefined;
   const body = parsedBody(source);
   if (body === null) return undefined;
@@ -193,7 +216,7 @@ export const htmlPasteOf = (source: string, plain: string, views: readonly View[
   // A <br> outside code is a line break the author made: it means what Enter means, so the
   // paste is block content even when no block element carries it ("one<br>two").
   const breaks = [...body.querySelectorAll("br")].some((br) => br.closest("pre") === null);
-  const block = breaks || top.some((node) => reader.blockLevel(node) || reader.wrapsBlocks(node));
+  const block = breaks || (soleParagraph(body, reader, textBlock) === undefined && top.some((node) => reader.blockLevel(node) || reader.wrapsBlocks(node)));
   return { source, plain, block };
 };
 
@@ -209,6 +232,15 @@ const trimmed = (value: InlineContent): InlineContent => {
       .map((mark) => ({ ...mark, from: Math.max(0, mark.from - start), to: Math.min(text.length, mark.to - start) }))
       .filter((mark) => mark.to > mark.from),
   };
+};
+
+// In a paragraph pasted into a line, a newline is source formatting ("<p>\n  one\n  two\n</p>"):
+// as HTML draws it, it and the spaces about it are one space. A <br> never reaches here.
+const unwrapped = (value: InlineContent): InlineContent => {
+  const cuts: (readonly [at: number, gone: number])[] = [];
+  const text = value.text.replace(/[ \t]*\n\s*/g, (found, at: number) => { cuts.push([at, found.length - 1]); return " "; });
+  const moved = (x: number): number => x - cuts.reduce((n, [at, gone]) => n + Math.max(0, Math.min(gone, x - at - 1)), 0);
+  return { text, marks: value.marks.map((mark) => ({ ...mark, from: moved(mark.from), to: moved(mark.to) })).filter((mark) => mark.to > mark.from) };
 };
 
 /** `value` cut at each "\n" into lines, each with the marks that fall inside it. */
@@ -466,7 +498,10 @@ export const htmlContent = (
   const body = parsedBody(paste.source);
   if (body === null) return null;
   const builder = new Builder(alloc, at, schema, new Reader(views));
+  const sole = paste.block ? undefined : soleParagraph(body, builder.r, schema.textBlock);
   if (paste.block) builder.blocks(kidsOf(body), parent);
+  // One paragraph is read as a block is, its edge whitespace and newlines source formatting.
+  else if (sole) builder.inline(trimmed(unwrapped(builder.r.blockInline(kidsOf(sole)))));
   else {
     let rich = builder.r.inline(kidsOf(body));
     if (rich.text !== paste.plain && rich.text.trim() === paste.plain.trim()) {
