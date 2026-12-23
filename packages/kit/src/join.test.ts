@@ -498,3 +498,56 @@ test("Delete before a list whose first item is a figure leaves the key to the ed
   caretAt(2);
   expect([key("Delete").defaultPrevented, h().getDoc()]).toEqual([false, d]);
 });
+
+// Backspace at the start of an empty details' summary, its body only empty lines or none, removes
+// the details: the caret goes to the end of the block before, and the document's first block becomes
+// an empty line (Julian 2026-12-23, 'Remove it only when empty'). Since 'Refuse both keys' it did nothing.
+const BEFORE = [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "Before")]; // "Before" 0..6, its end at 7
+const emptyLine = (n: number): ReturnType<typeof marker> => marker(pid(`e${n}`, 0), "paragraph", {}, pid("d", 0));
+test.fails("Backspace in an empty details removes it, and typing lands where the caret went", async () => {
+  const cases: [Doc, number][] = [
+    [doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0)), 8],
+    [doc(...BEFORE, marker(pid("d", 0), "details")), 8],
+    [doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0), emptyLine(1)), 8],
+    [doc(marker(pid("d", 0), "details"), emptyLine(0)), 1],
+    // Inside a details "Out" (0..3), as its only body block: the caret goes to the end of "Out".
+    [doc(marker(pid("o", 0), "details"), text(pid("o", 1), "Out"), marker(pid("d", 0), "details", {}, pid("o", 0)), marker(pid("e0", 0), "paragraph", {}, pid("d", 0))), 5],
+  ];
+  const out: string[] = [];
+  for (const [d, at] of cases) {
+    start(d);
+    caretAt(at);
+    const e = key("Backspace");
+    const removed = shape();
+    await Promise.resolve();
+    root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
+    out.push(`${e.defaultPrevented} | ${removed} | ${shape()}`);
+  }
+  expect(out).toEqual([
+    'true | paragraph "Before" | paragraph "BeforeX"',
+    'true | paragraph "Before" | paragraph "BeforeX"',
+    'true | paragraph "Before" | paragraph "BeforeX"',
+    'true | paragraph | paragraph "X"',
+    'true | details "Out" | details "OutX"',
+  ]);
+});
+test("one undo after Backspace removes an empty details gives it back", () => {
+  start(doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0)));
+  caretAt(8);
+  key("Backspace");
+  h().undo();
+  expect(shape()).toBe('paragraph "Before"\ndetails\n  paragraph');
+});
+// Anything with text, or a block other than an empty line, keeps the details: Backspace changes nothing.
+test("Backspace in an empty summary over a body that holds text or another block still changes nothing", () => {
+  for (const d of [
+    doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0), text(pid("t", 0), "Hidden")),
+    doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0), marker(pid("e1", 0), "heading", {}, pid("d", 0))),
+    doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0), marker(pid("i", 0), "details", {}, pid("d", 0))),
+  ]) {
+    start(d);
+    caretAt(8);
+    expect(key("Backspace").defaultPrevented).toBe(true);
+    expect(h().getDoc()).toEqual(d);
+  }
+});
