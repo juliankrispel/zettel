@@ -33,15 +33,15 @@ test("an empty todo item with a sub-list keeps its own line after its box, and t
   const d = applyOp(d0, addMark(d0, 1, 2, "checked", pid("k", 0), false));
   const { root, map } = drawn(d);
   const li = root.querySelector("li")!;
-  expect([[...li.children].map((c) => c.tagName), offsetToDomPoint(d, map, 2)]).toEqual([["INPUT", "BR", "UL"], { node: li, offset: 0 }]);
+  expect([[...li.children].map((c) => c.tagName), offsetToDomPoint(d, map, 2)]).toEqual([["INPUT", "BR", "UL"], { node: li, offset: 1 }]);
 });
 
 // A host block drawn with a control before its text, with and without naming its text host.
-const host = (named: boolean): [readonly View[], Schema] => {
+const host = (named: boolean, editable = false): [readonly View[], Schema] => {
   const callout = view(defineBlock("callout", { contains: ["paragraph"] }), (_attrs, ctx) => {
     const aside = document.createElement("aside");
     const tone = document.createElement("button");
-    tone.setAttribute("contenteditable", "false");
+    if (!editable) tone.setAttribute("contenteditable", "false");
     aside.append(tone);
     if (named) ctx.text(aside);
     return aside;
@@ -57,10 +57,17 @@ test("a host block whose view names its text host keeps a line after its control
     [...aside.children].map((c) => c.tagName),
     offsetToDomPoint(calloutDoc, map, 1),
     [0, 1, 2].map((i) => domPointToOffset(calloutDoc, map, aside, i)),
-  ]).toEqual([["BUTTON", "BR", "P"], { node: aside, offset: 0 }, [1, 1, 1]]);
+  ]).toEqual([["BUTTON", "BR", "P"], { node: aside, offset: 1 }, [1, 1, 1]]);
 });
 
 test("a host block whose view does not name its text host keeps no line of its own when child blocks follow", () => {
   const aside = drawn(calloutDoc, ...host(false)).root.querySelector("aside")!;
   expect([...aside.children].map((c) => c.tagName)).toEqual(["BUTTON", "P"]);
+});
+// Past a control that takes a caret, ArrowLeft stepped into its label instead of leaving the line
+// (hunt 3, item I; Julian 2026-12-23, 'Only skip non-editable controls'): the caret stays first.
+test("a host block whose control takes a caret keeps the caret before it on its empty line", () => {
+  const { root, map } = drawn(calloutDoc, ...host(true, true));
+  const aside = root.querySelector("aside")!;
+  expect([[...aside.children].map((c) => c.tagName), offsetToDomPoint(calloutDoc, map, 1)]).toEqual([["BUTTON", "BR", "P"], { node: aside, offset: 0 }]);
 });

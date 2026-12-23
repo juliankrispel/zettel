@@ -231,9 +231,18 @@ const pointIn = (doc: Doc, map: OffsetMap, el: HTMLElement, entry: BlockEntry, o
   // detached text node here would not be a usable Selection endpoint and
   // would break the round-trip contract.
   //
-  // An own filler is already a real caret line, even when child blocks follow it.
+  // An own filler is already a real caret line, even when child blocks follow it. The caret goes
+  // just before it when everything a view drew first takes no caret: WebKit takes none before a
+  // contenteditable=false control such as a details' toggle, and typed the next letter at the end of
+  // the block above (hunt 3, item I). Past a control that takes one, as a callout's tone button
+  // does, ArrowLeft stepped into its label instead of leaving the line, so the caret stays first.
   const host = hostOf(el);
-  if (fillerOf(el) !== undefined) return { node: host, offset: 0 };
+  const filler = fillerOf(el);
+  if (filler !== undefined) {
+    const before = [...host.childNodes].slice(0, [...host.childNodes].indexOf(filler));
+    const caretless = before.every((n) => n instanceof HTMLElement && n.matches('[contenteditable="false"]'));
+    return { node: host, offset: caretless ? before.length : 0 };
+  }
   if (host !== el) return { node: host, offset: 0 };
   // Container boundary: descend to the deepest first-descendant leaf and land
   // on its text node (a bare container element is a poor endpoint).

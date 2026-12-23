@@ -240,6 +240,46 @@ test("Delete in an empty line before a details removes the line", async ({ page 
   await expect.poll(between).toBe("DETAILS");
 });
 
+// Typing over a summary's text keeps the letters in the summary. In WebKit the emptied summary's
+// caret sat before its toggle, which WebKit takes no caret before, and the first letter landed at the
+// end of the code block above, also after a refused Backspace (hunt 3, item I; Julian 2026-12-23,
+// 'Wrong-block typing first').
+for (const refused of [false, true]) {
+  test(`typing over a summary's text lands in the summary${refused ? ", after a refused Backspace too" : ""}`, async ({ page }) => {
+    await page.goto("/");
+    await page.locator("#a .editor pre").click();
+    await page.evaluate(() => {
+      const t = document.createTreeWalker(document.querySelector("#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
+    });
+    await page.keyboard.press("Backspace");
+    if (refused) await page.keyboard.press("Backspace");
+    await page.keyboard.type("New");
+    const b = page.locator("#b .editor");
+    await expect(b.locator("details summary")).toHaveText("New");
+    await expect(b.locator("pre")).toHaveText('const editor = createCalloutEditor({ peer: "a" });');
+  });
+}
+
+// The callout's tone button takes a caret, so an emptied callout line keeps its caret before it, and
+// ArrowLeft leaves the callout. With the caret after the button, ArrowLeft stepped into its label and
+// the next letter landed back in the callout (hunt 3, item I; Julian 2026-12-23, 'Only skip
+// non-editable controls'). Where it goes differs by engine; it is not the callout.
+test("ArrowLeft in an emptied callout line leaves the callout", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#a .editor aside").getByText("A callout with").click();
+  await page.evaluate(() => {
+    const t = [...document.querySelector("#a .editor aside")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent !== "") as Text;
+    window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
+  });
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("X");
+  const own = () => page.evaluate(() => [...document.querySelector("#b .editor aside")!.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join(""));
+  await expect.poll(() => page.evaluate(() => document.querySelector("#b .editor")!.textContent!.includes("X"))).toBe(true);
+  expect(await own()).toBe("");
+});
+
 // Backspace at the start of an empty details' summary, its body one empty line, removes the details
 // and the caret goes to the end of the block before (Julian 2026-12-23, 'Remove it only when empty');
 // since 'Refuse both keys' it did nothing.

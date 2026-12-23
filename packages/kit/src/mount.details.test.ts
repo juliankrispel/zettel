@@ -239,7 +239,7 @@ test("a range inside a closed details' summary, or a caret after it, keeps it cl
 // The editor writes an emptied summary's caret just before its line filler, after the toggle
 // (hunt 3, item I; Julian 2026-12-23, 'Wrong-block typing first'). Before the toggle, WebKit typed
 // the next letter at the end of the block above: it takes no caret before a contenteditable=false.
-test.fails("deleting all of a summary's text leaves the caret after its toggle, before its filler", () => {
+test("deleting all of a summary's text leaves the caret after its toggle, before its filler", () => {
   const summary = root.querySelector("summary")!;
   const t = summaryText(summary);
   window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
