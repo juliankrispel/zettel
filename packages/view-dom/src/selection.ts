@@ -140,6 +140,14 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     return acc;
   }
 
+  // A point on the block's named text host (a details' summary), by child index, is the gap before
+  // that child: after the inlines that come before it. Read as a mark wrapper it was the text's end,
+  // and Chromium's (summary, 1), after the toggle, typed at the summary's end (hunt 3).
+  if (node === hostOf(el)) {
+    const next = node.childNodes[domOffset];
+    return entry.inlines.reduce((at, inl) => next === undefined || inl.node.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING ? at + inl.len : at, start);
+  }
+
   // A point addressed to an INLINE-MARK element (a <strong>/<em> wrapper
   // captureInline built around a recorded text node -- not the block itself,
   // and not one of the recorded text nodes directly). Browsers report

@@ -261,6 +261,25 @@ for (const refused of [false, true]) {
   });
 }
 
+// ArrowLeft from the start of a summary's text leaves Chromium's caret on the summary, after its
+// toggle, and the next letter landed at the summary's END (hunt 3; Julian 2026-12-23, 'Fix the
+// Chromium caret placement next'): in Chromium the letters now type at its start. Other engines may move
+// the caret out of the summary, so there the summary only must not have changed at its end.
+test("a letter typed after ArrowLeft at a summary's start never lands at its end", async ({ page, browserName }) => {
+  await page.goto("/");
+  await page.locator("#a .editor details summary").getByText("A details block").click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.setBaseAndExtent(t, 0, t, 0);
+  });
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("XY");
+  await expect.poll(() => page.evaluate(() => document.querySelector("#b .editor")!.textContent!.includes("XY"))).toBe(true);
+  const summary = await page.locator("#b .editor details summary").textContent();
+  if (browserName === "chromium") expect(summary).toBe("XYA details block");
+  else expect(["XYA details block", "A details block"]).toContain(summary);
+});
+
 // The callout's tone button takes a caret, so an emptied callout line keeps its caret before it, and
 // ArrowLeft leaves the callout. With the caret after the button, ArrowLeft stepped into its label and
 // the next letter landed back in the callout (hunt 3, item I; Julian 2026-12-23, 'Only skip

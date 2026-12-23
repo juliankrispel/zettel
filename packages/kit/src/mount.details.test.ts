@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { doc, marker, pid, text } from "@zettel/model";
+import { applyOp, doc, marker, pid, text } from "@zettel/model";
 import type { MountHandle } from "@zettel/view-dom";
-import { mount } from "@zettel/test-islands/bound";
+import { addMark, mount } from "@zettel/test-islands/bound";
 import { wrapInDetails } from "./index.js";
 
 const detailsDoc = () => {
@@ -264,7 +264,7 @@ test("an emptied paragraph's caret stays at its start, before its filler", () =>
 // toggle and before the text, is the summary's start (hunt 3; Julian 2026-12-23, 'Fix the Chromium
 // caret placement next'). Chromium leaves ArrowLeft from the text's start there, and the letter landed
 // at the summary's end: the point read as the end of a mark wrapper.
-test.fails("a caret on the summary after its toggle types at the summary's start", () => {
+test("a caret on the summary after its toggle types at the summary's start", () => {
   const summary = root.querySelector("summary")!;
   window.getSelection()!.setBaseAndExtent(summary, 1, summary, 1);
   beforeInput("insertText", "x");
@@ -284,4 +284,20 @@ test("a caret on the summary before its toggle, or after its text, types at its 
     out.push(root.querySelector("summary")!.textContent!);
   }
   expect(out).toEqual(["xWhy", "Whyx"]);
+});
+// With "hy" bold, the summary holds the toggle, "W" and a <strong>: (summary, 2) is between "W" and
+// the bold run, (summary, 3) after it.
+test("a caret on a summary with a bold run, by child index, types in the gap that index names", () => {
+  const out: string[] = [];
+  for (const offset of [2, 3]) {
+    handle?.destroy();
+    root.replaceChildren();
+    const d = detailsDoc();
+    handle = mount(root, applyOp(d, addMark(d, 2, 4, "bold", pid("m", 1), true)));
+    const summary = root.querySelector("summary")!;
+    window.getSelection()!.setBaseAndExtent(summary, offset, summary, offset);
+    beforeInput("insertText", "x");
+    out.push(`${[...summary.childNodes].map((n) => n.nodeName).join(",")} -> ${root.querySelector("summary")!.textContent}`);
+  }
+  expect(out).toEqual(["BUTTON,#text,STRONG -> Wxhy", "BUTTON,#text,STRONG -> Whyx"]);
 });
