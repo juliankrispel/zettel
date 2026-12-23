@@ -259,3 +259,29 @@ test("an emptied paragraph's caret stays at its start, before its filler", () =>
   const after = [...root.querySelectorAll("p")].at(-1)!;
   expect([after.textContent, s.anchorNode === after, s.anchorOffset, after.childNodes[0]?.nodeName]).toEqual(["", true, 0, "BR"]);
 });
+
+// A point on the summary itself, by child index, reads as the gap it names: (summary, 1), after the
+// toggle and before the text, is the summary's start (hunt 3; Julian 2026-12-23, 'Fix the Chromium
+// caret placement next'). Chromium leaves ArrowLeft from the text's start there, and the letter landed
+// at the summary's end: the point read as the end of a mark wrapper.
+test.fails("a caret on the summary after its toggle types at the summary's start", () => {
+  const summary = root.querySelector("summary")!;
+  window.getSelection()!.setBaseAndExtent(summary, 1, summary, 1);
+  beforeInput("insertText", "x");
+  expect(root.querySelector("summary")!.textContent).toBe("xWhy");
+});
+// Before the toggle and after the text, the same point reads as before: the start and the end.
+test("a caret on the summary before its toggle, or after its text, types at its start or its end", () => {
+  const out: string[] = [];
+  for (const at of ["start", "end"] as const) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, detailsDoc());
+    const summary = root.querySelector("summary")!;
+    const offset = at === "start" ? 0 : summary.childNodes.length;
+    window.getSelection()!.setBaseAndExtent(summary, offset, summary, offset);
+    beforeInput("insertText", "x");
+    out.push(root.querySelector("summary")!.textContent!);
+  }
+  expect(out).toEqual(["xWhy", "Whyx"]);
+});
