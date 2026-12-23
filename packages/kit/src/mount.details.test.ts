@@ -181,11 +181,44 @@ test("a range a key ran from a closed details' summary over its body to the line
 test("a range a key ran from the line after back into a closed details' summary opens it", () => {
   expect(closedWithRange("key", [textOf("After"), 0], [textOf("Why"), 1]).open).toBe(true);
 });
-test.fails("a range the mouse made over a closed details' body and out of it opens it once the mouse is released", () => {
+test("a range the mouse made over a closed details' body and out of it opens it once the mouse is released", () => {
   const down = closedWithRange("mouse", [textOf("Why"), 3], [textOf("After"), 2]).open;
   expect([openWhilePressed, down]).toEqual([false, true]);
   const up = closedWithRange("mouse", [textOf("After"), 2], [textOf("Why"), 1]).open;
   expect([openWhilePressed, up]).toEqual([false, true]);
+});
+test("the toggle closes and opens a details while a range covers it: its own press is not a drag", () => {
+  const details = root.querySelector("details")!;
+  const toggle = details.querySelector("[data-z-details-toggle]")!;
+  window.getSelection()!.setBaseAndExtent(textOf("Why"), 0, textOf("After"), 2);
+  const press = (): boolean => {
+    for (const type of ["mousedown", "mouseup", "click"]) toggle.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    return details.open;
+  };
+  expect([press(), press()]).toEqual([false, true]);
+});
+test("a press that did not make the range, such as another details' toggle, does not open a details it covers", () => {
+  handle?.destroy();
+  const d = (p: string, after: string) => [
+    marker(pid(p, 0), "details"), text(pid(p, 1), `${p}sum`),
+    marker(pid(p, 10), "paragraph", {}, pid(p, 0)), text(pid(p, 11), `${p}body`),
+    marker(pid(p, 20), "paragraph"), text(pid(p, 21), after),
+  ];
+  handle = mount(root, doc(...d("x", "Mid"), ...d("y", "End")));
+  const [first, second] = [...root.querySelectorAll("details")];
+  window.getSelection()!.setBaseAndExtent(textOf("xsum"), 1, textOf("End"), 1);
+  const toggle = second!.querySelector("[data-z-details-toggle]")!;
+  for (const type of ["mousedown", "mouseup", "click"]) toggle.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+  expect([first!.open, second!.open]).toEqual([false, true]);
+});
+test("a range covering a closed details' body that no key or drag made keeps it closed", () => {
+  const details = root.querySelector("details")!;
+  details.open = false;
+  root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  window.getSelection()!.setBaseAndExtent(textOf("Why"), 3, textOf("After"), 2);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(details.open).toBe(false);
 });
 test("a range the mouse made from a closed details' summary into its body, not out of it, keeps it closed", () => {
   expect(closedWithRange("mouse", [textOf("Why"), 3], [textOf("One"), 0]).open).toBe(false);

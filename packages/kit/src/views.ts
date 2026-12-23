@@ -70,9 +70,12 @@ const listItem = view(blocks["list-item"], ({ checked }, ctx) => {
   },
 });
 
-// Whether the last input was a key rather than a mouse press, for the details' reveal below.
+// Whether the last input was a key rather than a mouse press, and the selection's ends when the
+// mouse was last pressed, for the details' reveal below.
 let byKey = false;
+let atPress: readonly (Node | number | null)[] = [];
 let tracking = false;
+const ends = (s: Selection): readonly (Node | number | null)[] => [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset];
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
 // it places the caret. `data-z-card-part` is kept so the default DOM is unchanged; paste already strips every `button`.
@@ -103,21 +106,36 @@ const details = view(blocks.details, (_attrs, ctx) => {
   // A selection that touches the closed body opens it: one anchored there, as the caret after Enter
   // in the summary, or a range a key ran over it, as Shift+Down from the summary does, so nothing hidden
   // is selected, and so deleted, unseen (Julian 2026-12-22, bug D, 'Open it when covered', 'Keyboard
-  // ranges only'). A range the mouse made is left to mount's double-click handling, which collapses
-  // one that holds no drawn text: opened first, the body would be drawn and typing replaced it.
+  // ranges only'). A range the mouse made over the body opens it on the mouseup that ends the drag,
+  // and only if it runs out of the details (Julian 2026-12-22, 'Open when the drag ends'): a press
+  // that left the selection as it was, such as a toggle's or a toolbar button's, made no range.
+  // That is asked on the document's mouseup, after mount's double-click handling on the editor's
+  // own, which collapses a range holding no drawn text: opened first, the body would be drawn and
+  // typing replaced it.
   if (!tracking) {
     tracking = true;
     document.addEventListener("keydown", () => { byKey = true; }, true);
-    document.addEventListener("mousedown", () => { byKey = false; }, true);
+    document.addEventListener("mousedown", () => {
+      byKey = false;
+      const s = document.getSelection();
+      atPress = s === null ? [] : ends(s);
+    }, true);
   }
-  const reveal = (): void => {
-    if (!el.isConnected) return document.removeEventListener("selectionchange", reveal);
+  const reveal = (e: Event): void => {
+    if (!el.isConnected) {
+      document.removeEventListener("mouseup", reveal);
+      return document.removeEventListener("selectionchange", reveal);
+    }
     const s = document.getSelection();
     const range = el.open || s === null || s.rangeCount === 0 ? null : s.getRangeAt(0);
     const at = s?.anchorNode;
-    if (range !== null && ((at && el.contains(at) && !summary.contains(at)) || (byKey && [...el.children].some((c) => c !== summary && range.intersectsNode(c))))) { el.open = true; sync(); }
+    const covers = range !== null && [...el.children].some((c) => c !== summary && range.intersectsNode(c));
+    // range is null without a selection, so s is set wherever it is read.
+    const dragged = range !== null && e.type === "mouseup" && ends(s!).some((v, i) => v !== atPress[i]) && !(el.contains(range.startContainer) && el.contains(range.endContainer));
+    if (range !== null && ((at && el.contains(at) && !summary.contains(at)) || (covers && (byKey || dragged)))) { el.open = true; sync(); }
   };
   document.addEventListener("selectionchange", reveal);
+  document.addEventListener("mouseup", reveal);
   summary.addEventListener("click", (event) => event.preventDefault());
   summary.append(toggle);
   return el;

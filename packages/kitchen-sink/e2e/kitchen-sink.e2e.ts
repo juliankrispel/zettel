@@ -244,6 +244,46 @@ test("a triple-click on a closed details' summary keeps it closed", async ({ pag
   await page.waitForTimeout(100);
   await expect(details).not.toHaveAttribute("open");
 });
+// A drag across a closed details opens it once the mouse is released, so what typing would delete
+// is in view (Julian 2026-12-22, 'Open when the drag ends'): it deleted the body unseen everywhere.
+for (const dir of ["down", "up"] as const) {
+  test(`a drag ${dir} across a closed details opens it when the mouse is released`, async ({ page }) => {
+    await page.goto("/");
+    const details = page.locator("#a .editor details");
+    await details.evaluate((d) => d.scrollIntoView({ block: "center" }));
+    const at = (selector: string, needle: string, i: number) => page.evaluate(([selector, needle, i]) => {
+      const walker = document.createTreeWalker(document.querySelector(selector)!, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode() as Text | null; n !== null; n = walker.nextNode() as Text | null) {
+        if (!n.data.includes(needle)) continue;
+        const r = document.createRange();
+        r.setStart(n, n.data.indexOf(needle) + i);
+        r.setEnd(n, n.data.indexOf(needle) + i + 1);
+        const b = r.getBoundingClientRect();
+        return { x: b.left + 1, y: b.top + b.height / 2 };
+      }
+      throw new Error(`no text ${needle}`);
+    }, [selector, needle, i] as const);
+    const code = await at("#a .editor pre", "createCalloutEditor", 0), careful = await at("#a .editor aside", "Careful", 3);
+    const [from, to] = dir === "down" ? [code, careful] : [careful, code];
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await expect(details).not.toHaveAttribute("open");
+    await page.mouse.up();
+    await expect(details).toHaveAttribute("open");
+    await expect(details.locator("p")).toBeVisible();
+    // Its toggle still closes and opens it: a press of the toggle is not a drag.
+    const toggle = details.locator("[data-z-details-toggle]");
+    await toggle.click();
+    await expect(details).not.toHaveAttribute("open");
+    // Whether the range still covers the body here decides if the next press could reopen it wrongly.
+    const covers = await page.evaluate(() => window.getSelection()!.rangeCount > 0 && window.getSelection()!.getRangeAt(0).intersectsNode(document.querySelector("#a .editor details p")!));
+    test.info().annotations.push({ type: "covers after toggle", description: String(covers) });
+    console.log(`covers after toggle (${test.info().project.name}, ${dir}): ${covers}`);
+    await toggle.click();
+    await expect(details).toHaveAttribute("open");
+  });
+}
 
 // The callout's own text is the line above its paragraph. Emptied, that line stays, so a click on
 // it puts the caret in the callout, not in the paragraph below.
