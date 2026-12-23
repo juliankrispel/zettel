@@ -273,6 +273,40 @@ test("Backspace at the start of a details' summary after an empty paragraph remo
   expect(shape()).toBe('paragraph "Before"\ndetails "Sum"\n  paragraph "Hidden"');
 });
 
+// Delete in an empty line just before a details removes that line, and the caret goes to the
+// summary's start (Julian 2026-12-23, 'Remove the empty line'): since 'Refuse both keys' it did nothing.
+const emptyBeforeDetails = (lead: boolean, type = "paragraph"): Doc => doc(
+  ...(lead ? [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "Before")] : []),
+  marker(pid("e", 0), type),
+  marker(pid("d", 0), "details"), text(pid("d", 10), "Sum"),
+  marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
+);
+test.fails("Delete in an empty line before a details removes the line, and typing lands at the summary's start", () => {
+  const out: string[] = [];
+  for (const [lead, at] of [[true, 8], [false, 1]] as const) {
+    for (const shift of [false, true]) {
+      start(emptyBeforeDetails(lead));
+      caretAt(at);
+      const e = key("Delete", root, shift);
+      const removed = shape();
+      const t = new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true });
+      root.dispatchEvent(t);
+      out.push(`${e.defaultPrevented} | ${removed} | ${shape()}`);
+    }
+  }
+  const before = 'paragraph "Before"\n';
+  const gone = 'details "Sum"\n  paragraph "Hidden"', typed = 'details "XSum"\n  paragraph "Hidden"';
+  expect(out).toEqual([
+    `true | ${before}${gone} | ${before}${typed}`, `true | ${before}${gone} | ${before}${typed}`,
+    `true | ${gone} | ${typed}`, `true | ${gone} | ${typed}`,
+  ]);
+});
+test("Delete in an empty code block before a details still changes nothing: only an empty text block goes", () => {
+  const d = emptyBeforeDetails(true, "code");
+  expect(deleteAtEnd(d, 8).defaultPrevented).toBe(true);
+  expect(h().getDoc()).toEqual(d);
+});
+
 // A figure (1) on its own line, then a details (2) "Sum" (3..5) holding "Hidden", or with no summary.
 const figureThenDetails = (summary: boolean): Doc => doc(
   marker(pid("b", 0), "paragraph"),
