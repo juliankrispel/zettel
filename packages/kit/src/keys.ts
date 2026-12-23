@@ -48,14 +48,22 @@ export const removeEmptyBefore: Command = (state) => {
 /** Backspace at the start of a details' summary, and Delete at the end of a block just before a
  *  details, change nothing: joined, the details would be gone and its body moved out of it (Julian
  *  2026-12-22, 'Refuse both keys'). With an island at the seam the key is left to the editor, which
- *  selects the island or moves the caret across, as it does without a details. */
+ *  selects the island or moves the caret across, as it does without a details. An empty details,
+ *  its body only empty lines or none, goes on Backspace, the caret to the end of the block before;
+ *  as the document's first block it becomes an empty line (Julian 2026-12-23, 'Remove it only
+ *  when empty'). */
 export const keepDetailsBack: Command = (state) => {
   const s = state.selection;
   const before = s.kind === "cursor" && atBlockStart(s) && s.block.type === details.name ? blockBefore(state, s.block) : null;
-  return s.kind !== "cursor" || before === null ? null : before !== undefined && islandAtSeam(state, before, s.block) ? null : {};
+  if (s.kind !== "cursor" || before === null || (before !== undefined && islandAtSeam(state, before, s.block))) return null;
+  // The caret, its details gone, falls to the end of the block before.
+  const text = state.schema.block(state.schema.textBlock);
+  if (!s.block.isEmpty || !s.block.children.every((b) => b.type === text?.name && b.isEmpty) || text === undefined) return {};
+  const self = before === undefined ? retype(state, s.block, text) : removeBlock(state, s.block);
+  return combine(self, ...s.block.children.map((c) => removeBlock(state, c))) ?? {};
 };
-// An empty line just before a details in the same parent goes on Delete, the caret to the
-// summary's start, as Backspace there removes it (Julian 2026-12-23, 'Remove the empty line').
+// Delete at the end of an empty line just before a details in the same parent removes the line, the
+// caret to the summary's start, as Backspace there does (Julian 2026-12-23, 'Remove the empty line').
 export const keepDetailsForward: Command = (state) => {
   const s = state.selection;
   const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;

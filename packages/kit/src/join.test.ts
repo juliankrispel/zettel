@@ -504,12 +504,14 @@ test("Delete before a list whose first item is a figure leaves the key to the ed
 // an empty line (Julian 2026-12-23, 'Remove it only when empty'). Since 'Refuse both keys' it did nothing.
 const BEFORE = [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "Before")]; // "Before" 0..6, its end at 7
 const emptyLine = (n: number): ReturnType<typeof marker> => marker(pid(`e${n}`, 0), "paragraph", {}, pid("d", 0));
-test.fails("Backspace in an empty details removes it, and typing lands where the caret went", async () => {
+test("Backspace in an empty details removes it, and typing lands where the caret went", async () => {
   const cases: [Doc, number][] = [
     [doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0)), 8],
     [doc(...BEFORE, marker(pid("d", 0), "details")), 8],
     [doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0), emptyLine(1)), 8],
     [doc(marker(pid("d", 0), "details"), emptyLine(0)), 1],
+    // First, with a line after it: the details becomes an empty line, not the line after.
+    [doc(marker(pid("d", 0), "details"), emptyLine(0), marker(pid("a", 0), "paragraph"), text(pid("a", 1), "After")), 1],
     // Inside a details "Out" (0..3), as its only body block: the caret goes to the end of "Out".
     [doc(marker(pid("o", 0), "details"), text(pid("o", 1), "Out"), marker(pid("d", 0), "details", {}, pid("o", 0)), marker(pid("e0", 0), "paragraph", {}, pid("d", 0))), 5],
   ];
@@ -528,6 +530,7 @@ test.fails("Backspace in an empty details removes it, and typing lands where the
     'true | paragraph "Before" | paragraph "BeforeX"',
     'true | paragraph "Before" | paragraph "BeforeX"',
     'true | paragraph | paragraph "X"',
+    'true | paragraph\nparagraph "After" | paragraph "X"\nparagraph "After"',
     'true | details "Out" | details "OutX"',
   ]);
 });
@@ -535,6 +538,7 @@ test("one undo after Backspace removes an empty details gives it back", () => {
   start(doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0)));
   caretAt(8);
   key("Backspace");
+  expect(shape()).toBe('paragraph "Before"');
   h().undo();
   expect(shape()).toBe('paragraph "Before"\ndetails\n  paragraph');
 });
@@ -550,4 +554,12 @@ test("Backspace in an empty summary over a body that holds text or another block
     expect(key("Backspace").defaultPrevented).toBe(true);
     expect(h().getDoc()).toEqual(d);
   }
+});
+// Alt-Backspace and Mod-Backspace ask the same command, so the word and line deletes remove it too.
+test("Alt+Backspace in an empty details removes it, as Backspace does", () => {
+  start(doc(...BEFORE, marker(pid("d", 0), "details"), emptyLine(0)));
+  caretAt(8);
+  const e = new KeyboardEvent("keydown", { key: "Backspace", altKey: true, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  expect([e.defaultPrevented, shape()]).toEqual([true, 'paragraph "Before"']);
 });

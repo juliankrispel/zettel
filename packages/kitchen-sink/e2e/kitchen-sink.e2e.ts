@@ -240,6 +240,49 @@ test("Delete in an empty line before a details removes the line", async ({ page 
   await expect.poll(between).toBe("DETAILS");
 });
 
+// Backspace at the start of an empty details' summary, its body one empty line, removes the details
+// and the caret goes to the end of the block before (Julian 2026-12-23, 'Remove it only when empty');
+// since 'Refuse both keys' it did nothing.
+test("Backspace in an empty details removes it", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("pre").click();
+  // Selects all of the text under the first `selector` in editor a, or puts the caret at its end.
+  const select = (selector: string, all: boolean) => page.evaluate(([selector, all]) => {
+    const host = document.querySelector(`#a .editor ${selector}`)!;
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) texts.push(n as Text);
+    const first = texts[0]!, last = texts.at(-1)!;
+    window.getSelection()!.setBaseAndExtent(all ? first : last, all ? 0 : last.length, last, last.length);
+  }, [selector, all] as const);
+  // A line "x" after the code block, made a details "Details" with "x" its body.
+  await select("pre", false);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("x");
+  await select("pre + p", true);
+  await page.locator("#a .toolbar button", { hasText: /^details$/ }).click();
+  const made = a.locator("pre + details");
+  await expect(made.locator("summary")).toHaveText("Details");
+  // Opened, so every engine can select its body; then the body emptied, then the summary.
+  const closed = await made.evaluate((d) => !(d as HTMLDetailsElement).open);
+  if (closed) await made.locator("[data-z-details-toggle]").click();
+  await expect(made).toHaveAttribute("open");
+  await select("pre + details p", true);
+  await page.keyboard.press("Backspace");
+  await expect(made.locator("p")).toHaveText("");
+  await select("pre + details summary", true);
+  await page.keyboard.press("Backspace");
+  await expect(made.locator("summary")).toHaveText("");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("X");
+  const b = page.locator("#b .editor");
+  await expect(b.locator("pre")).toHaveText('const editor = createCalloutEditor({ peer: "a" });X');
+  await expect(b.locator("details")).toHaveCount(1);
+  await expect(b.locator("details summary")).toHaveText("A details block");
+});
+
 // Shift+Down from the end of a closed details' summary runs over its hidden body in every engine; the
 // details opens, so what a key would delete is in view (Julian 2026-12-22, bug D, 'Open it when
 // covered'). Typing deleted the body unseen.
