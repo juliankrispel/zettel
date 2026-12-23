@@ -55,3 +55,28 @@ test("Backspace at the start of a host's block joins its text onto the block bef
     e.destroy();
   }
 });
+
+// A callout that holds a paragraph stays around it when its own line joins the block before, by
+// Backspace or by typing over a range that ends at its start (hunt 3; Julian 2026-12-23, 'Keep the
+// callout'). Both removed the callout and left its paragraph loose at the top level.
+test.fails("a callout's own line joins the block before, and the callout stays around its paragraph", async () => {
+  const out: string[] = [];
+  for (const how of ["Backspace", "range"] as const) {
+    editor = createEditor({ ...kit, definitions: [callout, note], doc: doc(
+      marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Intro"),
+      marker(pid("c", 0), "callout"), text(pid("c", 1), "Careful"),
+      marker(pid("i", 0), "paragraph", {}, pid("c", 0)), text(pid("i", 1), "Inside"),
+    ) }).mount(el);
+    if (how === "Backspace") {
+      editor.select({ anchor: { block: pid("c", 0), offset: 0 } });
+      await press(el, "Backspace");
+    } else {
+      editor.select({ anchor: { block: pid("p", 0), offset: 5 }, focus: { block: pid("c", 0), offset: 0 } });
+      editor.type("X");
+    }
+    out.push(outline(editor));
+    editor.destroy();
+    editor = undefined;
+  }
+  expect(out).toEqual(['paragraph "IntroCareful"\ncallout\n  paragraph "Inside"', 'paragraph "IntroXCareful"\ncallout\n  paragraph "Inside"']);
+});
