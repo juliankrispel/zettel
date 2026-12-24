@@ -4,7 +4,7 @@ import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
 import { GROUP, NEAR, markNear, type Grouping, type GroupPass } from "./groups.js";
 import { offsetToDomPoint, domPointToOffset, findBlock, inBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, planEdit, isComposition, keptMarker, kindAt, type Intent } from "./input.js";
+import { intentOf, rangeFullyMarked, planEdit, isComposition, keptMarker, kindAt, pulledUp, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -2458,7 +2458,11 @@ export const mount = (
         }
         return;
       }
-      const plan = planEdit(doc, alloc, intent, group, schema);
+      // Backspace or Delete of a block's marker whose own line is empty pulls its first block's text
+      // up into that line; the caret goes to its start, or stays put for Delete.
+      const up = intent.kind === "delete" ? pulledUp(doc, schema, lo, hi) : null;
+      const planned = planEdit(doc, alloc, up === null ? intent : { kind: "delete", lo: up, hi: up + 1 }, group, schema);
+      const plan = planned !== null && up !== null && !e.inputType.endsWith("Backward") ? { ...planned, caretAfter: lo } : planned;
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. Treating this as a "genuine
         // no-op" where the browser default stays uncontrolled is half true in a way that costs

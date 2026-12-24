@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { markAt, toggleMark, type Editor } from "@zettel/editor";
-import { marks as defaultMarks } from "@zettel/kit";
+import { fromHtml, markAt, project, toggleMark, type Editor } from "@zettel/editor";
+import { kit, marks as defaultMarks } from "@zettel/kit";
 import { highlightDef } from "./definitions.js";
 import { doc, marker, pid, text } from "@zettel/editor/testing";
-import { createCalloutEditor, flipTone } from "./index.js";
-import { caret, drawn, press, select, shape, type } from "./harness.js";
+import { callout, createCalloutEditor, flipTone, highlight } from "./index.js";
+import { caret, drawn, firePaste, input, press, select, shape, type } from "./harness.js";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -283,7 +283,7 @@ test("typing !!! and a space at the start of a paragraph makes a callout", async
 // A point inside the tone button, where Chromium's and WebKit's target range ends after Shift+Down
 // onto the callout's line, read as the end of the callout's text, so typing over the range deleted
 // "Careful" too (hunt 3, side finding of bug D). It reads as the gap the button sits in: the start
-// of the callout's own text.
+// of the callout's own text. The callout stays around its paragraph (Julian 2026-12-23, 'Keep the callout').
 const beforeCallout = (): Editor => {
   editor = createCalloutEditor({
     peer: "me",
@@ -304,7 +304,7 @@ for (const [where, node] of inButton) {
     window.getSelection()!.setBaseAndExtent(pText(), 1, node(), 0);
     expect(ed().selectionOffsets()).toEqual({ from: 2, to: 3 });
     type(el, "X");
-    expect(shape(ed())).toBe('paragraph "pXCareful"\nparagraph "Inside"');
+    expect(shape(ed())).toBe('paragraph "pXCareful"\ncallout\n  paragraph "Inside"');
   });
 }
 test("a caret in the tone button types at the start of the callout's text", () => {
@@ -312,4 +312,73 @@ test("a caret in the tone button types at the start of the callout's text", () =
   window.getSelection()!.setBaseAndExtent(tone(), 0, tone(), 0);
   type(el, "X");
   expect(shape(ed())).toBe('paragraph "p"\ncallout "XCareful"\n  paragraph "Inside"');
+});
+
+// A callout stays around its paragraph when its own line goes (Julian 2026-12-23, 'Keep the
+// callout'), with the tone it was drawn with; with that line empty, Backspace pulls its first
+// paragraph up into it instead (Julian 2026-12-23, 'Pull the first paragraph up').
+const fromPage = (html: string): Editor => {
+  editor = createCalloutEditor({ peer: "me", doc: fromHtml(html, { ...kit, views: [...kit.views, callout, highlight] }) }).mount(el);
+  return editor;
+};
+const calloutId = (): ReturnType<typeof pid> => {
+  const found = project(ed().doc, undefined, { schema: ed().schema }).children.find((b) => b.kind === "block" && b.blockType === "callout");
+  if (found?.kind !== "block") throw new Error("no callout");
+  return found.id;
+};
+const introId = (): ReturnType<typeof pid> => {
+  const first = project(ed().doc, undefined, { schema: ed().schema }).children[0];
+  if (first?.kind !== "block") throw new Error("no first block");
+  return first.id;
+};
+test("typing over a range into a callout's start keeps the callout, drawn with its tone, around its paragraph", () => {
+  fromPage('<p>Intro</p><aside class="callout" data-tone="warn">Careful<p>Inside</p></aside>');
+  ed().select({ anchor: { block: introId(), offset: 5 }, focus: { block: calloutId(), offset: 0 } });
+  ed().type("X");
+  expect([shape(ed()), el.querySelector("aside")?.getAttribute("data-tone")]).toEqual(['paragraph "IntroXCareful"\ncallout[tone=warn]\n  paragraph "Inside"', "warn"]);
+});
+test("Backspace on a callout's empty own line pulls its first paragraph up; the next joins it onto the line above", async () => {
+  fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  const out: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    await press(el, "Backspace");
+    out.push(`${shape(ed())} @${ed().selectionOffsets()?.from}`);
+  }
+  expect(out).toEqual(['paragraph "Intro"\ncallout[tone=warn] "Inside" @7', 'paragraph "IntroInside" @6']);
+});
+test("Delete at the end of the line above a callout's empty own line pulls its first paragraph up and keeps the caret", async () => {
+  fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+  ed().select({ anchor: { block: introId(), offset: 5 } });
+  input(el, "deleteContentForward");
+  await Promise.resolve();
+  expect(`${shape(ed())} @${ed().selectionOffsets()?.from}`).toBe('paragraph "Intro"\ncallout[tone=warn] "Inside" @6');
+});
+test("Backspace at the start of a blockquote with its own text joins that text up and keeps the quote around its paragraph", async () => {
+  editor = createCalloutEditor({ peer: "me", doc: doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Intro"),
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "Quote"), marker(pid("i", 0), "paragraph", {}, pid("q", 0)), text(pid("i", 1), "Inside")) }).mount(el);
+  ed().select({ anchor: { block: pid("q", 0), offset: 0 } });
+  await press(el, "Backspace");
+  expect(shape(ed())).toBe('paragraph "IntroQuote"\nblockquote\n  paragraph "Inside"');
+});
+test("Backspace on a callout's empty own line, when it holds only a list, lets the callout go and the list moves out", async () => {
+  fromPage('<p>Intro</p><aside class="callout"><ul><li>One</li><li>Two</li></ul></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  await press(el, "Backspace");
+  expect(`${shape(ed())} @${ed().selectionOffsets()?.from}`).toBe('paragraph "Intro"\nlist\n  list-item "One"\n  list-item "Two" @6');
+});
+test("typing, Enter or a two-line paste over exactly an empty-line callout's marker keeps the callout around its paragraph", async () => {
+  const out: string[] = [];
+  for (const act of [() => ed().type("X"), () => press(el, "Enter"), () => firePaste(el, "Y\nZ", "")]) {
+    editor?.destroy();
+    fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+    ed().select({ anchor: { block: introId(), offset: 5 }, focus: { block: calloutId(), offset: 0 } });
+    await act();
+    out.push(shape(ed()));
+  }
+  expect(out).toEqual([
+    'paragraph "IntroX"\ncallout[tone=warn]\n  paragraph "Inside"',
+    'paragraph "Intro"\nparagraph\ncallout[tone=warn]\n  paragraph "Inside"',
+    'paragraph "IntroY"\nparagraph "Z"\ncallout[tone=warn]\n  paragraph "Inside"',
+  ]);
 });

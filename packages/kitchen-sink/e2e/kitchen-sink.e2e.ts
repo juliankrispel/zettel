@@ -149,24 +149,27 @@ test("Delete at the end of the code block, then typing, leaves the details after
 // After Shift+Down onto the callout's line, Chromium's and WebKit's target range ends inside the
 // callout's tone button, which read as the end of the callout's text: typing deleted "Careful"
 // (2026-12-22, hunt 3). A point in a view's own nodes reads as the gap they sit in. Firefox's own
-// Shift+Down selects through "Careful", so there the line goes because it was selected.
+// Shift+Down selects through "Careful", so there the line goes because it was selected. The callout
+// itself stayed gone, its paragraph loose, until a block made again stayed around what it holds
+// (Julian 2026-12-23, 'Keep the callout').
 const openedToCallout = async (page: import("@playwright/test").Page) => {
   await page.goto("/");
   await page.locator("#a .editor [data-z-details-toggle]").click();
   await page.locator("#a .editor").getByText("Hidden until opened.", { exact: true }).click();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
 };
-test("Shift+Down from the end of a details' body onto the callout, then typing, keeps the callout's text", async ({ page, browserName }) => {
+test("Shift+Down from the end of a details' body onto the callout, then typing, keeps the callout around its paragraph and its text", async ({ page, browserName }) => {
   test.skip(browserName === "firefox", "Firefox's Shift+Down selects the callout's text itself");
   await openedToCallout(page);
   await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.type("X");
   const b = page.locator("#b .editor");
   await expect(b.getByText("Hidden until opened.XCareful", { exact: true })).toHaveCount(1);
+  await expect(b.locator("aside p")).toHaveText("A callout with a paragraph inside it.");
   await expect(b.getByText("A callout with a paragraph inside it.", { exact: true })).toHaveCount(1);
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
-test("typing over a range that ends in the callout's tone button keeps the callout's text", async ({ page }) => {
+test("typing over a range that ends in the callout's tone button keeps the callout around its paragraph and its text", async ({ page }) => {
   await openedToCallout(page);
   await page.evaluate(() => {
     const t = [...document.querySelectorAll("#a .editor details p")].at(-1)!.firstChild as Text;
@@ -175,6 +178,7 @@ test("typing over a range that ends in the callout's tone button keeps the callo
   await page.keyboard.type("X");
   const b = page.locator("#b .editor");
   await expect(b.getByText("Hidden until opened.XCareful", { exact: true })).toHaveCount(1);
+  await expect(b.locator("aside p")).toHaveText("A callout with a paragraph inside it.");
   await expect(page.locator("#sync")).toHaveText("in sync");
 });
 
@@ -435,6 +439,28 @@ test("a callout with no text of its own and a paragraph inside keeps its own lin
   await expect.poll(ownText).toBe("X");
 });
 
+
+// Backspace on the callout's emptied own line pulls its paragraph up into that line, the caret at its
+// start (Julian 2026-12-23, 'Pull the first paragraph up'); made again around its paragraph, the
+// callout would otherwise only come back as it was. The details above is opened first: closed,
+// Chromium and WebKit aim this Backspace at its summary's end and delete its hidden body, on main too
+// (hunt 3, measured 2026-12-24; a slice of its own).
+test("Backspace on a callout's emptied own line pulls its paragraph up into it", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  const aside = a.locator("aside.callout");
+  const ownText = (side: string) => page.locator(`#${side} .editor aside.callout`).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; for (const n of c.querySelectorAll("button, p")) n.remove(); return c.textContent; });
+  await aside.click({ position: { x: 12, y: 12 } });
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  for (let i = 0; i < "Careful".length; i++) await page.keyboard.press("Backspace");
+  await expect.poll(() => ownText("a")).toBe("");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("X");
+  await expect.poll(() => ownText("b")).toBe("XA callout with a paragraph inside it.");
+  await expect(page.locator("#b .editor aside.callout p")).toHaveCount(0);
+  await expect(page.locator("#b .editor").getByText("Hidden until opened.", { exact: true })).toHaveCount(1);
+});
 test("checking a todo with the caret in a table cell leaves the caret there: typing lands in the cell, also after undoing both", async ({ page }) => {
   await page.goto("/");
   const a = page.locator("#a .editor");

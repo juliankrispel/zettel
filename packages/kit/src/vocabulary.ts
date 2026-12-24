@@ -11,12 +11,13 @@ export const blocks = {
   "heading-2": defineBlock("heading-2"),
   "heading-3": defineBlock("heading-3"),
   code: defineBlock("code", { multiline: true, attrs: { lang: "string" } }),
-  list: defineBlock("list", { text: false, contains: ["list-item"] }),
-  "ordered-list": defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" } }),
+  list: defineBlock("list", { text: false, contains: ["list-item"], dissolves: true }),
+  "ordered-list": defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" }, dissolves: true }),
   "list-item": defineBlock("list-item", {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "code"],
     attrs: { checked: "boolean" },
     defaultContainer: "list",
+    dissolves: true,
   }),
   blockquote: defineBlock("blockquote", { contains: ["paragraph", ...HEADINGS, "list", "ordered-list"] }),
   details: defineBlock("details", {

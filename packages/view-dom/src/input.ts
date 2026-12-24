@@ -1,4 +1,4 @@
-import { spliceAt, text, marker, tx, positionCount, positionIdAt, offsetOf, attributesAt, liveLength, ROOT, type Doc, type Allocator, type Transaction, type PositionId, type Run, type MarkerRun, type Schema } from "@zettel/model";
+import { spliceAt, text, marker, tx, positionCount, positionIdAt, offsetOf, attributesAt, liveLength, ROOT, blockTypeAt, parentAt, indent, setIslandAttr, type Doc, type Allocator, type Transaction, type PositionId, type Run, type MarkerRun, type Schema, type Op } from "@zettel/model";
 
 // AN ISLAND OWNS ITS LINE: no edit planned here puts text, or another block's content, next to an
 // island. A line that already holds both is left as it is.
@@ -32,6 +32,111 @@ export const keptMarker = (doc: Doc, lo: number, hi: number): { at: number; isla
   if (after === "island" && content(before)) return { at: markers.last, island: "after" };
   if (before === "island" && content(after)) return { at: markers.first, island: "before" };
   return null;
+};
+
+const key = (id: PositionId): string => `${id.peer}:${id.counter}`;
+
+// A block's parent and type as the projection reads them: the marks over its marker first.
+const parentOf = (doc: Doc, off: number, run: MarkerRun): PositionId | undefined => {
+  const p = parentAt(doc, off);
+  return p === "root" ? undefined : p ?? run.parent;
+};
+
+const markerAt = (doc: Doc, o: number): MarkerRun | undefined => {
+  const r = o < 0 || o >= positionCount(doc) ? undefined : doc.store.runsFrom(positionIdAt(doc, o))[Symbol.iterator]().next().value;
+  return r?.kind === "marker" ? r : undefined;
+};
+
+// Whether `[lo, hi)` is exactly the marker of a block whose own line is empty, the block it holds
+// first right after it.
+const emptyLineOver = (doc: Doc, lo: number, hi: number): boolean => {
+  const host = hi === lo + 1 ? markerAt(doc, lo) : undefined, first = host === undefined ? undefined : markerAt(doc, hi);
+  const parent = first === undefined ? undefined : parentOf(doc, hi, first);
+  return host !== undefined && parent !== undefined && key(parent) === key(host.id);
+};
+
+interface Remade { readonly type: string; readonly attrs: readonly [string, unknown][]; readonly parent: PositionId | number | undefined; readonly children: readonly PositionId[] }
+
+/** A BLOCK STAYS AROUND WHAT IT HOLDS: the blocks a delete of `[lo, hi)` takes the marker of while
+ *  blocks they hold stay, each to be made again with its type, attributes and parent, those blocks
+ *  moved into it. They go just before the first block that stays (`at`); `parent` is an index
+ *  into `blocks` for a parent that is made again too. A block whose definition `dissolves` lets
+ *  what it holds go, as a list does. `kept` is a marker the delete keeps. Null when there are none. */
+export const remadeAround = (doc: Doc, schema: Schema, lo: number, hi: number, kept: number | undefined): { at: number; blocks: readonly Remade[] } | null => {
+  if (hi <= lo || markersIn(doc, lo, hi) === null) return null;
+  const taken: { run: MarkerRun; off: number; parent: PositionId | undefined; children: PositionId[]; at?: number }[] = [];
+  const index = new Map<string, number>();
+  // A block's descendants follow it, so those that stay are the markers right after the delete
+  // whose parents are among those taken or their descendants.
+  const inside = new Set<string>();
+  let at: number | undefined;
+  for (const r of doc.store.runsFrom(positionIdAt(doc, lo))) {
+    if (r.deleted === true) continue;
+    at ??= offsetOf(doc, r.kind === "text" ? r.startId : r.id)!;
+    if (r.kind === "marker" && at !== kept) {
+      const parent = parentOf(doc, at, r);
+      if (at < hi) {
+        index.set(key(r.id), taken.length);
+        taken.push({ run: r, off: at, parent, children: [] });
+        inside.add(key(r.id));
+      } else {
+        if (parent === undefined || !inside.has(key(parent))) break;
+        inside.add(key(r.id));
+        const i = index.get(key(parent));
+        if (i !== undefined) { taken[i]!.children.push(r.id); taken[i]!.at ??= at; }
+      }
+    }
+    at += liveLength(r);
+  }
+  // Made again: a block that holds one that stays, or one made again, unless it dissolves.
+  const made = taken.map(() => false);
+  for (let i = taken.length - 1; i >= 0; i--) {
+    const t = taken[i]!;
+    const type = blockTypeAt(doc, t.off) ?? t.run.markerType;
+    if (schema.block(type)?.dissolves === true || (t.children.length === 0 && !taken.some((c, j) => j > i && made[j] && c.parent !== undefined && key(c.parent) === key(t.run.id)))) continue;
+    made[i] = true;
+  }
+  // Where it goes: before the first block that stays in any block made again, its own or a
+  // descendant's.
+  let first: number | undefined;
+  for (const [i, t] of taken.entries()) if (made[i] && t.at !== undefined) first = Math.min(first ?? t.at, t.at);
+  if (first === undefined) return null;
+  // A parent made again is named by its place in `blocks`; one taken and not made again stays named,
+  // as it does for the blocks it let go.
+  const order = taken.flatMap((_, i) => made[i] ? [i] : []);
+  const parentFor = (p: PositionId | undefined): PositionId | number | undefined => {
+    const i = p === undefined ? undefined : index.get(key(p));
+    return i !== undefined && made[i] ? order.indexOf(i) : p;
+  };
+  const blocks = order.map((i) => {
+    const t = taken[i]!, type = blockTypeAt(doc, t.off) ?? t.run.markerType, attrs = attributesAt(doc, t.off);
+    return { type, attrs: schema.attrNamesOf(type).filter((n) => Object.hasOwn(attrs, n)).map((n): [string, unknown] => [n, attrs[n]]), parent: parentFor(t.parent), children: t.children };
+  });
+  return { at: first, blocks };
+};
+
+/** Where a delete of exactly the marker at `lo` goes instead when that block's own line is empty and
+ *  its first block follows with a line of its own to give: that block's marker, so its text comes up
+ *  into the line (Julian 2026-12-23, 'Pull the first paragraph up'). Null otherwise, and for a block
+ *  that `dissolves`: then the block goes and what it holds moves out. A first block whose own line is
+ *  empty too, a list among them, has no line to give. */
+export const pulledUp = (doc: Doc, schema: Schema, lo: number, hi: number): number | null => {
+  const host = markerAt(doc, lo);
+  if (host === undefined || !emptyLineOver(doc, lo, hi) || schema.block(blockTypeAt(doc, lo) ?? host.markerType)?.dissolves === true) return null;
+  return emptyLineOver(doc, hi, hi + 1) ? null : hi;
+};
+
+// The ops that make `around`'s blocks again; ids are taken here, after the edit's own content's.
+const remake = (doc: Doc, alloc: Allocator, around: { at: number; blocks: readonly Remade[] }): Op[] => {
+  const ids = around.blocks.map(() => alloc.alloc(1)[0]!);
+  const parent = (p: PositionId | number | undefined): PositionId | undefined => typeof p === "number" ? ids[p] : p;
+  return [
+    spliceAt(doc, around.at, 0, around.blocks.map((b, i) => marker(ids[i]!, b.type, {}, parent(b.parent)))),
+    ...around.blocks.flatMap((b, i) => [
+      ...b.attrs.map(([name, value]) => setIslandAttr(ids[i]!, name, value, alloc.alloc(1)[0]!)),
+      ...b.children.map((child) => indent(doc, child, ids[i]!, alloc.alloc(1)[0]!)),
+    ]),
+  ];
 };
 
 const markerOf = (doc: Doc, id: PositionId): MarkerRun | undefined => {
@@ -128,10 +233,15 @@ export const planEdit = (
   const del = hi - lo;
   // livenessId required iff deleting.
   const lid = del > 0 ? alloc.alloc(1)[0]! : undefined;
-  // The edit's own splice, when it does anything, then `rest`; null when neither does anything.
+  // A delete of just the marker of a block whose own line is empty lets what it holds go: made
+  // again, the block would only come back as it was (Julian 2026-12-24, 'Let the callout go'), unless
+  // `pulledUp` moved the delete. Typed over, the block stays around what it holds.
+  const around = intent.kind === "delete" && emptyLineOver(doc, asked.lo, asked.hi) ? null : remadeAround(doc, schema, asked.lo, asked.hi, keep?.at);
+  // The edit's own splice, when it does anything, then `rest`, then the blocks made again around
+  // what they hold (after the caret, so it does not move); null when nothing does anything.
   const planned = (content: Run[], caretAfter: number): { txn: Transaction; caretAfter: number } | null =>
     content.length === 0 && del === 0 && rest.length === 0 ? null : {
-      txn: tx(meta, ...(content.length === 0 && del === 0 ? [] : [spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)]), ...rest),
+      txn: tx(meta, ...(content.length === 0 && del === 0 ? [] : [spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)]), ...rest, ...(around === null ? [] : remake(doc, alloc, around))),
       caretAfter,
     };
 

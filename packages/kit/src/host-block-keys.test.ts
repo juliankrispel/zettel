@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createEditor, defineBlock, project, type Editor } from "@zettel/editor";
 import { doc, marker, outline, pid, press, text } from "@zettel/editor/testing";
+import { setIslandAttr } from "@zettel/model";
 import { blocks, kit } from "./index.js";
 
 const callout = defineBlock("callout", { contains: [blocks.paragraph.name, blocks.list.name, blocks["ordered-list"].name] });
@@ -59,7 +60,7 @@ test("Backspace at the start of a host's block joins its text onto the block bef
 // A callout that holds a paragraph stays around it when its own line joins the block before, by
 // Backspace or by typing over a range that ends at its start (hunt 3; Julian 2026-12-23, 'Keep the
 // callout'). Both removed the callout and left its paragraph loose at the top level.
-test.fails("a callout's own line joins the block before, and the callout stays around its paragraph", async () => {
+test("a callout's own line joins the block before, and the callout stays around its paragraph", async () => {
   const out: string[] = [];
   for (const how of ["Backspace", "range"] as const) {
     editor = createEditor({ ...kit, definitions: [callout, note], doc: doc(
@@ -79,4 +80,65 @@ test.fails("a callout's own line joins the block before, and the callout stays a
     editor = undefined;
   }
   expect(out).toEqual(['paragraph "IntroCareful"\ncallout\n  paragraph "Inside"', 'paragraph "IntroXCareful"\ncallout\n  paragraph "Inside"']);
+});
+
+// What the block made again copies and where it goes, how far the rule reaches, and that one undo
+// gives the block back.
+test("a block made again around what it holds keeps its type, attributes and parent; lists let go; one undo restores it", async () => {
+  const toned = defineBlock("callout", { attrs: { tone: "string" }, contains: [blocks.paragraph.name, blocks.list.name] });
+  const P = pid("p", 0), C = pid("c", 0);
+  const mount = (...runs: Parameters<typeof doc>): Editor => {
+    editor?.destroy();
+    el.replaceChildren();
+    editor = createEditor({ ...kit, definitions: [toned], doc: doc(...runs) }).mount(el);
+    return editor;
+  };
+  const intro = [marker(P, "paragraph"), text(pid("p", 1), "Intro")] as const;
+  const over = (e: Editor, focus: { block: ReturnType<typeof pid>; offset: number }): string => {
+    e.select({ anchor: { block: P, offset: 5 }, focus });
+    e.type("X");
+    return outline(e);
+  };
+  const out: Record<string, string> = {};
+  // Its attribute, two paragraphs, and a range that ends inside its text.
+  let e = mount(...intro, marker(C, "callout"), text(pid("c", 1), "Careful"),
+    marker(pid("i", 0), "paragraph", {}, C), text(pid("i", 1), "One"), marker(pid("j", 0), "paragraph", {}, C), text(pid("j", 1), "Two"));
+  e.dispatch(setIslandAttr(C, "tone", "warn", pid("t", 0)));
+  out.attrs = over(e, { block: C, offset: 4 });
+  // A details inside a details is made again inside it.
+  const Q = pid("q", 0);
+  e = mount(...intro, marker(Q, "details"), text(pid("q", 1), "Quote"),
+    marker(C, "details", {}, Q), text(pid("c", 1), "Careful"), marker(pid("i", 0), "paragraph", {}, C), text(pid("i", 1), "Inside"));
+  e.select({ anchor: { block: Q, offset: 5 }, focus: { block: C, offset: 0 } });
+  e.type("X");
+  out.nested = outline(e);
+  // A range over both markers: the outer details holds only the inner one, made again, so it is too.
+  e = mount(...intro, marker(Q, "details"), text(pid("q", 1), "Quote"),
+    marker(C, "details", {}, Q), text(pid("c", 1), "Careful"), marker(pid("i", 0), "paragraph", {}, C), text(pid("i", 1), "Inside"));
+  out.both = over(e, { block: C, offset: 0 });
+  // A details with a body.
+  const D = pid("d", 0);
+  e = mount(...intro, marker(D, "details"), text(pid("d", 1), "Why"), marker(pid("h", 0), "paragraph", {}, D), text(pid("h", 1), "Hidden"));
+  out.details = over(e, { block: D, offset: 0 });
+  // A list item with a sub-list: the lists let it go, as before.
+  const L = pid("l", 0), I = pid("li", 0), S = pid("s", 0);
+  e = mount(...intro, marker(L, "list"), marker(I, "list-item", {}, L), text(pid("li", 1), "One"),
+    marker(S, "list", {}, I), marker(pid("t", 0), "list-item", {}, S), text(pid("t", 1), "Two"));
+  out.list = over(e, { block: I, offset: 0 });
+  // One undo gives the callout back as it was.
+  e = mount(...intro, marker(C, "callout"), text(pid("c", 1), "Careful"), marker(pid("i", 0), "paragraph", {}, C), text(pid("i", 1), "Inside"));
+  const before = outline(e);
+  e.select({ anchor: { block: C, offset: 0 } });
+  await press(el, "Backspace");
+  const joined = outline(e);
+  e.undo();
+  out.undo = `${joined === before ? "unchanged" : "joined"} -> ${outline(e) === before ? "restored" : outline(e)}`;
+  expect(out).toEqual({
+    attrs: 'paragraph "IntroXful"\ncallout[tone=warn]\n  paragraph "One"\n  paragraph "Two"',
+    nested: 'paragraph "Intro"\ndetails "QuoteXCareful"\n  details\n    paragraph "Inside"',
+    both: 'paragraph "IntroXCareful"\ndetails\n  details\n    paragraph "Inside"',
+    details: 'paragraph "IntroXWhy"\ndetails\n  paragraph "Hidden"',
+    list: 'paragraph "IntroXOne"\nlist\n  list-item "Two"',
+    undo: "joined -> restored",
+  });
 });
