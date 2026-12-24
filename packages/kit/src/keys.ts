@@ -485,9 +485,13 @@ export const bindings = {
   Delete: [pullFirstItem, pullIntoListItem, keepDetailsForward],
   "Shift-Delete": [pullFirstItem, pullIntoListItem, keepDetailsForward],
   // The word and line deletes would dissolve a details just as well (hunt 3, 2026-12-22), and at an
-  // empty line take just its block's marker, as Backspace does.
-  "Alt-Backspace": [keepDetailsBack, pullUpFirstBlock],
-  "Mod-Backspace": [keepDetailsBack, pullUpFirstBlock],
+  // empty line take just its block's marker, as Backspace does. Just after a details they join, as
+  // Backspace does (Julian 2026-12-24, 'Join, as Backspace does'): left to the browser, Firefox's
+  // word delete took the details' last word and the others did nothing.
+  "Alt-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
+  "Alt-Shift-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
+  "Mod-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
+  "Mod-Shift-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
   "Alt-Delete": [keepDetailsForward, pullUpFirstBlockForward],
   "Mod-Delete": [keepDetailsForward, pullUpFirstBlockForward],
   // The character delete, after the keys above: Backspace and Delete with no command claiming them,

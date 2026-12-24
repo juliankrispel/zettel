@@ -482,6 +482,25 @@ test("Backspace at the start of the callout's text, under a closed details, join
   await expect(page.locator("#b .editor aside.callout p")).toHaveText("A callout with a paragraph inside it.");
   await expect(a.locator("details")).toHaveJSProperty("open", true);
 });
+
+// Alt+, Meta+ and Control+Backspace there join too, as Backspace does (Julian 2026-12-24, 'Join, as
+// Backspace does'). Measured on main: Alt+Backspace deleted the details' last word in Firefox and did
+// nothing in Chromium and WebKit; Meta+Backspace did nothing anywhere; Control+Backspace did nothing
+// in Firefox.
+for (const mod of ["Alt", "Meta", "Control"] as const) {
+  test(`${mod}+Backspace at the start of the callout's text, under a closed details, joins it onto the details' last line`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("aside.callout").click({ position: { x: 12, y: 12 } });
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+    await page.keyboard.press(`${mod}+Backspace`);
+    await page.keyboard.type("X");
+    await expect(page.locator("#b .editor details p").last()).toHaveText("Hidden until opened.XCareful");
+    await expect.poll(() => ownText(page, "b")).toBe("");
+    await expect(page.locator("#b .editor aside.callout p")).toHaveText("A callout with a paragraph inside it.");
+    await expect(a.locator("details")).toHaveJSProperty("open", true);
+  });
+}
 test("checking a todo with the caret in a table cell leaves the caret there: typing lands in the cell, also after undoing both", async ({ page }) => {
   await page.goto("/");
   const a = page.locator("#a .editor");

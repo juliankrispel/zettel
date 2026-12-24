@@ -423,6 +423,25 @@ test("Backspace at the summary of a childless details right after another detail
   expect(h().getDoc()).toEqual(d);
 });
 
+// The word and line deletes keep a details right after another details too, with or without a
+// body: the details guard is asked before the join, which would take the second details' line.
+test("Alt+ and Mod+Backspace at the summary of a details right after another details change nothing", () => {
+  const D = pid("d", 0), E = pid("e", 0);
+  for (const body of [false, true]) {
+    const d = doc(
+      marker(D, "details"), text(pid("d", 10), "One"), marker(pid("h", 0), "paragraph", {}, D), text(pid("h", 1), "Body"),
+      marker(E, "details"), text(pid("e", 10), "Two"), ...(body ? [marker(pid("b", 0), "paragraph", {}, E), text(pid("b", 1), "More")] : []),
+    );
+    for (const mods of [{ altKey: true }, { metaKey: true }, { altKey: true, shiftKey: true }, { metaKey: true, shiftKey: true }]) {
+      start(d);
+      caretAt(10);
+      const e = new KeyboardEvent("keydown", { key: "Backspace", ...mods, cancelable: true, bubbles: true });
+      root.dispatchEvent(e);
+      expect([e.defaultPrevented, h().getDoc()]).toEqual([true, d]);
+    }
+  }
+});
+
 // Julian 2026-12-22 ('Fix bug B', 'List items and paragraphs'): Delete at the end of a line just
 // before a list pulls that list's first item onto the line. Found in hunt 3: Delete at the end of
 // 'Another bullet', before the numbered list, changed nothing.
