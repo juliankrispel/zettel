@@ -2,8 +2,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, materialize, apply, createAllocator, island } from "@zettel/model";
 import { planEdit, project } from "@zettel/test-islands/bound";
-import { intentOf, isComposition, pulledUp } from "./input.js";
-import { testSchema } from "@zettel/test-islands";
+import { intentOf, isComposition } from "./input.js";
 import { render } from "./render.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { rootBlocks } from "@zettel/projection";
@@ -294,24 +293,4 @@ test("typing over a range ending at a blockquote that begins with an island keep
   const shape = (ns: readonly { kind: string; blockType?: string; children?: readonly unknown[] }[]): string[] =>
     ns.flatMap((n) => n.kind === "block" ? [`${n.blockType}(${shape((n.children ?? []) as never).join(",")})`] : []);
   expect(shape(project(apply(d, plan!.txn)).children as never)).toEqual(["paragraph()", "blockquote(paragraph())"]);
-});
-
-// Where Backspace or Delete of one marker goes instead: the first block of a block whose own line is
-// empty, when that block has a line of its own to give; nowhere for a sibling, a list, a first block
-// with no text or whose own line is empty too, or an island (Julian 2026-12-23, 'Pull the first
-// paragraph up').
-test("pulledUp names the first block of a block with an empty own line, and nothing else", () => {
-  const D = pid("d", 0), L = pid("l", 0), I = pid("li", 0);
-  const at = (d: ReturnType<typeof doc>) => pulledUp(d, testSchema, 3, 4);
-  const intro = [marker(pid("p", 0), "paragraph"), text(pid("p", 1), "AB")] as const;
-  expect({
-    details: at(doc(...intro, marker(D, "details"), marker(pid("i", 0), "paragraph", {}, D), text(pid("i", 1), "In"))),
-    sibling: at(doc(...intro, marker(pid("e", 0), "paragraph"), marker(pid("n", 0), "paragraph"), text(pid("n", 1), "Next"))),
-    list: at(doc(...intro, marker(L, "list"), marker(I, "list-item", {}, L), text(pid("li", 1), "One"))),
-    item: at(doc(...intro, marker(I, "list-item"), marker(pid("i", 0), "paragraph", {}, I), text(pid("i", 1), "In"))),
-    textless: at(doc(...intro, marker(D, "details"), marker(L, "list", {}, D), marker(pid("t", 0), "list-item", {}, L), text(pid("t", 1), "One"))),
-    nestedEmpty: at(doc(...intro, marker(D, "details"), marker(pid("n", 0), "details", {}, D), marker(pid("i", 0), "paragraph", {}, pid("n", 0)), text(pid("i", 1), "In"))),
-    island: at(doc(...intro, marker(D, "details"), island(pid("f", 0), "figure", { src: "a.png", alt: "x" }, {}), marker(pid("i", 0), "paragraph", {}, D), text(pid("i", 1), "In"))),
-    nestedText: at(doc(...intro, marker(D, "details"), marker(pid("n", 0), "details", {}, D), text(pid("n", 1), "Sum"), marker(pid("i", 0), "paragraph", {}, pid("n", 0)), text(pid("i", 1), "In"))),
-  }).toEqual({ details: 4, sibling: null, list: null, item: null, textless: null, nestedEmpty: null, island: null, nestedText: 4 });
 });

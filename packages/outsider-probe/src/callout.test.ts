@@ -382,3 +382,54 @@ test("typing, Enter or a two-line paste over exactly an empty-line callout's mar
     'paragraph "IntroY"\nparagraph "Z"\ncallout[tone=warn]\n  paragraph "Inside"',
   ]);
 });
+test("a delete no key asked about, on a callout's empty own line, does what Backspace does", async () => {
+  fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  input(el, "deleteContentBackward");
+  await Promise.resolve();
+  expect(`${shape(ed())} @${ed().selectionOffsets()?.from}`).toBe('paragraph "Intro"\ncallout[tone=warn] "Inside" @7');
+});
+test("Backspace on the empty line of a callout that is the document's first block and holds only a list lets it go, the caret in the list", async () => {
+  fromPage('<aside class="callout"><ul><li>One</li></ul></aside><p>After</p>');
+  const first = project(ed().doc, undefined, { schema: ed().schema }).children[0];
+  if (first?.kind !== "block") throw new Error("no first block");
+  ed().select({ anchor: { block: first.id, offset: 0 } });
+  await press(el, "Backspace");
+  expect(`${shape(ed())} @${ed().selectionOffsets()?.from}`).toBe('list\n  list-item "One"\nparagraph "After" @2');
+});
+test("a delete whose target range runs over the callout's marker is still asked at the caret, on the callout's empty own line", async () => {
+  fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
+  const intro = el.querySelector("p")!.firstChild!, aside = el.querySelector("aside")!;
+  Object.defineProperty(e, "getTargetRanges", { value: () => [new StaticRange({ startContainer: intro, startOffset: 5, endContainer: aside, endOffset: 0 })] });
+  el.dispatchEvent(e);
+  await Promise.resolve();
+  expect(`${shape(ed())} @${ed().selectionOffsets()?.from}`).toBe('paragraph "Intro"\ncallout[tone=warn] "Inside" @7');
+});
+// As a browser sends them: the keydown, then, unclaimed, a word or line delete, not a character
+// delete, so these reach the rule only through their own key's binding.
+test("Alt or Mod with Backspace on a callout's empty own line, or with Delete at the end of the line above, pulls its first paragraph up too", async () => {
+  const gestures = [["Backspace", "alt", "deleteWordBackward"], ["Backspace", "mod", "deleteSoftLineBackward"], ["Delete", "alt", "deleteWordForward"], ["Delete", "mod", "deleteSoftLineForward"]] as const;
+  const out: string[] = [];
+  for (const [name, mod, inputType] of gestures) {
+    editor?.destroy();
+    el.replaceChildren();
+    fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+    ed().select({ anchor: name === "Backspace" ? { block: calloutId(), offset: 0 } : { block: introId(), offset: 5 } });
+    const key = new KeyboardEvent("keydown", { key: name, altKey: mod === "alt", metaKey: mod === "mod", cancelable: true, bubbles: true });
+    el.dispatchEvent(key);
+    if (!key.defaultPrevented) input(el, inputType);
+    await Promise.resolve();
+    out.push(`${mod}-${name}: ${shape(ed()).replace("\n", " | ")}`);
+  }
+  expect(out).toEqual(['alt-Backspace', 'mod-Backspace', 'alt-Delete', 'mod-Delete'].map((g) => `${g}: paragraph "Intro" | callout[tone=warn] "Inside"`));
+});
+test("a delete while composing, on a callout's empty own line, is left to the composition", async () => {
+  fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", isComposing: true, cancelable: true, bubbles: true });
+  el.dispatchEvent(e);
+  await Promise.resolve();
+  expect(shape(ed())).toBe('paragraph "Intro"\ncallout[tone=warn]\n  paragraph "Inside"');
+});

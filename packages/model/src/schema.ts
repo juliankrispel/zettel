@@ -38,9 +38,11 @@ export interface BlockDef<A extends AttrTypes = AttrTypes> {
   /** The block it belongs inside: one standing at the top level, where it may not, is read inside
    *  a container of this type. */
   readonly defaultContainer?: string;
-  /** Set when a delete that takes its marker lets the blocks it holds go, as a list does. Unset, the
-   *  block is made again around those that stay. */
-  readonly dissolves?: true;
+  /** Set when a delete that takes its marker makes the block again around the blocks it holds that
+   *  stay. Unset, they are let go, as a list's items are. A delete of only the marker of such a
+   *  block whose own line is empty makes it again as it was: what Backspace does there is for the
+   *  keys to say. */
+  readonly stays?: true;
 }
 /** A mark, as `defineMark` makes it. `MarkDef` alone holds any mark. */
 export interface MarkDef<V extends "string" | "number" | "boolean" | undefined = "string" | "number" | "boolean" | undefined> {
@@ -98,7 +100,7 @@ const copyTypes = <A extends AttrTypes>(r: A | undefined): A =>
 /** A block type named `name`, declaring what `spec` says; frozen, and copied from `spec`. */
 export const defineBlock = <const A extends AttrTypes = {}>(name: string, spec: {
   readonly group?: string; readonly text?: boolean; readonly multiline?: boolean; readonly contains?: readonly string[];
-  readonly attrs?: A; readonly defaultContainer?: string; readonly dissolves?: boolean;
+  readonly attrs?: A; readonly defaultContainer?: string; readonly stays?: boolean;
 } = {}): BlockDef<A> => deepFreeze({
   kind: "block",
   name,
@@ -108,7 +110,7 @@ export const defineBlock = <const A extends AttrTypes = {}>(name: string, spec: 
   contains: [...(spec.contains ?? [])],
   attrs: copyTypes(spec.attrs),
   ...(spec.defaultContainer !== undefined ? { defaultContainer: spec.defaultContainer } : {}),
-  ...(spec.dissolves === true ? { dissolves: true as const } : {}),
+  ...(spec.stays === true ? { stays: true as const } : {}),
 });
 /** A mark named `name`, declaring what `spec` says; frozen, and copied from `spec`. */
 export const defineMark = <const V extends MarkDef["value"] = undefined>(name: string, spec: { readonly expands: boolean; readonly value?: V }): MarkDef<V> => deepFreeze({
@@ -308,7 +310,7 @@ export const createSchema = (spec: {
       ...(b.group !== undefined ? { group: b.group } : {}),
       text: b.text, ...(b.multiline === true ? { multiline: true as const } : {}), contains: b.contains, attrs: b.attrs,
       ...(b.defaultContainer !== undefined ? { defaultContainer: b.defaultContainer } : {}),
-      ...(b.dissolves === true ? { dissolves: true as const } : {}),
+      ...(b.stays === true ? { stays: true as const } : {}),
     };
   }
   const dataMarks = record<{ expands: boolean; value?: string }>();

@@ -73,6 +73,32 @@ export const keepDetailsForward: Command = (state) => {
   return gone === null ? {} : { ...gone, selection: { anchor: { block: next.id, offset: 0 } } };
 };
 
+/** Backspace at the start of a block whose definition `stays`, its own line empty and blocks inside
+ *  it: the first of them, when it has a line of its own, joins up into that line (Julian 2026-12-23,
+ *  'Pull the first paragraph up'). Otherwise the block goes and what it holds moves out to its
+ *  parent, the caret where the block was (Julian 2026-12-24, 'Let the callout go'). Made again
+ *  around what it holds, as the editor makes such a block, it would come back as it was. Bound to
+ *  the character delete, so a key and a phone keyboard's delete alike ask it. */
+export const pullUpFirstBlock: Command = (state) => {
+  const s = state.selection;
+  return s.kind === "cursor" && atBlockStart(s) ? emptyLine(state, s.block) : null;
+};
+/** Delete at the end of the block just before such a block does the same, the caret where it was. */
+export const pullUpFirstBlockForward: Command = (state) => {
+  const s = state.selection;
+  const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;
+  return next === undefined ? null : kept(state, emptyLine(state, next));
+};
+// What Backspace on `host`'s empty own line does, as above; null for any other block, and where the
+// join is refused (an island at the seam is left to the editor).
+const emptyLine = (state: EditorState, host: BlockHandle): Edit | null => {
+  const first = host.children[0];
+  if (state.schema.block(host.type)?.stays !== true || !host.isEmpty || first === undefined) return null;
+  // A line of its own: not, itself, an empty line over blocks, as a list always is.
+  if (!(first.isEmpty && first.children.length > 0)) return join(state, first);
+  return combine(...host.children.map((child) => moveBlock(state, child, host.parent)), removeBlock(state, host));
+};
+
 /** Delete at the end of a line just before a list, one that is not inside this line's block, pulls
  *  the list's first item onto the line: the item leaves its list, as Backspace at its start does,
  *  then joins, in one step (Julian 2026-12-22, 'Fix bug B'). Null where either step is refused, and
@@ -444,11 +470,16 @@ export const bindings = {
   "Shift-Backspace": [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
   Delete: [pullFirstItem, pullIntoListItem, keepDetailsForward],
   "Shift-Delete": [pullFirstItem, pullIntoListItem, keepDetailsForward],
-  // The word and line deletes would dissolve a details just as well (hunt 3, 2026-12-22).
-  "Alt-Backspace": [keepDetailsBack],
-  "Mod-Backspace": [keepDetailsBack],
-  "Alt-Delete": [keepDetailsForward],
-  "Mod-Delete": [keepDetailsForward],
+  // The word and line deletes would dissolve a details just as well (hunt 3, 2026-12-22), and at an
+  // empty line take just its block's marker, as Backspace does.
+  "Alt-Backspace": [keepDetailsBack, pullUpFirstBlock],
+  "Mod-Backspace": [keepDetailsBack, pullUpFirstBlock],
+  "Alt-Delete": [keepDetailsForward, pullUpFirstBlockForward],
+  "Mod-Delete": [keepDetailsForward, pullUpFirstBlockForward],
+  // The character delete, after the keys above: Backspace and Delete with no command claiming them,
+  // and a phone keyboard's delete.
+  "input:deleteContentBackward": [pullUpFirstBlock],
+  "input:deleteContentForward": [pullUpFirstBlockForward],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftOutOfListItem],

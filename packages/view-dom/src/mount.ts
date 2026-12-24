@@ -4,7 +4,7 @@ import { placesOf, type Place } from "@zettel/projection/internal";
 import { redraw } from "./reconcile.js";
 import { GROUP, NEAR, markNear, type Grouping, type GroupPass } from "./groups.js";
 import { offsetToDomPoint, domPointToOffset, findBlock, inBlock } from "./selection.js";
-import { intentOf, rangeFullyMarked, planEdit, isComposition, keptMarker, kindAt, pulledUp, type Intent } from "./input.js";
+import { intentOf, rangeFullyMarked, planEdit, isComposition, keptMarker, kindAt, type Intent } from "./input.js";
 import { defaultPaste } from "./default-paste.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -466,6 +466,9 @@ export const mount = (
     // claims is not prevented, so the browser moves focus.
     // `text:` and some text runs when that text is about to be typed, outside a composition, with
     // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
+    // `input:` binds a `format…` input type, and `deleteContentBackward` and
+    // `deleteContentForward`: those run on a delete no key claimed, a phone keyboard's included,
+    // at the selection as it stands.
     keys?: readonly Keymap[];
     // What a paste does: each handler in order, as a key's commands are, with the clipboard and
     // the selection the paste replaces; the first to return an edit wins, and that edit is one
@@ -486,7 +489,7 @@ export const mount = (
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
-    if (key.startsWith("input:") ? !key.startsWith("input:format") : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
+    if (key.startsWith("input:") ? !/^input:(format|deleteContent(Backward|Forward)$)/.test(key) : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
   }
   const boundTo = (key: string): readonly Command[] => keys.flatMap((k) => Object.hasOwn(k.bindings, key) ? k.bindings[key] ?? [] : []);
   // Whether typed text asks a keymap at all: without a `text:` binding a keystroke looks up nothing.
@@ -2145,6 +2148,11 @@ export const mount = (
           return;
         }
       }
+      // A bound character delete, for a delete no key asked about (a phone keyboard's, say): asked
+      // at the selection as it stands, as its key would be, not at what the browser would delete.
+      // Not while composing, as a key's bindings are not: the delete is the composition's own.
+      const deleteCommands = (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") && !e.isComposing && !gate.composing() ? boundTo(`input:${e.inputType}`) : [];
+      if (deleteCommands.length > 0 && claim(e, resolveRange(), deleteCommands, `input:${e.inputType}`)) return;
       // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format) can be
       // accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
       // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format branch
@@ -2458,11 +2466,7 @@ export const mount = (
         }
         return;
       }
-      // Backspace or Delete of a block's marker whose own line is empty pulls its first block's text
-      // up into that line; the caret goes to its start, or stays put for Delete.
-      const up = intent.kind === "delete" ? pulledUp(doc, schema, lo, hi) : null;
-      const planned = planEdit(doc, alloc, up === null ? intent : { kind: "delete", lo: up, hi: up + 1 }, group, schema);
-      const plan = planned !== null && up !== null && !e.inputType.endsWith("Backward") ? { ...planned, caretAfter: lo } : planned;
+      const plan = planEdit(doc, alloc, intent, group, schema);
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. Treating this as a "genuine
         // no-op" where the browser default stays uncontrolled is half true in a way that costs

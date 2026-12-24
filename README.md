@@ -36,7 +36,7 @@ This section follows `packages/outsider-probe`, an example host package, file by
 
 ### Declare them
 
-A block is declared with its name, the blocks it may contain, and its attributes with their types, by `defineBlock`. A mark is declared with whether text typed at its edge gets it (`expands`) and the type of its value, if it has one, by `defineMark`. Both return plain frozen data. The kit's own are its `blocks` and `marks`. In `definitions.ts`:
+A block is declared with its name, the blocks it may contain, its attributes with their types, and whether it `stays` around the blocks it holds when a delete takes its own line, by `defineBlock`. A mark is declared with whether text typed at its edge gets it (`expands`) and the type of its value, if it has one, by `defineMark`. Both return plain frozen data. The kit's own are its `blocks` and `marks`. In `definitions.ts`:
 
 <!-- source: packages/outsider-probe/src/definitions.ts -->
 ```ts
@@ -46,6 +46,7 @@ import { blocks } from "@zettel/kit";
 export const calloutDef = defineBlock("callout", {
   contains: [blocks.paragraph.name, blocks.list.name, blocks["ordered-list"].name],
   attrs: { tone: ["info", "warn"] },
+  stays: true,
 });
 
 export const highlightDef = defineMark("highlight", { expands: true, value: "string" });

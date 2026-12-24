@@ -11,17 +11,17 @@ export const blocks = {
   "heading-2": defineBlock("heading-2"),
   "heading-3": defineBlock("heading-3"),
   code: defineBlock("code", { multiline: true, attrs: { lang: "string" } }),
-  list: defineBlock("list", { text: false, contains: ["list-item"], dissolves: true }),
-  "ordered-list": defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" }, dissolves: true }),
+  list: defineBlock("list", { text: false, contains: ["list-item"] }),
+  "ordered-list": defineBlock("ordered-list", { text: false, contains: ["list-item"], attrs: { start: "number" } }),
   "list-item": defineBlock("list-item", {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "code"],
     attrs: { checked: "boolean" },
     defaultContainer: "list",
-    dissolves: true,
   }),
-  blockquote: defineBlock("blockquote", { contains: ["paragraph", ...HEADINGS, "list", "ordered-list"] }),
+  blockquote: defineBlock("blockquote", { contains: ["paragraph", ...HEADINGS, "list", "ordered-list"], stays: true }),
   details: defineBlock("details", {
     contains: ["paragraph", ...HEADINGS, "list", "ordered-list", "blockquote", "code", "details"],
+    stays: true,
   }),
 };
 /** The kit's marks by name, keeping what each declares: a host passes one to `toggleMark` or a

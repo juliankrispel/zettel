@@ -2,12 +2,12 @@
 // What the kit's keys do in a block the host declares, which the kit's keys do not name: the
 // README's callout, which holds paragraphs and lists, and a block that holds no blocks.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { createEditor, defineBlock, project, type Editor } from "@zettel/editor";
+import { createEditor, defineBlock, project, view, type Editor } from "@zettel/editor";
 import { doc, marker, outline, pid, press, text } from "@zettel/editor/testing";
 import { setIslandAttr } from "@zettel/model";
 import { blocks, kit } from "./index.js";
 
-const callout = defineBlock("callout", { contains: [blocks.paragraph.name, blocks.list.name, blocks["ordered-list"].name] });
+const callout = defineBlock("callout", { contains: [blocks.paragraph.name, blocks.list.name, blocks["ordered-list"].name], stays: true });
 const note = defineBlock("note");
 
 let el: HTMLElement;
@@ -85,7 +85,7 @@ test("a callout's own line joins the block before, and the callout stays around 
 // What the block made again copies and where it goes, how far the rule reaches, and that one undo
 // gives the block back.
 test("a block made again around what it holds keeps its type, attributes and parent; lists let go; one undo restores it", async () => {
-  const toned = defineBlock("callout", { attrs: { tone: "string" }, contains: [blocks.paragraph.name, blocks.list.name] });
+  const toned = defineBlock("callout", { attrs: { tone: "string" }, contains: [blocks.paragraph.name, blocks.list.name], stays: true });
   const P = pid("p", 0), C = pid("c", 0);
   const mount = (...runs: Parameters<typeof doc>): Editor => {
     editor?.destroy();
@@ -141,4 +141,42 @@ test("a block made again around what it holds keeps its type, attributes and par
     list: 'paragraph "IntroXOne"\nlist\n  list-item "Two"',
     undo: "joined -> restored",
   });
+});
+
+// A block is made again around what it holds only when its definition says it `stays`: one that
+// does not lets its blocks go, as before (Julian 2026-12-24, 'Move to kit').
+test("Backspace at the start of a block that does not stay lets what it holds go", async () => {
+  const box = defineBlock("box", { contains: [blocks.paragraph.name] });
+  editor = createEditor({ ...kit, definitions: [box], doc: doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Intro"),
+    marker(pid("b", 0), "box"), text(pid("b", 1), "Careful"), marker(pid("i", 0), "paragraph", {}, pid("b", 0)), text(pid("i", 1), "Inside"),
+  ) }).mount(el);
+  editor.select({ anchor: { block: pid("b", 0), offset: 0 } });
+  await press(el, "Backspace");
+  expect(outline(editor)).toBe('paragraph "IntroCareful"\nparagraph "Inside"');
+});
+
+// The kit's Backspace on an empty own line is for a block that stays: one that does not is left to
+// the editor, which lets what it holds go. One whose first block is an empty line over blocks too
+// goes, and that block moves out (Julian 2026-12-24, 'Let the callout go').
+test("Backspace on an empty own line: a block that does not stay lets go; one over another empty line goes, that one moving out", async () => {
+  const box = defineBlock("box", { contains: [blocks.paragraph.name] });
+  const shelf = defineBlock("shelf", { contains: [blocks.paragraph.name, "shelf"], stays: true });
+  const run = async (...runs: Parameters<typeof doc>): Promise<string> => {
+    editor?.destroy();
+    el.replaceChildren();
+    // Drawn with the text's place named, as the callout is, so the empty own line takes a caret.
+    const lined = (def: typeof box) => view(def, (_attrs, ctx) => { const s = document.createElement("section"); ctx.text(s); return s; });
+    const views = [...kit.views, lined(box), lined(shelf)];
+    editor = createEditor({ ...kit, views, definitions: [box, shelf], doc: doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Intro"), ...runs) }).mount(el);
+    editor.select({ anchor: { block: pid("h", 0), offset: 0 } });
+    await press(el, "Backspace");
+    return outline(editor);
+  };
+  expect([
+    await run(marker(pid("h", 0), "box"), marker(pid("i", 0), "paragraph", {}, pid("h", 0)), text(pid("i", 1), "Inside")),
+    await run(marker(pid("h", 0), "shelf"), marker(pid("n", 0), "shelf", {}, pid("h", 0)), marker(pid("i", 0), "paragraph", {}, pid("n", 0)), text(pid("i", 1), "Inside")),
+    // Inside another block, what it holds moves out to that block, not to the top level.
+    await run(marker(pid("o", 0), "shelf"), text(pid("o", 1), "Top"), marker(pid("h", 0), "shelf", {}, pid("o", 0)), marker(pid("n", 0), "shelf", {}, pid("h", 0)), marker(pid("i", 0), "paragraph", {}, pid("n", 0)), text(pid("i", 1), "Inside")),
+  ]).toEqual(['paragraph "Intro"\nparagraph "Inside"', 'paragraph "Intro"\nshelf\n  paragraph "Inside"', 'paragraph "Intro"\nshelf "Top"\n  shelf\n    paragraph "Inside"']);
 });
