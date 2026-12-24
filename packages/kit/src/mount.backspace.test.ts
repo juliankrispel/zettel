@@ -269,13 +269,16 @@ test("Backspace one char INTO an item is an ordinary delete, not the structural 
   expect(e.defaultPrevented).toBe(false); // structural branch did NOT fire; onInput/native handles it
 });
 
-test("Ctrl+Backspace (word delete) falls through un-preventDefaulted", () => {
+// At a line's start the word delete joins as Backspace does (Julian 2026-12-24, 'Join only,
+// everywhere'); inside the line it is the browser's.
+test("Ctrl+Backspace (word delete) at an item's start joins it as Backspace does; inside the item it falls through", () => {
   handle = mount(root, oneBlockDoc("one"));
   buildTwoItemList();
-  const items = root.querySelectorAll("li");
-  selectIn(items[1]!, 0);
-  const e = fireBackspace({ ctrlKey: true });
-  expect(e.defaultPrevented).toBe(false); // modified Backspace not captured
+  selectIn(root.querySelectorAll("li")[1]!, 1);
+  expect(fireBackspace({ ctrlKey: true }).defaultPrevented).toBe(false);
+  selectIn(root.querySelectorAll("li")[1]!, 0);
+  expect(fireBackspace({ ctrlKey: true }).defaultPrevented).toBe(true);
+  expect([...root.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["onetwo"]);
 });
 
 test("Backspace at start of an EMPTY later item dissolves the bullet, caret to previous item's text end", () => {

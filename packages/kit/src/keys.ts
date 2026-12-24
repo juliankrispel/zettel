@@ -1,4 +1,4 @@
-import { atBlockEnd, atBlockStart, attrsOf, blockAfter, blockBefore, combine, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { atBlockEnd, atBlockStart, attrsOf, backspaceAtLineStart, blockAfter, blockBefore, combine, deleteAtLineEnd, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
 import { HEADINGS, blocks as kitBlocks, marks } from "./vocabulary.js";
 
@@ -27,23 +27,13 @@ export const joinListItem: Command = (state) => {
  *  block after one that ends in an island a view draws is left to the editor too. */
 export const joinAfterDetails: Command = (state) => {
   const s = state.selection;
-  return s.kind === "cursor" && atBlockStart(s) ? afterDetails(state, s.block) : null;
-};
-/** Alt+Delete at the end of a details' last block does the same to the block after it, as Delete
- *  there does (Julian 2026-12-24, 'Join only, as Delete does'): left to the browser, WebKit's word
- *  delete took that block's first word too. */
-export const joinAfterDetailsForward: Command = (state) => {
-  const s = state.selection;
-  const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;
-  return next === undefined ? null : afterDetails(state, next);
-};
-const afterDetails = (state: EditorState, block: BlockHandle): Edit | null => {
-  const before = block.parent === undefined ? blockBefore(state, block) : undefined;
+  if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined) return null;
+  const before = blockBefore(state, s.block);
   if (before === undefined || before.parent?.type !== "details") return null;
-  if (block.children.length > 0) return block.isEmpty || islandAtSeam(state, before, block) ? null : joinStaying(state, block, before);
+  if (s.block.children.length > 0) return s.block.isEmpty || islandAtSeam(state, before, s.block) ? null : joinStaying(state, s.block, before);
   const last = islandAt(state, before, before.length - 1);
   const drawn = last !== undefined && state.views.some(({ definition: d }) => d.kind === "island" && d.name === last.type);
-  return block.isEmpty && drawn ? null : join(state, block);
+  return s.block.isEmpty && drawn ? null : join(state, s.block);
 };
 
 // `host`'s own text joins onto `before`, and a block like it, its attributes kept, is made just
@@ -477,6 +467,8 @@ export const promptLink = (ask: (current: string | undefined) => string | null =
   return url === null ? {} : setMark(link, url || null)(state);
 };
 
+const backspace = [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails];
+const del = [pullFirstItem, pullIntoListItem, keepDetailsForward];
 /** The kit's keys (`kit.keys` holds them as `keymap(bindings)`, after `markdownTyping`). A host drops
  *  one with `keymap({ ...bindings, Tab: [], "Shift-Tab": [] })`. */
 export const bindings = {
@@ -490,21 +482,22 @@ export const bindings = {
   "input:formatStrikeThrough": [strikethrough],
   Tab: [indentListItem, stayInList],
   "Shift-Tab": [outdentListItem, stayInList],
-  Backspace: [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
-  "Shift-Backspace": [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails],
-  Delete: [pullFirstItem, pullIntoListItem, keepDetailsForward],
-  "Shift-Delete": [pullFirstItem, pullIntoListItem, keepDetailsForward],
-  // The word and line deletes would dissolve a details just as well (hunt 3, 2026-12-22), and at an
-  // empty line take just its block's marker, as Backspace does. Just after a details they join, as
-  // Backspace does (Julian 2026-12-24, 'Join, as Backspace does'): left to the browser, Firefox's
-  // word delete took the details' last word and the others did nothing.
-  "Alt-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
-  "Alt-Shift-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
-  "Mod-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
-  "Mod-Shift-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
-  "Alt-Delete": [keepDetailsForward, joinAfterDetailsForward, pullUpFirstBlockForward],
-  "Alt-Shift-Delete": [keepDetailsForward, joinAfterDetailsForward, pullUpFirstBlockForward],
-  "Mod-Delete": [keepDetailsForward, pullUpFirstBlockForward],
+  Backspace: backspace,
+  "Shift-Backspace": backspace,
+  Delete: del,
+  "Shift-Delete": del,
+  // At a line's edge the word and line deletes do what Backspace and Delete do there, the key's
+  // commands, then the character delete's, then the editor's own (Julian 2026-12-24, 'Join only,
+  // everywhere'): left to the browser, Firefox and WebKit took the word across the line break as
+  // they joined, a details' last body word too. Mid-line they are the browser's.
+  "Alt-Backspace": [...backspace, pullUpFirstBlock, backspaceAtLineStart],
+  "Alt-Shift-Backspace": [...backspace, pullUpFirstBlock, backspaceAtLineStart],
+  "Mod-Backspace": [...backspace, pullUpFirstBlock, backspaceAtLineStart],
+  "Mod-Shift-Backspace": [...backspace, pullUpFirstBlock, backspaceAtLineStart],
+  "Alt-Delete": [...del, pullUpFirstBlockForward, deleteAtLineEnd],
+  "Alt-Shift-Delete": [...del, pullUpFirstBlockForward, deleteAtLineEnd],
+  "Mod-Delete": [...del, pullUpFirstBlockForward, deleteAtLineEnd],
+  "Mod-Shift-Delete": [...del, pullUpFirstBlockForward, deleteAtLineEnd],
   // The character delete, after the keys above: Backspace and Delete with no command claiming them,
   // and a phone keyboard's delete. The join after a details too, asked at the caret as the key is:
   // left to the browser, a target from the summary's end would take the hidden body (Julian

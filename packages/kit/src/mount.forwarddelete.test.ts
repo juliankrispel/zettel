@@ -130,13 +130,17 @@ test("caret NOT at end is an ordinary forward delete (branch does not fire)", ()
   expect(e.defaultPrevented).toBe(false); // structural branch did NOT fire
 });
 
-test("Ctrl+Delete (word forward) falls through un-preventDefaulted", () => {
+// At a line's end the word delete joins as Delete does (Julian 2026-12-24, 'Join only,
+// everywhere'); inside the line it is the browser's.
+test("Ctrl+Delete (word forward) at an item's end pulls the next item up as Delete does; inside the item it falls through", () => {
   handle = mount(root, oneBlockDoc("one"));
   buildTwoItemList();
-  const items = root.querySelectorAll("li");
-  selectIn(items[0]!, items[0]!.textContent!.length);
-  const e = fireDelete({ ctrlKey: true });
-  expect(e.defaultPrevented).toBe(false);
+  selectIn(root.querySelectorAll("li")[0]!, 1);
+  expect(fireDelete({ ctrlKey: true }).defaultPrevented).toBe(false);
+  const first = root.querySelectorAll("li")[0]!;
+  selectIn(first, first.textContent!.length);
+  expect(fireDelete({ ctrlKey: true }).defaultPrevented).toBe(true);
+  expect([...root.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["onetwo"]);
 });
 
 test("doc end is a no-op (no next marker to pull)", () => {

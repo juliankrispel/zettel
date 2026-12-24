@@ -517,6 +517,27 @@ test("Alt+Delete at the end of the open details' last line joins the callout's t
   await expect.poll(() => ownText(page, "b")).toBe("");
   await expect(page.locator("#b .editor aside.callout p")).toHaveText("A callout with a paragraph inside it.");
 });
+
+// At a line's edge the word and line deletes join as Backspace and Delete do (Julian 2026-12-24,
+// 'Join only, everywhere'). Measured on main: Firefox and WebKit took the word across the line break
+// with Alt, so "Two" or "sink" went too; Chromium only joined.
+for (const key of ["Alt+Backspace", "Alt+Delete", "Meta+Backspace", "Meta+Delete", "Control+Backspace", "Control+Delete"] as const) {
+  test(`${key} at the seam of the title and the intro joins them, nothing deleted`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.getByText("Marks", { exact: true }).click();
+    const forward = key.endsWith("Delete");
+    await page.evaluate(([t, atEnd]) => {
+      const w = document.createTreeWalker(document.querySelector("#a .editor")!, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n !== null; n = w.nextNode()) if (n.textContent === t) return void window.getSelection()!.collapse(n, atEnd ? t.length : 0);
+      throw new Error(`no text ${t}`);
+    }, [forward ? "Zettel kitchen sink" : "Two editors, one document. Take one offline, edit both, then bring it back.", forward] as const);
+    await page.keyboard.press(key);
+    await page.keyboard.type("X");
+    await expect(page.locator("#b .editor h1")).toHaveText("Zettel kitchen sinkXTwo editors, one document. Take one offline, edit both, then bring it back.");
+    await expect(page.locator("#b .editor h2").first()).toHaveText("Marks");
+  });
+}
 test("checking a todo with the caret in a table cell leaves the caret there: typing lands in the cell, also after undoing both", async ({ page }) => {
   await page.goto("/");
   const a = page.locator("#a .editor");

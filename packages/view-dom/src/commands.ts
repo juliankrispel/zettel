@@ -1,7 +1,7 @@
 import { attrFits, type BlockNode } from "@zettel/projection";
-import { addMark, applyOp, attributesAt, findIsland, indent, isDeleted, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, applyOp, attributesAt, findIsland, indent, isDeleted, marker, offsetOf, pidEquals, positionCount, positionIdAt, removeMark, ROOT, setIslandAttr, spliceAt, text as textRun, turnInto, type AttrType, type AttrTypes, type AttrValue, type AttrValues, type Allocator, type BlockDef, type Doc, type MarkDef, type Op, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { View } from "./islands/island-view.js";
-import { keptMarker } from "./input.js";
+import { keptMarker, kindAt, planEdit } from "./input.js";
 
 /** What a host binds to a key. Null: not mine, the next command is asked. `{}`: mine, nothing changes. */
 export type Command = (state: EditorState) => Edit | null;
@@ -243,6 +243,35 @@ export const join = (state: EditorState, block: BlockHandle): Edit | null => {
     ops: [...block.children.map((child) => indent(doc, child.id, before.id, state.id())), spliceAt(doc, at(doc, block.id), 1, [], undefined, undefined, state.id())],
     selection: { anchor: { block: before.id, offset: before.length } },
   };
+};
+
+/** What Backspace does at the start of a line when no command claims it, planned as the editor
+ *  plans it: the line joins the one before, and a block that `stays` is made again around what it
+ *  holds. Toward an island it selects the island, and away from one the caret moves to the end of
+ *  the line before; at the surface's first line, or beside a block
+ *  that holds no text, nothing changes. Null anywhere but a cursor at a line's start. A host binds
+ *  it to the keys that should delete there as Backspace does, the word and line deletes say. */
+export const backspaceAtLineStart: Command = (state) => deleteAtLineEdge(state, true);
+/** What Delete does at the end of a line, as `backspaceAtLineStart` does at its start: the next
+ *  line joins this one; toward an island it selects it, and away from one the caret moves into the
+ *  next line. */
+export const deleteAtLineEnd: Command = (state) => deleteAtLineEdge(state, false);
+const deleteAtLineEdge = (state: EditorState, backward: boolean): Edit | null => {
+  const { doc, schema, selection: s } = state;
+  if (s.kind !== "cursor" || s.offset !== (backward ? 0 : s.block.length)) return null;
+  const other = backward ? blockBefore(state, s.block) : blockAfter(state, s.block);
+  if (other === undefined) return {};
+  const [before, after] = backward ? [other, s.block] : [s.block, other];
+  if (schema.block(before.type)?.text === false || schema.block(after.type)?.text === false) return {};
+  const lo = at(doc, after.id), hi = lo + 1;
+  if (keptMarker(doc, lo, hi)?.at === lo) {
+    const island = backward ? kindAt(doc, lo - 1) === "island" : kindAt(doc, hi) === "island";
+    const [block, offset] = backward ? [before, before.length - (island ? 1 : 0)] : [after, 0];
+    return { selection: { anchor: { block: block.id, offset }, ...(island ? { focus: { block: block.id, offset: offset + 1 } } : {}) } };
+  }
+  const alloc: Allocator = { peer: state.id().peer, alloc: (n) => Array.from({ length: n }, () => state.id()), observe: () => {} };
+  const plan = planEdit(doc, alloc, { kind: "delete", lo, hi }, undefined, schema);
+  return plan === null ? {} : { ops: plan.txn.ops };
 };
 
 /** Splits at the selection: a range, or a selected island, is deleted first, then what follows the

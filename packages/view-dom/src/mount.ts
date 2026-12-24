@@ -1749,6 +1749,9 @@ export const mount = (
         resetBurst();
       } else if (edit.selection !== undefined) {
         const sel = clampSel(selOf(edit.selection) ?? before);
+        // A selected island holds the focus, as a click or Backspace toward it leaves it.
+        const doc = ctx.getDoc();
+        if (sel.hi - sel.lo === 1 && kindAt(doc, sel.lo) === "island") renderedIsland(positionIdAt(doc, sel.lo))?.focus({ preventScroll: true });
         writeSelection(sel);
         keepArmedAt(sel);
       } else if (edit.nextMarks !== undefined) {

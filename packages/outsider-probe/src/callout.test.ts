@@ -410,7 +410,7 @@ test("a delete whose target range runs over the callout's marker is still asked 
 // As a browser sends them: the keydown, then, unclaimed, a word or line delete, not a character
 // delete, so these reach the rule only through their own key's binding.
 test("Alt or Mod with Backspace on a callout's empty own line, or with Delete at the end of the line above, pulls its first paragraph up too", async () => {
-  const gestures = [["Backspace", "alt", false, "deleteWordBackward"], ["Backspace", "mod", false, "deleteSoftLineBackward"], ["Backspace", "alt", true, "deleteWordBackward"], ["Backspace", "mod", true, "deleteSoftLineBackward"], ["Delete", "alt", false, "deleteWordForward"], ["Delete", "alt", true, "deleteWordForward"], ["Delete", "mod", false, "deleteSoftLineForward"]] as const;
+  const gestures = [["Backspace", "alt", false, "deleteWordBackward"], ["Backspace", "mod", false, "deleteSoftLineBackward"], ["Backspace", "alt", true, "deleteWordBackward"], ["Backspace", "mod", true, "deleteSoftLineBackward"], ["Delete", "alt", false, "deleteWordForward"], ["Delete", "alt", true, "deleteWordForward"], ["Delete", "mod", false, "deleteSoftLineForward"], ["Delete", "mod", true, "deleteSoftLineForward"]] as const;
   const out: string[] = [];
   for (const [name, mod, shift, inputType] of gestures) {
     editor?.destroy();
@@ -423,7 +423,7 @@ test("Alt or Mod with Backspace on a callout's empty own line, or with Delete at
     await Promise.resolve();
     out.push(`${mod}${shift ? "-shift" : ""}-${name}: ${shape(ed()).replace("\n", " | ")}`);
   }
-  expect(out).toEqual(['alt-Backspace', 'mod-Backspace', 'alt-shift-Backspace', 'mod-shift-Backspace', 'alt-Delete', 'alt-shift-Delete', 'mod-Delete'].map((g) => `${g}: paragraph "Intro" | callout[tone=warn] "Inside"`));
+  expect(out).toEqual(['alt-Backspace', 'mod-Backspace', 'alt-shift-Backspace', 'mod-shift-Backspace', 'alt-Delete', 'alt-shift-Delete', 'mod-Delete', 'mod-shift-Delete'].map((g) => `${g}: paragraph "Intro" | callout[tone=warn] "Inside"`));
 });
 test("a delete while composing, on a callout's empty own line, is left to the composition", async () => {
   fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
@@ -556,10 +556,10 @@ test("Alt+Delete at the end of a details' last line joins a callout's text or a 
   expect(out).toEqual([...joined('details "Why" |   paragraph "One twoCareful" | callout[tone=warn] |   paragraph "Inside" @12'), ...joined('details "Why" |   paragraph "One twoAfter" @12')]);
 });
 
-// The join is only for the block right after a details: between two lines inside its body, and
-// before the end of its last line, the word deletes are left to the browser. And a second details right after it is kept, as Delete keeps it:
-// the details guard is asked before the join, which would take that details' line.
-test("Alt+Backspace and Alt+Delete inside a details' body are the browser's, and Alt+Delete before a second details changes nothing", () => {
+// Between two lines inside a details' body the word deletes join as Backspace and Delete do (Julian
+// 2026-12-24, 'Join only, everywhere'); inside a line they are the browser's. A second details
+// right after it is kept, as Delete keeps it: the details guard is asked before any join.
+test("Alt+Backspace and Alt+Delete between a details' body lines join, mid-line are the browser's, and before a second details change nothing", () => {
   const bodyOf = (n: number) => {
     const d = project(ed().doc, undefined, { schema: ed().schema }).children[0];
     const b = d?.kind === "block" ? d.children[n] : undefined;
@@ -592,5 +592,5 @@ test("Alt+Backspace and Alt+Delete inside a details' body are the browser's, and
     ed().select({ anchor: { block: bodyOf(0), offset: 4 } });
     out.push(`second details ${press("Delete", { shiftKey })} unchanged=${shape(ed()) === was}`);
   }
-  expect(out).toEqual(["body Backspace claimed=false", "body Delete claimed=false", "mid-line Delete claimed=false", "second details Delete claimed=true unchanged=true", "second details Delete+shift claimed=true unchanged=true"]);
+  expect(out).toEqual(["body Backspace claimed=true", "body Delete claimed=true", "mid-line Delete claimed=false", "second details Delete claimed=true unchanged=true", "second details Delete+shift claimed=true unchanged=true"]);
 });
