@@ -501,6 +501,22 @@ for (const mod of ["Alt", "Meta", "Control"] as const) {
     await expect(a.locator("details")).toHaveJSProperty("open", true);
   });
 }
+
+// Alt+Delete at the end of the details' last line joins the callout's text onto it, as Delete does
+// (Julian 2026-12-24, 'Join only, as Delete does'). Measured on main: WebKit deleted the callout's
+// word "Careful" too; Chromium and Firefox only joined.
+test("Alt+Delete at the end of the open details' last line joins the callout's text onto it, nothing deleted", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await a.getByText("Hidden until opened.", { exact: true }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.press("Alt+Delete");
+  await page.keyboard.type("X");
+  await expect(page.locator("#b .editor details p").last()).toHaveText("Hidden until opened.XCareful");
+  await expect.poll(() => ownText(page, "b")).toBe("");
+  await expect(page.locator("#b .editor aside.callout p")).toHaveText("A callout with a paragraph inside it.");
+});
 test("checking a todo with the caret in a table cell leaves the caret there: typing lands in the cell, also after undoing both", async ({ page }) => {
   await page.goto("/");
   const a = page.locator("#a .editor");

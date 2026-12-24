@@ -410,7 +410,7 @@ test("a delete whose target range runs over the callout's marker is still asked 
 // As a browser sends them: the keydown, then, unclaimed, a word or line delete, not a character
 // delete, so these reach the rule only through their own key's binding.
 test("Alt or Mod with Backspace on a callout's empty own line, or with Delete at the end of the line above, pulls its first paragraph up too", async () => {
-  const gestures = [["Backspace", "alt", false, "deleteWordBackward"], ["Backspace", "mod", false, "deleteSoftLineBackward"], ["Backspace", "alt", true, "deleteWordBackward"], ["Backspace", "mod", true, "deleteSoftLineBackward"], ["Delete", "alt", false, "deleteWordForward"], ["Delete", "mod", false, "deleteSoftLineForward"]] as const;
+  const gestures = [["Backspace", "alt", false, "deleteWordBackward"], ["Backspace", "mod", false, "deleteSoftLineBackward"], ["Backspace", "alt", true, "deleteWordBackward"], ["Backspace", "mod", true, "deleteSoftLineBackward"], ["Delete", "alt", false, "deleteWordForward"], ["Delete", "alt", true, "deleteWordForward"], ["Delete", "mod", false, "deleteSoftLineForward"]] as const;
   const out: string[] = [];
   for (const [name, mod, shift, inputType] of gestures) {
     editor?.destroy();
@@ -423,7 +423,7 @@ test("Alt or Mod with Backspace on a callout's empty own line, or with Delete at
     await Promise.resolve();
     out.push(`${mod}${shift ? "-shift" : ""}-${name}: ${shape(ed()).replace("\n", " | ")}`);
   }
-  expect(out).toEqual(['alt-Backspace', 'mod-Backspace', 'alt-shift-Backspace', 'mod-shift-Backspace', 'alt-Delete', 'mod-Delete'].map((g) => `${g}: paragraph "Intro" | callout[tone=warn] "Inside"`));
+  expect(out).toEqual(['alt-Backspace', 'mod-Backspace', 'alt-shift-Backspace', 'mod-shift-Backspace', 'alt-Delete', 'alt-shift-Delete', 'mod-Delete'].map((g) => `${g}: paragraph "Intro" | callout[tone=warn] "Inside"`));
 });
 test("a delete while composing, on a callout's empty own line, is left to the composition", async () => {
   fromPage('<p>Intro</p><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
@@ -520,4 +520,77 @@ test("Alt+ and Mod+Backspace just after a details join a callout's text or a par
   }
   const joined = (s: string) => ["alt", "alt-shift", "mod", "mod-shift"].map((g) => `${g}: ${s}`);
   expect(out).toEqual([...joined('details "Why" |   paragraph "One twoCareful" | callout[tone=warn] |   paragraph "Inside"'), ...joined('details "Why" |   paragraph "One twoAfter"')]);
+});
+// Alt+Delete at the end of a details' last line joins the line after it, as Delete does (Julian
+// 2026-12-24, 'Join only, as Delete does'). Measured on main: WebKit aimed the word delete at the
+// end of the next line's first word, so a callout lost its own word "Careful"; Chromium and Firefox
+// only joined. Sent here as WebKit sends it if the key is left unclaimed.
+test("Alt+Delete at the end of a details' last line joins a callout's text or a paragraph onto it, nothing deleted", async () => {
+  const textNode = (t: string): Text => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n !== null; n = w.nextNode()) if (n.textContent === t) return n as Text;
+    throw new Error(`no text node ${t}`);
+  };
+  const out: string[] = [];
+  for (const [after, word] of [['<aside class="callout" data-tone="warn">Careful<p>Inside</p></aside>', "Careful"], ["<p>After</p>", "After"]] as const) {
+    for (const shift of [false, true]) {
+      editor?.destroy();
+      el.replaceChildren();
+      fromPage(`<details><summary>Why</summary><p>One two</p></details>${after}`);
+      const body = project(ed().doc, undefined, { schema: ed().schema }).children[0];
+      const line = body?.kind === "block" ? body.children[0] : undefined;
+      if (line?.kind !== "block") throw new Error("no body line");
+      ed().select({ anchor: { block: line.id, offset: 7 } });
+      const key = new KeyboardEvent("keydown", { key: "Delete", altKey: true, shiftKey: shift, cancelable: true, bubbles: true });
+      el.dispatchEvent(key);
+      if (!key.defaultPrevented) {
+        const e = new InputEvent("beforeinput", { inputType: "deleteWordForward", cancelable: true, bubbles: true });
+        Object.defineProperty(e, "getTargetRanges", { value: () => [new StaticRange({ startContainer: textNode("One two"), startOffset: 7, endContainer: textNode(word), endOffset: word.length })] });
+        el.dispatchEvent(e);
+      }
+      await Promise.resolve();
+      out.push(`${shift ? "alt-shift" : "alt"}: ${shape(ed()).replace(/\n/g, " | ")} @${ed().selectionOffsets()?.from}`);
+    }
+  }
+  const joined = (s: string) => ["alt", "alt-shift"].map((g) => `${g}: ${s}`);
+  expect(out).toEqual([...joined('details "Why" |   paragraph "One twoCareful" | callout[tone=warn] |   paragraph "Inside" @12'), ...joined('details "Why" |   paragraph "One twoAfter" @12')]);
+});
+
+// The join is only for the block right after a details: between two lines inside its body, and
+// before the end of its last line, the word deletes are left to the browser. And a second details right after it is kept, as Delete keeps it:
+// the details guard is asked before the join, which would take that details' line.
+test("Alt+Backspace and Alt+Delete inside a details' body are the browser's, and Alt+Delete before a second details changes nothing", () => {
+  const bodyOf = (n: number) => {
+    const d = project(ed().doc, undefined, { schema: ed().schema }).children[0];
+    const b = d?.kind === "block" ? d.children[n] : undefined;
+    if (b?.kind !== "block") throw new Error("no body line");
+    return b.id;
+  };
+  const press = (key: string, mods: KeyboardEventInit) => {
+    const e = new KeyboardEvent("keydown", { key, altKey: true, ...mods, cancelable: true, bubbles: true });
+    el.dispatchEvent(e);
+    return `${key}${mods.shiftKey === true ? "+shift" : ""} claimed=${e.defaultPrevented}`;
+  };
+  const out: string[] = [];
+  for (const [key, at] of [["Backspace", { n: 1, offset: 0 }], ["Delete", { n: 0, offset: 7 }]] as const) {
+    editor?.destroy();
+    el.replaceChildren();
+    fromPage("<details><summary>Why</summary><p>One two</p><p>Three</p></details>");
+    ed().select({ anchor: { block: bodyOf(at.n), offset: at.offset } });
+    out.push(`body ${press(key, {})}`);
+  }
+  editor?.destroy();
+  el.replaceChildren();
+  fromPage("<details><summary>Why</summary><p>One two</p></details><p>After</p>");
+  ed().select({ anchor: { block: bodyOf(0), offset: 3 } });
+  out.push(`mid-line ${press("Delete", {})}`);
+  for (const shiftKey of [false, true]) {
+    editor?.destroy();
+    el.replaceChildren();
+    fromPage("<details><summary>One</summary><p>Body</p></details><details><summary>Two</summary><p>More</p></details>");
+    const was = shape(ed());
+    ed().select({ anchor: { block: bodyOf(0), offset: 4 } });
+    out.push(`second details ${press("Delete", { shiftKey })} unchanged=${shape(ed()) === was}`);
+  }
+  expect(out).toEqual(["body Backspace claimed=false", "body Delete claimed=false", "mid-line Delete claimed=false", "second details Delete claimed=true unchanged=true", "second details Delete+shift claimed=true unchanged=true"]);
 });

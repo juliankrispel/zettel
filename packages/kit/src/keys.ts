@@ -27,13 +27,23 @@ export const joinListItem: Command = (state) => {
  *  block after one that ends in an island a view draws is left to the editor too. */
 export const joinAfterDetails: Command = (state) => {
   const s = state.selection;
-  if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined) return null;
-  const before = blockBefore(state, s.block);
+  return s.kind === "cursor" && atBlockStart(s) ? afterDetails(state, s.block) : null;
+};
+/** Alt+Delete at the end of a details' last block does the same to the block after it, as Delete
+ *  there does (Julian 2026-12-24, 'Join only, as Delete does'): left to the browser, WebKit's word
+ *  delete took that block's first word too. */
+export const joinAfterDetailsForward: Command = (state) => {
+  const s = state.selection;
+  const next = s.kind === "cursor" && atBlockEnd(s) ? blockAfter(state, s.block) : undefined;
+  return next === undefined ? null : afterDetails(state, next);
+};
+const afterDetails = (state: EditorState, block: BlockHandle): Edit | null => {
+  const before = block.parent === undefined ? blockBefore(state, block) : undefined;
   if (before === undefined || before.parent?.type !== "details") return null;
-  if (s.block.children.length > 0) return s.block.isEmpty || islandAtSeam(state, before, s.block) ? null : joinStaying(state, s.block, before);
+  if (block.children.length > 0) return block.isEmpty || islandAtSeam(state, before, block) ? null : joinStaying(state, block, before);
   const last = islandAt(state, before, before.length - 1);
   const drawn = last !== undefined && state.views.some(({ definition: d }) => d.kind === "island" && d.name === last.type);
-  return s.block.isEmpty && drawn ? null : join(state, s.block);
+  return block.isEmpty && drawn ? null : join(state, block);
 };
 
 // `host`'s own text joins onto `before`, and a block like it, its attributes kept, is made just
@@ -492,7 +502,8 @@ export const bindings = {
   "Alt-Shift-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
   "Mod-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
   "Mod-Shift-Backspace": [keepDetailsBack, joinAfterDetails, pullUpFirstBlock],
-  "Alt-Delete": [keepDetailsForward, pullUpFirstBlockForward],
+  "Alt-Delete": [keepDetailsForward, joinAfterDetailsForward, pullUpFirstBlockForward],
+  "Alt-Shift-Delete": [keepDetailsForward, joinAfterDetailsForward, pullUpFirstBlockForward],
   "Mod-Delete": [keepDetailsForward, pullUpFirstBlockForward],
   // The character delete, after the keys above: Backspace and Delete with no command claiming them,
   // and a phone keyboard's delete. The join after a details too, asked at the caret as the key is:
