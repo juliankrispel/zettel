@@ -180,3 +180,15 @@ test("Backspace on an empty own line: a block that does not stay lets go; one ov
     await run(marker(pid("o", 0), "shelf"), text(pid("o", 1), "Top"), marker(pid("h", 0), "shelf", {}, pid("o", 0)), marker(pid("n", 0), "shelf", {}, pid("h", 0)), marker(pid("i", 0), "paragraph", {}, pid("n", 0)), text(pid("i", 1), "Inside")),
   ]).toEqual(['paragraph "Intro"\nparagraph "Inside"', 'paragraph "Intro"\nshelf\n  paragraph "Inside"', 'paragraph "Intro"\nshelf "Top"\n  shelf\n    paragraph "Inside"']);
 });
+
+// Under a details, only a block that stays is made again when its own text joins the details' last
+// line; one that does not lets what it holds go, as anywhere else.
+test("Backspace at the start of a block that does not stay, under a details, joins its text and lets what it holds go", async () => {
+  const box = defineBlock("box", { contains: [blocks.paragraph.name] });
+  editor = createEditor({ ...kit, views: [...kit.views, view(box, (_attrs, ctx) => { const s = document.createElement("section"); ctx.text(s); return s; })], definitions: [box], doc: doc(
+    marker(pid("d", 0), "details"), text(pid("d", 1), "Why"), marker(pid("o", 0), "paragraph", {}, pid("d", 0)), text(pid("o", 1), "One"),
+    marker(pid("h", 0), "box"), text(pid("h", 1), "Careful"), marker(pid("i", 0), "paragraph", {}, pid("h", 0)), text(pid("i", 1), "Inside")) }).mount(el);
+  editor.select({ anchor: { block: pid("h", 0), offset: 0 } });
+  await press(el, "Backspace");
+  expect(outline(editor)).toBe('details "Why"\n  paragraph "OneCareful"\nparagraph "Inside"');
+});

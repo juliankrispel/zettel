@@ -20,17 +20,31 @@ export const joinListItem: Command = (state) => {
   return join(state, s.block) ?? {};
 };
 
-/** Backspace at the start of a top-level block with no children, just after the last block inside
- *  a details, joins it onto that block. An empty block after one that ends in an island a view
- *  draws is left to the editor, which selects the island. */
+/** Backspace at the start of a top-level block, just after the last block inside a details, joins it
+ *  onto that block. A block that holds blocks joins its own text there only if it stays, and is
+ *  made again around them (Julian 2026-12-24, 'Join it, as a paragraph does'); its empty own line
+ *  is `pullUpFirstBlock`'s, and an island at the seam the editor's, which selects it. An empty
+ *  block after one that ends in an island a view draws is left to the editor too. */
 export const joinAfterDetails: Command = (state) => {
   const s = state.selection;
-  if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined || s.block.children.length > 0) return null;
+  if (s.kind !== "cursor" || !atBlockStart(s) || s.block.parent !== undefined) return null;
   const before = blockBefore(state, s.block);
   if (before === undefined || before.parent?.type !== "details") return null;
+  if (s.block.children.length > 0) return s.block.isEmpty || islandAtSeam(state, before, s.block) ? null : joinStaying(state, s.block, before);
   const last = islandAt(state, before, before.length - 1);
   const drawn = last !== undefined && state.views.some(({ definition: d }) => d.kind === "island" && d.name === last.type);
   return s.block.isEmpty && drawn ? null : join(state, s.block);
+};
+
+// `host`'s own text joins onto `before`, and a block like it, its attributes kept, is made just
+// after that text around the blocks it holds, as the editor makes a block that stays. Null for one
+// that does not.
+const joinStaying = (state: EditorState, host: BlockHandle, before: BlockHandle): Edit | null => {
+  const def = state.schema.block(host.type);
+  if (def?.stays !== true) return null;
+  const made = insertBlock(state, { block: host, offset: host.length }, def, { parent: host.parent, attrs: attrsOf(host, def) });
+  const out = made && combine(made, ...host.children.map((child) => moveBlock(state, child, made.id)), removeBlock(state, host));
+  return out && { ...out, selection: { anchor: { block: before.id, offset: before.length } } };
 };
 
 /** Backspace at the start of a block right after an empty text block in the same parent deletes
@@ -477,8 +491,10 @@ export const bindings = {
   "Alt-Delete": [keepDetailsForward, pullUpFirstBlockForward],
   "Mod-Delete": [keepDetailsForward, pullUpFirstBlockForward],
   // The character delete, after the keys above: Backspace and Delete with no command claiming them,
-  // and a phone keyboard's delete.
-  "input:deleteContentBackward": [pullUpFirstBlock],
+  // and a phone keyboard's delete. The join after a details too, asked at the caret as the key is:
+  // left to the browser, a target from the summary's end would take the hidden body (Julian
+  // 2026-12-24, 'Bind the join to them').
+  "input:deleteContentBackward": [joinAfterDetails, pullUpFirstBlock],
   "input:deleteContentForward": [pullUpFirstBlockForward],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],

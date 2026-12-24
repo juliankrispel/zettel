@@ -380,6 +380,36 @@ test("next to a figure, a details with no summary is kept by Backspace and by De
   }
 });
 
+// The kit's own block that stays: a blockquote's text joins the details' last line, and the quote is
+// made again around its paragraph.
+test("Backspace at a blockquote's own text, after a details, joins it onto the details' last line and keeps the quote", async () => {
+  start(doc(
+    marker(pid("d", 0), "details"), text(pid("d", 1), "Sum"), marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "Hidden"),
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "Quote"), marker(pid("i", 0), "paragraph", {}, pid("q", 0)), text(pid("i", 1), "Inside"),
+  ));
+  caretAt(12);
+  expect(key("Backspace").defaultPrevented).toBe(true);
+  expect([shape(), h().selectionOffsets()]).toEqual([shape(doc(
+    marker(pid("d", 0), "details"), text(pid("d", 1), "Sum"), marker(pid("h", 0), "paragraph", {}, pid("d", 0)), text(pid("h", 1), "HiddenQuote"),
+    marker(pid("n", 0), "blockquote"), marker(pid("i", 0), "paragraph", {}, pid("n", 0)), text(pid("i", 1), "Inside"),
+  )), { from: 11, to: 11 }]);
+});
+
+// A blockquote's own text, after a details whose last line is a figure, is not joined onto the
+// figure's line (an island owns its line): the key is left to the editor, which selects the figure.
+test("Backspace at a blockquote's own text, after a details ending in a figure, selects the figure and keeps the quote", async () => {
+  const d = doc(
+    marker(pid("d", 0), "details"), text(pid("d", 1), "Sum"), marker(pid("h", 0), "paragraph", {}, pid("d", 0)),
+    figureIsland(pid("f", 0), doc(marker(pid("fm", 0), "paragraph"), text(pid("fm", 1), "image")), doc(marker(pid("fc", 0), "paragraph"))),
+    marker(pid("q", 0), "blockquote"), text(pid("q", 1), "Quote"), marker(pid("i", 0), "paragraph", {}, pid("q", 0)), text(pid("i", 1), "Inside"),
+  );
+  start(d);
+  caretAt(7);
+  if (!key("Backspace").defaultPrevented) root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+  await Promise.resolve();
+  expect([h().getDoc(), h().selectionOffsets()]).toEqual([d, { from: 5, to: 6 }]);
+});
+
 // joinAfterDetails would join a childless details onto the last line of the details before it.
 test("Backspace at the summary of a childless details right after another details changes nothing", () => {
   const D = pid("d", 0), E = pid("e", 0);

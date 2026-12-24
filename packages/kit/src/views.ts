@@ -132,7 +132,13 @@ const details = view(blocks.details, (_attrs, ctx) => {
     const covers = range !== null && [...el.children].some((c) => c !== summary && range.intersectsNode(c));
     // range is null without a selection, so s is set wherever it is read.
     const dragged = range !== null && e.type === "mouseup" && ends(s!).some((v, i) => v !== atPress[i]) && !(el.contains(range.startContainer) && el.contains(range.endContainer));
-    if (range !== null && ((at && el.contains(at) && !summary.contains(at)) || (covers && (byKey || dragged)))) { el.open = true; sync(); }
+    if (range === null || !((at && el.contains(at) && !summary.contains(at)) || (covers && (byKey || dragged)))) return;
+    el.open = true;
+    sync();
+    // WebKit keeps a selection set in the hidden body where it could draw it, after the body, and
+    // types there: set it again now that the body is drawn (measured 2026-12-24, a callout's text
+    // joined onto the last line, typing landed in the callout).
+    s!.setBaseAndExtent(s!.anchorNode!, s!.anchorOffset, s!.focusNode!, s!.focusOffset);
   };
   document.addEventListener("selectionchange", reveal);
   document.addEventListener("mouseup", reveal);

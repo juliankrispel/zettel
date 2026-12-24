@@ -433,3 +433,61 @@ test("a delete while composing, on a callout's empty own line, is left to the co
   await Promise.resolve();
   expect(shape(ed())).toBe('paragraph "Intro"\ncallout[tone=warn]\n  paragraph "Inside"');
 });
+// Backspace at the start of a callout's own text, right under a details, joins that text onto the
+// details' last line, as a paragraph's does, and the callout stays around its paragraph (Julian
+// 2026-12-24, 'Join it, as a paragraph does'). Chromium and WebKit aim this Backspace at the tone
+// button's label, which the editor sets aside, so the key itself must do it: measured, with the
+// details closed, Chromium and WebKit changed nothing, Firefox joined.
+test("Backspace at the start of a callout's own text, under a details, joins it onto the details' last line, as Chromium aims it", async () => {
+  fromPage('<details><summary>Why</summary><p>One</p></details><aside class="callout" data-tone="warn">Careful<p>Inside</p></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  const key = new KeyboardEvent("keydown", { key: "Backspace", cancelable: true, bubbles: true });
+  el.dispatchEvent(key);
+  if (!key.defaultPrevented) {
+    const label = el.querySelector("aside button")!.firstChild!;
+    const own = [...el.querySelector("aside")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+    const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
+    Object.defineProperty(e, "getTargetRanges", { value: () => [new StaticRange({ startContainer: label, startOffset: 4, endContainer: own, endOffset: 0 })] });
+    el.dispatchEvent(e);
+  }
+  await Promise.resolve();
+  expect(`${shape(ed())} @${ed().selectionOffsets()?.from}`).toBe('details "Why"\n  paragraph "OneCareful"\ncallout[tone=warn]\n  paragraph "Inside" @8');
+  // One undo gives the callout back as it was.
+  ed().undo();
+  expect(shape(ed())).toBe('details "Why"\n  paragraph "One"\ncallout[tone=warn] "Careful"\n  paragraph "Inside"');
+});
+test("Backspace on a callout's empty own line, under a details, still pulls its first paragraph up", async () => {
+  fromPage('<details><summary>Why</summary><p>One</p></details><aside class="callout" data-tone="warn"><p>Inside</p></aside>');
+  ed().select({ anchor: { block: calloutId(), offset: 0 } });
+  await press(el, "Backspace");
+  expect(shape(ed())).toBe('details "Why"\n  paragraph "One"\ncallout[tone=warn] "Inside"');
+});
+// A delete with no keydown (a phone keyboard's) after a details joins as the key does (Julian
+// 2026-12-24, 'Bind the join to them'), whatever the browser aims it at: Chromium's target for the
+// callout, from the tone label, changed nothing; one from the summary's end took the hidden body.
+test("a delete with no key, after a details, joins a callout's text or a paragraph onto its last line, the body kept", async () => {
+  const bare = (target: () => StaticRange): void => {
+    const e = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
+    Object.defineProperty(e, "getTargetRanges", { value: () => [target()] });
+    el.dispatchEvent(e);
+  };
+  const lastId = (): ReturnType<typeof pid> => {
+    const b = project(ed().doc, undefined, { schema: ed().schema }).children.at(-1);
+    if (b?.kind !== "block") throw new Error("no last block");
+    return b.id;
+  };
+  const out: string[] = [];
+  fromPage('<details><summary>Why</summary><p>One</p></details><aside class="callout" data-tone="warn">Careful<p>Inside</p></aside>');
+  ed().select({ anchor: { block: lastId(), offset: 0 } });
+  bare(() => new StaticRange({ startContainer: el.querySelector("aside button")!.firstChild!, startOffset: 4, endContainer: [...el.querySelector("aside")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!, endOffset: 0 }));
+  await Promise.resolve();
+  out.push(shape(ed()));
+  editor?.destroy();
+  el.replaceChildren();
+  fromPage('<details><summary>Why</summary><p>One</p></details><p>After</p>');
+  ed().select({ anchor: { block: lastId(), offset: 0 } });
+  bare(() => new StaticRange({ startContainer: [...el.querySelector("summary")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!, startOffset: 3, endContainer: el.querySelector("details + p")!.firstChild!, endOffset: 0 }));
+  await Promise.resolve();
+  out.push(shape(ed()));
+  expect(out).toEqual(['details "Why"\n  paragraph "OneCareful"\ncallout[tone=warn]\n  paragraph "Inside"', 'details "Why"\n  paragraph "OneAfter"']);
+});
