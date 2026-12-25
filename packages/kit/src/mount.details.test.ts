@@ -582,3 +582,47 @@ test("a keyless Delete at the end of a line before a details with an empty summa
   root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentForward", cancelable: true, bubbles: true }));
   expect([...root.querySelectorAll("p, summary")].map((n) => `${n.tagName}:${n.textContent}`)).toEqual(["P:Before", "SUMMARY:", "P:One"]);
 });
+
+// Firefox's ArrowDown from an open summary left the details for the block after it; the caret goes
+// to the body's first line at the x it had (Julian 2026-12-25, 'Correct it when it skips'). jsdom
+// has no layout: the browser's move is set by hand, and the point lookup is stubbed.
+test("ArrowDown from an open summary: a caret that left the details goes to the body; one still inside, a closed details or Shift is left alone", async () => {
+  const details = root.querySelector("details")!;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  const after = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: one, offset: 2 }) });
+  const press = async (moveTo: [Text, number], shift = false): Promise<string> => {
+    window.getSelection()!.collapse(why, 1);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: shift, cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(...moveTo);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    return `${s.anchorNode!.textContent}@${s.anchorOffset}`;
+  };
+  try {
+    const out = [await press([after, 0]), await press([why, 3]), await press([after, 0], true)];
+    details.open = false;
+    out.push(await press([after, 0]));
+    expect(out).toEqual(["One@2", "Why@3", "After@0", "After@0"]);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});
+// A point lookup that lands outside the body, a layout the line's x misses, leaves the caret where
+// the browser put it.
+test("ArrowDown from an open summary: a point outside the body leaves the caret where the browser put it", async () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const after = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: why, offset: 0 }) });
+  try {
+    window.getSelection()!.collapse(why, 1);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(after, 2);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    expect(`${s.anchorNode!.textContent}@${s.anchorOffset}`).toBe("After@2");
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});

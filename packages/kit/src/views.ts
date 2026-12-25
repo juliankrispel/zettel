@@ -77,6 +77,30 @@ let atPress: readonly (Node | number | null)[] = [];
 let tracking = false;
 const ends = (s: Selection): readonly (Node | number | null)[] => [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset];
 
+// Firefox's ArrowDown from an open details' summary passes over its body to the block after it, on
+// any page (measured 2026-12-25, a bare contenteditable too). When the caret has left the details
+// so, it goes to the body's first line at the x it had, as Chromium and WebKit put it (Julian
+// 2026-12-25, 'Correct it when it skips').
+const downFromSummary = (): void => {
+  const s = document.getSelection();
+  const at = s?.isCollapsed === true ? s.anchorNode : null;
+  const summary = (at instanceof Element ? at : at?.parentElement)?.closest("summary");
+  const open = summary?.parentElement;
+  const body = summary?.nextElementSibling;
+  if (!(open instanceof HTMLDetailsElement) || !open.open || body == null) return;
+  const x = (s!.getRangeAt(0).getClientRects?.()[0] ?? summary!.getBoundingClientRect()).left;
+  setTimeout(() => {
+    const now = document.getSelection();
+    if (now?.isCollapsed !== true || now.anchorNode === null || open.contains(now.anchorNode)) return;
+    const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode();
+    const first = document.createRange();
+    if (text !== null) first.selectNodeContents(text);
+    const line = (text === null ? undefined : first.getClientRects?.()[0]) ?? body.getBoundingClientRect();
+    const to = document.caretPositionFromPoint?.(x, line.top + line.height / 2) ?? null;
+    if (to !== null && body.contains(to.offsetNode)) now.collapse(to.offsetNode, to.offset);
+  });
+};
+
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
 // it places the caret. `data-z-card-part` is kept so the default DOM is unchanged; paste already strips every `button`.
 const details = view(blocks.details, (_attrs, ctx) => {
@@ -119,6 +143,7 @@ const details = view(blocks.details, (_attrs, ctx) => {
     tracking = true;
     document.addEventListener("keydown", (e) => {
       byKey = true;
+      if (e.key === "ArrowDown" && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)) downFromSummary();
       // ArrowRight at a closed summary's end goes into its body (the kit's `rightOutOfSummary`),
       // where Chromium puts no caret: it moved it past the details and the letters typed landed
       // there (measured 2026-12-25). The details opens first, when it has a body to go into.
