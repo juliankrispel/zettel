@@ -356,6 +356,21 @@ test("Delete at the end of the open summary joins the body's first line onto it"
   await expect(page.locator("#b .editor details summary")).toHaveText("A details blockHidden until opened.");
 });
 
+// Closed, WebKit's target range ran past the hidden body: it deleted the body's line and pulled the
+// callout's text into the summary. It joins as when open (Julian 2026-12-25, 'Join, as when open').
+test("Delete at the end of the closed summary joins the hidden body's first line onto it", async ({ page }) => {
+  await page.goto("/");
+  const callout = await page.locator("#b .editor aside").textContent();
+  await page.locator("#a .editor pre").click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, t.length);
+  });
+  await page.keyboard.press("Delete");
+  await expect(page.locator("#b .editor details summary")).toHaveText("A details blockHidden until opened.");
+  await expect(page.locator("#b .editor aside")).toHaveText(callout!);
+});
+
 // The callout's tone button takes a caret, so an emptied callout line keeps its caret before it, and
 // ArrowLeft leaves the callout. With the caret after the button, ArrowLeft stepped into its label and
 // the next letter landed back in the callout (hunt 3, item I; Julian 2026-12-23, 'Only skip

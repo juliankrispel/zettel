@@ -467,3 +467,43 @@ test("ArrowRight stops on an emptied first item or nested summary, a quote's own
   // line 5. The quote: quote 4, its own text from 5. The figure: paragraph 4, its start 5.
   expect(out).toEqual(["@6", "@4", "@5", "@4", "@5", "@4", "@5", "@4"]);
 });
+
+// WebKit's target range from a closed summary's end runs past the hidden body to the next block:
+// it deleted the body's first line and pulled the next block's text into the summary. Delete there
+// joins the body's first line onto the summary, as when open, whatever the browser aims at (Julian
+// 2026-12-25, 'Join, as when open').
+test("Delete at a closed summary's end with WebKit's range past the body joins the body's first line, as when open", () => {
+  const details = root.querySelector("details")!;
+  details.open = false;
+  const t = root.querySelector("summary")!.firstChild as Text;
+  window.getSelection()!.collapse(t, t.length);
+  const after = [...root.querySelectorAll("p")].at(-1)!;
+  const e = new InputEvent("beforeinput", { inputType: "deleteContentForward", cancelable: true, bubbles: true });
+  Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: t.length, endContainer: after, endOffset: 0, collapsed: false }] });
+  root.dispatchEvent(e);
+  expect(`${root.querySelector("summary")!.textContent} | ${[...root.querySelectorAll("details > p")].map((p) => p.textContent).join(",")} | ${after.textContent}`).toBe("WhyOne | Two | After");
+});
+// Before a body that starts with an empty quote around blocks, Delete at the summary's end pulls the
+// quote's first line up into it, as before; and Delete at the end of any other line still deletes
+// what the browser aims at.
+test("Delete at a summary's end before an empty quote pulls its first line up; at a paragraph's end the browser's range decides", () => {
+  const D = pid("a", 0), Q = pid("q", 0);
+  handle?.destroy();
+  root.replaceChildren();
+  handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), marker(Q, "blockquote", {}, D), marker(pid("q", 10), "paragraph", {}, Q), text(pid("q", 11), "Quoted"), marker(pid("q", 20), "paragraph", {}, Q), text(pid("q", 21), "More")));
+  const w = root.querySelector("summary")!.firstChild as Text;
+  window.getSelection()!.collapse(w, w.length);
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentForward", cancelable: true, bubbles: true }));
+  const quote = root.querySelector("blockquote")!;
+  const pulled = `${root.querySelector("summary")!.textContent} | ${quote.firstChild!.textContent} | ${quote.querySelectorAll("p").length}`;
+  handle.destroy();
+  root.replaceChildren();
+  handle = mount(root, detailsDoc());
+  const [one, , after] = [...root.querySelectorAll("p")];
+  const t = one!.firstChild as Text;
+  window.getSelection()!.collapse(t, t.length);
+  const e = new InputEvent("beforeinput", { inputType: "deleteContentForward", cancelable: true, bubbles: true });
+  Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: t.length, endContainer: after!.firstChild!, endOffset: 0, collapsed: false }] });
+  root.dispatchEvent(e);
+  expect([pulled, [...root.querySelectorAll("p")].map((p) => p.textContent).join(",")]).toEqual(["Why | Quoted | 1", "OneAfter"]);
+});

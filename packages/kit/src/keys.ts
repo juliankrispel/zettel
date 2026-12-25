@@ -317,6 +317,11 @@ export const leftOutOfListItem: Command = (state) => {
  *  any caret in its body does; ArrowLeft at that line's start moves it back to the summary's end.
  *  Left to Chromium, the toggle after the summary's text cost two presses each way that moved
  *  nothing (Julian 2026-12-25, 'Kit binds the two arrows', 'Bind it, open or closed'). */
+/** Delete at the end of a details' summary does what Delete does at a line's end, open or closed:
+ *  the body's first line joins onto the summary. Left to WebKit, its target range from a closed
+ *  summary ran past the hidden body, which it deleted, and pulled the next block's text into the
+ *  summary (Julian 2026-12-25, 'Join, as when open'). */
+export const deleteAtSummaryEnd: Command = (state) => (state.selection.kind === "cursor" && state.selection.block.type === details.name ? deleteAtLineEnd(state) : null);
 export const rightOutOfSummary: Command = (state) => {
   const s = state.selection;
   const first = s.kind === "cursor" && atBlockEnd(s) && s.block.type === details.name ? firstLine(s.block) : undefined;
@@ -530,7 +535,7 @@ export const bindings = {
   // left to the browser, a target from the summary's end would take the hidden body (Julian
   // 2026-12-24, 'Bind the join to them').
   "input:deleteContentBackward": [joinAfterDetails, pullUpFirstBlock],
-  "input:deleteContentForward": [pullUpFirstBlockForward],
+  "input:deleteContentForward": [pullUpFirstBlockForward, deleteAtSummaryEnd],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftIntoSummary, leftOutOfListItem],
