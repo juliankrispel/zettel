@@ -446,6 +446,35 @@ for (const open of [true, false]) {
   });
 }
 
+// A press on the details' toggle took the keyboard focus: typing after the click went nowhere, and
+// Space shut the details again. The focus stays in the editor (Julian 2026-12-25, 'Toggle press
+// keeps focus').
+test("After a click on the details' toggle, keys still go to the text: typing with a space types in the code block and leaves the details open", async ({ page }) => {
+  await page.goto("/");
+  const pre = await page.locator("#b .editor pre").textContent();
+  await page.locator("#a .editor pre").click();
+  await page.locator("#a .editor [data-z-details-toggle]").click();
+  await page.keyboard.type("X Y");
+  await expect(page.locator("#b .editor pre")).toContainText("X Y");
+  expect((await page.locator("#b .editor pre").textContent())!.replace("X Y", "")).toBe(pre);
+  await expect(page.locator("#a .editor details")).toHaveAttribute("open", "");
+});
+
+// Shut by its toggle with the caret in its body, the caret stayed in hidden text: Chromium's
+// Backspace then deleted the whole hidden line. It goes to the summary's end (Julian 2026-12-25,
+// 'Move it to the summary end').
+test("Shutting the details by its toggle with the caret in its body, then Backspace, deletes the summary's last letter, not hidden text", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#a .editor pre").click();
+  await page.locator("#a .editor [data-z-details-toggle]").click();
+  await page.locator("#a .editor details p").first().click();
+  await page.locator("#a .editor [data-z-details-toggle]").click();
+  await page.keyboard.press("Backspace");
+  await expect(page.locator("#b .editor summary")).toHaveText("A details bloc");
+  await expect(page.locator("#b .editor details p").first()).toHaveText("Hidden until opened.");
+  await expect(page.locator("#a .editor details")).not.toHaveAttribute("open", "");
+});
+
 // Control+D at the end of the code block just before the closed details is a delete no key claims:
 // Chromium and WebKit aimed it across the seam, and the summary's text joined the code block. It
 // changes nothing, as Delete there does (Julian 2026-12-25, 'Refuse it as the key does').

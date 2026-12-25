@@ -163,11 +163,25 @@ const details = view(blocks.details, (_attrs, ctx) => {
     toggle.setAttribute("aria-label", el.open ? "Collapse details" : "Expand details");
     toggle.setAttribute("aria-expanded", String(el.open));
   };
+  // A press takes no focus: Chromium and Firefox focused the button, WebKit the summary, so typing
+  // went nowhere and Space or Enter shut the details (measured 2026-12-25; Julian, 'Toggle press
+  // keeps focus').
+  toggle.addEventListener("mousedown", (event) => event.preventDefault());
   toggle.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     el.open = !el.open;
     sync();
+    // Shut, a selection with an end in the body would edit hidden text (Chromium's Backspace took
+    // the whole line): it goes to the summary's end (Julian 2026-12-25, 'Move it to the summary end').
+    const s = document.getSelection();
+    const hidden = (n: Node | null | undefined): boolean => n != null && el.contains(n) && !summary.contains(n);
+    if (el.open || s === null || !(hidden(s.anchorNode) || hidden(s.focusNode))) return;
+    const walk = document.createTreeWalker(summary, NodeFilter.SHOW_TEXT);
+    let last: Node | null = null;
+    for (let n = walk.nextNode(); n !== null && !toggle.contains(n); n = walk.nextNode()) last = n;
+    if (last === null) s.collapse(summary, 0);
+    else s.collapse(last, last.textContent!.length);
   });
   sync();
   el.addEventListener("toggle", sync);

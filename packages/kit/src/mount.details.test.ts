@@ -771,6 +771,38 @@ test("ArrowDown from a summary's text end and ArrowUp from the start of the line
     delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
   }
 });
+// A press on the toggle took the keyboard focus (Chromium, Firefox: the button; WebKit: the
+// summary): typing went nowhere while the caret still showed in the text, and Space or Enter shut
+// the details again. Its mousedown is cancelled, so the focus stays in the editor; the click still
+// opens it (Julian 2026-12-25, 'Toggle press keeps focus').
+test("A press on the details toggle takes no focus, and its click still opens the details", () => {
+  const details = root.querySelector("details")!;
+  details.open = false;
+  const toggle = root.querySelector<HTMLElement>("[data-z-details-toggle]")!;
+  const press = new MouseEvent("mousedown", { cancelable: true, bubbles: true });
+  toggle.dispatchEvent(press);
+  toggle.click();
+  expect([press.defaultPrevented, details.open]).toEqual([true, true]);
+});
+// Shut by its toggle, a details whose body held the caret or an end of a range left the selection
+// in hidden text: Chromium's Backspace then deleted the whole hidden line, and a range's deleted
+// hidden text in every engine. The selection goes to the summary's end (Julian 2026-12-25, 'Move
+// it to the summary end'); one wholly in the summary, or opening, is left as it was.
+test("Shutting a details by its toggle moves a selection touching its body to the summary's end; one in the summary stays", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  const toggle = root.querySelector<HTMLElement>("[data-z-details-toggle]")!;
+  const shut = (anchor: [Text, number], focus: [Text, number] = anchor, open = true): string => {
+    root.querySelector("details")!.open = open;
+    window.getSelection()!.setBaseAndExtent(...anchor, ...focus);
+    toggle.click();
+    const s = window.getSelection()!;
+    return `${s.anchorNode!.textContent}@${s.anchorOffset}${s.isCollapsed ? "" : `-${s.focusNode!.textContent}@${s.focusOffset}`}`;
+  };
+  // The last: opening a closed details leaves a selection in its body where it was.
+  expect([shut([one, 2]), shut([one, 1], [why, 1]), shut([why, 1], [one, 1]), shut([why, 1]), shut([why, 0], [why, 2]), shut([one, 2], [one, 2], false)])
+    .toEqual(["Why@3", "Why@3", "Why@3", "Why@1", "Why@0-Why@2", "One@2"]);
+});
 // A details the kit didn't draw, elsewhere on the page, is the page's: its arrows are left alone.
 test("ArrowDown and ArrowUp past a details the kit didn't draw are left to the browser", async () => {
   const page = document.createElement("div");
