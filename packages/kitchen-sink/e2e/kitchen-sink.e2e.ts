@@ -502,6 +502,36 @@ for (const mod of ["Alt", "Meta", "Control"] as const) {
   });
 }
 
+// WebKit put ArrowUp/Down into an emptied summary inside the toggle, and the typed letter was lost
+// (Julian 2026-12-25, 'WebKit: caret out of the toggle'). Firefox skips the summary line instead,
+// a separate finding left open, so it is not asked here.
+for (const from of ["the code block above, ArrowDown", "the body below, ArrowUp"] as const) {
+  test(`into an emptied summary from ${from}, typing lands in the summary`, async ({ page, browserName }) => {
+    test.skip(browserName === "firefox", "Firefox moves the caret past the summary line: open, not this fix");
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("pre").click();
+    await page.evaluate(() => {
+      const t = document.createTreeWalker(document.querySelector("#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
+    });
+    await page.keyboard.press("Backspace");
+    await expect(page.locator("#b .editor details summary")).toHaveText("");
+    const down = from.endsWith("ArrowDown");
+    if (!down) await a.locator("[data-z-details-toggle]").click();
+    await page.evaluate((down) => {
+      const host = document.querySelector(down ? "#a .editor pre" : "#a .editor details p")!;
+      const w = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      let last: Text | null = null;
+      for (let n = w.nextNode(); n !== null; n = w.nextNode()) { last = n as Text; if (!down) break; }
+      window.getSelection()!.collapse(last!, down ? last!.length : 0);
+    }, down);
+    await page.keyboard.press(down ? "ArrowDown" : "ArrowUp");
+    await page.keyboard.type("X");
+    await expect(page.locator("#b .editor details summary")).toHaveText("X");
+  });
+}
+
 // Alt+Delete at the end of the details' last line joins the callout's text onto it, as Delete does
 // (Julian 2026-12-24, 'Join only, as Delete does'). Measured on main: WebKit deleted the callout's
 // word "Careful" too; Chromium and Firefox only joined.

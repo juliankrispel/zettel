@@ -1336,6 +1336,19 @@ export const mount = (
         normalizingTaskBoundary = false;
         return;
       }
+      // A caret inside a caretless control a view drew (a details' toggle): WebKit puts ArrowUp/Down
+      // there when the block has no text, and types nothing. The reader takes such a point as its
+      // gap; the caret is written back where the writer puts that gap. A mapped block must hold it.
+      // A view's editable chrome (the callout's tone button) is left to the browser.
+      const control = anchor instanceof Node ? (anchor instanceof Element ? anchor : anchor.parentElement)?.closest('[contenteditable="false"]') ?? null : null;
+      let block = control !== null && viewOwned.has(control) ? control.parentElement : null;
+      while (block !== null && !map.blocks.has(block)) block = block.parentElement;
+      if (!normalizingTaskBoundary && s?.isCollapsed === true && anchor instanceof Node && block !== null) {
+        normalizingTaskBoundary = true;
+        writeCaret(domPointToOffset(ctx.getDoc(), map, anchor, s.anchorOffset));
+        normalizingTaskBoundary = false;
+        return;
+      }
       if (pendingMarks === null) return;
       if (currentCaret() !== pendingExpectedCaret) clearPending();
     };

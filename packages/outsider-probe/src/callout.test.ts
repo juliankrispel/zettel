@@ -594,3 +594,15 @@ test("Alt+Backspace and Alt+Delete between a details' body lines join, mid-line 
   }
   expect(out).toEqual(["body Backspace claimed=true", "body Delete claimed=true", "mid-line Delete claimed=false", "second details Delete claimed=true unchanged=true", "second details Delete+shift claimed=true unchanged=true"]);
 });
+
+// The tone button is editable chrome, not a caretless control: the editor moves a caret out of a
+// view's contenteditable=false control only (Julian 2026-12-25, 'WebKit: caret out of the toggle';
+// item I's 'Only skip non-editable controls'), so a caret the browser puts in its label stays.
+test("a caret the browser leaves in the tone button's label is left there", () => {
+  editor = createCalloutEditor({ peer: "me", doc: doc(marker(pid("a", 0), "callout"), text(pid("a", 1), "hello")) }).mount(el);
+  const label = el.querySelector("aside button")!.firstChild!;
+  expect(label.textContent).toBe("info");
+  window.getSelection()!.collapse(label, 2);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect([window.getSelection()!.anchorNode, window.getSelection()!.anchorOffset]).toEqual([label, 2]);
+});
