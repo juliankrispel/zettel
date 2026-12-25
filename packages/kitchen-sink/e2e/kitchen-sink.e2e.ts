@@ -407,10 +407,10 @@ test("Delete at the end of the open summary joins the body's first line onto it"
 // Closed, WebKit's target range ran past the hidden body: it deleted the body's line and pulled the
 // callout's text into the summary. It joins as when open (Julian 2026-12-25, 'Join, as when open').
 // Firefox's ArrowDown from an open summary passes over the body to the callout, on any page. The
-// caret goes to the body's first line at the x it had, as in Chromium and WebKit, where the column
-// differs by engine (Julian 2026-12-25, 'Correct it when it skips').
-for (const at of ["end", "middle"] as const) {
-  test(`ArrowDown from the open summary's ${at}, then typing, types on the body's first line`, async ({ page }) => {
+// caret goes to the body's first line at the x it had, the column Chromium and WebKit put it at
+// (measured 2026-12-25, all three alike) (Julian 2026-12-25, 'Correct it when it skips').
+for (const [at, typed] of [["end", "Hidden until openeXYd."], ["middle", "Hidden unXYtil opened."]] as const) {
+  test(`ArrowDown from the open summary's ${at}, then typing, types on the body's first line at the column it had`, async ({ page }) => {
     await page.goto("/");
     const callout = await page.locator("#b .editor aside").textContent();
     await page.locator("#a .editor pre").click();
@@ -421,9 +421,28 @@ for (const at of ["end", "middle"] as const) {
     }, at === "end");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.type("XY");
-    await expect(page.locator("#b .editor details p").first()).toContainText("XY");
-    await expect(page.locator("#b .editor details p").first()).not.toHaveText("Hidden until opened.");
+    await expect(page.locator("#b .editor details p").first()).toHaveText(typed);
     await expect(page.locator("#b .editor aside")).toHaveText(callout!);
+  });
+}
+
+// Firefox's ArrowUp from the callout's first line passes over the whole details, open or closed, to
+// the code block. It goes to the body's last line, or the summary when closed, as in Chromium and
+// WebKit (Julian 2026-12-25, 'Fix it here too').
+for (const open of [true, false]) {
+  test(`ArrowUp from the line after the ${open ? "open" : "closed"} details, then typing, types on its ${open ? "body's last line" : "summary"}`, async ({ page }) => {
+    await page.goto("/");
+    const pre = await page.locator("#b .editor pre").textContent();
+    await page.locator("#a .editor pre").click();
+    if (open) await page.locator("#a .editor [data-z-details-toggle]").click();
+    await page.evaluate(() => {
+      const t = document.createTreeWalker(document.querySelector("#a .editor aside")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.collapse(t, 3);
+    });
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.type("XY");
+    await expect(page.locator(open ? "#b .editor details p" : "#b .editor summary")).toHaveText(open ? "Hidden until opened.XY" : "A details blockXY");
+    await expect(page.locator("#b .editor pre")).toHaveText(pre!);
   });
 }
 

@@ -626,6 +626,177 @@ test("ArrowDown from an open summary: a point outside the body leaves the caret 
     delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
   }
 });
+// With nothing after the details, Firefox's ArrowDown from the summary's last line leaves the caret
+// at the summary's end; it goes to the body (Julian 2026-12-25, 'Last line, not in body'). From a
+// wrapped summary's first line, a caret the browser kept in the summary is left alone. The lines
+// are stubbed: the summary's at tops 0 and 20, the caret's at the top given, at x 10, the only x the point lookup answers One@2 for.
+test("ArrowDown from an open summary's last line: a caret kept out of the body goes to it; from an earlier line it is left alone", async () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  let top = 0;
+  const line = (t: number) => ({ top: t, bottom: t + 16, left: 10, height: 16 });
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number) => ({ offsetNode: one, offset: x === 10 ? 2 : 0 }) });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return this.collapsed ? [line(top)] : [line(0), line(20)]; } });
+  const press = async (from: number, moveTo: [Text, number] = [why, 3]): Promise<string> => {
+    top = from;
+    window.getSelection()!.collapse(why, 1);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(...moveTo);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    return `${s.anchorNode!.textContent}@${s.anchorOffset}`;
+  };
+  try {
+    // The last: a caret the browser put in the body stays where it put it.
+    expect([await press(20), await press(0), await press(20, [one, 1])]).toEqual(["One@2", "Why@3", "One@1"]);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
+// Firefox's ArrowUp from the line after a details passed over all of it, open or closed; the caret
+// goes to the body's last line, or the summary when closed (Julian 2026-12-25, 'Fix it here too').
+// The browser's move is set by hand: to a line above the editor, or within the line after.
+test("ArrowUp from the line after a details: a caret that passed over it goes to the body's last line, or the closed summary; one that stayed below, or Shift, is left alone", async () => {
+  const details = root.querySelector("details")!;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const two = [...root.querySelectorAll("details > p")].at(-1)!.firstChild as Text;
+  const after = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+  const above = document.body.insertBefore(document.createElement("p"), root).appendChild(document.createTextNode("Above"));
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => (details.open ? { offsetNode: two, offset: 2 } : { offsetNode: why, offset: 1 }) });
+  const press = async (moveTo: [Text, number], shift = false): Promise<string> => {
+    window.getSelection()!.collapse(after, 1);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", shiftKey: shift, cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(...moveTo);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    return `${s.anchorNode!.textContent}@${s.anchorOffset}`;
+  };
+  try {
+    const out = [await press([above, 1]), await press([after, 0]), await press([above, 1], true)];
+    details.open = false;
+    out.push(await press([above, 1]));
+    expect(out).toEqual(["Two@2", "After@0", "Above@1", "Why@1"]);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});
+// From the first line after the details, a caret the browser kept there goes up too, to the body's
+// last line. The lines are stubbed: "Two" wraps at tops 40 and 60, "After" is at 80 with the
+// caret; the point lookup answers Two@2 only on the line at 60.
+test("ArrowUp from the first line after a details: a caret the browser kept there goes to the body's last line", async () => {
+  const two = [...root.querySelectorAll("details > p")].at(-1)!.firstChild as Text;
+  const after = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+  const line = (t: number) => ({ top: t, bottom: t + 16, left: 10, height: 16 });
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (_x: number, y: number) => ({ offsetNode: two, offset: y === 68 ? 2 : 0 }) });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return this.collapsed || this.startContainer.textContent === "After" ? [line(80)] : this.startContainer.textContent === "Two" ? [line(40), line(60)] : [line(0)]; } });
+  try {
+    window.getSelection()!.collapse(after, 1);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(after, 0);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    expect(`${s.anchorNode!.textContent}@${s.anchorOffset}`).toBe("Two@2");
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
+// A body ending in a closed details: its hidden body has no line, though Chromium and Firefox
+// measure one below its summary; going up, the caret goes to the inner summary. Stubbed: "Inner"
+// at 40, its hidden "Body" at 60, "After" at 80 with the caret; the point lookup answers Inner@1
+// on the line at 40.
+test("ArrowUp past a body ending in a closed details goes to that details' summary, not its hidden body", async () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const outer = pid("a", 0), inner = pid("a", 10);
+  handle = mount(root, doc(
+    marker(outer, "details"), text(pid("a", 1), "Why"),
+    marker(inner, "details", {}, outer), text(pid("a", 11), "Inner"),
+    marker(pid("a", 20), "paragraph", {}, inner), text(pid("a", 21), "Body"),
+    marker(pid("a", 30), "paragraph"), text(pid("a", 31), "After"),
+  ));
+  root.querySelector("details")!.open = true;
+  const innerText = root.querySelector("details details summary")!.firstChild as Text;
+  const body = root.querySelector("details details p")!.firstChild as Text;
+  const after = root.querySelector(":scope > p")!.firstChild as Text;
+  const above = document.body.insertBefore(document.createElement("p"), root).appendChild(document.createTextNode("Above"));
+  const line = (t: number) => ({ top: t, bottom: t + 16, left: 10, height: 16 });
+  const tops: Record<string, number> = { Why: 0, Inner: 40, Body: 60, After: 80 };
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (_x: number, y: number) => (y === 48 ? { offsetNode: innerText, offset: 1 } : { offsetNode: body, offset: 0 }) });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return [line(this.collapsed ? 80 : tops[this.startContainer.textContent!] ?? 0)]; } });
+  try {
+    window.getSelection()!.collapse(after, 1);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(above, 2);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    expect(`${s.anchorNode!.textContent}@${s.anchorOffset}`).toBe("Inner@1");
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
+// A caret that can't be measured (jsdom has no layout, Firefox none after a click past a summary's
+// text) is on the edge line when no text lies between it and the edge: at the summary's text end
+// going down, at the start of the line after going up. One the browser kept there is corrected.
+test("ArrowDown from a summary's text end and ArrowUp from the start of the line after, unmeasured: a caret the browser kept there goes into the details", async () => {
+  const summary = root.querySelector("summary")!;
+  const why = summary.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  const two = [...root.querySelectorAll("details > p")].at(-1)!.firstChild as Text;
+  const after = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+  // Lines are measured, the caret isn't: it is taken to be at its line's end (x 40) going down, its
+  // start (x 10) going up; the point lookup answers 2 at the end, 1 at the start.
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return this.collapsed ? [] : [{ top: 0, bottom: 16, left: 10, right: 40, height: 16 }]; } });
+  const press = async (key: string, from: [Node, number], to: Text, moveTo?: [Text, number]): Promise<string> => {
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number) => ({ offsetNode: to, offset: x === 40 ? 2 : x === 10 ? 1 : 0 }) });
+    window.getSelection()!.collapse(...from);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true }));
+    if (moveTo !== undefined) window.getSelection()!.collapse(...moveTo);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    return `${s.anchorNode!.textContent}@${s.anchorOffset}`;
+  };
+  try {
+    // The last: from mid-summary, not at the edge, a caret that passed over takes the summary's
+    // left (jsdom's 0), not its line's end.
+    expect([
+      await press("ArrowDown", [why, 3], one), await press("ArrowDown", [summary, summary.childNodes.length], one),
+      await press("ArrowUp", [after, 0], two), await press("ArrowDown", [why, 2], one),
+      await press("ArrowDown", [why, 1], one, [after, 0]),
+    ]).toEqual(["One@2", "One@2", "Two@1", "Why@2", "One@0"]);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
+// A details the kit didn't draw, elsewhere on the page, is the page's: its arrows are left alone.
+test("ArrowDown and ArrowUp past a details the kit didn't draw are left to the browser", async () => {
+  const page = document.createElement("div");
+  page.contentEditable = "true";
+  page.innerHTML = "<p>Top</p><details open><summary>Page</summary><p>Inside</p></details><p>Out</p>";
+  document.body.append(page);
+  const top = page.querySelector("p")!.firstChild as Text;
+  const summary = page.querySelector("summary")!.firstChild as Text;
+  const inside = page.querySelector("details > p")!.firstChild as Text;
+  const out = page.querySelector(":scope > p:last-child")!.firstChild as Text;
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: inside, offset: 2 }) });
+  const press = async (key: string, from: [Text, number], moveTo: [Text, number]): Promise<string> => {
+    window.getSelection()!.collapse(...from);
+    page.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true }));
+    window.getSelection()!.collapse(...moveTo);
+    await new Promise((r) => setTimeout(r));
+    const s = window.getSelection()!;
+    return `${s.anchorNode!.textContent}@${s.anchorOffset}`;
+  };
+  try {
+    expect([await press("ArrowDown", [summary, 1], [out, 1]), await press("ArrowUp", [out, 1], [top, 1])]).toEqual(["Out@1", "Top@1"]);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    page.remove();
+  }
+});
 
 // Shift with the arrows across the toggle extends as the plain arrows move: Chromium's first press
 // past the summary's end selected nothing (measured 2026-12-25; Julian, 'Bind Shift only').

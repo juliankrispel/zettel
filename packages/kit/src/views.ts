@@ -77,28 +77,69 @@ let atPress: readonly (Node | number | null)[] = [];
 let tracking = false;
 const ends = (s: Selection): readonly (Node | number | null)[] => [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset];
 
-// Firefox's ArrowDown from an open details' summary passes over its body to the block after it, on
-// any page (measured 2026-12-25, a bare contenteditable too). When the caret has left the details
-// so, it goes to the body's first line at the x it had, as Chromium and WebKit put it (Julian
-// 2026-12-25, 'Correct it when it skips').
-const downFromSummary = (): void => {
-  const s = document.getSelection();
-  const at = s?.isCollapsed === true ? s.anchorNode : null;
-  const summary = (at instanceof Element ? at : at?.parentElement)?.closest("summary");
-  const open = summary?.parentElement;
-  const body = summary?.nextElementSibling;
-  if (!(open instanceof HTMLDetailsElement) || !open.open || body == null) return;
-  const x = (s!.getRangeAt(0).getClientRects?.()[0] ?? summary!.getBoundingClientRect()).left;
+// The first or last line of an element's drawn text, where it can be measured: the body of a closed
+// details inside it has no line, though Chromium and Firefox measure one (2026-12-25).
+const lineOf = (el: Element, last: boolean): DOMRect | undefined => {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let line: DOMRect | undefined;
+  for (let n = walk.nextNode(); n !== null && (last || line === undefined); n = walk.nextNode()) {
+    let drawn = true;
+    for (let e = n.parentElement; e !== null && drawn; e = e === el ? null : e.parentElement) drawn = !(e instanceof HTMLDetailsElement && !e.open && !e.firstElementChild!.contains(n));
+    if (!drawn) continue;
+    range.selectNodeContents(n);
+    const rects = [...(range.getClientRects?.() ?? [])];
+    line = (last ? rects.at(-1) : rects[0]) ?? line;
+  }
+  return line;
+};
+
+// After an arrow key from `from`, the line next to `to`, puts a caret the browser left out of `to`
+// on `to`'s line at the x it had (its first going down, its last going up): when the caret passed
+// over the details, or `from`'s line was the one next to it. A caret that can't be measured, as
+// Firefox's after a click past a summary's text (on the summary itself), is on that line when no
+// text lies between it and `from`'s edge.
+const intoDetails = (details: HTMLDetailsElement, from: Element, to: Element, down: boolean): void => {
+  const at = document.getSelection()!.getRangeAt(0);
+  const caret = at.getClientRects?.()[0];
+  const edge = lineOf(from, down);
+  const beyond = document.createRange();
+  beyond.selectNodeContents(from);
+  if (down) beyond.setStart(at.startContainer, at.startOffset);
+  else beyond.setEnd(at.startContainer, at.startOffset);
+  const textEdge = beyond.toString() === "";
+  const atEdge = caret !== undefined && edge !== undefined ? (down ? caret.bottom > edge.top : caret.top < edge.bottom) : textEdge;
+  // Unmeasured at the edge, the caret is at its line's end going down, its start going up.
+  const x = caret?.left ?? (edge !== undefined && textEdge ? (down ? edge.right : edge.left) : from.getBoundingClientRect().left);
   setTimeout(() => {
     const now = document.getSelection();
-    if (now?.isCollapsed !== true || now.anchorNode === null || open.contains(now.anchorNode)) return;
-    const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode();
-    const first = document.createRange();
-    if (text !== null) first.selectNodeContents(text);
-    const line = (text === null ? undefined : first.getClientRects?.()[0]) ?? body.getBoundingClientRect();
-    const to = document.caretPositionFromPoint?.(x, line.top + line.height / 2) ?? null;
-    if (to !== null && body.contains(to.offsetNode)) now.collapse(to.offsetNode, to.offset);
+    if (now?.isCollapsed !== true || now.anchorNode === null || to.contains(now.anchorNode)) return;
+    const passed = !details.contains(now.anchorNode) && (details.compareDocumentPosition(now.anchorNode) & (down ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING)) !== 0;
+    if (!passed && !atEdge) return;
+    const line = lineOf(to, !down) ?? to.getBoundingClientRect();
+    const point = document.caretPositionFromPoint?.(x, line.top + line.height / 2) ?? null;
+    if (point !== null && to.contains(point.offsetNode)) now.collapse(point.offsetNode, point.offset);
   });
+};
+
+// Firefox's ArrowDown from an open details' summary passes over its body to the block after it, on
+// any page (measured 2026-12-25, a bare contenteditable too); with nothing after the details, it
+// leaves the caret at the summary's end. It goes to the body's first line, as Chromium and WebKit
+// put it (Julian 2026-12-25, 'Correct it when it skips', 'Last line, not in body'). Firefox's
+// ArrowUp from the line after a details passes over all of it, open or closed: it goes to the
+// body's last line, or the summary when closed, as in Chromium and WebKit (Julian 2026-12-25, 'Fix
+// it here too').
+const arrowAtDetails = (down: boolean): void => {
+  const s = document.getSelection();
+  const at = s?.isCollapsed === true ? s.anchorNode : null;
+  let from = at instanceof Element ? at : at?.parentElement ?? null;
+  if (down) from = from?.closest("summary") ?? null;
+  else while (from !== null && !(from.previousElementSibling instanceof HTMLDetailsElement)) from = from.parentElement;
+  const details = down ? from?.parentElement : from?.previousElementSibling;
+  if (!(details instanceof HTMLDetailsElement) || details.querySelector(":scope > summary > [data-z-details-toggle]") === null) return;
+  const summary = details.firstElementChild!;
+  if (down && details.open && summary.nextElementSibling !== null) intoDetails(details, summary, summary.nextElementSibling, true);
+  if (!down) intoDetails(details, from!, details.open ? details.lastElementChild! : summary, false);
 };
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
@@ -143,7 +184,7 @@ const details = view(blocks.details, (_attrs, ctx) => {
     tracking = true;
     document.addEventListener("keydown", (e) => {
       byKey = true;
-      if (e.key === "ArrowDown" && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)) downFromSummary();
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)) arrowAtDetails(e.key === "ArrowDown");
       // ArrowRight at a closed summary's end goes into its body (the kit's `rightOutOfSummary`),
       // where Chromium puts no caret: it moved it past the details and the letters typed landed
       // there (measured 2026-12-25). The details opens first, when it has a body to go into. With
