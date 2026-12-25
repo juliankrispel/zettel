@@ -146,15 +146,16 @@ const details = view(blocks.details, (_attrs, ctx) => {
       if (e.key === "ArrowDown" && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)) downFromSummary();
       // ArrowRight at a closed summary's end goes into its body (the kit's `rightOutOfSummary`),
       // where Chromium puts no caret: it moved it past the details and the letters typed landed
-      // there (measured 2026-12-25). The details opens first, when it has a body to go into.
+      // there (measured 2026-12-25). The details opens first, when it has a body to go into. With
+      // Shift, `extendOutOfSummary` moves a selection's focus the same way.
       const s = document.getSelection();
-      const at = e.key === "ArrowRight" && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) && s?.isCollapsed === true ? s.anchorNode : null;
+      const at = e.key === "ArrowRight" && !(e.altKey || e.metaKey || e.ctrlKey || e.isComposing) && (e.shiftKey || s?.isCollapsed === true) ? s?.focusNode : null;
       const summary = (at instanceof Element ? at : at?.parentElement)?.closest("summary");
       const toggle = summary?.querySelector(":scope > [data-z-details-toggle]");
       const closed = summary?.parentElement;
       if (!(closed instanceof HTMLDetailsElement) || closed.open || toggle == null || closed.lastElementChild === summary) return;
       const rest = document.createRange();
-      rest.setStart(at!, s!.anchorOffset);
+      rest.setStart(at!, s!.focusOffset);
       rest.setEndBefore(toggle);
       if (rest.toString() === "") closed.open = true;
     }, true);

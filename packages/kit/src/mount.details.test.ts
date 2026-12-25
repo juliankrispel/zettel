@@ -356,13 +356,13 @@ test("ArrowRight at the summary's end goes to the body's first line start, and A
   out.push(`${key("ArrowLeft").defaultPrevented}`, caretAt());
   expect(out).toEqual(["true", "P:One@5", "true", "SUMMARY:Why@4"]);
 });
-test("the arrows are left to the browser mid-summary, mid-line and at the second body line, with Shift, and from a details with no body", () => {
+test("the arrows are left to the browser mid-summary, mid-line and at the second body line, with Alt, and from a details with no body", () => {
   const out: boolean[] = [];
   const summary = root.querySelector("summary")!;
   window.getSelection()!.collapse(summary.firstChild!, 1);
   out.push(key("ArrowRight").defaultPrevented);
   window.getSelection()!.collapse(summary.firstChild!, 3);
-  out.push(key("ArrowRight", true).defaultPrevented);
+  out.push(!root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, cancelable: true, bubbles: true })));
   window.getSelection()!.collapse(root.querySelectorAll("details > p")[0]!.firstChild!, 1);
   out.push(key("ArrowLeft").defaultPrevented);
   window.getSelection()!.collapse(root.querySelectorAll("details > p")[1]!.firstChild!, 0);
@@ -376,17 +376,17 @@ test("the arrows are left to the browser mid-summary, mid-line and at the second
   expect(out).toEqual([false, false, false, false, false, false]);
 });
 // Chromium puts no caret in a closed body, so the details opens on the key, before the caret moves.
-test("ArrowRight at a closed summary's end opens the details; mid-summary or with Shift it stays closed", () => {
+test("ArrowRight or Shift+ArrowRight at a closed summary's end opens the details; mid-summary or with Alt it stays closed", () => {
   const details = root.querySelector("details")!;
   const t = root.querySelector("summary")!.firstChild as Text;
   const out: boolean[] = [];
-  for (const [at, shift] of [[1, false], [t.length, true], [t.length, false]] as const) {
+  for (const [at, mods] of [[1, {}], [t.length, { altKey: true }], [t.length, { shiftKey: true }], [t.length, {}]] as const) {
     details.open = false;
     window.getSelection()!.collapse(root.querySelector("summary")!.firstChild!, at);
-    key("ArrowRight", shift);
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", ...mods, cancelable: true, bubbles: true }));
     out.push(details.open);
   }
-  expect(out).toEqual([false, false, true]);
+  expect(out).toEqual([false, false, true, true]);
 });
 
 // A body that starts with a block with no line of its own, a list or a quote around blocks: the
@@ -625,4 +625,137 @@ test("ArrowDown from an open summary: a point outside the body leaves the caret 
   } finally {
     delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
   }
+});
+
+// Shift with the arrows across the toggle extends as the plain arrows move: Chromium's first press
+// past the summary's end selected nothing (measured 2026-12-25; Julian, 'Bind Shift only').
+test("Shift+ArrowRight at the summary's end extends to the body's first line start, and Shift+ArrowLeft there extends back", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  const out: string[] = [];
+  const range = () => JSON.stringify(handle!.selectionOffsets());
+  window.getSelection()!.collapse(why, why.length);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${range()}`);
+  window.getSelection()!.setBaseAndExtent(why, 1, why, why.length);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${range()}`);
+  window.getSelection()!.collapse(one, 0);
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${range()}`);
+  window.getSelection()!.setBaseAndExtent(one, 2, one, 0);
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${range()}`);
+  window.getSelection()!.collapse(why, 1);
+  out.push(`${key("ArrowRight", true).defaultPrevented}`);
+  window.getSelection()!.setBaseAndExtent(why, why.length, why, 1);
+  out.push(`${key("ArrowRight", true).defaultPrevented}`);
+  // "Why" ends at 4, "One" starts at 5.
+  expect(out).toEqual(['true {"from":4,"to":5}', 'true {"from":2,"to":5}', 'true {"from":4,"to":5,"backward":true}', 'true {"from":4,"to":7,"backward":true}', "false", "false"]);
+});
+test("Shift+ArrowRight with a range whose focus is a closed summary's end opens the details; one whose focus is mid-summary does not", () => {
+  const details = root.querySelector("details")!;
+  const t = root.querySelector("summary")!.firstChild as Text;
+  const out: boolean[] = [];
+  for (const [anchor, focus] of [[t.length, 1], [1, t.length]] as const) {
+    details.open = false;
+    window.getSelection()!.setBaseAndExtent(t, anchor, t, focus);
+    key("ArrowRight", true);
+    out.push(details.open);
+  }
+  expect(out).toEqual([false, true]);
+});
+test("plain ArrowRight or ArrowLeft with a range at the seam is left to the browser, which collapses it", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(why, 1, why, why.length);
+  const out = [key("ArrowRight").defaultPrevented];
+  window.getSelection()!.setBaseAndExtent(one, 2, one, 0);
+  out.push(key("ArrowLeft").defaultPrevented);
+  expect(out).toEqual([false, false]);
+});
+test("Shift back across the seam returns the selection to a caret: from the summary's end and from the body's start", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(why, why.length, one, 0);
+  const out = [`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`];
+  window.getSelection()!.setBaseAndExtent(one, 0, why, why.length);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // "Why" ends at 4, "One" starts at 5.
+  expect(out).toEqual(['true {"from":4,"to":4}', 'true {"from":5,"to":5}']);
+});
+
+// Past the seam Chromium cannot move a Shift selection's focus at all, so the kit steps it one
+// character per press, across line edges (Julian 2026-12-25, 'Kit steps the focus too').
+test("while a Shift selection spans the summary and its body, Shift+ArrowRight and Shift+ArrowLeft step its focus a character, across line edges", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  const at = () => JSON.stringify(handle!.selectionOffsets());
+  window.getSelection()!.setBaseAndExtent(why, why.length, one, 0);
+  const out: string[] = [];
+  for (let i = 0; i < 4; i++) out.push(`${key("ArrowRight", true).defaultPrevented} ${at()}`);
+  window.getSelection()!.setBaseAndExtent(one, 0, why, why.length);
+  for (let i = 0; i < 2; i++) out.push(`${key("ArrowLeft", true).defaultPrevented} ${at()}`);
+  // "Why" 1-4, "One" 5-8, "Two" from 9.
+  expect(out).toEqual([
+    'true {"from":4,"to":6}', 'true {"from":4,"to":7}', 'true {"from":4,"to":8}', 'true {"from":4,"to":9}',
+    'true {"from":3,"to":5,"backward":true}', 'true {"from":2,"to":5,"backward":true}',
+  ]);
+});
+test("the focus steps a whole grapheme, and a selection inside one block, or not touching a summary, is left to the browser", () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "a👍🏽b"), marker(pid("a", 30), "paragraph"), text(pid("a", 31), "After")));
+  root.querySelector("details")!.open = true;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const body = root.querySelector("details > p")!.firstChild as Text;
+  const after = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(why, why.length, body, 1);
+  const out = [`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`];
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  window.getSelection()!.setBaseAndExtent(why, 0, why, 2);
+  out.push(`${key("ArrowRight", true).defaultPrevented}`);
+  window.getSelection()!.setBaseAndExtent(body, 0, after, 1);
+  out.push(`${key("ArrowRight", true).defaultPrevented}`);
+  // "Why" 1-4, "a👍🏽b" 5-11: the thumb and its skin tone are 4 code units, from 6 to 10.
+  expect(out).toEqual(['true {"from":4,"to":10}', 'true {"from":4,"to":6}', "false", "false"]);
+});
+test("the focus steps over an island as one character", () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), marker(pid("g", 0), "paragraph", {}, D), text(pid("g", 1), "x"), figureIsland(pid("f", 0), doc(marker(pid("fm", 0), "paragraph"), text(pid("fm", 1), "image")), doc(marker(pid("fc", 0), "paragraph")))));
+  root.querySelector("details")!.open = true;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const x = root.querySelector("details > p")!.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(why, why.length, x, 0);
+  const out = [0, 1].map(() => `${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // "Why" 1-4, "x" 5-6, the figure at 6.
+  expect(out).toEqual(['true {"from":4,"to":6}', 'true {"from":4,"to":7}']);
+});
+test("the focus steps over a list's container to its first item's line, and back to the line before", () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0), L = pid("l", 0);
+  handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "One"), marker(L, "list"), marker(pid("l", 10), "list-item", {}, L), text(pid("l", 11), "Item")));
+  root.querySelector("details")!.open = true;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(why, why.length, one, one.length);
+  const out = (["ArrowRight", "ArrowLeft"] as const).map((k) => `${key(k, true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // "Why" 1-4, "One" 5-8, the list 8, its item 9, "Item" from 10.
+  expect(out).toEqual(['true {"from":4,"to":10}', 'true {"from":4,"to":8}']);
+});
+test("a Shift selection from the line above through the summary into the body steps its focus too; one that only reaches the summary is the browser's", () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Above"), marker(D, "details"), text(pid("a", 1), "Why"), marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "One")));
+  root.querySelector("details")!.open = true;
+  const above = root.querySelector("p")!.firstChild as Text;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  window.getSelection()!.setBaseAndExtent(above, 2, one, 0);
+  const out = [`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`];
+  window.getSelection()!.setBaseAndExtent(above, 2, why, 1);
+  out.push(`${key("ArrowRight", true).defaultPrevented}`);
+  // "Above" 1-6, "Why" 7-10, "One" from 11.
+  expect(out).toEqual(['true {"from":3,"to":12}', "false"]);
 });

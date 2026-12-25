@@ -341,6 +341,54 @@ for (const [name, opened, keys, expected] of [
   });
 }
 
+// With Shift, one press across the toggle selects the seam between the summary and the body's first
+// line, so typing replaces it: Chromium's first Shift+ArrowRight selected nothing (Julian 2026-12-25,
+// 'Bind Shift only'). A second press goes on into the text past the seam.
+const seam = "A details blockXYHidden until opened.";
+for (const [name, opened, keys, presses, expected] of [
+  ["Shift+ArrowRight once at the open summary's end", true, "Shift+ArrowRight", 1, seam],
+  ["Shift+ArrowRight once at the closed summary's end", false, "Shift+ArrowRight", 1, seam],
+  ["Shift+ArrowLeft once at the open body's start", true, "Shift+ArrowLeft", 1, seam],
+  ["Shift+ArrowRight twice at the open summary's end", true, "Shift+ArrowRight", 2, "A details blockXYidden until opened."],
+  ["Shift+ArrowLeft twice at the open body's start", true, "Shift+ArrowLeft", 2, "A details blocXYHidden until opened."],
+] as const) {
+  test(`${name}, then typing, replaces what it selected`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("pre").click();
+    if (opened) await a.locator("[data-z-details-toggle]").click();
+    await page.evaluate((left) => {
+      const t = document.createTreeWalker(document.querySelector(left ? "#a .editor details p" : "#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.collapse(t, left ? 0 : t.length);
+    }, keys === "Shift+ArrowLeft");
+    for (let i = 0; i < presses; i++) await page.keyboard.press(keys);
+    await page.keyboard.type("XY");
+    await expect(page.locator("#b .editor details summary")).toHaveText(expected);
+  });
+}
+
+// A Shift selection from the code block above over the summary into the body: Chromium threw its
+// focus back beside the anchor; the mirror, from the callout below to the summary's start, steps on
+// into the code block (measured 2026-12-25; Julian, 'Kit steps the focus too').
+for (const [name, keys, from, to, expected] of [
+  ["Shift+ArrowRight from the code block over the open summary", "Shift+ArrowRight", ["pre", 2], ["details p", 0], "coXYidden until opened."],
+  ["Shift+ArrowLeft from the callout to the open summary's start", "Shift+ArrowLeft", ["aside p", 2], ["details summary", 0], 'peer: "a" });XYcallout with a paragraph inside it.'],
+] as const) {
+  test(`${name}, then typing, replaces the selection to one character past the seam`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("pre").click();
+    await a.locator("[data-z-details-toggle]").click();
+    await page.evaluate(([from, to]) => {
+      const first = (sel: string) => document.createTreeWalker(document.querySelector(`#a .editor ${sel}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.setBaseAndExtent(first(from[0]), from[1], first(to[0]), to[1]);
+    }, [from, to] as const);
+    await page.keyboard.press(keys);
+    await page.keyboard.type("XY");
+    await expect(page.locator("#b .editor pre")).toContainText(expected);
+  });
+}
+
 // Delete at the end of the open summary joins the body's first line onto it. With the toggle after
 // the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was
 // deleted (Julian 2026-12-25, 'Delete as with no range').

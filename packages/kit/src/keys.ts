@@ -1,4 +1,4 @@
-import { atBlockEnd, atBlockStart, attrsOf, backspaceAtLineStart, blockAfter, blockBefore, combine, deleteAtLineEnd, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type Op } from "@zettel/editor";
+import { atBlockEnd, atBlockStart, attrsOf, backspaceAtLineStart, blockAfter, blockBefore, combine, deleteAtLineEnd, deleteText, insertBlock, islandAt, join, markAt, moveBlock, offsetAt, pidEquals, removeBlock, retype, ROOT, selectedBlocks, setBlockAttr, setMark, split, toggleMark, type AttrTypes, type AttrValues, type BlockDef, type BlockHandle, type Command, type Edit, type EditorSelection, type EditorState, type EditPoint, type Op, type Point } from "@zettel/editor";
 import { adjacentCompatibleLists, type ListFamily } from "./adjacent-lists.js";
 import { HEADINGS, blocks as kitBlocks, marks } from "./vocabulary.js";
 
@@ -312,27 +312,67 @@ export const leftOutOfListItem: Command = (state) => {
   return before === undefined ? null : { selection: { anchor: { block: before.id, offset: before.length } } };
 };
 
-/** ArrowRight at the end of a details' summary moves the caret to the start of its body's first
- *  line, inside a list or a quote around blocks the first line in it, opening a closed details as
- *  any caret in its body does; ArrowLeft at that line's start moves it back to the summary's end.
- *  Left to Chromium, the toggle after the summary's text cost two presses each way that moved
- *  nothing (Julian 2026-12-25, 'Kit binds the two arrows', 'Bind it, open or closed'). */
 /** Delete at the end of a details' summary does what Delete does at a line's end, open or closed:
  *  the body's first line joins onto the summary. Left to WebKit, its target range from a closed
  *  summary ran past the hidden body, which it deleted, and pulled the next block's text into the
  *  summary (Julian 2026-12-25, 'Join, as when open'). */
 export const deleteAtSummaryEnd: Command = (state) => (state.selection.kind === "cursor" && state.selection.block.type === details.name ? deleteAtLineEnd(state) : null);
-export const rightOutOfSummary: Command = (state) => {
-  const s = state.selection;
-  const first = s.kind === "cursor" && atBlockEnd(s) && s.block.type === details.name ? firstLine(s.block) : undefined;
-  return first === undefined ? null : { selection: { anchor: { block: first.id, offset: 0 } } };
+
+// The start of the body's first line, from the end of a details' summary.
+const pastSummary = (p: Point): EditPoint | undefined => {
+  const first = p.block.type === details.name && p.offset === p.block.length ? firstLine(p.block) : undefined;
+  return first === undefined ? undefined : { block: first.id, offset: 0 };
 };
-export const leftIntoSummary: Command = (state) => {
-  const s = state.selection;
-  let summary = s.kind === "cursor" && atBlockStart(s) ? s.block.parent : undefined;
+// The end of the summary, from the start of its body's first line.
+const intoSummary = (p: Point): EditPoint | undefined => {
+  let summary = p.offset === 0 ? p.block.parent : undefined;
   while (summary !== undefined && summary.type !== details.name) summary = summary.parent;
   const line = summary === undefined ? undefined : firstLine(summary);
-  return summary === undefined || line === undefined || s.kind !== "cursor" || !pidEquals(line.id, s.block.id) ? null : { selection: { anchor: { block: summary.id, offset: summary.length } } };
+  return summary === undefined || line === undefined || !pidEquals(line.id, p.block.id) ? undefined : { block: summary.id, offset: summary.length };
+};
+// A caret moves to `to`'s point; with Shift, the selection's focus does and its anchor stays.
+const across = (to: (p: Point) => EditPoint | undefined, extend: boolean): Command => (state) => {
+  const s = state.selection;
+  const [anchor, focus] = s.kind === "cursor" ? [s, s] : s.kind === "range" && extend ? [s.anchor, s.focus] : [];
+  const target = focus === undefined ? undefined : to(focus);
+  if (target === undefined || anchor === undefined) return null;
+  return { selection: extend ? { anchor: { block: anchor.block.id, offset: anchor.offset }, focus: target } : { anchor: target } };
+};
+/** ArrowRight at the end of a details' summary moves the caret to the start of its body's first
+ *  line, inside a list or a quote around blocks the first line in it, opening a closed details as
+ *  any caret in its body does; ArrowLeft at that line's start moves it back to the summary's end.
+ *  Left to Chromium, the toggle after the summary's text cost two presses each way that moved
+ *  nothing (Julian 2026-12-25, 'Kit binds the two arrows', 'Bind it, open or closed'). */
+export const rightOutOfSummary: Command = across(pastSummary, false);
+export const leftIntoSummary: Command = across(intoSummary, false);
+/** With Shift the two arrows extend the selection the same way: Chromium's first Shift+ArrowRight
+ *  past the summary's end selected nothing (measured 2026-12-25; Julian, 'Bind Shift only'). */
+export const extendOutOfSummary: Command = across(pastSummary, true);
+export const extendIntoSummary: Command = across(intoSummary, true);
+/** While a selection runs over a details' summary into a block outside it, Shift+ArrowRight and
+ *  Shift+ArrowLeft move its focus one character, across a line's edge to the next or last line.
+ *  Chromium cannot move it there: past the seam every press left it where it was, on a bare page too,
+ *  and from the line above it threw the focus back beside the anchor (measured 2026-12-25; Julian,
+ *  'Kit steps the focus too'). An island is one character. */
+export const stepFocusForward: Command = (state) => stepFocus(state, true);
+export const stepFocusBack: Command = (state) => stepFocus(state, false);
+const stepFocus = (state: EditorState, forward: boolean): Edit | null => {
+  const s = state.selection;
+  if (s.kind !== "range" || !selectedBlocks(state).some((b) => b.type === details.name && !pidEquals(b.id, s.end.block.id))) return null;
+  const to = step(state, s.focus, forward);
+  return to === undefined ? null : { selection: { anchor: { block: s.anchor.block.id, offset: s.anchor.offset }, focus: to } };
+};
+// One grapheme on from `p`, or at its block's edge the edge of the next or last block with a line.
+const step = (state: EditorState, p: Point, forward: boolean): EditPoint | undefined => {
+  const { block, offset } = p;
+  if (forward ? offset < block.length : offset > 0) {
+    const starts = [...new Intl.Segmenter().segment(block.text)].map((g) => g.index);
+    const to = forward ? (starts.find((i) => i > offset) ?? block.length) : starts.filter((i) => i < offset).at(-1);
+    return to === undefined ? undefined : { block: block.id, offset: to };
+  }
+  let next = forward ? blockAfter(state, block) : blockBefore(state, block);
+  while (next !== undefined && noLine.has(next.type) && next.isEmpty && next.children.length > 0) next = forward ? blockAfter(state, next) : blockBefore(state, next);
+  return next === undefined ? undefined : { block: next.id, offset: forward ? 0 : next.length };
 };
 // The first block in a details' body with a line of its own. A list, or a quote around blocks,
 // draws none: the caret goes to its first child. An emptied list item or summary draws one, as its
@@ -552,6 +592,8 @@ export const bindings = {
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftIntoSummary, leftOutOfListItem],
   ArrowRight: [rightOutOfSummary],
+  "Shift-ArrowLeft": [extendIntoSummary, stepFocusBack],
+  "Shift-ArrowRight": [extendOutOfSummary, stepFocusForward],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 
