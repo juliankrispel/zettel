@@ -28,7 +28,7 @@ test("renders a details block as native disclosure with its own text in summary"
   expect(summary.textContent).toBe("Why it matters");
   expect(summary.querySelector("[data-z-details-toggle]")?.getAttribute("aria-label")).toBe("Expand details");
   expect(disclosure.querySelector(":scope > p")?.textContent).toBe("Hidden body");
-  expect(map.blocks.get(disclosure)!.inlines[0]!.node).toBe(summary.lastChild);
+  expect([map.blocks.get(disclosure)!.inlines[0]!.node === summary.firstChild, summary.lastChild === summary.querySelector("[data-z-details-toggle]")]).toEqual([true, true]);
 });
 
 test("renders underline and strikethrough as live semantic <u>/<s> wrappers", () => {

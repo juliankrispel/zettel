@@ -312,6 +312,33 @@ export const leftOutOfListItem: Command = (state) => {
   return before === undefined ? null : { selection: { anchor: { block: before.id, offset: before.length } } };
 };
 
+/** ArrowRight at the end of a details' summary moves the caret to the start of its body's first
+ *  line, inside a list or a quote around blocks the first line in it, opening a closed details as
+ *  any caret in its body does; ArrowLeft at that line's start moves it back to the summary's end.
+ *  Left to Chromium, the toggle after the summary's text cost two presses each way that moved
+ *  nothing (Julian 2026-12-25, 'Kit binds the two arrows', 'Bind it, open or closed'). */
+export const rightOutOfSummary: Command = (state) => {
+  const s = state.selection;
+  const first = s.kind === "cursor" && atBlockEnd(s) && s.block.type === details.name ? firstLine(s.block) : undefined;
+  return first === undefined ? null : { selection: { anchor: { block: first.id, offset: 0 } } };
+};
+export const leftIntoSummary: Command = (state) => {
+  const s = state.selection;
+  let summary = s.kind === "cursor" && atBlockStart(s) ? s.block.parent : undefined;
+  while (summary !== undefined && summary.type !== details.name) summary = summary.parent;
+  const line = summary === undefined ? undefined : firstLine(summary);
+  return summary === undefined || line === undefined || s.kind !== "cursor" || !pidEquals(line.id, s.block.id) ? null : { selection: { anchor: { block: summary.id, offset: summary.length } } };
+};
+// The first block in a details' body with a line of its own. A list, or a quote around blocks,
+// draws none: the caret goes to its first child. An emptied list item or summary draws one, as its
+// view names its text's host.
+const noLine = new Set([kitBlocks.list.name, kitBlocks["ordered-list"].name, kitBlocks.blockquote.name]);
+const firstLine = (summary: BlockHandle): BlockHandle | undefined => {
+  let first = summary.children[0];
+  while (first !== undefined && noLine.has(first.type) && first.isEmpty && first.children.length > 0) first = first.children[0];
+  return first;
+};
+
 // Whether the selection starts in a block declared multiline, where Enter is a line.
 const inLines = (state: EditorState): boolean => state.schema.block(startBlock(state.selection).type)?.multiline === true;
 
@@ -506,7 +533,8 @@ export const bindings = {
   "input:deleteContentForward": [pullUpFirstBlockForward],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
-  ArrowLeft: [leftOutOfListItem],
+  ArrowLeft: [leftIntoSummary, leftOutOfListItem],
+  ArrowRight: [rightOutOfSummary],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 

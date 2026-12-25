@@ -82,10 +82,12 @@ const ends = (s: Selection): readonly (Node | number | null)[] => [s.anchorNode,
 const details = view(blocks.details, (_attrs, ctx) => {
   const el = document.createElement("details");
   const summary = document.createElement("summary");
-  ctx.text(summary);
   el.append(summary);
   // As output, the summary alone: no toggle, nothing listening.
-  if (!ctx.editable) return el;
+  if (!ctx.editable) {
+    ctx.text(summary);
+    return el;
+  }
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "z-details-toggle";
@@ -103,6 +105,7 @@ const details = view(blocks.details, (_attrs, ctx) => {
     sync();
   });
   sync();
+  el.addEventListener("toggle", sync);
   // A selection that touches the closed body opens it: one anchored there, as the caret after Enter
   // in the summary, or a range a key ran over it, as Shift+Down from the summary does, so nothing hidden
   // is selected, and so deleted, unseen (Julian 2026-12-22, bug D, 'Open it when covered', 'Keyboard
@@ -114,7 +117,22 @@ const details = view(blocks.details, (_attrs, ctx) => {
   // typing replaced it.
   if (!tracking) {
     tracking = true;
-    document.addEventListener("keydown", () => { byKey = true; }, true);
+    document.addEventListener("keydown", (e) => {
+      byKey = true;
+      // ArrowRight at a closed summary's end goes into its body (the kit's `rightOutOfSummary`),
+      // where Chromium puts no caret: it moved it past the details and the letters typed landed
+      // there (measured 2026-12-25). The details opens first, when it has a body to go into.
+      const s = document.getSelection();
+      const at = e.key === "ArrowRight" && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) && s?.isCollapsed === true ? s.anchorNode : null;
+      const summary = (at instanceof Element ? at : at?.parentElement)?.closest("summary");
+      const toggle = summary?.querySelector(":scope > [data-z-details-toggle]");
+      const closed = summary?.parentElement;
+      if (!(closed instanceof HTMLDetailsElement) || closed.open || toggle == null || closed.lastElementChild === summary) return;
+      const rest = document.createRange();
+      rest.setStart(at!, s!.anchorOffset);
+      rest.setEndBefore(toggle);
+      if (rest.toString() === "") closed.open = true;
+    }, true);
     document.addEventListener("mousedown", () => {
       byKey = false;
       const s = document.getSelection();
@@ -143,7 +161,10 @@ const details = view(blocks.details, (_attrs, ctx) => {
   document.addEventListener("selectionchange", reveal);
   document.addEventListener("mouseup", reveal);
   summary.addEventListener("click", (event) => event.preventDefault());
+  // The toggle follows the text: drawn first, Firefox's ArrowUp from the body and ArrowDown into an
+  // emptied summary passed over the summary's line (Julian 2026-12-25, 'Toggle after the text').
   summary.append(toggle);
+  ctx.text(summary, { before: toggle });
   return el;
 }, { fromHtml: (el) => tagged(el, "DETAILS") ? {} : null });
 

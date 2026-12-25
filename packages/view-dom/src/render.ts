@@ -68,6 +68,8 @@ const setAttrOf = (byType: ViewsByType, definition: BlockDef | IslandDef, id: Po
 const drawnAs = new WeakMap<HTMLElement, string>();
 const textHosts = new WeakMap<HTMLElement, HTMLElement>();
 const namedHosts = new WeakSet<HTMLElement>();
+// The view's node a host's text goes before (`ctx.text`'s `before`).
+const textBefore = new WeakMap<HTMLElement, Node>();
 export const viewOwned = new WeakSet<Node>();
 export const hostOf = (el: HTMLElement): HTMLElement => textHosts.get(el) ?? el;
 
@@ -97,11 +99,11 @@ export const blockElement = (blockType: string, attrs: Readonly<Record<string, u
     el = document.createElement("div");
     el.setAttribute("data-block-type", blockType);
   } else {
-    const drawn: Drawn & { host?: HTMLElement } = { done: false };
+    const drawn: Drawn & { host?: HTMLElement; before?: Node | undefined } = { done: false };
     try {
       el = entry.view(fitting(attrs ?? {}, entry.definition.attrs), {
         setAttr: setAttrOf(byType, entry.definition, id, drawn),
-        text: (host) => { if (!drawn.done) drawn.host = host; },
+        text: (host, opts) => { if (!drawn.done) { drawn.host = host; drawn.before = opts?.before; } },
         editable: byType.editable,
       });
     } finally {
@@ -111,6 +113,10 @@ export const blockElement = (blockType: string, attrs: Readonly<Record<string, u
     drawn.el = el;
     const host = drawn.host ?? el;
     if (!el.contains(host)) throw new Error(`block view "${blockType}": ctx.text takes an element inside the one it returns`);
+    if (drawn.before !== undefined) {
+      if (drawn.before.parentNode !== host) throw new Error(`block view "${blockType}": ctx.text's before is a node the view put directly in the text host`);
+      textBefore.set(host, drawn.before);
+    }
     textHosts.set(el, host);
     if (drawn.host !== undefined) namedHosts.add(host);
     const walker = document.createTreeWalker(el);
@@ -337,13 +343,14 @@ export const captureInline = (
   // name here means a PROJECTION node, not a DOM one. Typed wrong it still ran (esbuild strips
   // types) and `tsc` rejected it. `Node` carries `parentNode`, `nextSibling` and `nodeType`, which is all this cursor uses.
   let cursor: Node | null = el.firstChild;
+  const before = textBefore.get(el);
   const place = (node: Node): void => {
     // The cursor can be orphaned mid-pass -- a stale island shell is removed at the end of this
     // function, a leftover text node is dropped. insertBefore against a reference that is no
     // longer our child throws NotFoundError, so fall back to appending.
     if (cursor !== null && cursor.parentNode !== el) cursor = null;
-    // The view's own nodes come first: step over them.
-    while (cursor !== null && viewOwned.has(cursor)) cursor = cursor.nextSibling;
+    // The view's own nodes come first: step over them, up to the one the text goes before.
+    while (cursor !== null && viewOwned.has(cursor) && cursor !== before) cursor = cursor.nextSibling;
     if (cursor === node) { cursor = node.nextSibling; return; } // already exactly where it belongs
     el.insertBefore(node, cursor);
   };

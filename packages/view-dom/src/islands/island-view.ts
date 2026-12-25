@@ -108,15 +108,18 @@ export interface BlockCtx<A extends AttrTypes = AttrTypes> {
   /** Names the element inside the view's output that holds the block's own text. Not called: the
    *  text goes directly in the returned element. Child blocks always go in the returned element.
    *  Called, the block keeps a line of its own for its text even when it is empty and child
-   *  blocks follow, so a caret at its start stays in the block rather than its first child. */
-  readonly text: (el: HTMLElement) => void;
+   *  blocks follow, so a caret at its start stays in the block rather than its first child.
+   *  `before`, a node the view put directly in `el`, is where the text goes: the view's nodes before
+   *  it come first, it and those after it follow. Without it the text follows all of them. */
+  readonly text: (el: HTMLElement, opts?: { readonly before?: Node }) => void;
   /** As an island's `editable`: false when drawn as output, with no controls or listeners. */
   readonly editable: boolean;
 }
 
 /** A block's view: the block's element, given the attributes its definition declares that the block
  *  carries with a value that fits. Whatever the view puts inside the element is the view's: core never
- *  reads it as text, moves or removes it, and puts the block's text and child blocks after it. A block
+ *  reads it as text, moves or removes it, and puts the block's text and child blocks after it, or
+ *  the text before the node `ctx.text` names as `before`. A block
  *  with no listed view, or listed as `{ definition }` alone, is a `<div data-block-type="…">`. Core
  *  calls the view again, and replaces the element, only when the block's type or those attributes change. */
 export interface Block<A extends AttrTypes = AttrTypes> {

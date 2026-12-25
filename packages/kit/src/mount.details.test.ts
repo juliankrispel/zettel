@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, doc, marker, pid, text } from "@zettel/model";
 import type { MountHandle } from "@zettel/view-dom";
 import { addMark, mount } from "@zettel/test-islands/bound";
+import { figureIsland } from "@zettel/test-islands";
 import { wrapInDetails } from "./index.js";
 
 const detailsDoc = () => {
@@ -236,10 +237,11 @@ test("a range inside a closed details' summary, or a caret after it, keeps it cl
   expect(closedWithRange("key", [textOf("After"), 1], [textOf("After"), 1]).open).toBe(false);
 });
 
-// The editor writes an emptied summary's caret just before its line filler, after the toggle
-// (hunt 3, item I; Julian 2026-12-23, 'Wrong-block typing first'). Before the toggle, WebKit typed
-// the next letter at the end of the block above: it takes no caret before a contenteditable=false.
-test("deleting all of a summary's text leaves the caret after its toggle, before its filler", () => {
+// The editor writes an emptied summary's caret just before its line filler (hunt 3, item I; Julian
+// 2026-12-23, 'Wrong-block typing first'). The toggle follows the filler (Julian 2026-12-25, 'Toggle
+// after the text'): drawn first, WebKit typed before it into the block above, and Firefox's arrows
+// passed over the summary's line.
+test("deleting all of a summary's text leaves the caret before its filler, the toggle after it", () => {
   const summary = root.querySelector("summary")!;
   const t = summaryText(summary);
   window.getSelection()!.setBaseAndExtent(t, 0, t, t.length);
@@ -247,7 +249,7 @@ test("deleting all of a summary's text leaves the caret after its toggle, before
   const s = window.getSelection()!;
   const after = root.querySelector("summary")!;
   const at = after.childNodes[s.anchorOffset];
-  expect([after.textContent, s.isCollapsed, s.anchorNode === after, at?.nodeName, at?.previousSibling === after.querySelector("[data-z-details-toggle]")]).toEqual(["", true, true, "BR", true]);
+  expect([after.textContent, s.isCollapsed, s.anchorNode === after, s.anchorOffset, at?.nodeName, at?.nextSibling === after.querySelector("[data-z-details-toggle]")]).toEqual(["", true, true, 0, "BR", true]);
 });
 // An empty line with nothing drawn before its filler keeps the caret at its start, as before.
 test("an emptied paragraph's caret stays at its start, before its filler", () => {
@@ -260,18 +262,17 @@ test("an emptied paragraph's caret stays at its start, before its filler", () =>
   expect([after.textContent, s.anchorNode === after, s.anchorOffset, after.childNodes[0]?.nodeName]).toEqual(["", true, 0, "BR"]);
 });
 
-// A point on the summary itself, by child index, reads as the gap it names: (summary, 1), after the
-// toggle and before the text, is the summary's start (hunt 3; Julian 2026-12-23, 'Fix the Chromium
-// caret placement next'). Chromium leaves ArrowLeft from the text's start there, and the letter landed
-// at the summary's end: the point read as the end of a mark wrapper.
-test("a caret on the summary after its toggle types at the summary's start", () => {
+// A point on the summary itself, by child index, reads as the gap it names (hunt 3; Julian
+// 2026-12-23, 'Fix the Chromium caret placement next'): with the toggle after the text, (summary, 1)
+// is after the text and before the toggle, the summary's end.
+test("a caret on the summary after its text, before its toggle, types at the summary's end", () => {
   const summary = root.querySelector("summary")!;
   window.getSelection()!.setBaseAndExtent(summary, 1, summary, 1);
   beforeInput("insertText", "x");
-  expect(root.querySelector("summary")!.textContent).toBe("xWhy");
+  expect(root.querySelector("summary")!.textContent).toBe("Whyx");
 });
-// Before the toggle and after the text, the same point reads as before: the start and the end.
-test("a caret on the summary before its toggle, or after its text, types at its start or its end", () => {
+// Before the text and after the toggle, the same point reads as the start and the end.
+test("a caret on the summary before its text, or after its toggle, types at its start or its end", () => {
   const out: string[] = [];
   for (const at of ["start", "end"] as const) {
     handle?.destroy();
@@ -285,11 +286,11 @@ test("a caret on the summary before its toggle, or after its text, types at its 
   }
   expect(out).toEqual(["xWhy", "Whyx"]);
 });
-// With "hy" bold, the summary holds the toggle, "W" and a <strong>: (summary, 2) is between "W" and
-// the bold run, (summary, 3) after it.
+// With "hy" bold, the summary holds "W", a <strong> and the toggle: (summary, 1) is between "W" and
+// the bold run, (summary, 2) after it.
 test("a caret on a summary with a bold run, by child index, types in the gap that index names", () => {
   const out: string[] = [];
-  for (const offset of [2, 3]) {
+  for (const offset of [1, 2]) {
     handle?.destroy();
     root.replaceChildren();
     const d = detailsDoc();
@@ -299,5 +300,170 @@ test("a caret on a summary with a bold run, by child index, types in the gap tha
     beforeInput("insertText", "x");
     out.push(`${[...summary.childNodes].map((n) => n.nodeName).join(",")} -> ${root.querySelector("summary")!.textContent}`);
   }
-  expect(out).toEqual(["BUTTON,#text,STRONG -> Wxhy", "BUTTON,#text,STRONG -> Whyx"]);
+  expect(out).toEqual(["#text,STRONG,BUTTON -> Wxhy", "#text,STRONG,BUTTON -> Whyx"]);
+});
+
+// Delete at a summary's end joins the body's first line onto it. With the toggle after the text,
+// Chromium's target range runs from the text's end to just before the toggle: nothing the model
+// holds. That delete did nothing; it deletes as if the browser had given no range (Julian
+// 2026-12-25, 'Toggle after the text').
+test("Delete at a summary's end with Chromium's range up to the toggle joins the body's first line, as with no range", () => {
+  const out: string[] = [];
+  for (const aimed of [false, true]) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, detailsDoc());
+    const summary = root.querySelector("summary")!;
+    const t = summary.firstChild as Text;
+    window.getSelection()!.collapse(t, t.length);
+    const e = new InputEvent("beforeinput", { inputType: "deleteContentForward", cancelable: true, bubbles: true });
+    if (aimed) Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: t.length, endContainer: summary, endOffset: 1, collapsed: false }] });
+    root.dispatchEvent(e);
+    out.push(`${root.querySelector("summary")!.textContent} | ${[...root.querySelectorAll("details > p")].map((p) => p.textContent).join(",")}`);
+  }
+  expect(out).toEqual(["WhyOne | Two", "WhyOne | Two"]);
+});
+// Only a range that spans something in the DOM deletes as with no range: a collapsed one, as
+// Chromium gives Meta+Backspace at a line's start, still deletes nothing, as before.
+test("a collapsed target range for a line delete at the body's first line start deletes nothing", () => {
+  const p = root.querySelector("details > p")!;
+  const t = p.firstChild as Text;
+  window.getSelection()!.collapse(t, 0);
+  const e = new InputEvent("beforeinput", { inputType: "deleteSoftLineBackward", cancelable: true, bubbles: true });
+  Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: 0, endContainer: t, endOffset: 0, collapsed: true }] });
+  root.dispatchEvent(e);
+  expect(`${root.querySelector("summary")!.textContent} | ${[...root.querySelectorAll("details > p")].map((q) => q.textContent).join(",")}`).toBe("Why | One,Two");
+});
+
+// ArrowRight at the summary's end and ArrowLeft at the body's start cross between them in one press.
+// Chromium stopped before and after the toggle drawn after the summary's text, two presses that
+// moved nothing (Julian 2026-12-25, 'Kit binds the two arrows', 'Bind it, open or closed').
+const key = (k: string, shift = false): KeyboardEvent => {
+  const e = new KeyboardEvent("keydown", { key: k, shiftKey: shift, cancelable: true, bubbles: true });
+  root.dispatchEvent(e);
+  return e;
+};
+const caretAt = (): string => {
+  const s = window.getSelection()!;
+  const block = (s.anchorNode instanceof Element ? s.anchorNode : s.anchorNode!.parentElement)!.closest("summary, p")!;
+  return `${block.tagName}:${block.textContent}@${handle!.selectionOffsets()!.from}`;
+};
+test("ArrowRight at the summary's end goes to the body's first line start, and ArrowLeft there comes back", () => {
+  const summary = root.querySelector("summary")!;
+  const t = summary.firstChild as Text;
+  window.getSelection()!.collapse(t, t.length);
+  const out = [`${key("ArrowRight").defaultPrevented}`, caretAt()];
+  out.push(`${key("ArrowLeft").defaultPrevented}`, caretAt());
+  expect(out).toEqual(["true", "P:One@5", "true", "SUMMARY:Why@4"]);
+});
+test("the arrows are left to the browser mid-summary, mid-line and at the second body line, with Shift, and from a details with no body", () => {
+  const out: boolean[] = [];
+  const summary = root.querySelector("summary")!;
+  window.getSelection()!.collapse(summary.firstChild!, 1);
+  out.push(key("ArrowRight").defaultPrevented);
+  window.getSelection()!.collapse(summary.firstChild!, 3);
+  out.push(key("ArrowRight", true).defaultPrevented);
+  window.getSelection()!.collapse(root.querySelectorAll("details > p")[0]!.firstChild!, 1);
+  out.push(key("ArrowLeft").defaultPrevented);
+  window.getSelection()!.collapse(root.querySelectorAll("details > p")[1]!.firstChild!, 0);
+  out.push(key("ArrowLeft").defaultPrevented);
+  handle?.destroy();
+  root.replaceChildren();
+  handle = mount(root, doc(marker(pid("a", 0), "details"), text(pid("a", 1), "Why"), marker(pid("a", 30), "paragraph"), text(pid("a", 31), "After")));
+  const t = root.querySelector("summary")!.firstChild as Text;
+  window.getSelection()!.collapse(t, t.length);
+  out.push(key("ArrowRight").defaultPrevented, root.querySelector("details")!.open);
+  expect(out).toEqual([false, false, false, false, false, false]);
+});
+// Chromium puts no caret in a closed body, so the details opens on the key, before the caret moves.
+test("ArrowRight at a closed summary's end opens the details; mid-summary or with Shift it stays closed", () => {
+  const details = root.querySelector("details")!;
+  const t = root.querySelector("summary")!.firstChild as Text;
+  const out: boolean[] = [];
+  for (const [at, shift] of [[1, false], [t.length, true], [t.length, false]] as const) {
+    details.open = false;
+    window.getSelection()!.collapse(root.querySelector("summary")!.firstChild!, at);
+    key("ArrowRight", shift);
+    out.push(details.open);
+  }
+  expect(out).toEqual([false, false, true]);
+});
+
+// A body that starts with a block with no line of its own, a list or a quote around blocks: the
+// arrows cross to and from the first line inside it, and a closed details opens on the way in.
+test("over a list or a quote, ArrowRight at a closed summary's end opens it and goes to the first line inside, and ArrowLeft there comes back", () => {
+  const D = pid("a", 0), Q = pid("q", 0);
+  const bodies = {
+    list: [marker(Q, "list", {}, D), marker(pid("q", 10), "list-item", {}, Q), text(pid("q", 11), "Item")],
+    quote: [marker(Q, "blockquote", {}, D), marker(pid("q", 10), "paragraph", {}, Q), text(pid("q", 11), "Item")],
+  };
+  const out: string[] = [];
+  for (const body of Object.values(bodies)) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), ...body, marker(pid("b", 0), "paragraph"), text(pid("b", 1), "After")));
+    const w = root.querySelector("summary")!.firstChild as Text;
+    window.getSelection()!.collapse(w, w.length);
+    const prevented = key("ArrowRight").defaultPrevented;
+    out.push(`${prevented} ${root.querySelector("details")!.open} @${handle.selectionOffsets()!.from}`);
+    out.push(`${key("ArrowLeft").defaultPrevented} @${handle.selectionOffsets()!.from}`);
+  }
+  // summary marker 0, "Why" 1-3, end 4; the outer marker 4, the inner 5, "Item" from 6.
+  expect(out).toEqual(["true true @6", "true @4", "true true @6", "true @4"]);
+});
+
+// The first line inside a list is its first item's, even when that item holds a sub-list.
+test("over a list whose first item holds a sub-list, ArrowRight goes to that item's start, not the sub-list's", () => {
+  const D = pid("a", 0), L = pid("l", 0), I = pid("i", 0), M = pid("m", 0);
+  handle?.destroy();
+  root.replaceChildren();
+  handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), marker(L, "list", {}, D), marker(I, "list-item", {}, L), text(pid("i", 1), "Item"), marker(M, "list", {}, I), marker(pid("j", 0), "list-item", {}, M), text(pid("j", 1), "Sub")));
+  const w = root.querySelector("summary")!.firstChild as Text;
+  window.getSelection()!.collapse(w, w.length);
+  key("ArrowRight");
+  // summary 0, "Why" 1-3, end 4; list 4, item 5, "Item" from 6.
+  expect(handle.selectionOffsets()).toEqual({ from: 6, to: 6 });
+});
+// The view opens only for a plain ArrowRight at a collapsed caret, not while composing, and the
+// toggle's labels follow the details' own toggle event.
+test("a range to the closed summary's end, or a composing ArrowRight, leaves it closed; a toggle event updates the labels", () => {
+  const details = root.querySelector("details")!;
+  const t = root.querySelector("summary")!.firstChild as Text;
+  details.open = false;
+  // Anchored at the summary's end, focus at its start: a collapsed caret there would open it.
+  window.getSelection()!.setBaseAndExtent(t, t.length, t, 0);
+  key("ArrowRight");
+  const ranged = details.open;
+  window.getSelection()!.collapse(t, t.length);
+  root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", isComposing: true, cancelable: true, bubbles: true }));
+  const composing = details.open;
+  details.open = true;
+  details.dispatchEvent(new Event("toggle"));
+  expect([ranged, composing, details.querySelector("[data-z-details-toggle]")!.getAttribute("aria-expanded")]).toEqual([false, false, "true"]);
+});
+// A list item or a summary draws a line of its own even when emptied, as its view names its text's
+// host: the arrows stop on it, where a list or a quote around blocks passes to its first child.
+test("ArrowRight stops on an emptied first item or nested summary, a quote's own text, and before a figure; ArrowLeft there comes back", () => {
+  const D = pid("a", 0);
+  const bodies = {
+    item: [marker(pid("l", 0), "list", {}, D), marker(pid("i", 0), "list-item", {}, pid("l", 0)), marker(pid("m", 0), "list", {}, pid("i", 0)), marker(pid("j", 0), "list-item", {}, pid("m", 0)), text(pid("j", 1), "Sub")],
+    summary: [marker(pid("n", 0), "details", {}, D), marker(pid("n", 10), "paragraph", {}, pid("n", 0)), text(pid("n", 11), "Inner")],
+    quote: [marker(pid("q", 0), "blockquote", {}, D), text(pid("q", 1), "Q"), marker(pid("q", 10), "paragraph", {}, pid("q", 0)), text(pid("q", 11), "Quoted")],
+    figure: [marker(pid("g", 0), "paragraph", {}, D), figureIsland(pid("f", 0), doc(marker(pid("fm", 0), "paragraph"), text(pid("fm", 1), "image")), doc(marker(pid("fc", 0), "paragraph")))],
+  };
+  const out: string[] = [];
+  for (const body of Object.values(bodies)) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, doc(marker(D, "details"), text(pid("a", 1), "Why"), ...body, marker(pid("z", 0), "paragraph"), text(pid("z", 1), "After")));
+    const w = root.querySelector("summary")!.firstChild as Text;
+    window.getSelection()!.collapse(w, w.length);
+    key("ArrowRight");
+    out.push(`@${handle.selectionOffsets()!.from}`);
+    key("ArrowLeft");
+    out.push(`@${handle.selectionOffsets()!.from}`);
+  }
+  // "Why" ends at 4. The item: list 4, item 5, its empty line 6. The summary: details 4, its empty
+  // line 5. The quote: quote 4, its own text from 5. The figure: paragraph 4, its start 5.
+  expect(out).toEqual(["@6", "@4", "@5", "@4", "@5", "@4", "@5", "@4"]);
 });

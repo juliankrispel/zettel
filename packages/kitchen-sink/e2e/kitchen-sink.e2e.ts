@@ -186,16 +186,15 @@ test("typing over a range that ends in the callout's tone button keeps the callo
 // 2026-12-22, 'Refuse both keys'; its e2e written 2026-12-23). Alt+Backspace at the summary's start and
 // Alt+Delete before the details dissolved it in every engine, and Chromium's Alt+Delete took the
 // hidden body and the callout with it. Chromium crosses the seam on Alt+Backspace only from a caret
-// on the summary itself, before its toggle, where Home puts it.
+// on the summary itself, before its text, where Home puts it.
 const seamCases = [
-  ["with the caret on a details' summary, before its toggle", "Alt+Backspace", "summary"],
+  ["with the caret on a details' summary, before its text", "Alt+Backspace", "summary"],
   ["at the start of a details' summary text", "Alt+Backspace", "summary text"],
   ["at the start of a details' summary text", "Backspace", "summary text"],
   ["at the end of the line before a details", "Alt+Delete", "pre text"],
 ] as const;
 for (const [where, keys, point] of seamCases) {
   test(`${keys} ${where} changes nothing`, async ({ page, browserName }) => {
-    test.skip(browserName === "webkit" && point === "summary", "WebKit moves a caret before the toggle out of the summary, as its Home does");
     await page.goto("/");
     const a = page.locator("#a .editor");
     await a.locator("pre").click();
@@ -266,11 +265,11 @@ for (const refused of [false, true]) {
   });
 }
 
-// ArrowLeft from the start of a summary's text leaves Chromium's caret on the summary, after its
-// toggle, and the next letter landed at the summary's END (hunt 3; Julian 2026-12-23, 'Fix the
-// Chromium caret placement next'): in Chromium the letters now type at its start. Other engines may move
-// the caret out of the summary, so there the summary only must not have changed at its end.
-test("a letter typed after ArrowLeft at a summary's start never lands at its end", async ({ page, browserName }) => {
+// ArrowLeft from the start of a summary's text left Chromium's caret on the summary, after the toggle
+// then drawn before the text, and the next letter landed at the summary's END (hunt 3; Julian
+// 2026-12-23, 'Fix the Chromium caret placement next'). With the toggle after the text (Julian
+// 2026-12-25), every engine moves the caret to the end of the code block above.
+test("a letter typed after ArrowLeft at a summary's start lands at the end of the line above", async ({ page }) => {
   await page.goto("/");
   await page.locator("#a .editor details summary").getByText("A details block").click();
   await page.evaluate(() => {
@@ -280,9 +279,81 @@ test("a letter typed after ArrowLeft at a summary's start never lands at its end
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.type("XY");
   await expect.poll(() => page.evaluate(() => document.querySelector("#b .editor")!.textContent!.includes("XY"))).toBe(true);
-  const summary = await page.locator("#b .editor details summary").textContent();
-  if (browserName === "chromium") expect(summary).toBe("XYA details block");
-  else expect(["XYA details block", "A details block"]).toContain(summary);
+  await expect(page.locator("#b .editor details summary")).toHaveText("A details block");
+  await expect(page.locator("#b .editor pre")).toHaveText('const editor = createCalloutEditor({ peer: "a" });XY');
+});
+
+// Firefox's ArrowUp from the open body's first line passed over the summary into the code block
+// above while the toggle was drawn before the summary's text (Julian 2026-12-25, 'Toggle after the
+// text'). The letters type at the summary's start.
+test("ArrowUp from the open body's first line types at the summary's start", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor details p")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, 0);
+  });
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.type("XY");
+  await expect(page.locator("#b .editor details summary")).toHaveText("XYA details block");
+});
+
+// WebKit's Cmd+Left from inside the summary moved the caret into the code block above while the
+// toggle was drawn before the text (hunt 3, item I; Julian 2026-12-25, 'Toggle after the text').
+test("Meta+ArrowLeft inside the summary types at the summary's start", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#a .editor pre").click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, 5);
+  });
+  await page.keyboard.press("Meta+ArrowLeft");
+  await page.keyboard.type("XY");
+  await expect(page.locator("#b .editor details summary")).toHaveText("XYA details block");
+});
+
+// One ArrowRight from the summary's end reaches the body's first line, and one ArrowLeft from that
+// line's start comes back. Chromium stopped before and after the toggle drawn after the text (Julian
+// 2026-12-25, 'Kit binds the two arrows'); a closed details opens (Julian, 'Bind it, open or closed').
+for (const [name, opened, keys, expected] of [
+  ["ArrowRight once at the open summary's end", true, "ArrowRight", ["A details block", "XYHidden until opened."]],
+  ["ArrowRight once at the closed summary's end", false, "ArrowRight", ["A details block", "XYHidden until opened."]],
+  // Twice: the second press steps into the text, where Chromium's stops after the toggle stayed at its end.
+  ["ArrowLeft twice at the open body's start", true, "ArrowLeft", ["A details blocXYk", "Hidden until opened."]],
+] as const) {
+  test(`${name}, then typing, types where the caret went`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("pre").click();
+    if (opened) await a.locator("[data-z-details-toggle]").click();
+    await page.evaluate((left) => {
+      const t = document.createTreeWalker(document.querySelector(left ? "#a .editor details p" : "#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.collapse(t, left ? 0 : t.length);
+    }, keys === "ArrowLeft");
+    await page.keyboard.press(keys);
+    if (keys === "ArrowLeft") await page.keyboard.press(keys);
+    await page.keyboard.type("XY");
+    const b = page.locator("#b .editor details");
+    await expect(b.locator("summary")).toHaveText(expected[0]);
+    await expect(b.locator("p").first()).toHaveText(expected[1]);
+    if (!opened) await expect(a.locator("details")).toHaveJSProperty("open", true);
+  });
+}
+
+// Delete at the end of the open summary joins the body's first line onto it. With the toggle after
+// the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was
+// deleted (Julian 2026-12-25, 'Delete as with no range').
+test("Delete at the end of the open summary joins the body's first line onto it", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor details summary")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, t.length);
+  });
+  await page.keyboard.press("Delete");
+  await expect(page.locator("#b .editor details summary")).toHaveText("A details blockHidden until opened.");
 });
 
 // The callout's tone button takes a caret, so an emptied callout line keeps its caret before it, and
@@ -503,11 +574,10 @@ for (const mod of ["Alt", "Meta", "Control"] as const) {
 }
 
 // WebKit put ArrowUp/Down into an emptied summary inside the toggle, and the typed letter was lost
-// (Julian 2026-12-25, 'WebKit: caret out of the toggle'). Firefox skips the summary line instead,
-// a separate finding left open, so it is not asked here.
+// (Julian 2026-12-25, 'WebKit: caret out of the toggle'). Firefox passed over the summary's line
+// while the toggle was drawn before its text (Julian 2026-12-25, 'Toggle after the text').
 for (const from of ["the code block above, ArrowDown", "the body below, ArrowUp"] as const) {
-  test(`into an emptied summary from ${from}, typing lands in the summary`, async ({ page, browserName }) => {
-    test.skip(browserName === "firefox", "Firefox moves the caret past the summary line: open, not this fix");
+  test(`into an emptied summary from ${from}, typing lands in the summary`, async ({ page }) => {
     await page.goto("/");
     const a = page.locator("#a .editor");
     await a.locator("pre").click();

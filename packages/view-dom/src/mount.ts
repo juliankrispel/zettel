@@ -2309,7 +2309,11 @@ export const mount = (
       // (source "target"), it's used as-is -- the browser's own span, including
       // non-collapsed selections and word/line deletes, is authoritative and
       // must not be second-guessed here.
-      if (source === "fallback" && lo === hi) {
+      // One exception: a browser range over nothing but a view's chrome holds nothing to delete
+      // (Chromium's Delete at a summary's end runs up to the toggle after its text), so the delete
+      // goes as with no range (Julian 2026-12-25, 'Delete as with no range').
+      const domSpan = range.startContainer !== range.endContainer || range.startOffset !== range.endOffset;
+      if ((source === "fallback" || domSpan) && lo === hi) {
         const isBackwardDelete =
           e.inputType === "deleteContentBackward" ||
           e.inputType === "deleteWordBackward" ||
