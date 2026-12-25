@@ -453,12 +453,12 @@ test("a bound key pressed during a composition runs no command", () => {
 
 test("mount refuses a key this slice cannot dispatch", () => {
   const c: Command = () => null;
-  const refused = ["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo", "input:deleteWordBackward", "input:deleteContentBackwardX"];
+  const refused = ["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z", "input:insertText", "input:historyUndo", "input:deleteByCut", "input:deleteWordBackwardX", "input:deleteContentBackwardX"];
   for (const key of refused) {
     expect(() => start(oneBlock("hello"), { keys: [keymap({ [key]: [c] })] }), key).toThrow(`mount: the key "${key}" cannot be bound yet`);
   }
   let calls = 0;
-  start(oneBlock("hello"), { keys: [keymap({ "Mod-k": [() => { calls++; return {}; }], "Alt-Backspace": [c], "Enter": [c], "ArrowLeft": [c], "Mod-ArrowDown": [c], "input:formatBold": [c], "input:deleteContentBackward": [c], "input:deleteContentForward": [c] })] });
+  start(oneBlock("hello"), { keys: [keymap({ "Mod-k": [() => { calls++; return {}; }], "Alt-Backspace": [c], "Enter": [c], "ArrowLeft": [c], "Mod-ArrowDown": [c], "input:formatBold": [c], "input:deleteContentBackward": [c], "input:deleteContentForward": [c], "input:deleteWordBackward": [c], "input:deleteSoftLineForward": [c], "input:deleteHardLineBackward": [c] })] });
   select(0, 5);
   expect([press("k").defaultPrevented, calls]).toEqual([true, 1]);
 });

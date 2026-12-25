@@ -536,6 +536,15 @@ export const bindings = {
   // 2026-12-24, 'Bind the join to them').
   "input:deleteContentBackward": [joinAfterDetails, pullUpFirstBlock],
   "input:deleteContentForward": [pullUpFirstBlockForward, deleteAtSummaryEnd],
+  // A word or line delete no key claimed, as Ctrl+K or iOS's held delete: a range from a closed
+  // summary's end takes the hidden body too. At the details' seams they join as the character
+  // delete does (Julian 2026-12-25, 'Fix it on jsdom evidence', 'Bind them to the join').
+  "input:deleteWordBackward": [joinAfterDetails],
+  "input:deleteSoftLineBackward": [joinAfterDetails],
+  "input:deleteHardLineBackward": [joinAfterDetails],
+  "input:deleteWordForward": [deleteAtSummaryEnd],
+  "input:deleteSoftLineForward": [deleteAtSummaryEnd],
+  "input:deleteHardLineForward": [deleteAtSummaryEnd],
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftIntoSummary, leftOutOfListItem],

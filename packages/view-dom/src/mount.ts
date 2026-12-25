@@ -419,6 +419,8 @@ export const viewsOf = (schema: Schema, views?: readonly View[]): readonly View[
 // the browser slipping a change past preventDefault, or an event we chose
 // not to intercept) — see the escape-counting comment below for how our own
 // reconcile writes are excluded from that count.
+// The input types a keymap binds as deletes: the character, word and line deletes, either way.
+const boundDelete = /^delete(Content|Word|SoftLine|HardLine)(Backward|Forward)$/;
 export const mount = (
   rootEl: HTMLElement,
   initialDoc: Doc,
@@ -457,7 +459,7 @@ export const mount = (
     // What each key does, for every editing surface of this mount: for a key, the commands of
     // each keymap in list order, then in array order; the first to return an edit wins. A key
     // nothing claims does what it always did. Omitted -> none. A key the surface takes
-    // before asking any keymap, or an `input:` type other than `format…`, throws.
+    // before asking any keymap, or an `input:` type other than `format…` or a delete below, throws.
     // A letter typed with Option on macOS, or a shifted digit, arrives as the character the
     // keyboard produces: `Alt-å`, `Shift-!`.
     // `Enter` runs on the input Enter makes, never on keydown, with the selection it replaces,
@@ -466,9 +468,10 @@ export const mount = (
     // claims is not prevented, so the browser moves focus.
     // `text:` and some text runs when that text is about to be typed, outside a composition, with
     // the range it would replace; claimed, it is not typed. `handle.insertText` does not ask.
-    // `input:` binds a `format…` input type, and `deleteContentBackward` and
-    // `deleteContentForward`: those run on a delete no key claimed, a phone keyboard's included,
-    // at the selection as it stands.
+    // `input:` binds a `format…` input type, and the character, word and line deletes
+    // (`deleteContentBackward`, `deleteWordForward`, `deleteSoftLineBackward`,
+    // `deleteHardLineForward`…): those run on a delete no key claimed, a phone keyboard's or
+    // macOS's Ctrl+K included, at the selection as it stands.
     keys?: readonly Keymap[];
     // What a paste does: each handler in order, as a key's commands are, with the clipboard and
     // the selection the paste replaces; the first to return an edit wins, and that edit is one
@@ -489,7 +492,7 @@ export const mount = (
   // What onKeyDown takes before it asks a keymap.
   const undispatched = new Set(["Mod-z", "Mod-Shift-z", "Mod-Alt-z", "Mod-Alt-Shift-z"]);
   for (const key of keys.flatMap((k) => Object.keys(k.bindings))) {
-    if (key.startsWith("input:") ? !/^input:(format|deleteContent(Backward|Forward)$)/.test(key) : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
+    if (key.startsWith("input:") ? !(key.startsWith("input:format") || boundDelete.test(key.slice(6))) : undispatched.has(key)) throw new Error(`mount: the key "${key}" cannot be bound yet`);
   }
   const boundTo = (key: string): readonly Command[] => keys.flatMap((k) => Object.hasOwn(k.bindings, key) ? k.bindings[key] ?? [] : []);
   // Whether typed text asks a keymap at all: without a `text:` binding a keystroke looks up nothing.
@@ -2164,10 +2167,11 @@ export const mount = (
           return;
         }
       }
-      // A bound character delete, for a delete no key asked about (a phone keyboard's, say): asked
-      // at the selection as it stands, as its key would be, not at what the browser would delete.
-      // Not while composing, as a key's bindings are not: the delete is the composition's own.
-      const deleteCommands = (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") && !e.isComposing && !gate.composing() ? boundTo(`input:${e.inputType}`) : [];
+      // A bound character, word or line delete, for a delete no key asked about (a phone
+      // keyboard's, or macOS's Ctrl+K): asked at the selection as it stands, as its key would be,
+      // not at what the browser would delete. Not while composing, as a key's bindings are not:
+      // the delete is the composition's own.
+      const deleteCommands = e.inputType.startsWith("delete") && !e.isComposing && !gate.composing() ? boundTo(`input:${e.inputType}`) : [];
       if (deleteCommands.length > 0 && claim(e, resolveRange(), deleteCommands, `input:${e.inputType}`)) return;
       // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format) can be
       // accompanied by a residual NATIVE beforeinput for the same physical gesture -- most

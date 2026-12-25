@@ -507,3 +507,43 @@ test("Delete at a summary's end before an empty quote pulls its first line up; a
   root.dispatchEvent(e);
   expect([pulled, [...root.querySelectorAll("p")].map((p) => p.textContent).join(",")]).toEqual(["Why | Quoted | 1", "OneAfter"]);
 });
+
+// A word or line delete no key claimed, as Ctrl+K on a Mac, with WebKit's range from a closed
+// summary's end deleted the hidden body and the block after it. At the summary's end it joins as
+// Delete does (Julian 2026-12-25, 'Fix it on jsdom evidence').
+test("a forward word or line delete at a closed summary's end with WebKit's range joins the body's first line", () => {
+  const out: string[] = [];
+  for (const inputType of ["deleteWordForward", "deleteSoftLineForward", "deleteHardLineForward"]) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, detailsDoc());
+    const t = root.querySelector("summary")!.firstChild as Text;
+    window.getSelection()!.collapse(t, t.length);
+    const after = [...root.querySelectorAll("p")].at(-1)!;
+    const e = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
+    Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: t, startOffset: t.length, endContainer: after, endOffset: 0, collapsed: false }] });
+    root.dispatchEvent(e);
+    out.push(`${root.querySelector("summary")!.textContent} | ${[...root.querySelectorAll("p")].map((p) => p.textContent).join(",")}`);
+  }
+  expect(out).toEqual(Array(3).fill("WhyOne | Two,After"));
+});
+// A backward word or line delete no key claimed (iOS's held delete, say) at the start of the block
+// after a closed details, with the range from the summary's end, deleted the hidden body. It joins
+// as Backspace does there (Julian 2026-12-25, 'Bind them to the join').
+test("a backward word or line delete just after a closed details with the range from its summary joins the line onto the body's last", () => {
+  const out: string[] = [];
+  for (const inputType of ["deleteWordBackward", "deleteSoftLineBackward", "deleteHardLineBackward"]) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, detailsDoc());
+    root.querySelector("details")!.open = false;
+    const s = root.querySelector("summary")!.firstChild as Text;
+    const a = [...root.querySelectorAll("p")].at(-1)!.firstChild as Text;
+    window.getSelection()!.collapse(a, 0);
+    const e = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
+    Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: s, startOffset: s.length, endContainer: a, endOffset: 0, collapsed: false }] });
+    root.dispatchEvent(e);
+    out.push(`${root.querySelector("summary")!.textContent} | ${[...root.querySelectorAll("p")].map((p) => p.textContent).join(",")}`);
+  }
+  expect(out).toEqual(Array(3).fill("Why | One,TwoAfter"));
+});
