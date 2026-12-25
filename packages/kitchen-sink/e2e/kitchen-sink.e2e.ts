@@ -358,6 +358,25 @@ test("Delete at the end of the open summary joins the body's first line onto it"
 
 // Closed, WebKit's target range ran past the hidden body: it deleted the body's line and pulled the
 // callout's text into the summary. It joins as when open (Julian 2026-12-25, 'Join, as when open').
+// Control+D at the end of the code block just before the closed details is a delete no key claims:
+// Chromium and WebKit aimed it across the seam, and the summary's text joined the code block. It
+// changes nothing, as Delete there does (Julian 2026-12-25, 'Refuse it as the key does').
+test("Control+D at the end of the line before the closed details changes nothing, as Delete does", async ({ page }) => {
+  await page.goto("/");
+  const pre = await page.locator("#b .editor pre").textContent();
+  await page.locator("#a .editor pre").click();
+  await page.evaluate(() => {
+    const walk = document.createTreeWalker(document.querySelector("#a .editor details")!.previousElementSibling!, NodeFilter.SHOW_TEXT);
+    let t = walk.nextNode() as Text;
+    for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) t = n as Text;
+    window.getSelection()!.collapse(t, t.length);
+  });
+  await page.keyboard.press("Control+d");
+  await page.keyboard.type("XY");
+  await expect(page.locator("#b .editor details summary")).toHaveText("A details block");
+  await expect(page.locator("#b .editor pre")).toHaveText(`${pre}XY`);
+});
+
 test("Delete at the end of the closed summary joins the hidden body's first line onto it", async ({ page }) => {
   await page.goto("/");
   const callout = await page.locator("#b .editor aside").textContent();

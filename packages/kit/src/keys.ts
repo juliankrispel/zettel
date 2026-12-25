@@ -501,6 +501,9 @@ export const promptLink = (ask: (current: string | undefined) => string | null =
 
 const backspace = [joinListItem, outdentFirstListItem, removeEmptyBefore, keepDetailsBack, joinAfterDetails];
 const del = [pullFirstItem, pullIntoListItem, keepDetailsForward];
+// What a delete no key claimed asks at a details' edges and seams, as the keys do there.
+const keylessBack = [keepDetailsBack, joinAfterDetails];
+const keylessForward = [keepDetailsForward, deleteAtSummaryEnd];
 /** The kit's keys (`kit.keys` holds them as `keymap(bindings)`, after `markdownTyping`). A host drops
  *  one with `keymap({ ...bindings, Tab: [], "Shift-Tab": [] })`. */
 export const bindings = {
@@ -531,20 +534,20 @@ export const bindings = {
   "Mod-Delete": [...del, pullUpFirstBlockForward, deleteAtLineEnd],
   "Mod-Shift-Delete": [...del, pullUpFirstBlockForward, deleteAtLineEnd],
   // The character delete, after the keys above: Backspace and Delete with no command claiming them,
-  // and a phone keyboard's delete. The join after a details too, asked at the caret as the key is:
-  // left to the browser, a target from the summary's end would take the hidden body (Julian
-  // 2026-12-24, 'Bind the join to them').
-  "input:deleteContentBackward": [joinAfterDetails, pullUpFirstBlock],
-  "input:deleteContentForward": [pullUpFirstBlockForward, deleteAtSummaryEnd],
-  // A word or line delete no key claimed, as Ctrl+K or iOS's held delete: a range from a closed
-  // summary's end takes the hidden body too. At the details' seams they join as the character
-  // delete does (Julian 2026-12-25, 'Fix it on jsdom evidence', 'Bind them to the join').
-  "input:deleteWordBackward": [joinAfterDetails],
-  "input:deleteSoftLineBackward": [joinAfterDetails],
-  "input:deleteHardLineBackward": [joinAfterDetails],
-  "input:deleteWordForward": [deleteAtSummaryEnd],
-  "input:deleteSoftLineForward": [deleteAtSummaryEnd],
-  "input:deleteHardLineForward": [deleteAtSummaryEnd],
+  // and a phone keyboard's delete. At a details' edges and seams it does what the keys do, asked at
+  // the caret: left to the browser, a target from the summary's end would take the hidden body
+  // (Julian 2026-12-24, 'Bind the join to them'), and Control+D just before a closed details pulled
+  // its summary's text onto that line (2026-12-25, 'Refuse it as the key does').
+  "input:deleteContentBackward": [...keylessBack, pullUpFirstBlock],
+  "input:deleteContentForward": [keepDetailsForward, pullUpFirstBlockForward, deleteAtSummaryEnd],
+  // A word or line delete no key claimed, as Ctrl+K or iOS's held delete, the same at the details
+  // (Julian 2026-12-25, 'Fix it on jsdom evidence', 'Bind them to the join').
+  "input:deleteWordBackward": keylessBack,
+  "input:deleteSoftLineBackward": keylessBack,
+  "input:deleteHardLineBackward": keylessBack,
+  "input:deleteWordForward": keylessForward,
+  "input:deleteSoftLineForward": keylessForward,
+  "input:deleteHardLineForward": keylessForward,
   Enter: [leaveMultiline, leaveEmptyListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer],
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftIntoSummary, leftOutOfListItem],

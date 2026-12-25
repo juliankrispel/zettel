@@ -547,3 +547,38 @@ test("a backward word or line delete just after a closed details with the range 
   }
   expect(out).toEqual(Array(3).fill("Why | One,TwoAfter"));
 });
+
+// A delete no key claimed (Control+D, say) at the end of the line just before a closed details, or
+// at its summary's start, with the browser's range across the seam, joined the summary's text onto
+// that line and left the details' summary empty (measured: Control+D in Chromium and WebKit). It
+// changes nothing, as the keys do there (Julian 2026-12-25, 'Refuse it as the key does').
+test("a keyless delete across a closed details' edge changes nothing, as the keys do", () => {
+  const d = () => doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Before"), marker(pid("a", 0), "details"), text(pid("a", 1), "Why"), marker(pid("b", 0), "paragraph", {}, pid("a", 0)), text(pid("b", 1), "One"));
+  const out: string[] = [];
+  for (const inputType of ["deleteContentForward", "deleteWordForward", "deleteSoftLineForward", "deleteHardLineForward", "deleteContentBackward", "deleteWordBackward", "deleteSoftLineBackward", "deleteHardLineBackward"]) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, d());
+    root.querySelector("details")!.open = false;
+    const before = root.querySelector("p")!.firstChild as Text;
+    const why = root.querySelector("summary")!.firstChild as Text;
+    if (inputType.endsWith("Forward")) window.getSelection()!.collapse(before, before.length);
+    else window.getSelection()!.collapse(why, 0);
+    const e = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
+    Object.defineProperty(e, "getTargetRanges", { value: () => [{ startContainer: before, startOffset: before.length, endContainer: why, endOffset: 0, collapsed: false }] });
+    root.dispatchEvent(e);
+    out.push(`${root.querySelector("p")!.textContent} | ${root.querySelector("summary")!.textContent}`);
+  }
+  expect(out).toEqual(Array(8).fill("Before | Why"));
+});
+// Before a details whose summary is empty, the refusal is asked first, as the key's is: the pull-up
+// would join the body's first line into the summary.
+test("a keyless Delete at the end of a line before a details with an empty summary changes nothing, as the key does", () => {
+  handle?.destroy();
+  root.replaceChildren();
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Before"), marker(pid("a", 0), "details"), marker(pid("b", 0), "paragraph", {}, pid("a", 0)), text(pid("b", 1), "One")));
+  const before = root.querySelector("p")!.firstChild as Text;
+  window.getSelection()!.collapse(before, before.length);
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentForward", cancelable: true, bubbles: true }));
+  expect([...root.querySelectorAll("p, summary")].map((n) => `${n.tagName}:${n.textContent}`)).toEqual(["P:Before", "SUMMARY:", "P:One"]);
+});
