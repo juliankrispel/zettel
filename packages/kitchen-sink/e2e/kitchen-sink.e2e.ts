@@ -507,6 +507,29 @@ test("Shift+ArrowRight x4 then Shift+ArrowLeft x4 from the code block's end step
   for (const k of ["Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowLeft", "Shift+ArrowLeft", "Shift+ArrowLeft", "Shift+ArrowLeft"]) { await page.keyboard.press(k); out.push(await focusText(page)); }
   expect(out).toEqual(["A deta@0", "A deta@1", "A deta@2", "A deta@3", "A deta@2", "A deta@1", "A deta@0", "const @50 caret"]);
 });
+// Shift+Alt+ArrowRight and Shift+Alt+ArrowLeft, macOS's word keys, over the summary go a word per
+// press by one rule in every engine, WebKit's own: Chromium's jumped past the details onto the
+// callout's label and back from the body stuck on the summary (Julian 2026-12-26, 'Chromium word
+// keys'); Firefox's own also stopped at a line's end and at more of the code's punctuation (Julian,
+// 'Kit's, as WebKit').
+for (const [name, sel, offset, keys, expected] of [
+  ["Shift+Alt+ArrowRight x6 from the code block's end", "pre", "end", "Shift+Alt+ArrowRight", ["A deta@1", "A deta@9", "A deta@15", "Hidden@6", "Hidden@12", "Hidden@19"]],
+  ["Shift+Alt+ArrowLeft x6 from the body's second character", "details p", 1, "Shift+Alt+ArrowLeft", ["Hidden@0", "A deta@10", "A deta@2", "A deta@0", "const @44", "const @37"]],
+] as const) {
+  test(`${name} goes a word per press over the summary`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("[data-z-details-toggle]").click();
+    await a.getByText("Hidden until opened.", { exact: true }).click();
+    await page.evaluate(([sel, offset]) => {
+      const t = document.createTreeWalker(document.querySelector(`#a .editor ${sel}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.collapse(t, offset === "end" ? t.length : offset);
+    }, [sel, offset] as const);
+    const out: string[] = [];
+    for (let i = 0; i < expected.length; i++) { await page.keyboard.press(keys); out.push(await focusText(page)); }
+    expect(out).toEqual(expected);
+  });
+}
 
 // Delete at the end of the open summary joins the body's first line onto it. With the toggle after
 // the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was

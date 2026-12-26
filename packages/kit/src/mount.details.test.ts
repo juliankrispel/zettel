@@ -338,8 +338,8 @@ test("a collapsed target range for a line delete at the body's first line start 
 // ArrowRight at the summary's end and ArrowLeft at the body's start cross between them in one press.
 // Chromium stopped before and after the toggle drawn after the summary's text, two presses that
 // moved nothing (Julian 2026-12-25, 'Kit binds the two arrows', 'Bind it, open or closed').
-const key = (k: string, shift = false): KeyboardEvent => {
-  const e = new KeyboardEvent("keydown", { key: k, shiftKey: shift, cancelable: true, bubbles: true });
+const key = (k: string, shift = false, alt = false): KeyboardEvent => {
+  const e = new KeyboardEvent("keydown", { key: k, shiftKey: shift, altKey: alt, cancelable: true, bubbles: true });
   root.dispatchEvent(e);
   return e;
 };
@@ -971,8 +971,51 @@ test("a Shift selection from the line above through the summary into the body st
   window.getSelection()!.setBaseAndExtent(why, 1, above, 4);
   out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
   out.push(`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // From a caret, the step over the summary's edge is the kit's too, landing where the browsers' did.
+  window.getSelection()!.collapse(above, above.length);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  window.getSelection()!.collapse(why, 0);
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
   // "Above" 1-6, "Why" 7-10, "One" from 11.
-  expect(out).toEqual(['true {"from":3,"to":12}', 'true {"from":3,"to":9}', 'true {"from":3,"to":8}', 'true {"from":3,"to":7}', 'true {"from":6,"to":8}', 'true {"from":3,"to":11}', 'true {"from":6,"to":8,"backward":true}', 'true {"from":5,"to":8,"backward":true}']);
+  expect(out).toEqual(['true {"from":3,"to":12}', 'true {"from":3,"to":9}', 'true {"from":3,"to":8}', 'true {"from":3,"to":7}', 'true {"from":6,"to":8}', 'true {"from":3,"to":11}', 'true {"from":6,"to":8,"backward":true}', 'true {"from":5,"to":8,"backward":true}', 'true {"from":6,"to":7}', 'true {"from":6,"to":7,"backward":true}']);
+});
+// Shift+Alt+ArrowRight and Shift+Alt+ArrowLeft, macOS's word keys, step the focus a word over a
+// summary's edge: Chromium's jumped past the details or stuck on the summary (Julian 2026-12-26,
+// 'Chromium word keys').
+test("Shift+Alt+ArrowRight and Shift+Alt+ArrowLeft step the focus a word into, through and out of a summary; a step that crosses no summary's edge is the browser's", () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  handle = mount(root, doc(marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Above two"), marker(D, "details"), text(pid("a", 1), "Why not"), marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "One two.")));
+  root.querySelector("details")!.open = true;
+  const above = root.querySelector("p")!.firstChild as Text;
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  const at = (k: string) => `${key(k, true, true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`;
+  window.getSelection()!.collapse(above, above.length);
+  const out = [at("ArrowRight"), at("ArrowRight"), at("ArrowRight"), at("ArrowLeft"), at("ArrowLeft"), at("ArrowLeft")];
+  // Within the body's first line the browser's own; from its start the summary's last word.
+  window.getSelection()!.collapse(one, 6);
+  out.push(`${key("ArrowLeft", true, true).defaultPrevented}`);
+  window.getSelection()!.setBaseAndExtent(one, 6, one, 0);
+  out.push(at("ArrowLeft"));
+  // A selection inside the summary alone is the browser's.
+  window.getSelection()!.setBaseAndExtent(why, 0, why, 3);
+  out.push(`${key("ArrowRight", true, true).defaultPrevented}`);
+  // From a caret at the summary's start the line above's last word; past the last word, the last line's end.
+  window.getSelection()!.collapse(why, 0);
+  out.push(at("ArrowLeft"));
+  window.getSelection()!.setBaseAndExtent(above, above.length, one, 7);
+  out.push(at("ArrowRight"));
+  // Anchored in the body with the focus at the summary's end, the step back into the anchor's line.
+  window.getSelection()!.setBaseAndExtent(one, 7, why, why.length);
+  out.push(at("ArrowRight"));
+  // "Above two" 1-10, "Why not" 11-18, "One two." from 19.
+  expect(out).toEqual([
+    'true {"from":10,"to":14}', 'true {"from":10,"to":18}', 'true {"from":10,"to":22}',
+    'true {"from":10,"to":19}', 'true {"from":10,"to":15}', 'true {"from":10,"to":11}',
+    "false", 'true {"from":15,"to":25,"backward":true}', "false", 'true {"from":7,"to":11,"backward":true}', 'true {"from":10,"to":27}', 'true {"from":22,"to":26,"backward":true}',
+  ]);
 });
 // Shift+ArrowUp/Down are the kit's while the selection, or the line it goes to, touches a details
 // the kit drew: Chromium's own left the focus in place past a summary. Stubbed layout: each text a
