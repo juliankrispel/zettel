@@ -349,16 +349,18 @@ export const leftIntoSummary: Command = across(intoSummary, false);
  *  past the summary's end selected nothing (measured 2026-12-25; Julian, 'Bind Shift only'). */
 export const extendOutOfSummary: Command = across(pastSummary, true);
 export const extendIntoSummary: Command = across(intoSummary, true);
-/** While a selection runs over a details' summary into a block outside it, Shift+ArrowRight and
- *  Shift+ArrowLeft move its focus one character, across a line's edge to the next or last line.
- *  Chromium cannot move it there: past the seam every press left it where it was, on a bare page too,
- *  and from the line above it threw the focus back beside the anchor (measured 2026-12-25; Julian,
- *  'Kit steps the focus too'). An island is one character. */
+/** While a selection runs over a details' summary into a block outside it, or from a block outside
+ *  it into the summary, Shift+ArrowRight and Shift+ArrowLeft move its focus one character, across a
+ *  line's edge to the next or last line. Chromium cannot move it there: past the seam every press left
+ *  it where it was, on a bare page too, and from the line above it threw the focus back beside the
+ *  anchor (measured 2026-12-25; Julian, 'Kit steps the focus too'); from the code block above it sat
+ *  on the summary's start for four presses (measured 2026-12-26; Julian, 'Kit steps it too'). An
+ *  island is one character. */
 export const stepFocusForward: Command = (state) => stepFocus(state, true);
 export const stepFocusBack: Command = (state) => stepFocus(state, false);
 const stepFocus = (state: EditorState, forward: boolean): Edit | null => {
   const s = state.selection;
-  if (s.kind !== "range" || !selectedBlocks(state).some((b) => b.type === details.name && !pidEquals(b.id, s.end.block.id))) return null;
+  if (s.kind !== "range" || !selectedBlocks(state).some((b) => b.type === details.name && !(pidEquals(b.id, s.start.block.id) && pidEquals(b.id, s.end.block.id)))) return null;
   const to = step(state, s.focus, forward);
   return to === undefined ? null : { selection: { anchor: { block: s.anchor.block.id, offset: s.anchor.offset }, focus: to } };
 };

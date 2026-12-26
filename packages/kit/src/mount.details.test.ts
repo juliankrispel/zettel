@@ -946,7 +946,7 @@ test("the focus steps over a list's container to its first item's line, and back
   // "Why" 1-4, "One" 5-8, the list 8, its item 9, "Item" from 10.
   expect(out).toEqual(['true {"from":4,"to":10}', 'true {"from":4,"to":8}']);
 });
-test("a Shift selection from the line above through the summary into the body steps its focus too; one that only reaches the summary is the browser's", () => {
+test("a Shift selection from the line above through the summary into the body steps its focus too, and one that only reaches the summary, from its element point too", () => {
   handle?.destroy();
   root.replaceChildren();
   const D = pid("a", 0);
@@ -958,9 +958,21 @@ test("a Shift selection from the line above through the summary into the body st
   window.getSelection()!.setBaseAndExtent(above, 2, one, 0);
   const out = [`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`];
   window.getSelection()!.setBaseAndExtent(above, 2, why, 1);
-  out.push(`${key("ArrowRight", true).defaultPrevented}`);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // Chromium's Shift+ArrowRight from the line above leaves the focus on the summary element itself.
+  window.getSelection()!.setBaseAndExtent(above, 5, root.querySelector("summary")!, 0);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // At the summary's end the focus goes on to the body's first line.
+  window.getSelection()!.setBaseAndExtent(above, 2, why, why.length);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  // Anchored in the summary with the focus in the line above, a step each way.
+  window.getSelection()!.setBaseAndExtent(why, 1, above, 4);
+  out.push(`${key("ArrowRight", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+  out.push(`${key("ArrowLeft", true).defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
   // "Above" 1-6, "Why" 7-10, "One" from 11.
-  expect(out).toEqual(['true {"from":3,"to":12}', "false"]);
+  expect(out).toEqual(['true {"from":3,"to":12}', 'true {"from":3,"to":9}', 'true {"from":3,"to":8}', 'true {"from":3,"to":7}', 'true {"from":6,"to":8}', 'true {"from":3,"to":11}', 'true {"from":6,"to":8,"backward":true}', 'true {"from":5,"to":8,"backward":true}']);
 });
 // Shift+ArrowUp/Down are the kit's while the selection, or the line it goes to, touches a details
 // the kit drew: Chromium's own left the focus in place past a summary. Stubbed layout: each text a

@@ -492,6 +492,21 @@ test("Shift+ArrowDown x2 after Shift+ArrowRight from the code block's end goes a
   for (let i = 0; i < 2; i++) { await page.keyboard.press("Shift+ArrowDown"); out.push(await focusText(page)); }
   expect(out).toEqual(["Hidden@3", "Carefu@2"]);
 });
+// From the code block's end Chromium's Shift+ArrowRight sat on the summary's start for four presses;
+// the kit steps the focus on into the summary and back (Julian 2026-12-26, 'Kit steps it too').
+test("Shift+ArrowRight x4 then Shift+ArrowLeft x4 from the code block's end step the focus a character into the summary and back", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await a.getByText("Hidden until opened.", { exact: true }).click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor pre")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, t.length);
+  });
+  const out: string[] = [];
+  for (const k of ["Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowLeft", "Shift+ArrowLeft", "Shift+ArrowLeft", "Shift+ArrowLeft"]) { await page.keyboard.press(k); out.push(await focusText(page)); }
+  expect(out).toEqual(["A deta@0", "A deta@1", "A deta@2", "A deta@3", "A deta@2", "A deta@1", "A deta@0", "const @50 caret"]);
+});
 
 // Delete at the end of the open summary joins the body's first line onto it. With the toggle after
 // the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was
