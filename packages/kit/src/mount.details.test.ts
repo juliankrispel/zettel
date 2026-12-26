@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { applyOp, doc, marker, pid, text } from "@zettel/model";
 import type { MountHandle } from "@zettel/view-dom";
 import { addMark, mount } from "@zettel/test-islands/bound";
-import { figureIsland } from "@zettel/test-islands";
-import { wrapInDetails } from "./index.js";
+import { figure, figureIsland, testSchema } from "@zettel/test-islands";
+import { kit, wrapInDetails } from "./index.js";
 
 const detailsDoc = () => {
   const details = pid("a", 0);
@@ -961,4 +961,299 @@ test("a Shift selection from the line above through the summary into the body st
   out.push(`${key("ArrowRight", true).defaultPrevented}`);
   // "Above" 1-6, "Why" 7-10, "One" from 11.
   expect(out).toEqual(['true {"from":3,"to":12}', "false"]);
+});
+// Shift+ArrowUp/Down are the kit's while the selection, or the line it goes to, touches a details
+// the kit drew: Chromium's own left the focus in place past a summary. Stubbed layout: each text a
+// line 20px apart, 10px a character from x 10; the point lookup answers the line at y with the
+// offset at x. A press the kit left to the browser reads "(browser's)".
+const vertical = async (open: boolean, run: (t: Record<string, Text>, press: (k: "ArrowDown" | "ArrowUp") => Promise<string>) => Promise<void>, linked = false): Promise<void> => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  const d = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Above"),
+    marker(D, "details"), text(pid("a", 1), "Why"),
+    marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "Longer one"),
+    marker(pid("a", 20), "paragraph", {}, D), text(pid("a", 21), "Two"),
+    marker(pid("a", 30), "paragraph", {}, D), text(pid("a", 31), "Longer three"),
+    marker(pid("q", 0), "paragraph"), text(pid("q", 1), "After"),
+    marker(pid("r", 0), "paragraph"), text(pid("r", 1), "Last"),
+  );
+  // A link over the summary's "Why", bold over its "y": one <a> holding "Wh" and a <strong>.
+  const b = linked ? applyOp(d, addMark(d, 7, 10, "link", pid("m", 1), "https://x")) : d;
+  handle = mount(root, linked ? applyOp(b, addMark(b, 9, 10, "bold", pid("m", 2), true)) : d);
+  root.querySelector("details")!.open = open;
+  const t: Record<string, Text> = {};
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) if (n.textContent !== "") t[n.textContent!] = n as Text;
+  const order = Object.keys(t);
+  const line = (n: Node, left: number) => ({ top: order.indexOf(n.textContent!) * 20, bottom: order.indexOf(n.textContent!) * 20 + 16, left, height: 16 });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return this.startContainer instanceof Text ? [line(this.startContainer, this.collapsed ? 10 + 10 * this.startOffset : 10)] : []; } });
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number, y: number) => { const n = t[order[(y - 8) / 20]!]!; return { offsetNode: n, offset: Math.min(n.length, (x - 10) / 10) }; } });
+  const press = async (k: "ArrowDown" | "ArrowUp"): Promise<string> => {
+    const e = new KeyboardEvent("keydown", { key: k, shiftKey: true, cancelable: true, bubbles: true });
+    root.dispatchEvent(e);
+    const s = window.getSelection()!;
+    return `${s.focusNode!.textContent}@${s.focusOffset}${e.defaultPrevented ? "" : " (browser's)"}`;
+  };
+  try {
+    await run(t, press);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+};
+test("Shift+ArrowDown and Shift+ArrowUp over a details move the focus a line per press, either way, at the column they began at", async () => {
+  await vertical(true, async (t, press) => {
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t["Longer one"]!, 8);
+    const down = [await press("ArrowDown"), await press("ArrowDown"), await press("ArrowDown")];
+    window.getSelection()!.setBaseAndExtent(t.Last!, 2, t.After!, 2);
+    const up = [await press("ArrowUp"), await press("ArrowUp")];
+    const anchor = window.getSelection()!.anchorNode!.textContent;
+    // Turning back goes back a line per press, as Chromium's own did not.
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t["Longer one"]!, 2);
+    const back = [await press("ArrowDown"), await press("ArrowUp"), await press("ArrowUp")];
+    // From a caret on the line above, into the summary.
+    window.getSelection()!.collapse(t.Above!, 2);
+    const into = await press("ArrowDown");
+    // Shrinking out of the details: only the focus was in it.
+    window.getSelection()!.setBaseAndExtent(t.Last!, 1, t["Longer three"]!, 2);
+    const out = await press("ArrowDown");
+    // Without Shift, the selection becomes a caret a line past its focus; outside a details it is the browser's.
+    const plain = (k: string): string => {
+      const e = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true });
+      root.dispatchEvent(e);
+      const s = window.getSelection()!;
+      return `${s.focusNode!.textContent}@${s.focusOffset}${s.isCollapsed ? "" : " (range)"}${e.defaultPrevented ? "" : " (browser's)"}`;
+    };
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t["Longer one"]!, 2);
+    const caretDown = plain("ArrowDown");
+    window.getSelection()!.setBaseAndExtent(t.Last!, 1, t.After!, 2);
+    const caretUp = plain("ArrowUp");
+    window.getSelection()!.setBaseAndExtent(t.Last!, 1, t.Last!, 3);
+    const elsewhere = plain("ArrowUp");
+    expect([caretDown, caretUp, elsewhere]).toEqual(["Two@2", "Longer three@2", "Last@3 (range) (browser's)"]);
+    expect({ down, up, anchor, back, into, out }).toEqual({ down: ["Two@3", "Longer three@8", "After@5"], up: ["Longer three@2", "Two@2"], anchor: "Last", back: ["Two@2", "Longer one@2", "Why@2"], into: "Why@2", out: "After@2" });
+  });
+});
+test("a closed body is passed over; a selection touching no details and the first line are the browser's, a point outside the editor the line's end", async () => {
+  await vertical(false, async (t, press) => {
+    window.getSelection()!.setBaseAndExtent(t.Above!, 1, t.Why!, 2);
+    const closed = await press("ArrowDown");
+    window.getSelection()!.setBaseAndExtent(t.After!, 0, t.After!, 2);
+    const outside = await press("ArrowDown");
+    window.getSelection()!.collapse(t.Above!, 1);
+    const first = await press("ArrowUp");
+    // A point the lookup finds outside the editor, as another editor beside it, is the line's own end.
+    const other = document.body.appendChild(document.createElement("p"));
+    other.setAttribute("contenteditable", "true");
+    const page = other.appendChild(document.createTextNode("Page"));
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: page, offset: 2 }) });
+    window.getSelection()!.setBaseAndExtent(t.Above!, 1, t.Why!, 2);
+    const beside = await press("ArrowDown");
+    // A page's own editable details, with no toggle the kit drew, is the page's.
+    const own = document.body.appendChild(document.createElement("div"));
+    own.setAttribute("contenteditable", "true");
+    // Its texts are ones the stub measures, a line apart; the lookup answers its body.
+    own.innerHTML = "<details open><summary>Why</summary><p>Two</p></details>";
+    const ownText = own.querySelector("summary")!.firstChild!;
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: own.querySelector("p")!.firstChild, offset: 1 }) });
+    window.getSelection()!.setBaseAndExtent(ownText, 0, ownText, 2);
+    const e = new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, cancelable: true, bubbles: true });
+    own.dispatchEvent(e);
+    expect([closed, outside, first, beside, e.defaultPrevented]).toEqual(["After@2", "After@2 (browser's)", "Above@1 (browser's)", "After@5", false]);
+  });
+});
+// Every line 1000px above, or below, the screen until a scroll brings them in: the point lookup finds nothing off it.
+test("Shift+ArrowDown with the next line off the screen scrolls the next line into view and goes to it", async () => {
+  for (const off of [-1000, 1000]) {
+    await vertical(true, async (t, press) => {
+      const order = Object.keys(t);
+      let scrolled = 0;
+      const top = (n: Node) => order.indexOf(n.textContent!) * 20 + off + scrolled;
+      const own = ["getBoundingClientRect", "scrollIntoView"].map((k) => [k, Object.getOwnPropertyDescriptor(Element.prototype, k)] as const);
+      Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return [{ top: top(this.startContainer), bottom: top(this.startContainer) + 16, height: 16, left: this.collapsed ? 10 + 10 * this.startOffset : 10 }]; } });
+      Object.defineProperty(Element.prototype, "getBoundingClientRect", { configurable: true, value: () => ({ top: off + scrolled }) });
+      Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: () => { scrolled = -off; } });
+      Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number, y: number) => { if (y < 0 || y > window.innerHeight) return null; const n = t[order[(y - 8 - off - scrolled) / 20]!]!; return { offsetNode: n, offset: Math.min(n.length, (x - 10) / 10) }; } });
+      try {
+        window.getSelection()!.setBaseAndExtent(t.Why!, 1, t["Longer one"]!, 2);
+        expect([await press("ArrowDown"), scrolled]).toEqual(["Two@2", -off]);
+      } finally {
+        for (const [k, d] of own) {
+          if (d === undefined) delete (Element.prototype as unknown as Record<string, unknown>)[k];
+          else Object.defineProperty(Element.prototype, k, d);
+        }
+      }
+    });
+  }
+});
+// "Longer one" wraps: its last line at 50, below its first at 40; the point lookup answers @9 there.
+test("Shift+ArrowUp goes to the last line of a wrapped line above", async () => {
+  await vertical(true, async (t, press) => {
+    const base = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")!.value as (this: Range) => DOMRect[];
+    Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return !this.collapsed && this.startContainer === t["Longer one"] ? [{ top: 40, height: 8, left: 10 }, { top: 50, height: 8, left: 10 }] : base.call(this); } });
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (_x: number, y: number) => ({ offsetNode: t["Longer one"], offset: y === 54 ? 9 : 1 }) });
+    window.getSelection()!.setBaseAndExtent(t.After!, 1, t.Two!, 1);
+    expect(await press("ArrowUp")).toBe("Longer one@9");
+  });
+});
+// Without Shift, a selection becomes a caret on the line above its start or below its end, whichever
+// end its focus is (Julian 2026-12-26, 'Start up, end down').
+test("a plain ArrowUp goes up from a selection's start and a plain ArrowDown down from its end", async () => {
+  await vertical(true, async (t) => {
+    const plain = (k: string): string => {
+      const e = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true });
+      root.dispatchEvent(e);
+      const s = window.getSelection()!;
+      return `${s.focusNode!.textContent}@${s.focusOffset}${s.isCollapsed ? "" : " (range)"}${e.defaultPrevented ? "" : " (browser's)"}`;
+    };
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t["Longer three"]!, 2);
+    const up = plain("ArrowUp");
+    window.getSelection()!.setBaseAndExtent(t["Longer three"]!, 2, t.Why!, 1);
+    const down = plain("ArrowDown");
+    expect([up, down]).toEqual(["Above@1", "After@2"]);
+  });
+});
+// An empty line draws a filler <br>, its only box: it is a line, and a focus on it moves on; the doc ends
+// in one, where Shift+ArrowDown stays. Stubbed layout: the texts and fillers in order, a line 20px apart.
+test("Shift+ArrowDown and Shift+ArrowUp stop on an empty line in a details' body and after it", async () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  handle = mount(root, doc(
+    marker(pid("p", 0), "paragraph"), text(pid("p", 1), "Above"),
+    marker(D, "details"), text(pid("a", 1), "Why"),
+    marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "One"),
+    marker(pid("a", 20), "paragraph", {}, D),
+    marker(pid("a", 30), "paragraph", {}, D), text(pid("a", 31), "Three"),
+    marker(pid("q", 0), "paragraph"),
+  ));
+  root.querySelector("details")!.open = true;
+  const lines: Node[] = [];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) if ((n.nodeType === Node.TEXT_NODE && n.textContent !== "") || n instanceof HTMLBRElement) lines.push(n);
+  const rect = (n: Node, left: number) => ({ top: lines.indexOf(n) * 20, bottom: lines.indexOf(n) * 20 + 16, left, height: 16 });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return lines.includes(this.startContainer) && !(this.startContainer instanceof HTMLBRElement) ? [rect(this.startContainer, this.collapsed ? 10 + 10 * this.startOffset : 10)] : []; } });
+  Object.defineProperty(HTMLBRElement.prototype, "getClientRects", { configurable: true, value(this: HTMLBRElement) { return [rect(this, 10)]; } });
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number, y: number) => {
+    const n = lines[(y - 8) / 20]!;
+    return n instanceof HTMLBRElement ? { offsetNode: n.parentElement, offset: 0 } : { offsetNode: n, offset: Math.min((n as Text).length, (x - 10) / 10) };
+  } });
+  const press = (k: string): string => {
+    const e = new KeyboardEvent("keydown", { key: k, shiftKey: true, cancelable: true, bubbles: true });
+    root.dispatchEvent(e);
+    const s = window.getSelection()!;
+    return `${s.focusNode!.textContent || s.focusNode!.nodeName}@${s.focusOffset}${e.defaultPrevented ? "" : " (browser's)"}`;
+  };
+  try {
+    window.getSelection()!.collapse(lines[0]!, 1);
+    const down = [press("ArrowDown"), press("ArrowDown"), press("ArrowDown"), press("ArrowDown"), press("ArrowDown"), press("ArrowDown")];
+    const up = [press("ArrowUp"), press("ArrowUp"), press("ArrowUp")];
+    expect({ down, up }).toEqual({ down: ["Why@1", "One@1", "P@0", "Three@1", "P@0", "P@0"], up: ["Three@1", "P@0", "One@1"] });
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+    delete (HTMLBRElement.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
+// A figure's caption is an editable region of its own, inside the island's chrome: the step walks the
+// whole editor from it, and passes over the read-only media slot (measured 2026-12-26: Chromium's
+// focus in a caption or table cell jumped back to the details or onto the callout's label).
+test("Shift+ArrowDown and Shift+ArrowUp pass over a figure's media and walk on from its caption", async () => {
+  handle?.destroy();
+  root.replaceChildren();
+  const D = pid("a", 0);
+  handle = mount(root, doc(
+    marker(D, "details"), text(pid("a", 1), "Why"),
+    marker(pid("a", 10), "paragraph", {}, D), text(pid("a", 11), "One"),
+    marker(pid("g", 0), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("fm", 0), "paragraph"), text(pid("fm", 1), "image")), doc(marker(pid("fc", 0), "paragraph"), text(pid("fc", 1), "Cap"))),
+    marker(pid("r", 0), "paragraph"), text(pid("r", 1), "Last"),
+  ), { views: [...kit.views, figure], schema: testSchema });
+  root.querySelector("details")!.open = true;
+  const lines: Text[] = [];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) if (n.textContent !== "") lines.push(n as Text);
+  const rect = (n: Node, left: number) => ({ top: lines.indexOf(n as Text) * 20, bottom: lines.indexOf(n as Text) * 20 + 16, left, height: 16 });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return lines.includes(this.startContainer as Text) ? [rect(this.startContainer, this.collapsed ? 10 + 10 * this.startOffset : 10)] : []; } });
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number, y: number) => { const n = lines[(y - 8) / 20]!; return { offsetNode: n, offset: Math.min(n.length, (x - 10) / 10) }; } });
+  const press = (k: string): string => {
+    const e = new KeyboardEvent("keydown", { key: k, shiftKey: true, cancelable: true, bubbles: true });
+    root.dispatchEvent(e);
+    const s = window.getSelection()!;
+    return `${s.focusNode!.textContent}@${s.focusOffset}${e.defaultPrevented ? "" : " (browser's)"}`;
+  };
+  const at = (s: string) => lines.find((n) => n.textContent === s)!;
+  try {
+    window.getSelection()!.collapse(at("Why"), 1);
+    const down = [press("ArrowDown"), press("ArrowDown"), press("ArrowDown")];
+    window.getSelection()!.setBaseAndExtent(at("Why"), 1, at("Cap"), 1);
+    const up = press("ArrowUp");
+    // The lookup answering the media's text is no point to go to: the line's own text, at its end.
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: at("image"), offset: 1 }) });
+    window.getSelection()!.setBaseAndExtent(at("Why"), 1, at("One"), 1);
+    const chrome = press("ArrowDown");
+    // A point between blocks, as Chromium's beside a summary's toggle, is the line's start when the
+    // column is left of the line's text: Cap drawn from x 100.
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => ({ offsetNode: root, offset: 1 }) });
+    const base = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")!.value as (this: Range) => DOMRect[];
+    Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return base.call(this).map((r) => (this.startContainer === at("Cap") ? { ...r, left: 100 } : r)); } });
+    window.getSelection()!.setBaseAndExtent(at("Why"), 1, at("One"), 1);
+    const between = press("ArrowDown");
+    expect({ down, up, chrome, between }).toEqual({ down: ["One@1", "Cap@1", "Last@1"], up: "One@1", chrome: "Cap@3", between: "Cap@0" });
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
+// On the last line or the first, a selection over a details goes to that line's end or start.
+test("Shift+ArrowDown on the last line and Shift+ArrowUp on the first, over a details, go to the line's end and start", async () => {
+  await vertical(true, async (t, press) => {
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t.Last!, 2);
+    const last = await press("ArrowDown");
+    window.getSelection()!.setBaseAndExtent(t.Last!, 1, t.Above!, 3);
+    const first = await press("ArrowUp");
+    const e = new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true, bubbles: true });
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t.Last!, 2);
+    root.dispatchEvent(e);
+    const s = window.getSelection()!;
+    const plain = `${s.focusNode!.textContent}@${s.focusOffset} ${s.isCollapsed} ${e.defaultPrevented}`;
+    // "After" and "Last" drawn on one line, as a mark splits a line's text: its end is Last's.
+    const base = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")!.value as (this: Range) => DOMRect[];
+    Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) {
+      if (this.startContainer !== t.Last) return base.call(this);
+      const r = document.createRange();
+      r.setStart(t.After!, Math.min(this.startOffset, 5));
+      if (!this.collapsed) r.setEnd(t.After!, 5);
+      return base.call(r);
+    } });
+    window.getSelection()!.setBaseAndExtent(t.Why!, 1, t.After!, 2);
+    const split = await press("ArrowDown");
+    expect([last, first, plain, split]).toEqual(["Last@4", "Above@0", "Last@4 true true", "Last@4"]);
+  });
+});
+// A focus between nodes, as Chromium's Shift+ArrowRight leaves at a summary's start, measures
+// nothing: it is measured as the text beside it.
+test("Shift+ArrowDown and Shift+ArrowUp from a focus between nodes go from the text beside it", async () => {
+  await vertical(true, async (t, press) => {
+    const summary = root.querySelector("summary")!;
+    window.getSelection()!.setBaseAndExtent(t.Above!, 1, summary, 0);
+    const start = await press("ArrowDown");
+    const after = t.Two!.parentElement!;
+    window.getSelection()!.setBaseAndExtent(t.Last!, 1, after, 1);
+    const end = await press("ArrowUp");
+    expect([start, end]).toEqual(["Longer one@0", "Longer one@3"]);
+  });
+});
+test("Shift+ArrowDown from a focus before or after a summary's link goes from the link's first or last text", async () => {
+  await vertical(true, async (_t, press) => {
+    const summary = root.querySelector("summary")!;
+    const drawn = [...summary.childNodes].map((c) => c.nodeName).join(" ");
+    window.getSelection()!.setBaseAndExtent(root.querySelector("p")!.firstChild!, 1, summary, 0);
+    const start = await press("ArrowDown");
+    window.getSelection()!.setBaseAndExtent(root.querySelector("p")!.firstChild!, 1, summary, 1);
+    const end = await press("ArrowDown");
+    // The stub draws each text on its own line: "Wh", then "y", then "Longer one".
+    expect([drawn, start, end]).toEqual(["A BUTTON", "y@0", "Longer one@1"]);
+  }, true);
 });

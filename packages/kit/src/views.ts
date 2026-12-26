@@ -79,14 +79,16 @@ const ends = (s: Selection): readonly (Node | number | null)[] => [s.anchorNode,
 
 // The first or last line of an element's drawn text, where it can be measured: the body of a closed
 // details inside it has no line, though Chromium and Firefox measure one (2026-12-25).
+const drawn = (n: Node): boolean => {
+  for (let e = n.parentElement; e !== null; e = e.parentElement) if (e instanceof HTMLDetailsElement && !e.open && !e.firstElementChild!.contains(n)) return false;
+  return true;
+};
 const lineOf = (el: Element, last: boolean): DOMRect | undefined => {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let line: DOMRect | undefined;
   for (let n = walk.nextNode(); n !== null && (last || line === undefined); n = walk.nextNode()) {
-    let drawn = true;
-    for (let e = n.parentElement; e !== null && drawn; e = e === el ? null : e.parentElement) drawn = !(e instanceof HTMLDetailsElement && !e.open && !e.firstElementChild!.contains(n));
-    if (!drawn) continue;
+    if (!drawn(n)) continue;
     range.selectNodeContents(n);
     const rects = [...(range.getClientRects?.() ?? [])];
     line = (last ? rects.at(-1) : rects[0]) ?? line;
@@ -140,6 +142,96 @@ const arrowAtDetails = (down: boolean): void => {
   const summary = details.firstElementChild!;
   if (down && details.open && summary.nextElementSibling !== null) intoDetails(details, summary, summary.nextElementSibling, true);
   if (!down) intoDetails(details, from!, details.open ? details.lastElementChild! : summary, false);
+};
+
+// Chromium can't move a Shift selection's focus up or down once the selection crosses a details'
+// summary or edge: from there each press leaves it where it was, on a bare page too, and a focus put
+// on by script it throws back or far on (measured 2026-12-25/26). While the selection, or the line it
+// goes to, touches a details the kit drew, Shift+ArrowUp/Down are the kit's in every engine: the
+// focus goes to the next drawn line at the column the presses began at (Julian 2026-12-26, 'Kit
+// takes the keys'; this also ends Firefox's pass over the body). Without Shift, such a selection
+// becomes a caret on the line above its start or below its end, as Chromium and WebKit put it:
+// Chromium's ArrowDown left a selection (Julian 2026-12-26, 'Fix it in this branch', 'Start up, end
+// down'). An empty line is the filler <br> its block draws, and counts as a line.
+let column: { node: Node; offset: number; x: number } | null = null;
+const extendAtDetails = (e: KeyboardEvent, down: boolean, extend: boolean): void => {
+  const s = document.getSelection();
+  if (s == null || s.focusNode === null || s.rangeCount === 0) return;
+  const r = s.getRangeAt(0);
+  const [point0, offset0] = extend ? [s.focusNode!, s.focusOffset] : down ? [r.endContainer, r.endOffset] : [r.startContainer, r.startOffset];
+  const writable = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest("[contenteditable]")?.getAttribute("contenteditable") === "true";
+  // A point between nodes, as Chromium's Shift+ArrowRight leaves at a summary's start, measures
+  // nothing: it is the text beside it, inside a mark's element too (measured 2026-12-26).
+  const textOf = (c: Node | undefined, last: boolean): Text | null => {
+    if (c === undefined) return null;
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+    let t = c instanceof Text ? c : (w.nextNode() as Text | null);
+    for (let more = last ? w.nextNode() : null; more !== null; more = w.nextNode()) t = more as Text;
+    return t;
+  };
+  const [aside, before] = [textOf(point0.childNodes[offset0], false), textOf(point0.childNodes[offset0 - 1], true)];
+  const [node, offset] = aside !== null ? [aside, 0] : before !== null ? [before, before.length] : [point0, offset0];
+  // The editor's root, past the editable regions an island holds; a line in view chrome (the
+  // contenteditable=false a view or island draws around them) is no line to stop on.
+  let host = (node instanceof Element ? node : node.parentElement)?.closest("[contenteditable=true]");
+  for (let up = host?.parentElement?.closest("[contenteditable=true]"); up != null; up = up.parentElement?.closest("[contenteditable=true]")) host = up;
+  const here = document.createRange();
+  here.setStart(node, offset);
+  const filler = node.childNodes[offset];
+  const caret = here.getClientRects?.()[0] ?? (filler instanceof HTMLBRElement ? filler.getClientRects()[0] : undefined);
+  if (host == null || caret === undefined) return;
+  // The nearest drawn line past the start's.
+  const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (n) => (n.nodeType === Node.TEXT_NODE || n instanceof HTMLBRElement ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+  });
+  walk.currentNode = node;
+  const range = document.createRange();
+  let line: DOMRect | undefined;
+  let edge: Node = node;
+  let n: Node | null = node.nodeType === Node.TEXT_NODE ? node : down ? walk.nextNode() : walk.previousNode();
+  for (; n !== null; n = down ? walk.nextNode() : walk.previousNode()) {
+    if (!drawn(n) || !writable(n)) continue;
+    edge = n;
+    range.selectNodeContents(n);
+    // A range in a <br> measures nothing in a browser: its own box is the empty line.
+    const rects = n instanceof HTMLBRElement ? [...n.getClientRects()] : [...range.getClientRects()];
+    line = down ? rects.find((r) => r.top + r.height / 2 > caret.bottom) : rects.reverse().find((r) => r.top + r.height / 2 < caret.top);
+    if (line !== undefined) break;
+  }
+  // With no line past it, the focus goes to the last line's end or the first's start, as Firefox's
+  // and WebKit's own: Chromium's threw it back over a details (measured 2026-12-26).
+  const [to, at] = line !== undefined ? [n!, 0] : edge instanceof Text ? [edge, down ? edge.length : 0] : [node, offset];
+  // The selection with that line's text.
+  const covered = r.cloneRange();
+  if (covered.comparePoint(to, at) < 0) covered.setStart(to, at);
+  else if (covered.comparePoint(to, at) > 0) covered.setEnd(to, at);
+  if (![...host.querySelectorAll("details")].some((d) => d.querySelector(":scope > summary > [data-z-details-toggle]") !== null && covered.intersectsNode(d))) return;
+  if (line === undefined) {
+    e.preventDefault();
+    if (extend) s.extend(to, at);
+    else s.collapse(to, at);
+    return;
+  }
+  const x = column?.node === node && column.offset === offset ? column.x : caret.left;
+  // A point off the screen finds nothing: the line is scrolled into view first.
+  let y = line.top + line.height / 2;
+  if (line.top < 0 || line.bottom > window.innerHeight) {
+    const el = to.parentElement!;
+    const before = el.getBoundingClientRect().top;
+    el.scrollIntoView({ block: "nearest" });
+    y += el.getBoundingClientRect().top - before;
+  }
+  // A point the lookup misses, or finds in chrome (a summary's toggle beside its text), another editor
+  // or between blocks, is the line's own text at its nearer end: handed back, Chromium's stalled or
+  // took two presses (measured 2026-12-26).
+  const found = document.caretPositionFromPoint?.(x, y) ?? null;
+  const point = found !== null && host.contains(found.offsetNode) && writable(found.offsetNode) && found.offsetNode.nodeType === Node.TEXT_NODE
+    ? found
+    : n instanceof HTMLBRElement ? { offsetNode: n.parentNode!, offset: 0 } : { offsetNode: n!, offset: x < line.left ? 0 : (n as Text).length };
+  e.preventDefault();
+  if (extend) s.extend(point.offsetNode, point.offset);
+  else s.collapse(point.offsetNode, point.offset);
+  column = { node: point.offsetNode, offset: point.offset, x };
 };
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
@@ -198,7 +290,11 @@ const details = view(blocks.details, (_attrs, ctx) => {
     tracking = true;
     document.addEventListener("keydown", (e) => {
       byKey = true;
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)) arrowAtDetails(e.key === "ArrowDown");
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(e.altKey || e.metaKey || e.ctrlKey || e.isComposing)) {
+        const down = e.key === "ArrowDown";
+        if (e.shiftKey || document.getSelection()?.isCollapsed === false) extendAtDetails(e, down, e.shiftKey);
+        else arrowAtDetails(down);
+      }
       // ArrowRight at a closed summary's end goes into its body (the kit's `rightOutOfSummary`),
       // where Chromium puts no caret: it moved it past the details and the letters typed landed
       // there (measured 2026-12-25). The details opens first, when it has a body to go into. With

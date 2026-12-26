@@ -151,20 +151,21 @@ test("Delete at the end of the code block, then typing, leaves the details after
 // (2026-12-22, hunt 3). A point in a view's own nodes reads as the gap they sit in. Firefox's own
 // Shift+Down selects through "Careful", so there the line goes because it was selected. The callout
 // itself stayed gone, its paragraph loose, until a block made again stayed around what it holds
-// (Julian 2026-12-23, 'Keep the callout').
+// (Julian 2026-12-23, 'Keep the callout'). Shift+Down from a details is now the kit's in every
+// engine and selects through "Careful" at the column, as Firefox's did, so typing replaces that line
+// (Julian 2026-12-26, 'Kit takes the keys', 'Measure, then pin new text').
 const openedToCallout = async (page: import("@playwright/test").Page) => {
   await page.goto("/");
   await page.locator("#a .editor [data-z-details-toggle]").click();
   await page.locator("#a .editor").getByText("Hidden until opened.", { exact: true }).click();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
 };
-test("Shift+Down from the end of a details' body onto the callout, then typing, keeps the callout around its paragraph and its text", async ({ page, browserName }) => {
-  test.skip(browserName === "firefox", "Firefox's Shift+Down selects the callout's text itself");
+test("Shift+Down from the end of a details' body onto the callout, then typing, replaces the callout's first line and keeps the callout around its paragraph", async ({ page }) => {
   await openedToCallout(page);
   await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.type("X");
   const b = page.locator("#b .editor");
-  await expect(b.getByText("Hidden until opened.XCareful", { exact: true })).toHaveCount(1);
+  await expect(b.getByText("Hidden until opened.X", { exact: true })).toHaveCount(1);
   await expect(b.locator("aside p")).toHaveText("A callout with a paragraph inside it.");
   await expect(b.getByText("A callout with a paragraph inside it.", { exact: true })).toHaveCount(1);
   await expect(page.locator("#sync")).toHaveText("in sync");
@@ -388,6 +389,109 @@ for (const [name, keys, from, to, expected] of [
     await expect(page.locator("#b .editor pre")).toContainText(expected);
   });
 }
+
+// Shift+Down and Shift+Up over a details whose body has a second line, typed by real keys. Chromium
+// left the focus in place once the selection crossed the summary or the details' edge, on a bare
+// page too, and Firefox passed over the body; the kit takes the keys there, so each press goes a
+// line, either way (Julian 2026-12-26, 'Kit takes the keys'). The column differs by a character
+// between engines. A plain arrow after makes a caret a line below the selection's end or above its
+// start, where Chromium left a selection (Julian, 'Fix it in this branch', 'Start up, end down').
+// The steps stop on an empty line, walk on from a table's cells and a figure's caption, and on the
+// last line go to its end: Chromium's threw the focus back from there.
+const shiftOverDetails = async (page: Page, sel: string, offset: number): Promise<void> => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("pre").click();
+  await a.locator("[data-z-details-toggle]").click();
+  await a.locator("details p").click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Second line");
+  await page.evaluate(([sel, offset]) => {
+    const t = document.createTreeWalker(document.querySelector(`#a .editor ${sel}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, offset);
+  }, [sel, offset] as const);
+};
+const focusText = (page: Page) => page.evaluate(() => { const s = window.getSelection()!; return `${(s.focusNode!.textContent ?? "").slice(0, 6)}@${s.focusOffset}${s.isCollapsed ? " caret" : ""}`; });
+for (const [name, from, keys, ends] of [
+  ["Shift+ArrowDown x5 from the code block", ["pre", 10], ["Down", "Down", "Down", "Down", "Down"], { chromium: "A call@12", firefox: "A call@12", webkit: "A call@12" }],
+  ["Shift+ArrowDown x3 from the body's first line", ["details p", 3], ["Down", "Down", "Down"], { chromium: "A call@3", firefox: "A call@2", webkit: "A call@2" }],
+  ["Shift+ArrowUp x4 from the callout's paragraph", ["aside p", 3], ["Up", "Up", "Up", "Up"], { chromium: "A deta@1", firefox: "A deta@1", webkit: "A deta@0" }],
+  ["Shift+ArrowDown x4 then Shift+ArrowUp x2 from the code block", ["pre", 10], ["Down", "Down", "Down", "Down", "Up", "Up"], { chromium: "Hidden@12", firefox: "Hidden@12", webkit: "Hidden@12" }],
+  ["Shift+ArrowUp x4 then Shift+ArrowDown x2 from the callout's paragraph", ["aside p", 3], ["Up", "Up", "Up", "Up", "Down", "Down"], { chromium: "Second@3", firefox: "Second@3", webkit: "Second@3" }],
+  ["Shift+ArrowDown x10 from the body's first line, over the callout, the table and the figure to the last line's end", ["details p", 3], ["Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down"], { chromium: "The en@8", firefox: "The en@8", webkit: "The en@8" }],
+  ["Shift+ArrowDown x10 then Shift+ArrowUp x5 from the body's first line, back over the figure and the table", ["details p", 3], ["Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down", "Up", "Up", "Up", "Up", "Up"], { chromium: "Carefu@6", firefox: "Carefu@6", webkit: "Carefu@6" }],
+] as const) {
+  test(`${name} moves the focus a line per press over a details`, async ({ page, browserName }) => {
+    await shiftOverDetails(page, from[0], from[1]);
+    for (const k of keys) await page.keyboard.press(`Shift+Arrow${k}`);
+    expect(await focusText(page)).toBe(ends[browserName as keyof typeof ends]);
+  });
+}
+test("typing after Shift+ArrowDown x3 from the code block replaces the code block's end, the details and the callout's first line", async ({ page }) => {
+  await shiftOverDetails(page, "pre", 10);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.type("XY");
+  await expect(page.locator("#b .editor pre")).toHaveText("const editXY");
+  await expect(page.locator("#b .editor details")).toHaveCount(0);
+});
+test("a plain ArrowDown after Shift+ArrowDown x3 over a details puts a caret a line past the focus", async ({ page }) => {
+  await shiftOverDetails(page, "pre", 10);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  expect(await focusText(page)).toBe("Carefu@7 caret");
+});
+test("a plain ArrowUp after Shift+ArrowDown x3 over a details puts a caret a line above the selection's start", async ({ page }) => {
+  await shiftOverDetails(page, "pre", 10);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  expect(await focusText(page)).toBe("A quot@11 caret");
+});
+// An empty line in the body, made by Enter at the end of its second line, is a line of its own.
+test("Shift+ArrowDown from the code block stops on an empty line in a details' body", async ({ page }) => {
+  await shiftOverDetails(page, "details p:last-of-type", 11);
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor pre")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, 10);
+  });
+  const out: string[] = [];
+  for (let i = 0; i < 5; i++) { await page.keyboard.press("Shift+ArrowDown"); out.push(await focusText(page)); }
+  expect(out).toEqual(["A deta@9", "Hidden@12", "Second@11", "@0", "Carefu@7"]);
+});
+// At a short column the lookup on the summary's line lands on its toggle, drawn left of its text:
+// the kit goes to the text's start, where Chromium took a second press (measured 2026-12-26).
+test("Shift+ArrowUp x8 at a short column from the last line, the anchor in the body, crosses the summary in one press", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await a.getByText("Hidden until opened.", { exact: true }).click();
+  await page.evaluate(() => {
+    const w = document.createTreeWalker(document.querySelector("#a .editor")!, NodeFilter.SHOW_TEXT);
+    let hidden: Node | null = null, end: Node | null = null;
+    for (let n = w.nextNode(); n; n = w.nextNode()) { if (n.textContent === "Hidden until opened.") hidden = n; if (n.textContent === "The end.") end = n; }
+    window.getSelection()!.setBaseAndExtent(hidden!, 3, end!, 3);
+  });
+  const out: string[] = [];
+  for (let i = 0; i < 8; i++) { await page.keyboard.press("Shift+ArrowUp"); out.push(await focusText(page)); }
+  expect(out).toEqual(["A figu@3", "and tw@2", "A tabl@2", "A call@1", "Carefu@1", "Hidden@2", "A deta@0", "const @2"]);
+});
+// Chromium's Shift+ArrowRight from the code block's end leaves the focus on the summary element
+// itself, a point that measures nothing; the kit measures the text beside it (measured 2026-12-26).
+test("Shift+ArrowDown x2 after Shift+ArrowRight from the code block's end goes a line per press", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await a.getByText("Hidden until opened.", { exact: true }).click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor pre")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, t.length);
+  });
+  await page.keyboard.press("Shift+ArrowRight");
+  const out: string[] = [];
+  for (let i = 0; i < 2; i++) { await page.keyboard.press("Shift+ArrowDown"); out.push(await focusText(page)); }
+  expect(out).toEqual(["Hidden@3", "Carefu@2"]);
+});
 
 // Delete at the end of the open summary joins the body's first line onto it. With the toggle after
 // the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was
