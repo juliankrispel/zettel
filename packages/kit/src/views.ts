@@ -154,12 +154,20 @@ const arrowAtDetails = (down: boolean): void => {
 // Chromium's ArrowDown left a selection (Julian 2026-12-26, 'Fix it in this branch', 'Start up, end
 // down'). An empty line is the filler <br> its block draws, and counts as a line.
 let column: { node: Node; offset: number; x: number } | null = null;
+// A point in view chrome (the contenteditable=false a view or island draws around its text) is no
+// place for a caret.
+const writable = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest("[contenteditable]")?.getAttribute("contenteditable") === "true";
+// The editor's root, past the editable regions an island holds.
+const hostOf = (n: Node): Element | null | undefined => {
+  let host = (n instanceof Element ? n : n.parentElement)?.closest("[contenteditable=true]");
+  for (let up = host?.parentElement?.closest("[contenteditable=true]"); up != null; up = up.parentElement?.closest("[contenteditable=true]")) host = up;
+  return host;
+};
 const extendAtDetails = (e: KeyboardEvent, down: boolean, extend: boolean): void => {
   const s = document.getSelection();
   if (s == null || s.focusNode === null || s.rangeCount === 0) return;
   const r = s.getRangeAt(0);
   const [point0, offset0] = extend ? [s.focusNode!, s.focusOffset] : down ? [r.endContainer, r.endOffset] : [r.startContainer, r.startOffset];
-  const writable = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest("[contenteditable]")?.getAttribute("contenteditable") === "true";
   // A point between nodes, as Chromium's Shift+ArrowRight leaves at a summary's start, measures
   // nothing: it is the text beside it, inside a mark's element too (measured 2026-12-26).
   const textOf = (c: Node | undefined, last: boolean): Text | null => {
@@ -171,10 +179,7 @@ const extendAtDetails = (e: KeyboardEvent, down: boolean, extend: boolean): void
   };
   const [aside, before] = [textOf(point0.childNodes[offset0], false), textOf(point0.childNodes[offset0 - 1], true)];
   const [node, offset] = aside !== null ? [aside, 0] : before !== null ? [before, before.length] : [point0, offset0];
-  // The editor's root, past the editable regions an island holds; a line in view chrome (the
-  // contenteditable=false a view or island draws around them) is no line to stop on.
-  let host = (node instanceof Element ? node : node.parentElement)?.closest("[contenteditable=true]");
-  for (let up = host?.parentElement?.closest("[contenteditable=true]"); up != null; up = up.parentElement?.closest("[contenteditable=true]")) host = up;
+  const host = hostOf(node);
   const here = document.createRange();
   here.setStart(node, offset);
   const filler = node.childNodes[offset];
@@ -232,6 +237,36 @@ const extendAtDetails = (e: KeyboardEvent, down: boolean, extend: boolean): void
   if (extend) s.extend(point.offsetNode, point.offset);
   else s.collapse(point.offsetNode, point.offset);
   column = { node: point.offsetNode, offset: point.offset, x };
+};
+
+// Chromium's Shift+click can't extend a selection from one part of a details to another, its
+// summary, its body or outside it, on a bare page too: from above into the body it moved nothing,
+// from the body onto the summary it collapsed on the block after, from the summary into the body it
+// stopped at the summary's end; Firefox's and WebKit's went to the point pressed. With a range into
+// the body, a press back in the anchor's block collapsed it (measured 2026-12-26). A press in
+// another part than the selection's anchor or focus is the kit's in every engine: the focus goes to
+// the point under it and the anchor stays, as Firefox's own, where WebKit's moved it to the end
+// farther from the press. A press within the selection's parts stays the browser's (Julian
+// 2026-12-26/27, 'Only across details parts', 'Keep the anchor'). A press the kit takes starts no
+// drag.
+const partsOf = (n: Node): readonly (Element | boolean)[] => {
+  const parts: (Element | boolean)[] = [];
+  for (let e = n instanceof Element ? n : n.parentElement; e !== null; e = e.parentElement) {
+    if (e instanceof HTMLDetailsElement && e.querySelector(":scope > summary > [data-z-details-toggle]") !== null) parts.push(e, e.firstElementChild!.contains(n));
+  }
+  return parts;
+};
+const shiftClickAtDetails = (e: MouseEvent): void => {
+  const s = document.getSelection();
+  if (!e.shiftKey || e.button !== 0 || e.detail !== 1 || e.altKey || e.metaKey || e.ctrlKey || s?.anchorNode == null) return;
+  const to = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? null;
+  // A press on view chrome, as the toggle, is that control's: over it Chromium's lookup finds the summary.
+  if (to === null || !(e.target instanceof Node && writable(e.target)) || !writable(to.offsetNode) || hostOf(s.anchorNode)?.contains(to.offsetNode) !== true) return;
+  const at = partsOf(to.offsetNode);
+  const within = (n: Node): boolean => { const parts = partsOf(n); return parts.length === at.length && parts.every((p, i) => p === at[i]); };
+  if (within(s.anchorNode) && within(s.focusNode!)) return;
+  e.preventDefault();
+  s.extend(to.offsetNode, to.offset);
 };
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
@@ -310,10 +345,11 @@ const details = view(blocks.details, (_attrs, ctx) => {
       rest.setEndBefore(toggle);
       if (rest.toString() === "") closed.open = true;
     }, true);
-    document.addEventListener("mousedown", () => {
+    document.addEventListener("mousedown", (e) => {
       byKey = false;
       const s = document.getSelection();
       atPress = s === null ? [] : ends(s);
+      shiftClickAtDetails(e);
     }, true);
   }
   const reveal = (e: Event): void => {

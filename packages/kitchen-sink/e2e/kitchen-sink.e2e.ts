@@ -530,6 +530,61 @@ for (const [name, sel, offset, keys, expected] of [
     expect(out).toEqual(expected);
   });
 }
+// A Shift+click in another part of the details than the selection's anchor or focus, its summary,
+// its body or outside it, extends the selection to the point pressed in every engine, and the anchor
+// stays: Chromium's moved nothing, stopped at an edge, or collapsed on the block after or, back in
+// the anchor's block, on the point; WebKit's moved the anchor to the end farther from the press
+// (Julian 2026-12-26/27, 'Only across details parts', 'Keep the anchor').
+for (const [name, sel, [from, to], clicks, expected] of [
+  ["from the code block onto the body", "pre", [10, 10], [["body", "left"]], ["const @10 -> Hidden@5"]],
+  ["from the body onto the summary", "details p", [3, 3], [["summary", "left"]], ["Hidden@3 -> A deta@2"]],
+  ["from the summary onto the body", "summary", [3, 3], [["body", "left"]], ["A deta@3 -> Hidden@5"]],
+  ["from the body onto the code block", "details p", [3, 3], [["code", "left"]], ["Hidden@3 -> const @3"]],
+  ["from the callout onto the summary", "aside p", [3, 3], [["summary", "left"]], ["A call@3 -> A deta@2"]],
+  ["from the code block past the summary's text", "pre", [10, 10], [["summary", "right"]], ["const @10 -> A deta@15"]],
+  ["from a backward range in the code block onto the body", "pre", [10, 5], [["body", "left"]], ["const @10 -> Hidden@5"]],
+  ["from the body onto a table cell", "details p", [3, 3], [["cell", "left"]], ["Hidden@3 -> A tabl@4"]],
+  ["from the code block onto the body, then back in the code block", "pre", [10, 10], [["body", "left"], ["code", "left"]], ["const @10 -> Hidden@5", "const @10 -> const @3"]],
+] as const) {
+  test(`a Shift+click ${name} extends the selection to the point pressed`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("[data-z-details-toggle]").click();
+    await a.getByText("Hidden until opened.", { exact: true }).click();
+    await page.evaluate(([sel, from, to]) => {
+      const t = document.createTreeWalker(document.querySelector(`#a .editor ${sel}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.setBaseAndExtent(t, from, t, to);
+    }, [sel, from, to] as const);
+    const out: string[] = [];
+    for (const [onto, side] of clicks) {
+      const target = { body: a.getByText("Hidden until opened.", { exact: true }), summary: a.locator("summary").getByText("A details block"), code: a.locator("pre"), cell: a.locator("td").first() }[onto];
+      const box = (await (side === "right" ? a.locator("summary") : target).boundingBox())!;
+      await page.keyboard.down("Shift");
+      await page.mouse.click(side === "right" ? box.x + box.width - 20 : box.x + 40, box.y + 10);
+      await page.keyboard.up("Shift");
+      const anchor = await page.evaluate(() => { const s = window.getSelection()!; return `${(s.anchorNode!.textContent ?? "").slice(0, 6)}@${s.anchorOffset}`; });
+      out.push(`${anchor} -> ${await focusText(page)}`);
+    }
+    expect(out).toEqual(expected);
+  });
+}
+// A Shift+click on the toggle only shuts the details: over it Chromium's point lookup finds the
+// summary, and the selection went there too.
+test("a Shift+click on the details' toggle shuts it and leaves the selection where it was", async ({ page }) => {
+  await page.goto("/");
+  const a = page.locator("#a .editor");
+  await a.locator("[data-z-details-toggle]").click();
+  await a.getByText("Hidden until opened.", { exact: true }).click();
+  await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor pre")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    window.getSelection()!.collapse(t, 10);
+  });
+  const box = (await a.locator("[data-z-details-toggle]").boundingBox())!;
+  await page.keyboard.down("Shift");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.up("Shift");
+  expect([await focusText(page), await a.locator("details").first().evaluate((d) => (d as HTMLDetailsElement).open)]).toEqual(["const @10 caret", false]);
+});
 
 // Delete at the end of the open summary joins the body's first line onto it. With the toggle after
 // the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was

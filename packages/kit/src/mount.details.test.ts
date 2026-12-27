@@ -1017,6 +1017,56 @@ test("Shift+Alt+ArrowRight and Shift+Alt+ArrowLeft step the focus a word into, t
     "false", 'true {"from":15,"to":25,"backward":true}', "false", 'true {"from":7,"to":11,"backward":true}', 'true {"from":10,"to":27}', 'true {"from":22,"to":26,"backward":true}',
   ]);
 });
+// Chromium's Shift+click can't extend a selection between a details' parts: its summary, its body
+// and outside it (measured 2026-12-26). Such a press is the kit's in every engine; one within a part
+// stays the browser's (Julian 2026-12-26, 'Only across details parts').
+test("a Shift+click from one part of a details to another, its summary, its body or outside it, extends the selection to the point pressed; one within a part, the toggle's, or a double press is the browser's", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const [one, two] = [...root.querySelectorAll("details > p")].map((p) => p.firstChild as Text) as [Text, Text];
+  const after = root.querySelector("details ~ p")!.firstChild as Text;
+  const elsewhere = document.body.appendChild(document.createElement("div"));
+  elsewhere.setAttribute("contenteditable", "true");
+  // Another editor: a details drawn as the kit draws one, and the page's own, with text before it.
+  elsewhere.innerHTML = '<details open><summary>Another editor<button data-z-details-toggle contenteditable="false"></button></summary></details><p>Page text</p><details open><summary>Page summary</summary><p>Page body</p></details>';
+  const pageText = elsewhere.querySelector("details + p")!.firstChild as Text;
+  const pageBody = elsewhere.querySelector("details + p + details p")!.firstChild as Text;
+  const toggle = root.querySelector("[data-z-details-toggle]")!;
+  let target: { offsetNode: Node; offset: number } = { offsetNode: why, offset: 1 };
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => target });
+  const press = (from: [Text, number], to: Node, offset: number, init: MouseEventInit = {}, on: Element = root): string => {
+    window.getSelection()!.collapse(...from);
+    target = { offsetNode: to, offset };
+    const e = new MouseEvent("mousedown", { bubbles: true, cancelable: true, shiftKey: true, detail: 1, clientX: 5, clientY: 5, ...init });
+    on.dispatchEvent(e);
+    root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, shiftKey: true, detail: 1 }));
+    return `${e.defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`;
+  };
+  try {
+    const out = [
+      press([after, 2], why, 1), press([one, 1], after, 3), press([why, 1], one, 2), press([one, 1], why, 2),
+      press([one, 1], two, 2), press([after, 1], after, 4), press([after, 2], why, 1, { shiftKey: false }),
+      // A press on the toggle, which Chromium's lookup finds in the summary, is the toggle's own (it
+      // cancels the press so it takes no focus): the selection stays.
+      press([after, 2], toggle, 0), press([after, 2], root.querySelector("summary")!, 1, {}, toggle), press([after, 2], why, 1, { detail: 2 }), press([after, 2], why, 1, { button: 2 }),
+      press([after, 2], why, 1, { metaKey: true }), press([after, 2], elsewhere.querySelector("summary")!.firstChild!, 2), press([pageText, 2], pageBody, 2),
+    ];
+    // With a range from outside into the body, a press back outside is the kit's, and the anchor stays.
+    window.getSelection()!.setBaseAndExtent(after, 2, one, 1);
+    target = { offsetNode: after, offset: 4 };
+    const back = new MouseEvent("mousedown", { bubbles: true, cancelable: true, shiftKey: true, detail: 1, clientX: 5, clientY: 5 });
+    root.dispatchEvent(back);
+    out.push(`${back.defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+    // A press in the focus's part, the body, is the kit's while the anchor is outside it.
+    window.getSelection()!.setBaseAndExtent(after, 2, one, 1);
+    target = { offsetNode: two, offset: 2 };
+    const on = new MouseEvent("mousedown", { bubbles: true, cancelable: true, shiftKey: true, detail: 1, clientX: 5, clientY: 5 });
+    root.dispatchEvent(on);
+    out.push(`${on.defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
+    expect(out).toEqual(['true {"from":2,"to":15,"backward":true}', 'true {"from":6,"to":16}', 'true {"from":2,"to":7}', 'true {"from":3,"to":6,"backward":true}', 'false {"from":6,"to":6}', 'false {"from":14,"to":14}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'true {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', "false null", 'true {"from":15,"to":17}', 'true {"from":11,"to":15,"backward":true}']);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});
 // Shift+ArrowUp/Down are the kit's while the selection, or the line it goes to, touches a details
 // the kit drew: Chromium's own left the focus in place past a summary. Stubbed layout: each text a
 // line 20px apart, 10px a character from x 10; the point lookup answers the line at y with the
