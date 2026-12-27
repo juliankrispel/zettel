@@ -195,7 +195,10 @@ test("a transaction marking only what one of its own splices inserted needs no m
       }),
     { numRuns: 600 },
   );
-  // Both sides of the rule were reached, so neither half of the property passed empty.
-  expect(held).toBeGreaterThan(100);
-  expect(notHeld).toBeGreaterThan(100);
+  // Both sides of the rule were reached, so neither half of the property passed empty. Unseeded, so
+  // each run draws new cases: over 500 seeds `held` was 123 ± 9.5 (least 93) and `notHeld` 390 ± 12
+  // (least 352), so a floor of 100 failed about one run in 250 on the draw alone (measured
+  // 2026-12-27; Julian, 'Lower the floors'). 50 is far below either and far above empty.
+  expect(held).toBeGreaterThan(50);
+  expect(notHeld).toBeGreaterThan(50);
 });
