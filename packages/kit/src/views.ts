@@ -247,8 +247,7 @@ const extendAtDetails = (e: KeyboardEvent, down: boolean, extend: boolean): void
 // another part than the selection's anchor or focus is the kit's in every engine: the focus goes to
 // the point under it and the anchor stays, as Firefox's own, where WebKit's moved it to the end
 // farther from the press. A press within the selection's parts stays the browser's (Julian
-// 2026-12-26/27, 'Only across details parts', 'Keep the anchor'). A press the kit takes starts no
-// drag.
+// 2026-12-26/27, 'Only across details parts', 'Keep the anchor').
 const partsOf = (n: Node): readonly (Element | boolean)[] => {
   const parts: (Element | boolean)[] = [];
   for (let e = n instanceof Element ? n : n.parentElement; e !== null; e = e.parentElement) {
@@ -260,13 +259,24 @@ const shiftClickAtDetails = (e: MouseEvent): void => {
   const s = document.getSelection();
   if (!e.shiftKey || e.button !== 0 || e.detail !== 1 || e.altKey || e.metaKey || e.ctrlKey || s?.anchorNode == null) return;
   const to = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? null;
+  const root = hostOf(s.anchorNode);
   // A press on view chrome, as the toggle, is that control's: over it Chromium's lookup finds the summary.
-  if (to === null || !(e.target instanceof Node && writable(e.target)) || !writable(to.offsetNode) || hostOf(s.anchorNode)?.contains(to.offsetNode) !== true) return;
+  if (to === null || !(e.target instanceof Node && writable(e.target)) || !writable(to.offsetNode) || root?.contains(to.offsetNode) !== true) return;
   const at = partsOf(to.offsetNode);
   const within = (n: Node): boolean => { const parts = partsOf(n); return parts.length === at.length && parts.every((p, i) => p === at[i]); };
   if (within(s.anchorNode) && within(s.focusNode!)) return;
   e.preventDefault();
   s.extend(to.offsetNode, to.offset);
+  // That cancels the browser's drag too, which moved the focus in Firefox and WebKit: the kit's
+  // follows the mouse, onto the editor's text, until the button is up (Julian 2026-12-27, 'Follow
+  // presses it took').
+  const follow = (m: MouseEvent): void => {
+    if ((m.buttons & 1) === 0) return document.removeEventListener("mousemove", follow, true);
+    const p = document.caretPositionFromPoint?.(m.clientX, m.clientY) ?? null;
+    if (p !== null && writable(p.offsetNode) && root.contains(p.offsetNode)) s.extend(p.offsetNode, p.offset);
+  };
+  document.addEventListener("mousemove", follow, true);
+  document.addEventListener("mouseup", () => document.removeEventListener("mousemove", follow, true), { capture: true, once: true });
 };
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in

@@ -585,6 +585,41 @@ test("a Shift+click on the details' toggle shuts it and leaves the selection whe
   await page.keyboard.up("Shift");
   expect([await focusText(page), await a.locator("details").first().evaluate((d) => (d as HTMLDetailsElement).open)]).toEqual(["const @10 caret", false]);
 });
+// A Shift+drag whose press the kit takes, from one part of the details to another, moves the
+// focus with the mouse in every engine and the anchor stays: taking the press stopped Firefox's and
+// WebKit's from following it, and Chromium's never had (Julian 2026-12-27, 'Follow presses it took').
+for (const [name, sel, [press, drag], expected] of [
+  ["from the code block, pressed in the body, along the body", "pre", [["details p", "Hidden", 3], ["details p", "opened", 2]], "const @2 -> Hidden@15"],
+  ["from the code block, pressed in the body, onto the summary", "pre", [["details p", "Hidden", 3], ["summary", "details", 2]], "const @2 -> A deta@4"],
+  ["from the body, pressed in the summary, onto the code block", "details p", [["summary", "details", 2], ["pre", "const", 3]], "Hidden@2 -> const @3"],
+] as const) {
+  test(`a Shift+drag ${name} moves the focus with the mouse`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("[data-z-details-toggle]").click();
+    await a.getByText("Hidden until opened.", { exact: true }).click();
+    await page.evaluate((sel) => {
+      const t = document.createTreeWalker(document.querySelector(`#a .editor ${sel}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      window.getSelection()!.collapse(t, 2);
+    }, sel);
+    const [p, q] = await Promise.all([press, drag].map(([selector, needle, i]) => page.evaluate(([selector, needle, i]) => {
+      const t = document.createTreeWalker(document.querySelector(`#a .editor ${selector}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      const r = document.createRange();
+      r.setStart(t, t.data.indexOf(needle) + i);
+      r.setEnd(t, t.data.indexOf(needle) + i + 1);
+      const b = r.getBoundingClientRect();
+      return { x: b.left + 1, y: b.top + b.height / 2 };
+    }, [selector, needle, i] as const))) as [{ x: number; y: number }, { x: number; y: number }];
+    await page.keyboard.down("Shift");
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.mouse.move(q.x, q.y, { steps: 12 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    const anchor = await page.evaluate(() => { const s = window.getSelection()!; return `${(s.anchorNode!.textContent ?? "").slice(0, 6)}@${s.anchorOffset}`; });
+    expect(`${anchor} -> ${await focusText(page)}`).toBe(expected);
+  });
+}
 
 // Delete at the end of the open summary joins the body's first line onto it. With the toggle after
 // the text, Chromium's target range ran up to the toggle, nothing the editor holds, and nothing was

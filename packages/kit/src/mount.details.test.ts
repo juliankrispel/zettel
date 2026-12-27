@@ -1067,6 +1067,61 @@ test("a Shift+click from one part of a details to another, its summary, its body
     delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
   }
 });
+// A Shift press the kit takes cancels the browser's drag, so the kit follows the mouse while the
+// button is held: each move takes the focus to the point under it, in the editor and on its text,
+// and the anchor stays. The release ends it, and so does a move with the button up, as after a
+// release outside the window (Julian 2026-12-27, 'Follow presses it took'). A press it left to the
+// browser is followed by nothing of the kit's.
+test("after a Shift press the kit took, the focus follows the mouse until the button is released", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const [one, two] = [...root.querySelectorAll("details > p")].map((p) => p.firstChild as Text) as [Text, Text];
+  const after = root.querySelector("details ~ p")!.firstChild as Text;
+  const elsewhere = document.body.appendChild(document.createElement("div"));
+  elsewhere.setAttribute("contenteditable", "true");
+  elsewhere.innerHTML = "<p>Other</p>";
+  const toggle = root.querySelector("[data-z-details-toggle]")!;
+  let target: { offsetNode: Node; offset: number } = { offsetNode: why, offset: 1 };
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => target });
+  const at = (): string => JSON.stringify(handle!.selectionOffsets());
+  const down = (to: Node, offset: number): void => {
+    target = { offsetNode: to, offset };
+    root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, shiftKey: true, detail: 1, buttons: 1 }));
+  };
+  const move = (to: Node, offset: number, buttons = 1): string => {
+    target = { offsetNode: to, offset };
+    root.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, shiftKey: true, buttons }));
+    return at();
+  };
+  const up = (): void => { root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, shiftKey: true, detail: 1 })); };
+  try {
+    window.getSelection()!.collapse(after, 2);
+    down(one, 1);
+    // Onto the body's next line, the summary, back past the anchor; over the toggle or another editor
+    // the focus stays.
+    const out = [at(), move(two, 2), move(why, 1), move(after, 4), move(toggle, 0), move(elsewhere.querySelector("p")!.firstChild!, 2)];
+    up();
+    out.push(move(one, 1));
+    // A move with the button up ends it too.
+    window.getSelection()!.collapse(after, 2);
+    down(one, 1);
+    out.push(move(two, 2, 0), move(why, 1));
+    up();
+    // A press the browser keeps, within the selection's parts, is followed by nothing of the kit's.
+    window.getSelection()!.collapse(after, 2);
+    down(after, 4);
+    out.push(move(one, 1));
+    up();
+    expect(out).toEqual([
+      '{"from":6,"to":15,"backward":true}', '{"from":11,"to":15,"backward":true}', '{"from":2,"to":15,"backward":true}', '{"from":15,"to":17}', '{"from":15,"to":17}', '{"from":15,"to":17}',
+      '{"from":15,"to":17}',
+      '{"from":6,"to":15,"backward":true}', '{"from":6,"to":15,"backward":true}',
+      '{"from":15,"to":15}',
+    ]);
+  } finally {
+    elsewhere.remove();
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});
 // Shift+ArrowUp/Down are the kit's while the selection, or the line it goes to, touches a details
 // the kit drew: Chromium's own left the focus in place past a summary. Stubbed layout: each text a
 // line 20px apart, 10px a character from x 10; the point lookup answers the line at y with the
