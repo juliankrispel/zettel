@@ -627,6 +627,36 @@ for (const [name, sel, [press, drag], expected] of [
     expect(`${anchor} -> ${await focusText(page)}`).toBe(expected);
   });
 }
+// A drag released on the toggle ends at the end of the summary's text in every engine, and one
+// released past the end of the body's line at that line's end: Chromium's selected nothing from the
+// code block or ended between blocks, WebKit's ended on the details or in the toggle, Firefox's and
+// WebKit's from above at the summary's start (Julian 2026-12-27, 'End of the summary text').
+for (const [from, onto, expected] of [
+  ["pre", "toggle", "const @3 -> A deta@15"],
+  ["details p", "toggle", "Hidden@3 -> A deta@15"],
+  ["pre", "past the body's line", "const @3 -> Hidden@20"],
+  ["details p", "past the body's line", "Hidden@3 -> Hidden@20"],
+] as const) {
+  test(`a drag from ${from === "pre" ? "the code block" : "the body"} released on ${onto === "toggle" ? "the toggle" : "the right of the body's line"} ends at ${onto === "toggle" ? "the summary's text's end" : "that line's end"}`, async ({ page }) => {
+    await page.goto("/");
+    const a = page.locator("#a .editor");
+    await a.locator("[data-z-details-toggle]").click();
+    await a.getByText("Hidden until opened.", { exact: true }).click();
+    const [p, line] = await page.evaluate((from) => {
+      const at = (sel: string) => { const t = document.createTreeWalker(document.querySelector(`#a .editor ${sel}`)!, NodeFilter.SHOW_TEXT).nextNode() as Text; const r = document.createRange(); r.setStart(t, 3); r.setEnd(t, 4); const b = r.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2 }; };
+      return [at(from), at("details p")];
+    }, from);
+    const toggle = (await a.locator("[data-z-details-toggle]").boundingBox())!;
+    const editor = (await a.boundingBox())!;
+    const q = onto === "toggle" ? { x: toggle.x + toggle.width / 2, y: toggle.y + toggle.height / 2 } : { x: editor.x + editor.width - 4, y: line!.y };
+    await page.mouse.move(p!.x, p!.y);
+    await page.mouse.down();
+    await page.mouse.move(q.x, q.y, { steps: 12 });
+    await page.mouse.up();
+    const anchor = await page.evaluate(() => { const s = window.getSelection()!; return `${(s.anchorNode!.textContent ?? "").slice(0, 6)}@${s.anchorOffset}`; });
+    expect(`${anchor} -> ${await focusText(page)}`).toBe(expected);
+  });
+}
 // A press inside the selection is the browser's, which may drag the text: the kit's moves changed
 // what Firefox's dragged, from a range anchored in the code block (measured 2026-12-27). Each
 // engine's own outcome, as on main.

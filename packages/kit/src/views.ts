@@ -255,6 +255,32 @@ const partsOf = (n: Node): readonly (Element | boolean)[] => {
   }
   return parts;
 };
+// The point under the mouse as a place in text. On a toggle, the end of its summary's text, which it
+// is drawn after (Julian 2026-12-27, 'End of the summary text'): Chromium's lookup there answers the
+// summary, Firefox's the toggle, WebKit's nothing, and WebKit's own drag put the focus in the toggle.
+// Where the lookup answers an element, as past a line's end Chromium's the editor and WebKit's the
+// details (measured 2026-12-27), the text on that line in the element under the mouse.
+const textPoint = (m: MouseEvent): { node: Node; offset: number } | null => {
+  const toggle = m.target instanceof Element ? m.target.closest("[data-z-details-toggle]") : null;
+  if (toggle?.parentElement != null) {
+    const walk = document.createTreeWalker(toggle.parentElement, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) last = n as Text;
+    if (last !== null) return { node: last, offset: last.length };
+  }
+  const p = document.caretPositionFromPoint?.(m.clientX, m.clientY) ?? null;
+  if (p === null || p.offsetNode instanceof Text) return p && { node: p.offsetNode, offset: p.offset };
+  const under = document.elementFromPoint?.(m.clientX, m.clientY);
+  const walk = under == null ? null : document.createTreeWalker(under, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let n = walk?.nextNode() ?? null; n !== null; n = walk!.nextNode()) {
+    range.selectNodeContents(n);
+    const line = [...(range.getClientRects?.() ?? [])].find((r) => m.clientY >= r.top && m.clientY < r.bottom);
+    const q = line === undefined ? null : document.caretPositionFromPoint?.(Math.min(Math.max(m.clientX, line.left + 1), line.right - 1), m.clientY) ?? null;
+    if (q !== null) return { node: q.offsetNode, offset: q.offset };
+  }
+  return { node: p.offsetNode, offset: p.offset };
+};
 const sameParts = (a: Node, b: Node): boolean => { const x = partsOf(a), y = partsOf(b); return x.length === y.length && x.every((p, i) => p === y[i]); };
 // The kit's part of a drag: on each move while the button is held, and on the release, the focus
 // goes to the point under the mouse, on the editor's text; with `all` false only where that point
@@ -265,8 +291,8 @@ const follow = (root: Element, all: boolean): void => {
   unfollow();
   const s = document.getSelection()!;
   const to = (m: MouseEvent): void => {
-    const p = document.caretPositionFromPoint?.(m.clientX, m.clientY) ?? null;
-    if (p !== null && s.anchorNode !== null && writable(p.offsetNode) && root.contains(p.offsetNode) && (all || !sameParts(s.anchorNode, p.offsetNode))) s.extend(p.offsetNode, p.offset);
+    const p = textPoint(m);
+    if (p !== null && s.anchorNode !== null && writable(p.node) && root.contains(p.node) && (all || !sameParts(s.anchorNode, p.node))) s.extend(p.node, p.offset);
   };
   const move = (m: MouseEvent): void => { if ((m.buttons & 1) === 0) unfollow(); else to(m); };
   const up = (m: MouseEvent): void => { unfollow(); to(m); };
@@ -287,19 +313,19 @@ const pressAtDetails = (e: MouseEvent): void => {
   const s = document.getSelection();
   // A press on view chrome, as the toggle, is that control's: over it Chromium's lookup finds the summary.
   if (e.button !== 0 || e.detail !== 1 || e.altKey || e.metaKey || e.ctrlKey || s === null || !(e.target instanceof Node && writable(e.target))) return;
-  const to = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? null;
+  const to = textPoint(e);
   if (!e.shiftKey) {
     // A press inside the selection is the browser's: it may drag the text, and the anchor is still
     // the old range's, so the kit's moves changed what Firefox dragged (measured 2026-12-27).
     const root = hostOf(e.target);
-    if (root != null && !(to !== null && !s.isCollapsed && s.getRangeAt(0).isPointInRange(to.offsetNode, to.offset))) follow(root, false);
+    if (root != null && !(to !== null && !s.isCollapsed && s.getRangeAt(0).isPointInRange(to.node, to.offset))) follow(root, false);
     return;
   }
   const root = s.anchorNode === null ? null : hostOf(s.anchorNode);
-  if (to === null || !writable(to.offsetNode) || root?.contains(to.offsetNode) !== true) return;
-  if (sameParts(s.anchorNode!, to.offsetNode) && sameParts(s.focusNode!, to.offsetNode)) return;
+  if (to === null || !writable(to.node) || root?.contains(to.node) !== true) return;
+  if (sameParts(s.anchorNode!, to.node) && sameParts(s.focusNode!, to.node)) return;
   e.preventDefault();
-  s.extend(to.offsetNode, to.offset);
+  s.extend(to.node, to.offset);
   // That cancels the browser's drag too, which moved the focus in Firefox and WebKit: the kit's
   // follows the mouse (Julian 2026-12-27, 'Follow presses it took').
   follow(root, true);

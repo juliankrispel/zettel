@@ -1203,6 +1203,61 @@ test("a plain drag from one part of a details to another takes the focus to the 
     delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
   }
 });
+// Where a drag lands: on the toggle it ends at the end of the summary's text, which the toggle is
+// drawn after (Julian 2026-12-27, 'End of the summary text'): Chromium's lookup there answers the
+// summary, Firefox's the toggle, WebKit's nothing, and WebKit's own drag put the focus in the toggle.
+// Past a line's end, where the lookup answers an element (Chromium's the editor, WebKit's the
+// details, measured 2026-12-27), it ends on that line's text. So does a Shift press there.
+test("a drag released on the toggle ends at the end of the summary's text, and one past a line's end on that line's text", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const two = root.querySelectorAll("details > p")[1]!.firstChild as Text;
+  const after = root.querySelector("details ~ p")!.firstChild as Text;
+  const details = root.querySelector("details")!;
+  const toggle = root.querySelector("[data-z-details-toggle]")!;
+  // Stubbed layout: "Two" is the line from y 40 to 56, x 10 to 40, 10px a character, and "One" a
+  // line from y 20 to 36 at x 50 to 80; off "Two"'s x the lookup answers the details.
+  const one = root.querySelector("details > p")!.firstChild as Text;
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: (x: number) => (x < 10 || x > 40 ? { offsetNode: details, offset: 2 } : { offsetNode: two, offset: Math.min(3, Math.round((x - 10) / 10)) }) });
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => details });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value(this: Range) { return this.startContainer === two ? [{ top: 40, bottom: 56, left: 10, right: 40, height: 16 }] : this.startContainer === one ? [{ top: 20, bottom: 36, left: 50, right: 80, height: 16 }] : []; } });
+  const at = (): string => JSON.stringify(handle!.selectionOffsets());
+  const fire = (type: string, on: Element, init: MouseEventInit = {}): boolean => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, buttons: type === "mouseup" ? 0 : 1, clientX: 600, clientY: 48, ...init });
+    on.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  try {
+    const out: string[] = [];
+    // From after the details onto the toggle, then released there.
+    window.getSelection()!.collapse(after, 2);
+    fire("mousedown", root);
+    fire("mousemove", toggle);
+    out.push(at());
+    fire("mouseup", toggle);
+    out.push(at());
+    // From after the details to the right of "Two", then released there.
+    window.getSelection()!.collapse(after, 2);
+    fire("mousedown", root);
+    fire("mousemove", root);
+    out.push(at());
+    fire("mouseup", root);
+    out.push(at());
+    // Released left of "Two": its start, the line under the mouse, not "One".
+    window.getSelection()!.collapse(after, 2);
+    fire("mousedown", root);
+    fire("mouseup", root, { clientX: 5 });
+    out.push(at());
+    // A Shift press to the right of "Two".
+    window.getSelection()!.collapse(after, 2);
+    out.push(`${fire("mousedown", root, { shiftKey: true })} ${at()}`);
+    fire("mouseup", root);
+    expect(out).toEqual(['{"from":4,"to":15,"backward":true}', '{"from":4,"to":15,"backward":true}', '{"from":12,"to":15,"backward":true}', '{"from":12,"to":15,"backward":true}', '{"from":9,"to":15,"backward":true}', 'true {"from":12,"to":15,"backward":true}']);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  }
+});
 // Shift+ArrowUp/Down are the kit's while the selection, or the line it goes to, touches a details
 // the kit drew: Chromium's own left the focus in place past a summary. Stubbed layout: each text a
 // line 20px apart, 10px a character from x 10; the point lookup answers the line at y with the
