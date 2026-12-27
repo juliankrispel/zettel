@@ -255,28 +255,54 @@ const partsOf = (n: Node): readonly (Element | boolean)[] => {
   }
   return parts;
 };
-const shiftClickAtDetails = (e: MouseEvent): void => {
+const sameParts = (a: Node, b: Node): boolean => { const x = partsOf(a), y = partsOf(b); return x.length === y.length && x.every((p, i) => p === y[i]); };
+// The kit's part of a drag: on each move while the button is held, and on the release, the focus
+// goes to the point under the mouse, on the editor's text; with `all` false only where that point
+// is in another part than the anchor. A move with the button up ends it, as after a release outside
+// the window, and so does the next press.
+let unfollow = (): void => {};
+const follow = (root: Element, all: boolean): void => {
+  unfollow();
+  const s = document.getSelection()!;
+  const to = (m: MouseEvent): void => {
+    const p = document.caretPositionFromPoint?.(m.clientX, m.clientY) ?? null;
+    if (p !== null && s.anchorNode !== null && writable(p.offsetNode) && root.contains(p.offsetNode) && (all || !sameParts(s.anchorNode, p.offsetNode))) s.extend(p.offsetNode, p.offset);
+  };
+  const move = (m: MouseEvent): void => { if ((m.buttons & 1) === 0) unfollow(); else to(m); };
+  const up = (m: MouseEvent): void => { unfollow(); to(m); };
+  unfollow = () => {
+    document.removeEventListener("mousemove", move, true);
+    document.removeEventListener("mouseup", up, true);
+  };
+  document.addEventListener("mousemove", move, true);
+  document.addEventListener("mouseup", up, true);
+};
+// Chromium's own drag can't end in another part of a details than it started, on a bare page too:
+// from the body onto the summary or the code block it stopped at the body's start, from the code
+// block into the body it selected nothing, from the summary into the body it stayed in the summary
+// (measured 2026-12-27). After a plain press the kit takes the moves and the release that land in
+// another part than the anchor; Chromium undoes some of those moves, so the release puts the focus
+// right (Julian 2026-12-27, 'Follow moves, fix on release').
+const pressAtDetails = (e: MouseEvent): void => {
   const s = document.getSelection();
-  if (!e.shiftKey || e.button !== 0 || e.detail !== 1 || e.altKey || e.metaKey || e.ctrlKey || s?.anchorNode == null) return;
-  const to = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? null;
-  const root = hostOf(s.anchorNode);
   // A press on view chrome, as the toggle, is that control's: over it Chromium's lookup finds the summary.
-  if (to === null || !(e.target instanceof Node && writable(e.target)) || !writable(to.offsetNode) || root?.contains(to.offsetNode) !== true) return;
-  const at = partsOf(to.offsetNode);
-  const within = (n: Node): boolean => { const parts = partsOf(n); return parts.length === at.length && parts.every((p, i) => p === at[i]); };
-  if (within(s.anchorNode) && within(s.focusNode!)) return;
+  if (e.button !== 0 || e.detail !== 1 || e.altKey || e.metaKey || e.ctrlKey || s === null || !(e.target instanceof Node && writable(e.target))) return;
+  const to = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? null;
+  if (!e.shiftKey) {
+    // A press inside the selection is the browser's: it may drag the text, and the anchor is still
+    // the old range's, so the kit's moves changed what Firefox dragged (measured 2026-12-27).
+    const root = hostOf(e.target);
+    if (root != null && !(to !== null && !s.isCollapsed && s.getRangeAt(0).isPointInRange(to.offsetNode, to.offset))) follow(root, false);
+    return;
+  }
+  const root = s.anchorNode === null ? null : hostOf(s.anchorNode);
+  if (to === null || !writable(to.offsetNode) || root?.contains(to.offsetNode) !== true) return;
+  if (sameParts(s.anchorNode!, to.offsetNode) && sameParts(s.focusNode!, to.offsetNode)) return;
   e.preventDefault();
   s.extend(to.offsetNode, to.offset);
   // That cancels the browser's drag too, which moved the focus in Firefox and WebKit: the kit's
-  // follows the mouse, onto the editor's text, until the button is up (Julian 2026-12-27, 'Follow
-  // presses it took').
-  const follow = (m: MouseEvent): void => {
-    if ((m.buttons & 1) === 0) return document.removeEventListener("mousemove", follow, true);
-    const p = document.caretPositionFromPoint?.(m.clientX, m.clientY) ?? null;
-    if (p !== null && writable(p.offsetNode) && root.contains(p.offsetNode)) s.extend(p.offsetNode, p.offset);
-  };
-  document.addEventListener("mousemove", follow, true);
-  document.addEventListener("mouseup", () => document.removeEventListener("mousemove", follow, true), { capture: true, once: true });
+  // follows the mouse (Julian 2026-12-27, 'Follow presses it took').
+  follow(root, true);
 };
 
 // The summary holds the text; only its toggle opens and closes the details, so a click elsewhere in
@@ -359,7 +385,7 @@ const details = view(blocks.details, (_attrs, ctx) => {
       byKey = false;
       const s = document.getSelection();
       atPress = s === null ? [] : ends(s);
-      shiftClickAtDetails(e);
+      pressAtDetails(e);
     }, true);
   }
   const reveal = (e: Event): void => {

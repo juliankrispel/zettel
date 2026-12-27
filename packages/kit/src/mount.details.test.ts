@@ -1020,7 +1020,7 @@ test("Shift+Alt+ArrowRight and Shift+Alt+ArrowLeft step the focus a word into, t
 // Chromium's Shift+click can't extend a selection between a details' parts: its summary, its body
 // and outside it (measured 2026-12-26). Such a press is the kit's in every engine; one within a part
 // stays the browser's (Julian 2026-12-26, 'Only across details parts').
-test("a Shift+click from one part of a details to another, its summary, its body or outside it, extends the selection to the point pressed; one within a part, the toggle's, or a double press is the browser's", () => {
+test("a Shift+click from one part of a details to another, its summary, its body or outside it, extends the selection to the point pressed; one within a part, the toggle's, or a double press is the browser's (a plain press: the plain drag test)", () => {
   const why = root.querySelector("summary")!.firstChild as Text;
   const [one, two] = [...root.querySelectorAll("details > p")].map((p) => p.firstChild as Text) as [Text, Text];
   const after = root.querySelector("details ~ p")!.firstChild as Text;
@@ -1044,7 +1044,7 @@ test("a Shift+click from one part of a details to another, its summary, its body
   try {
     const out = [
       press([after, 2], why, 1), press([one, 1], after, 3), press([why, 1], one, 2), press([one, 1], why, 2),
-      press([one, 1], two, 2), press([after, 1], after, 4), press([after, 2], why, 1, { shiftKey: false }),
+      press([one, 1], two, 2), press([after, 1], after, 4),
       // A press on the toggle, which Chromium's lookup finds in the summary, is the toggle's own (it
       // cancels the press so it takes no focus): the selection stays.
       press([after, 2], toggle, 0), press([after, 2], root.querySelector("summary")!, 1, {}, toggle), press([after, 2], why, 1, { detail: 2 }), press([after, 2], why, 1, { button: 2 }),
@@ -1062,7 +1062,7 @@ test("a Shift+click from one part of a details to another, its summary, its body
     const on = new MouseEvent("mousedown", { bubbles: true, cancelable: true, shiftKey: true, detail: 1, clientX: 5, clientY: 5 });
     root.dispatchEvent(on);
     out.push(`${on.defaultPrevented} ${JSON.stringify(handle!.selectionOffsets())}`);
-    expect(out).toEqual(['true {"from":2,"to":15,"backward":true}', 'true {"from":6,"to":16}', 'true {"from":2,"to":7}', 'true {"from":3,"to":6,"backward":true}', 'false {"from":6,"to":6}', 'false {"from":14,"to":14}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'true {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', "false null", 'true {"from":15,"to":17}', 'true {"from":11,"to":15,"backward":true}']);
+    expect(out).toEqual(['true {"from":2,"to":15,"backward":true}', 'true {"from":6,"to":16}', 'true {"from":2,"to":7}', 'true {"from":3,"to":6,"backward":true}', 'false {"from":6,"to":6}', 'false {"from":14,"to":14}', 'false {"from":15,"to":15}', 'true {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', 'false {"from":15,"to":15}', "false null", 'true {"from":15,"to":17}', 'true {"from":11,"to":15,"backward":true}']);
   } finally {
     delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
   }
@@ -1116,6 +1116,87 @@ test("after a Shift press the kit took, the focus follows the mouse until the bu
       '{"from":15,"to":17}',
       '{"from":6,"to":15,"backward":true}', '{"from":6,"to":15,"backward":true}',
       '{"from":15,"to":15}',
+    ]);
+  } finally {
+    elsewhere.remove();
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});
+// Chromium's own drag can't end in another part of a details than it started, on a bare page too:
+// from the body onto the summary or the code block it stopped at the body's start, from the code
+// block into the body it selected nothing, from the summary into the body it stayed in the summary
+// (measured 2026-12-27). While the button is held after a plain press, a move onto a point in
+// another part than the anchor takes the focus there, and so does the release, in every engine;
+// within the anchor's part the drag stays the browser's (Julian 2026-12-27, 'Follow moves, fix on
+// release'). Chromium undoes the moves from outside into the body and from the summary into it;
+// the release puts each right.
+test("a plain drag from one part of a details to another takes the focus to the point under the mouse, and to the release point", () => {
+  const why = root.querySelector("summary")!.firstChild as Text;
+  const two = root.querySelectorAll("details > p")[1]!.firstChild as Text;
+  const after = root.querySelector("details ~ p")!.firstChild as Text;
+  const elsewhere = document.body.appendChild(document.createElement("div"));
+  elsewhere.setAttribute("contenteditable", "true");
+  elsewhere.innerHTML = "<p>Other</p>";
+  const toggle = root.querySelector("[data-z-details-toggle]")!;
+  let target: { offsetNode: Node; offset: number } = { offsetNode: why, offset: 1 };
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => target });
+  const at = (): string => JSON.stringify(handle!.selectionOffsets());
+  // The browser puts the caret on the press; jsdom doesn't, so it is set first.
+  const down = (from: [Text, number], on: Element = root, init: MouseEventInit = {}): boolean => {
+    window.getSelection()!.collapse(...from);
+    const e = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1, buttons: 1, ...init });
+    on.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const move = (to: Node, offset: number, buttons = 1): string => {
+    target = { offsetNode: to, offset };
+    root.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, buttons }));
+    return at();
+  };
+  const up = (to: Node, offset: number): string => {
+    target = { offsetNode: to, offset };
+    root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, detail: 1 }));
+    return at();
+  };
+  try {
+    // From the summary: into the body; back in the summary it is the browser's (which jsdom's
+    // doesn't move); over the toggle and another editor it stays; released past the details.
+    const out = [String(down([why, 1])), move(two, 2), move(why, 3), move(toggle, 0), move(elsewhere.querySelector("p")!.firstChild!, 2), up(after, 4)];
+    // After the release, and after a move with the button up, moves are the browser's.
+    out.push(move(two, 2));
+    down([why, 1]);
+    out.push(move(two, 2, 0), move(two, 2), up(two, 2));
+    // A press on the toggle starts nothing of the kit's; nor does a release within the anchor's part.
+    down([after, 2], toggle);
+    out.push(move(two, 2), up(two, 2));
+    down([after, 2]);
+    out.push(up(after, 4));
+    // A double press starts nothing of the kit's (the browser's drag goes by words).
+    down([why, 1], root, { detail: 2 });
+    out.push(move(two, 2));
+    up(why, 1);
+    // A press ends the drag before it, whose release was lost: a Shift press the kit took, then a
+    // plain one, whose move within the summary stays the browser's.
+    target = { offsetNode: why, offset: 1 };
+    down([after, 2], root, { shiftKey: true });
+    down([why, 1]);
+    out.push(move(why, 3));
+    up(why, 1);
+    // A press inside the selection is the browser's: it may drag the text, and the anchor is the old
+    // range's (Firefox's moves then changed what was dragged, measured 2026-12-27).
+    const one = root.querySelector("details > p")!.firstChild as Text;
+    window.getSelection()!.setBaseAndExtent(why, 1, two, 3);
+    target = { offsetNode: one, offset: 1 };
+    root.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1, buttons: 1 }));
+    out.push(move(two, 2), up(two, 2));
+    expect(out).toEqual([
+      "false", '{"from":2,"to":11}', '{"from":2,"to":11}', '{"from":2,"to":11}', '{"from":2,"to":11}', '{"from":2,"to":17}',
+      '{"from":2,"to":17}',
+      '{"from":2,"to":2}', '{"from":2,"to":2}', '{"from":2,"to":2}',
+      '{"from":15,"to":15}', '{"from":15,"to":15}',
+      '{"from":15,"to":15}',
+      '{"from":2,"to":2}', '{"from":2,"to":2}',
+      '{"from":2,"to":12}', '{"from":2,"to":12}',
     ]);
   } finally {
     elsewhere.remove();
