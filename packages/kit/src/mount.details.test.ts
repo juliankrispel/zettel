@@ -1203,6 +1203,96 @@ test("a plain drag from one part of a details to another takes the focus to the 
     delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
   }
 });
+// Firefox's lookup answers a closed details' hidden body below its summary, and its own drag puts
+// the focus there: the drag ends at the start of the first drawn text after that details instead,
+// as Chromium's and WebKit's do (Julian 2026-12-27, 'Keep opening, fix Firefox's end').
+test("a drag whose point or focus is in a closed details' hidden body ends at the text after it", () => {
+  const details = root.querySelector("details")!;
+  details.open = false;
+  const two = root.querySelectorAll("details > p")[1]!.firstChild as Text;
+  const after = root.querySelector("details ~ p")!.firstChild as Text;
+  // A view's button before the next block's text, as the callout's tone: its label is no one's text.
+  const tone = document.createElement("button");
+  tone.textContent = "warn";
+  after.before(tone);
+  // Firefox's lookup finds the hidden "Two", or, just below the details, nothing.
+  let found: { offsetNode: Node; offset: number } | null = { offsetNode: two, offset: 3 };
+  Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => found });
+  const at = (): string => `${JSON.stringify(handle!.selectionOffsets())} ${window.getSelection()!.focusNode!.textContent} ${details.open ? "open" : "shut"}`;
+  const fire = (type: string): void => { root.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, buttons: type === "mouseup" ? 0 : 1, clientX: 5, clientY: 5 })); };
+  try {
+    const out: string[] = [];
+    // Pressed in "After", the browser's drag takes the focus into the hidden "Two".
+    window.getSelection()!.collapse(after, 2);
+    fire("mousedown");
+    window.getSelection()!.extend(two, 3);
+    fire("mousemove");
+    out.push(at());
+    fire("mouseup");
+    out.push(at());
+    found = null;
+    window.getSelection()!.collapse(after, 2);
+    fire("mousedown");
+    window.getSelection()!.extend(two, 3);
+    fire("mouseup");
+    out.push(at());
+    expect(out).toEqual(['{"from":13,"to":15,"backward":true} After shut', '{"from":13,"to":15,"backward":true} After shut', '{"from":13,"to":15,"backward":true} After shut']);
+  } finally {
+    delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  }
+});
+// Past a closed details, a drag ends at the start of the next block, an empty one's line too, and
+// with no block after it at the end of its summary's text (Julian 2026-12-27, 'End of the summary
+// text'); the details opens only if the selection covers it (d9824c1). Firefox's lookup there finds nothing and its drag puts the focus in
+// the hidden body (measured 2026-12-27, probe 27).
+test("a drag past a closed details ends at the next block's start, or with none at the summary's end", () => {
+  const layouts = {
+    empty: () => doc(
+      marker(pid("a", 30), "paragraph"), text(pid("a", 31), "Before"),
+      marker(pid("a", 0), "details"), text(pid("a", 1), "Why"),
+      marker(pid("a", 10), "paragraph", {}, pid("a", 0)), text(pid("a", 11), "One"),
+      marker(pid("a", 20), "paragraph"),
+      marker(pid("a", 40), "paragraph"), text(pid("a", 41), "After"),
+    ),
+    last: () => doc(
+      marker(pid("a", 30), "paragraph"), text(pid("a", 31), "Before"),
+      marker(pid("a", 0), "details"), text(pid("a", 1), "Why"),
+      marker(pid("a", 10), "paragraph", {}, pid("a", 0)), text(pid("a", 11), "One"),
+    ),
+    // A closed details in a closed body: what follows it there is hidden too.
+    nested: () => doc(
+      marker(pid("a", 30), "paragraph"), text(pid("a", 31), "Before"),
+      marker(pid("a", 50), "details"), text(pid("a", 51), "Out"),
+      marker(pid("a", 0), "details", {}, pid("a", 50)), text(pid("a", 1), "Why"),
+      marker(pid("a", 10), "paragraph", {}, pid("a", 0)), text(pid("a", 11), "One"),
+      marker(pid("a", 60), "paragraph", {}, pid("a", 50)), text(pid("a", 61), "Rest"),
+      marker(pid("a", 40), "paragraph"), text(pid("a", 41), "After"),
+    ),
+  };
+  const out: string[] = [];
+  // Page text after the editor, which is no place for its selection.
+  document.body.append(Object.assign(document.createElement("p"), { textContent: "Elsewhere" }));
+  for (const name of ["empty", "last", "nested"] as const) {
+    handle?.destroy();
+    root.replaceChildren();
+    handle = mount(root, layouts[name]());
+    for (const d of root.querySelectorAll("details")) d.open = false;
+    const details = root.querySelector<HTMLDetailsElement>("details details") ?? root.querySelector("details")!;
+    const one = details.querySelector(":scope > p")!.firstChild as Text;
+    const before = root.querySelector("p")!.firstChild as Text;
+    Object.defineProperty(document, "caretPositionFromPoint", { configurable: true, value: () => null });
+    const fire = (type: string): void => { root.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, buttons: type === "mouseup" ? 0 : 1, clientX: 5, clientY: 5 })); };
+    const s = window.getSelection()!;
+    s.collapse(before, 1);
+    fire("mousedown");
+    s.extend(one, 3);
+    fire("mouseup");
+    const at = (n: Node | null, o: number) => `${n instanceof Text ? n.data : n?.nodeName}@${o}`;
+    out.push(`${name}: ${at(s.anchorNode, s.anchorOffset)} -> ${at(s.focusNode, s.focusOffset)} ${details.open ? "open" : "shut"}`);
+  }
+  delete (document as { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+  expect(out).toEqual(["empty: Before@1 -> P@0 open", "last: Before@1 -> Why@3 shut", "nested: Before@1 -> After@0 open"]);
+});
 // Where a drag lands: on the toggle it ends at the end of the summary's text, which the toggle is
 // drawn after (Julian 2026-12-27, 'End of the summary text'): Chromium's lookup there answers the
 // summary, Firefox's the toggle, WebKit's nothing, and WebKit's own drag put the focus in the toggle.

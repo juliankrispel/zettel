@@ -79,9 +79,19 @@ const ends = (s: Selection): readonly (Node | number | null)[] => [s.anchorNode,
 
 // The first or last line of an element's drawn text, where it can be measured: the body of a closed
 // details inside it has no line, though Chromium and Firefox measure one (2026-12-25).
-const drawn = (n: Node): boolean => {
-  for (let e = n.parentElement; e !== null; e = e.parentElement) if (e instanceof HTMLDetailsElement && !e.open && !e.firstElementChild!.contains(n)) return false;
-  return true;
+// The outermost closed details whose body holds n: what follows an inner one there is hidden too.
+const hiddenBy = (n: Node): HTMLDetailsElement | null => {
+  let by: HTMLDetailsElement | null = null;
+  for (let e = n.parentElement; e !== null; e = e.parentElement) if (e instanceof HTMLDetailsElement && !e.open && !e.firstElementChild!.contains(n)) by = e;
+  return by;
+};
+const drawn = (n: Node): boolean => hiddenBy(n) === null;
+// The end of a summary's text, which its toggle is drawn after.
+const summaryEnd = (summary: Element): { node: Node; offset: number } | null => {
+  const walk = document.createTreeWalker(summary, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) last = n as Text;
+  return last && { node: last, offset: last.length };
 };
 const lineOf = (el: Element, last: boolean): DOMRect | undefined => {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -260,14 +270,10 @@ const partsOf = (n: Node): readonly (Element | boolean)[] => {
 // summary, Firefox's the toggle, WebKit's nothing, and WebKit's own drag put the focus in the toggle.
 // Where the lookup answers an element, as past a line's end Chromium's the editor and WebKit's the
 // details (measured 2026-12-27), the text on that line in the element under the mouse.
-const textPoint = (m: MouseEvent): { node: Node; offset: number } | null => {
+const pointAt = (m: MouseEvent): { node: Node; offset: number } | null => {
   const toggle = m.target instanceof Element ? m.target.closest("[data-z-details-toggle]") : null;
-  if (toggle?.parentElement != null) {
-    const walk = document.createTreeWalker(toggle.parentElement, NodeFilter.SHOW_TEXT);
-    let last: Text | null = null;
-    for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) last = n as Text;
-    if (last !== null) return { node: last, offset: last.length };
-  }
+  const end = toggle?.parentElement == null ? null : summaryEnd(toggle.parentElement);
+  if (end !== null) return end;
   const p = document.caretPositionFromPoint?.(m.clientX, m.clientY) ?? null;
   if (p === null || p.offsetNode instanceof Text) return p && { node: p.offsetNode, offset: p.offset };
   const under = document.elementFromPoint?.(m.clientX, m.clientY);
@@ -281,18 +287,38 @@ const textPoint = (m: MouseEvent): { node: Node; offset: number } | null => {
   }
   return { node: p.offsetNode, offset: p.offset };
 };
+// Just below a closed details Firefox's lookup finds nothing, and its own drag puts the focus in the
+// hidden body after the kit's move: text no one sees, which the details then opened onto (measured
+// 2026-12-27; no lookup lands there in any engine). So `or`, the focus, is the point when there is
+// none. A point in a closed body is the start of the block after that details: its first text past a view's button (the callout's tone label is no one's text), or
+// an empty one's line (Julian 2026-12-27, 'Keep opening, fix Firefox's end'). With no block after
+// it, the end of its summary's text, as WebKit's own drag puts it (Julian 2026-12-27, 'End of the
+// summary text').
+const textPoint = (m: MouseEvent, or: { node: Node; offset: number } | null = null): { node: Node; offset: number } | null => {
+  const p = pointAt(m) ?? or;
+  const by = p === null ? null : hiddenBy(p.node);
+  if (by === null) return p;
+  const walk = document.createTreeWalker(hostOf(by) ?? by, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  walk.currentNode = by;
+  for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) {
+    if (by.contains(n) || n.parentElement?.closest("button") != null) continue;
+    if (n instanceof Text) return { node: n, offset: 0 };
+    if (n instanceof HTMLBRElement) return { node: n.parentNode!, offset: [...n.parentNode!.childNodes].indexOf(n) };
+  }
+  return summaryEnd(by.firstElementChild!);
+};
 const sameParts = (a: Node, b: Node): boolean => { const x = partsOf(a), y = partsOf(b); return x.length === y.length && x.every((p, i) => p === y[i]); };
 // The kit's part of a drag: on each move while the button is held, and on the release, the focus
 // goes to the point under the mouse, on the editor's text; with `all` false only where that point
-// is in another part than the anchor. A move with the button up ends it, as after a release outside
+// is in another part than the anchor, or the browser put the focus in a closed body. A move with the button up ends it, as after a release outside
 // the window, and so does the next press.
 let unfollow = (): void => {};
 const follow = (root: Element, all: boolean): void => {
   unfollow();
   const s = document.getSelection()!;
   const to = (m: MouseEvent): void => {
-    const p = textPoint(m);
-    if (p !== null && s.anchorNode !== null && writable(p.node) && root.contains(p.node) && (all || !sameParts(s.anchorNode, p.node))) s.extend(p.node, p.offset);
+    const p = textPoint(m, s.focusNode && { node: s.focusNode, offset: s.focusOffset });
+    if (p !== null && s.anchorNode !== null && writable(p.node) && root.contains(p.node) && (all || !sameParts(s.anchorNode, p.node) || !drawn(s.focusNode!))) s.extend(p.node, p.offset);
   };
   const move = (m: MouseEvent): void => { if ((m.buttons & 1) === 0) unfollow(); else to(m); };
   const up = (m: MouseEvent): void => { unfollow(); to(m); };

@@ -657,6 +657,60 @@ for (const [from, onto, expected] of [
     expect(`${anchor} -> ${await focusText(page)}`).toBe(expected);
   });
 }
+// A drag from the code block to just below a closed details ends at the start of the block after it
+// in every engine, and opens the details it covers (d9824c1); with no block after it, at the end of
+// its summary's text, the details shut. Firefox's ended in the hidden body: its lookup there finds
+// nothing (Julian 2026-12-27, 'Keep opening, fix Firefox's end', 'End of the summary text').
+const dragBelowDetails = async (page: Page, dy: number): Promise<string> => {
+  const a = page.locator("#a .editor");
+  const details = a.locator(":scope > details").last();
+  if (await details.evaluate((d) => (d as HTMLDetailsElement).open)) await details.locator("[data-z-details-toggle]").click();
+  await details.evaluate((d) => d.scrollIntoView({ block: "center" }));
+  const p = await page.evaluate(() => {
+    const t = document.createTreeWalker(document.querySelector("#a .editor pre")!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const r = document.createRange(); r.setStart(t, 3); r.setEnd(t, 4); const b = r.getBoundingClientRect();
+    return { x: b.left + 1, y: b.top + b.height / 2 };
+  });
+  const d = (await details.boundingBox())!;
+  const editor = (await a.boundingBox())!;
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(editor.x + 60, d.y + d.height + dy, { steps: 12 });
+  await page.mouse.up();
+  const anchor = await page.evaluate(() => { const s = window.getSelection()!; return `${(s.anchorNode!.textContent ?? "").slice(0, 6)}@${s.anchorOffset}`; });
+  return `${anchor} -> ${await focusText(page)} ${(await details.evaluate((el) => (el as HTMLDetailsElement).open)) ? "open" : "shut"}`;
+};
+test("a drag past a closed details ends at the start of the block after it", async ({ page }) => {
+  await page.goto("/");
+  expect(await dragBelowDetails(page, 3)).toBe("const @3 -> Carefu@0 open");
+});
+test("a drag past a closed details ends on an empty line after it, or with no block after it at its summary's end", async ({ page }) => {
+  await page.goto("/");
+  // Delete from the callout's text to the end, then turn the empty callout off: an empty line.
+  await page.evaluate(() => {
+    const ed = document.querySelector("#a .editor") as HTMLElement;
+    const w = document.createTreeWalker(document.querySelector("#a .editor aside")!, NodeFilter.SHOW_TEXT);
+    let t = w.nextNode() as Text;
+    while (t.parentElement?.closest("button")) t = w.nextNode() as Text;
+    const all = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let n = all.nextNode(); n !== null; n = all.nextNode()) last = n as Text;
+    ed.focus();
+    window.getSelection()!.setBaseAndExtent(t, 0, last!, last!.length);
+  });
+  await page.keyboard.press("Delete");
+  await page.locator("#a .toolbar button", { hasText: /^callout$/ }).click();
+  const empty = await dragBelowDetails(page, 10);
+  // Backspace in that empty line: the details is the last block.
+  await page.evaluate(() => {
+    const ed = document.querySelector("#a .editor") as HTMLElement;
+    ed.focus();
+    window.getSelection()!.collapse(ed.lastElementChild!, 0);
+  });
+  await page.keyboard.press("Backspace");
+  const last = await page.evaluate(() => document.querySelector("#a .editor")!.lastElementChild!.nodeName);
+  expect([empty, last, await dragBelowDetails(page, 3)]).toEqual(["const @3 -> @0 open", "DETAILS", "const @3 -> A deta@15 shut"]);
+});
 // A press inside the selection is the browser's, which may drag the text: the kit's moves changed
 // what Firefox's dragged, from a range anchored in the code block (measured 2026-12-27). Each
 // engine's own outcome, as on main.
