@@ -282,12 +282,11 @@ export const createTxnLoop = (
   // peer -- the collision hazard a single shared allocator exists to prevent, which fails as
   // a duplicate-id generator with a latency fuse rather than loudly.
   //
-  // The repair is an ORDINARY transaction through this same `commit` -- history, onCommit,
-  // allocator observation and all. Never a silent mutation (the project's own correction rule).
-  const hasNoBlocks = (d: Doc): boolean => {
-    for (const r of d.store.runs()) if (r.kind === "marker" && !r.deleted) return false;
-    return true;
-  };
+  // The repair is an ORDINARY transaction through this same `commit` -- onCommit, allocator
+  // observation and all, never a silent mutation (the project's own correction rule). Like a
+  // `seed` commit, nobody asked for it so it is not an undo step: excluding it from History
+  // prevents an empty-doc undo from looping on its own repair and keeps redo intact.
+  const hasNoBlocks = (d: Doc): boolean => d.store.blockAt(d.store.liveLength()) === null;
 
   // Recursion terminates by construction: the repair leaves exactly one live marker, so the
   // nested call's own guard returns immediately.
@@ -322,10 +321,13 @@ export const createTxnLoop = (
     // `dispatch` commits caller-built ops whose ids did not come from this allocator; observe
     // them, as `applyExternal` does, so a later local id outranks them. Harmless for the rest.
     observeOpIds(alloc, txn);
-    // A seed materialises an empty slot so it can be typed into; nobody did it, so it is not an
-    // undo step. Undo rebuilds from each entry's own base, so a doc History never saw changing
-    // under it is the same case as a peer's transaction through `applyExternal`.
-    if (txn.meta.origin !== "seed") history = historyCommit(history, txn, before);
+    // A seed materialises an empty slot so it can be typed into, and an empty-doc repair keeps
+    // a blockless doc editable; nobody did either, so neither is an undo step. Undo rebuilds from
+    // each entry's own base, so a doc History never saw changing under it is the same case as a
+    // peer's transaction through `applyExternal`.
+    if (txn.meta.origin !== "seed" && txn.meta.origin !== "repair-empty-doc") {
+      history = historyCommit(history, txn, before);
+    }
     // Transactions OUT: queue for onCommit, drained by the caller at its own render choke
     // point (never fired here -- this runs mid-commit, before the render this same
     // gesture still owes).
@@ -344,6 +346,7 @@ export const createTxnLoop = (
     history = result.history;
     const entry = result.history.log[result.history.log.length - 1]!;
     pendingCommits.push({ txn: entry.tx, origin: kind });
+    repairBlockless();
     return true;
   };
 

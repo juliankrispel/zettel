@@ -527,3 +527,90 @@ test("commit stamps unitId: the undoGroup when defined, else a fresh synthetic u
   expect(h.log[1]!.unitId).toBe("g");
   expect(h.log[0]!.unitId).not.toBe(h.log[1]!.unitId);
 });
+
+test("eviction never splits a contiguous undoGroup in half", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a", { maxDepth: 4 });
+  const alloc = createAllocator("a", 1_000_000);
+  const add = (ch: string, c: number, undoGroup?: string) => {
+    const before = d;
+    const t = tx({ origin: "a", peer: "a", ...(undoGroup ? { undoGroup } : {}) }, spliceAt(d, materialize(d).length, 0, [text(pid("a", c), ch)]));
+    d = apply(d, t);
+    h = commit(h, t, before);
+  };
+
+  // 3-entry group "g1" ("abc"), then 2 singletons ("d", "e") -> length 5 > maxDepth 4.
+  add("a", 0, "g1");
+  add("b", 1, "g1");
+  add("c", 2, "g1");
+  add("d", 3);
+  add("e", 4);
+  expect(materialize(d)).toBe("abcde");
+
+  // "g1" must be evicted whole rather than leaving a partial tail ["b","c"] behind.
+  expect(h.log.some((e) => e.unitId === "g1")).toBe(false);
+  expect(h.log).toHaveLength(2);
+
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  expect(materialize(d)).toBe("abcd");
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  expect(materialize(d)).toBe("abc");
+  // Nothing further to undo (no half-undone "g1").
+  const beforeNoop = h;
+  ({ doc: d, history: h } = undo(h, d, alloc, 0));
+  expect(h).toBe(beforeNoop);
+  expect(materialize(d)).toBe("abc");
+});
+
+test("an active single undoGroup longer than maxDepth stays intact until superseded", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a", { maxDepth: 3 });
+  const alloc = createAllocator("a", 1_000_000);
+  for (let i = 0; i < 5; i++) {
+    const before = d;
+    const t = tx({ origin: "a", peer: "a", undoGroup: "big" }, spliceAt(d, i, 0, [text(pid("a", i), String(i))]));
+    d = apply(d, t);
+    h = commit(h, t, before);
+  }
+  expect(h.log).toHaveLength(5);
+  expect(h.log.every((e) => e.unitId === "big")).toBe(true);
+
+  // Undoing pops the whole active burst atomically.
+  const u = undo(h, d, alloc, 0);
+  expect(materialize(u.doc)).toBe("");
+
+  // Once a fresh unit supersedes it, "big" is evicted whole.
+  const before = d;
+  const next = tx({ origin: "a", peer: "a" }, spliceAt(d, 5, 0, [text(pid("a", 5), "X")]));
+  d = apply(d, next);
+  h = commit(h, next, before);
+  expect(h.log.some((e) => e.unitId === "big")).toBe(false);
+  expect(h.log).toHaveLength(1);
+});
+
+test("repeated undo/redo stays bounded by maxDepth without losing undo depth", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a", { maxDepth: 3 });
+  const alloc = createAllocator("a", 1_000_000);
+  for (let i = 0; i < 3; i++) {
+    const before = d;
+    const t = tx({ origin: "a", peer: "a" }, spliceAt(d, i, 0, [text(pid("a", i), String(i))]));
+    d = apply(d, t);
+    h = commit(h, t, before);
+  }
+  expect(materialize(d)).toBe("012");
+
+  // Repeatedly undo all 3 and redo all 3: log stays bounded AND all 3 units stay reachable.
+  for (let cycle = 0; cycle < 20; cycle++) {
+    for (let k = 0; k < 3; k++) {
+      ({ doc: d, history: h } = undo(h, d, alloc, 0));
+      expect(h.log.length).toBeLessThanOrEqual(h.maxDepth * 2 + 1);
+    }
+    expect(materialize(d)).toBe("");
+    for (let k = 0; k < 3; k++) {
+      ({ doc: d, history: h } = redo(h, d, alloc, 0));
+      expect(h.log.length).toBeLessThanOrEqual(h.maxDepth * 2 + 1);
+    }
+    expect(materialize(d)).toBe("012");
+  }
+});

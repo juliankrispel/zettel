@@ -492,7 +492,7 @@ const lastMarkerIn = (node: Node): PositionId | null => {
 // Summary-guided: whole subtrees left of `offset` contribute only their rightmost live
 // marker; only the straddling child is descended. O(log n).
 const blockAt = (root: Node, offset: number): PositionId | null => {
-  if (offset <= 0) return null;
+  if (offset <= 0 || root.summary.markerCount === 0) return null;
   let acc = 0;
   let last: PositionId | null = null;
   const walk = (node: Node): boolean => {

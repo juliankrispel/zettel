@@ -5,8 +5,10 @@
 // of a rule the ungrouped mount already keeps.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, positionCount, spliceAt, tx, type Run } from "@zettel/model";
+import { createSession } from "@zettel/editor-core";
 import type { MountHandle } from "./mount.js";
-import { mount } from "@zettel/test-islands/bound";
+import type { View } from "./index.js";
+import { kitSchema, mount } from "@zettel/test-islands/bound";
 import { probe } from "./testing.js";
 
 let root: HTMLElement;
@@ -128,21 +130,30 @@ test("a remote paste under a held range cuts the group at once and keeps the ran
   expect(handle.selectionOffsets()).toEqual({ from: 13, to: 23 });
 });
 
-// The repair that mints a block into an empty doc is a history unit with no undo entry, so its
+// A history unit committed directly through the loop has no UndoSelectionStore entry, so its
 // undo and redo have no selection to restore. A redo that overfills a group cuts it, which here
 // moves the anchor's block (the cut keeps the block it brings back and the focus's); the selection
 // is written back all the same.
 test("grouped, redoing a unit with no undo entry cuts a group and keeps the range", () => {
-  handle = mount(root, doc(), { groups: { size: 2 } }); // the repair mints the empty block
+  const session = createSession<View>({
+    doc: doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab")),
+    schema: kitSchema,
+    peer: "user",
+  });
+  const [mId] = session.alloc.alloc(1);
+  session.loop.commit(
+    tx({ origin: "user", peer: "user" }, spliceAt(session.getDoc(), positionCount(session.getDoc()), 0, [marker(mId!, "paragraph")])),
+    "dispatch",
+  );
+  handle = mount(root, session.getDoc(), { session, groups: { size: 2 } });
   const paragraph = (at: number, c: number, s: string) =>
     handle!.applyExternal(tx({ origin: "remote", peer: "peer" }, spliceAt(handle!.getDoc(), at, 0, [marker(pid("peer", c), "paragraph"), text(pid("peer", c + 1), s)])));
   const shape = () => groups().map((g) => [...g.children].map((c) => c.textContent));
-  paragraph(0, 1_000_000, "ab");
   paragraph(positionCount(handle.getDoc()), 1_000_040, "zz"); // at the end: it opens a group
-  paragraph(3, 1_000_010, "cd"); // before the repair's block
+  paragraph(3, 1_000_010, "cd"); // before the empty block
   paragraph(7, 1_000_050, "ef"); // after it, before "zz": its counter outranks "zz"'s
   expect(shape()).toEqual([["ab", "cd", "", "ef"], ["zz"]]);
-  handle.undo(); // the repair's block goes
+  handle.undo(); // the empty block goes
   paragraph(9, 1_000_060, "gh"); // before "zz"
   expect(shape()).toEqual([["ab", "cd", "ef", "gh"], ["zz"]]);
   probe(handle).debugWriteSelection({ lo: 5, hi: 8 }); // the anchor in "cd", the focus in "ef"

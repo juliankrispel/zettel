@@ -26,10 +26,56 @@ export interface History {
 export const emptyHistory = (peer: PeerId, opts?: { maxDepth?: number }): History =>
   Object.freeze({ log: [], peer, maxDepth: opts?.maxDepth ?? 100, nextUnit: 0 });
 
+// Remove matched (undo, redo) pairs for the same targetUnit strictly before the tail entry.
+// Preserves `log[log.length - 1]`, `netUndone`, `topUnitToUndo`, and `topUnitToRedo` identically,
+// preventing repeated undo/redo toggling from retaining unbounded `base` Doc snapshots.
+const compactCancelled = (log: HistoryEntry[]): HistoryEntry[] => {
+  if (log.length < 3) return log;
+  const drop = new Set<number>();
+  const pendingUndo = new Map<string, number[]>();
+  for (let i = 0; i < log.length - 1; i++) {
+    const e = log[i]!;
+    if (e.targetUnit === undefined) continue;
+    if (e.kind === "undo") {
+      const stack = pendingUndo.get(e.targetUnit) ?? [];
+      stack.push(i);
+      pendingUndo.set(e.targetUnit, stack);
+    } else if (e.kind === "redo") {
+      const stack = pendingUndo.get(e.targetUnit);
+      if (stack && stack.length > 0) {
+        drop.add(stack.pop()!);
+        drop.add(i);
+      }
+    }
+  }
+  if (drop.size === 0) return log;
+  return log.filter((_, i) => !drop.has(i));
+};
+
 // Drop oldest entries past maxDepth, releasing their `base` snapshots for GC. Never
-// touches the head (where redo eligibility lives), never reorders.
-const evict = (log: HistoryEntry[], maxDepth: number): HistoryEntry[] =>
-  log.length <= maxDepth ? log : log.slice(log.length - maxDepth);
+// touches the head (where redo eligibility lives), never reorders, and never splits a
+// contiguous `"edit"` `unitId` group in half (evicting the whole split group, or keeping
+// it intact if it is the sole remaining edit unit).
+const evict = (log: HistoryEntry[], maxDepth: number): HistoryEntry[] => {
+  if (maxDepth <= 0) return [];
+  if (log.length <= maxDepth) return log;
+  let start = log.length - maxDepth;
+  if (
+    start > 0 &&
+    log[start - 1]!.kind === "edit" &&
+    log[start]!.kind === "edit" &&
+    log[start]!.unitId === log[start - 1]!.unitId
+  ) {
+    const splitId = log[start]!.unitId;
+    let cut = start;
+    while (cut < log.length && log[cut]!.kind === "edit" && log[cut]!.unitId === splitId) cut++;
+    if (cut < log.length) start = cut;
+    else {
+      while (start > 0 && log[start - 1]!.kind === "edit" && log[start - 1]!.unitId === splitId) start--;
+    }
+  }
+  return log.slice(start);
+};
 
 export const commit = (h: History, t: Transaction, base: Doc): History => {
   const synthesized = t.meta.undoGroup === undefined;
@@ -39,7 +85,7 @@ export const commit = (h: History, t: Transaction, base: Doc): History => {
   // mints `group-${seq++}` monotonically, so it holds; synthetic singletons use the monotonic `unit-${n}`.
   const unitId = t.meta.undoGroup ?? `unit-${h.nextUnit}`; // grouped edits share the undoGroup as unitId
   const entry: HistoryEntry = Object.freeze({ tx: t, base, undoGroup: t.meta.undoGroup, kind: "edit" as const, unitId });
-  const log = evict([...h.log, entry], h.maxDepth); // tail-only eviction
+  const log = evict(compactCancelled([...h.log, entry]), h.maxDepth); // tail-only eviction
   // Redo eligibility is log-derived (topUnitToRedo): appending this fresh "edit" entry after any
   // prior undo makes those undone units un-redoable — no `redoable` stack to clear (retired).
   return Object.freeze({ ...h, log, nextUnit: synthesized ? h.nextUnit + 1 : h.nextUnit });
@@ -73,9 +119,10 @@ export const undo = (
   // so net-derivation stays correct across multiple undos/redos. The entry's own unitId is a
   // fresh synthetic id (undo entries are not themselves undo targets).
   const undoEntry: HistoryEntry = Object.freeze({ tx: U, base: preUndoDoc, undoGroup: undefined, kind: "undo" as const, unitId: `unit-${h.nextUnit}`, targetUnit: unit[0]!.unitId });
+  const log = evict(compactCancelled([...h.log, undoEntry]), h.maxDepth * 2 + 1);
   return {
     doc: doc2,
-    history: Object.freeze({ ...h, log: [...h.log, undoEntry], nextUnit: h.nextUnit + 1 }),
+    history: Object.freeze({ ...h, log, nextUnit: h.nextUnit + 1 }),
   };
 };
 
@@ -93,9 +140,10 @@ export const redo = (
   const doc2 = apply(doc, R);
   // APPEND a "redo"-kind entry stamping targetUnit = the restored unit's id (net += -1 for it).
   const redoEntry: HistoryEntry = Object.freeze({ tx: R, base: doc, undoGroup: undefined, kind: "redo" as const, unitId: `unit-${h.nextUnit}`, targetUnit: undoEntry.targetUnit });
+  const log = evict(compactCancelled([...h.log, redoEntry]), h.maxDepth * 2 + 1);
   return {
     doc: doc2,
-    history: Object.freeze({ ...h, log: [...h.log, redoEntry], nextUnit: h.nextUnit + 1 }),
+    history: Object.freeze({ ...h, log, nextUnit: h.nextUnit + 1 }),
   };
 };
 

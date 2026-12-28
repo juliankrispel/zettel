@@ -87,12 +87,12 @@ test("an island-free keystroke does not open the whole-record runs door to refre
   }));
 
   expect(root.querySelector("p")?.textContent).toBe("hello!");
-  // One separate whole-document read still opens runs() on this gesture: txn-loop.hasNoBlocks,
-  // outside the whole-record fence's current directory set. This test's claim is narrower and
-  // directly observed: no stack may lead through enumerateHostBindings. Restoring that one old
-  // loop makes this fail even while the unrelated count remains stable.
   expect(
     counts.runsStacks.filter((stack) => stack.includes("enumerateHostBindings")),
     `enumerateHostBindings still materialised the committed record:\n${counts.runsStacks.join("\n---\n")}`,
   ).toEqual([]);
+  expect(
+    counts.runsCalls,
+    `keystroke opened store.runs():\n${counts.runsStacks.join("\n---\n")}`,
+  ).toBe(0);
 });

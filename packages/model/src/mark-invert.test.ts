@@ -1,8 +1,11 @@
 import { test, expect } from "vitest";
 import { pid, createAllocator } from "./ids.js";
-import { doc, text } from "./fixtures.js";
+import { doc, inlineObject, marker, text } from "./fixtures.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { attributesAt } from "./marks.js";
+import { spliceAt } from "./ops.js";
+import type { Run } from "./runs.js";
+import type { RunStore } from "./store.js";
 import { addMark, removeMark, invert } from "@zettel/test-islands/bound";
 import type { Doc } from "./doc.js";
 import { positionCount } from "./doc.js";
@@ -100,6 +103,58 @@ test("cross-peer overlap, ADR 012: higher-peer peer survives the undo", () => {
   expect(treeStr(undone)).toBe(treeStr(before));
 });
 
+test("invert of splice+mark deleting non-text atoms (marker + inline-object) restores marks without scanning store.runs()", () => {
+  const wrapStore = (base: RunStore): { store: RunStore; calls: () => number; reset: () => void } => {
+    let n = 0;
+    const wrap = (s: RunStore): RunStore => {
+      function* counted(): Generator<Run> {
+        n++;
+        yield* s.runs();
+      }
+      return Object.freeze({
+        ...s,
+        runs: counted,
+        applySplice: (...args: Parameters<RunStore["applySplice"]>) => wrap(s.applySplice(...args)),
+        replaceRun: (...args: Parameters<RunStore["replaceRun"]>) => wrap(s.replaceRun(...args)),
+      });
+    };
+    return { store: wrap(base), calls: () => n, reset: () => { n = 0; } };
+  };
+
+  // [marker(0), "a"(1), marker(2), inlineObject(3), "b"(4)]
+  const raw = doc(
+    marker(pid("base", 0), "paragraph"),
+    text(pid("base", 1), "a"),
+    marker(pid("base", 2), "paragraph"),
+    inlineObject(pid("base", 3), "mention", { who: "ada" }),
+    text(pid("base", 4), "b"),
+  );
+  const seeded = apply(raw, tx({ origin: "a", peer: "a" }, addMark(raw, 2, 4, "bold", pid("a", 1), true)));
+  const { store, calls, reset } = wrapStore(seeded.store);
+  const before: Doc = { ...seeded, store };
+
+  // One transaction: mark [1, 5), delete marker(2) + inlineObject(3), then remove bold on [1, 3).
+  let p = before;
+  const ops = [] as Parameters<typeof tx>[1][];
+  const step = (op: Parameters<typeof tx>[1]) => {
+    ops.push(op);
+    p = apply(p, tx({ origin: "a", peer: "a" }, op));
+  };
+  step(addMark(p, 1, 5, "bold", pid("a", 10), true));
+  step(spliceAt(p, 2, 2, undefined, undefined, undefined, pid("a", 11)));
+  step(removeMark(p, 1, 3, "bold", pid("a", 12)));
+  const t = tx({ origin: "a", peer: "a" }, ...ops);
+  const after = apply(before, t);
+
+  reset();
+  const inv = invert(t, before, createAllocator("a", 1_000_000));
+  expect(calls()).toBe(0); // revivedSegments uses offsetOf/isDeleted, never store.runs()
+
+  const undone = apply(after, inv);
+  expect(positionCount(undone)).toBe(positionCount(before));
+  expect(treeStr(undone)).toBe(treeStr(before));
+});
+
 // Regression for the default-allocator collision history documented in mark-invert.ts: the
 // DEFAULT allocator path (no explicit `alloc` passed to `invert`) must still produce a
 // counter-op that OUTRANKS the op it's undoing, even in the common case of undoing the
@@ -134,5 +189,57 @@ test("cross-peer overlap, ADR 012: lower-peer peer masked by the undo", () => {
   // to equal "me"'s restored (base) value, since that's what `before` held there.
   expect(attributesAt(undone, 1)["link"]).toBe("u");
   expect(attributesAt(undone, 2)["link"]).toBe("u");
+  expect(treeStr(undone)).toBe(treeStr(before));
+});
+
+test("invert of splice+mark deleting non-text atoms (marker + inline-object) restores marks without scanning store.runs()", () => {
+  const wrapStore = (base: RunStore): { store: RunStore; calls: () => number; reset: () => void } => {
+    let n = 0;
+    const wrap = (s: RunStore): RunStore => {
+      function* counted(): Generator<Run> {
+        n++;
+        yield* s.runs();
+      }
+      return Object.freeze({
+        ...s,
+        runs: counted,
+        applySplice: (...args: Parameters<RunStore["applySplice"]>) => wrap(s.applySplice(...args)),
+        replaceRun: (...args: Parameters<RunStore["replaceRun"]>) => wrap(s.replaceRun(...args)),
+      });
+    };
+    return { store: wrap(base), calls: () => n, reset: () => { n = 0; } };
+  };
+
+  // [marker(0), "a"(1), marker(2), inlineObject(3), "b"(4)]
+  const raw = doc(
+    marker(pid("base", 0), "paragraph"),
+    text(pid("base", 1), "a"),
+    marker(pid("base", 2), "paragraph"),
+    inlineObject(pid("base", 3), "mention", { who: "ada" }),
+    text(pid("base", 4), "b"),
+  );
+  const seeded = apply(raw, tx({ origin: "a", peer: "a" }, addMark(raw, 2, 4, "bold", pid("a", 1), true)));
+  const { store, calls, reset } = wrapStore(seeded.store);
+  const before: Doc = { ...seeded, store };
+
+  // One transaction: mark [1, 5), delete marker(2) + inlineObject(3), then remove bold on [1, 3).
+  let p = before;
+  const ops = [] as Parameters<typeof tx>[1][];
+  const step = (op: Parameters<typeof tx>[1]) => {
+    ops.push(op);
+    p = apply(p, tx({ origin: "a", peer: "a" }, op));
+  };
+  step(addMark(p, 1, 5, "bold", pid("a", 10), true));
+  step(spliceAt(p, 2, 2, undefined, undefined, undefined, pid("a", 11)));
+  step(removeMark(p, 1, 3, "bold", pid("a", 12)));
+  const t = tx({ origin: "a", peer: "a" }, ...ops);
+  const after = apply(before, t);
+
+  reset();
+  const inv = invert(t, before, createAllocator("a", 1_000_000));
+  expect(calls()).toBe(0); // revivedSegments uses offsetOf/isDeleted, never store.runs()
+
+  const undone = apply(after, inv);
+  expect(positionCount(undone)).toBe(positionCount(before));
   expect(treeStr(undone)).toBe(treeStr(before));
 });

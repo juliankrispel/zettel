@@ -1,8 +1,7 @@
-import type { Allocator } from "./ids.js";
+import type { Allocator, PositionId } from "./ids.js";
 import { createAllocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { positionCount } from "./doc.js";
-import { runLength } from "./runs.js";
 import { addMark, removeMark } from "./marks.js";
 import { resolveAnchor } from "./anchor.js";
 import type { Op, MarkChange } from "./ops.js";
@@ -85,16 +84,15 @@ export const diffMarks = (
   before: Doc, D: Doc, ops: readonly Op[], alloc: Allocator, mode: "full" | "restricted" = "full",
   schema: Schema,
 ): Op[] => {
-  const groups = new Map<string, { path: Path | undefined; marks: MarkChange[]; deleteIds: string[][] }>();
+  const groups = new Map<string, { path: Path | undefined; marks: MarkChange[]; deleteIds: PositionId[] }>();
   for (const op of ops) {
     const path = op.path && op.path.length ? (op.path as Path) : undefined;
     const key = pathKey(path);
     let g = groups.get(key);
     if (!g) { g = { path, marks: [], deleteIds: [] }; groups.set(key, g); }
     if (op.op === "mark") g.marks.push(op as MarkChange);
-    else if (op.op === "splice" && (op as { deleteIds?: unknown }).deleteIds) {
-      const ids = (op as unknown as { deleteIds: { peer: string; counter: number }[] }).deleteIds;
-      g.deleteIds.push(ids.map((i) => `${i.peer}:${i.counter}`));
+    else if (op.op === "splice" && op.deleteIds.length > 0) {
+      for (const id of op.deleteIds) g.deleteIds.push(id);
     }
   }
   const out: Op[] = [];
@@ -105,7 +103,7 @@ export const diffMarks = (
     if (path && findIslandAt(before, path.slice(0, -1), path[path.length - 1]!.islandId) === undefined) continue;
     const beforeSlot = path ? docAtPath(before, path) : before;
     const DSlot = path ? docAtPath(D, path) : D;
-    const revived = revivedSegments(DSlot, path, deleteIds.flat());
+    const revived = revivedSegments(DSlot, deleteIds);
     const types = new Set(marks.map((m) => m.markOp.type));
     for (const type of types)
       for (const [s, e] of diffDomainFor(DSlot, type, marks, revived, mode))
@@ -115,17 +113,14 @@ export const diffMarks = (
 };
 
 // Offsets in DSlot occupied by the given (revived) atom ids — a safety superset of the diff domain.
-const revivedSegments = (DSlot: Doc, _path: Path | undefined, deletedIds: readonly string[]): [number, number][] => {
+// O(|deletedIds| log n) via store.offsetOf/isDeleted; covers every live atom kind (text, marker,
+// island, inline-object), not only text runs.
+const revivedSegments = (DSlot: Doc, deletedIds: readonly PositionId[]): [number, number][] => {
   if (deletedIds.length === 0) return [];
-  const want = new Set(deletedIds);
   const segs: [number, number][] = [];
-  let o = 0;
-  for (const r of DSlot.store.runs()) {
-    if (r.deleted || r.kind !== "text") { if (!r.deleted) o += runLength(r); continue; }
-    for (let i = 0; i < r.text.length; i++, o++) {
-      const id = `${r.startId.peer}:${r.startId.counter + i}`;
-      if (want.has(id)) segs.push([o, o + 1]);
-    }
+  for (const id of deletedIds) {
+    const o = DSlot.store.offsetOf(id);
+    if (o !== null && !DSlot.store.isDeleted(id)) segs.push([o, o + 1]);
   }
   return segs;
 };
