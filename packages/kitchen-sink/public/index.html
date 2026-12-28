@@ -28,7 +28,11 @@
   .toolbar, #tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin: .6rem 0; }
   button { font: inherit; font-size: .8rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: .15rem .5rem; cursor: pointer; }
   button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+  .editor-wrap { position: relative; }
   .editor { outline: none; white-space: pre-wrap; min-height: 12rem; }
+  .z-remote-selection-a { background: light-dark(rgba(225, 29, 72, 0.2), rgba(251, 113, 133, 0.3)); border-radius: 2px; }
+  .z-remote-selection-b { background: light-dark(rgba(37, 99, 235, 0.2), rgba(96, 165, 250, 0.3)); border-radius: 2px; }
+  .z-remote-caret-label { position: absolute; top: -1.15rem; left: -2px; font-size: .68rem; line-height: 1.2; padding: .05rem .3rem; border-radius: 3px 3px 3px 0; color: #fff; white-space: nowrap; font-weight: 600; }
   .editor, #out { border-top: 1px solid var(--line); padding-top: .5rem; overflow-x: auto; }
   #out pre { margin: 0; font-size: .8rem; white-space: pre-wrap; }
   .editor h1, #out h1 { font-size: 1.5rem; margin: .5rem 0; }
@@ -64,8 +68,8 @@
 <body>
 <h1>Zettel kitchen sink <span id="sync"></span></h1>
 <main>
-  <section id="a"><header><h2>Editor A</h2><label><input type="checkbox" class="online" checked> online</label></header><div class="toolbar"></div><div class="editor"></div></section>
-  <section id="b"><header><h2>Editor B</h2><label><input type="checkbox" class="online" checked> online</label></header><div class="toolbar"></div><div class="editor"></div></section>
+  <section id="a"><header><h2>Editor A</h2><label><input type="checkbox" class="online" checked> online</label></header><div class="toolbar"></div><div class="editor-wrap"><div class="editor"></div></div></section>
+  <section id="b"><header><h2>Editor B</h2><label><input type="checkbox" class="online" checked> online</label></header><div class="toolbar"></div><div class="editor-wrap"><div class="editor"></div></div></section>
   <section id="output"><header><h2>Output of A</h2><nav id="tabs"><button aria-pressed="true">HTML</button><button>HTML source</button><button>Markdown</button><button>Outline</button></nav></header><div id="out"></div></section>
 </main>
 <script type="module" src="./main.js"></script>

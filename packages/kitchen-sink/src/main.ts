@@ -4,7 +4,7 @@ import {
   attrsOf, fromHtml, landPaste, markAt, toggleMark, toHtml,
   type BlockHandle, type Editor, type EditorState, type Vocabulary,
 } from "@zettel/editor";
-import { connect } from "@zettel/sync";
+import { connect, createPresence, isPresenceMessage, mountPresenceOverlay } from "@zettel/sync";
 import { createRelay } from "@zettel/sync/testing";
 import { doc, island, marker, outline, pid, text } from "@zettel/editor/testing";
 import {
@@ -69,15 +69,39 @@ const compare = (): void => {
   sync.textContent = same ? "in sync" : "differs";
   sync.dataset["same"] = String(same);
 };
+const peerMeta = {
+  a: { name: "Alice", color: "#e11d48", cls: "z-remote-selection-a" },
+  b: { name: "Bob", color: "#2563eb", cls: "z-remote-selection-b" },
+} as const;
+
 const relay = createRelay();
-const online = sides.map((side) => {
-  let connection = relay.connect((message) => link.receive(message));
-  const send = (message: string): void => connection.receive(message);
+const online = sides.map((side, idx) => {
+  const peer = idx === 0 ? "a" : "b";
+  let isOnline = true;
+  let connection = relay.connect((message) => {
+    if (isPresenceMessage(message)) presence.receive(message);
+    else link.receive(message);
+  });
+  const send = (message: string): void => { if (isOnline) connection.receive(message); };
   const link = connect(side.editor, { send });
+  const presence = createPresence(side.editor, {
+    user: peerMeta[peer],
+    send,
+    selectionClass: (p) => p.user.cls,
+  });
+  mountPresenceOverlay(presence, side.el.querySelector<HTMLElement>(".editor-wrap")!);
   side.editor.subscribe(compare);
   return (on: boolean): void => {
+    isOnline = on;
     connection.close();
-    if (on) { connection = relay.connect((message) => link.receive(message)); link.reconnect(send); }
+    if (on) {
+      connection = relay.connect((message) => {
+        if (isPresenceMessage(message)) presence.receive(message);
+        else link.receive(message);
+      });
+      link.reconnect(send);
+      presence.broadcast();
+    }
   };
 });
 
@@ -123,7 +147,7 @@ const refreshers = sides.map((side, i) => {
   };
 });
 const refresh = () => { for (const r of refreshers) r(); };
-document.addEventListener("selectionchange", refresh);
+for (const side of sides) side.editor.onSelectionChange(refresh);
 
 // --- The first editor's document as output.
 const out = document.getElementById("out")!;

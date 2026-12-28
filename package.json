@@ -7,6 +7,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -b",
     "typecheck:all": "node scripts/typecheck-all.mjs",
+    "build:packages": "node scripts/build-packages.mjs",
+    "bench:bundles": "node scripts/measure-bundles.mjs",
     "play": "tsx packages/fuzz/src/playground.ts",
     "bench": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/store-bench.ts",
     "bench:projection": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/projection-bench.ts",
