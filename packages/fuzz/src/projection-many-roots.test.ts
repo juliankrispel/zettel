@@ -5,6 +5,7 @@
 import { test, expect } from "vitest";
 import { createDoc, applyOp, marker, pid, revive, spliceAt, sumTree, text, type Doc, type Run } from "@zettel/model";
 import { project, projector } from "@zettel/test-islands/bound";
+import { projectorStats } from "@zettel/projection/testing";
 import { stableStringify } from "./conformance.js";
 
 // `n` blocks of `peer`, each a marker of `type(i)` and one character.
@@ -92,5 +93,5 @@ test("a revival spanning 200,000 top-level blocks completes in one incremental p
   expect(p.project(d).children).toHaveLength(M + 1);
   const tree = p.project(applyOp(d, revive(d, [first, last], pid("rev", 0))));
   expect(tree.children).toHaveLength(M + 3);
-  expect(p.lastStructureDirty()).toBe(false);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false);
 }, 60_000);

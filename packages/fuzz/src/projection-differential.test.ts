@@ -16,7 +16,7 @@ import type { ChildNode, Decoration, ProjTree } from "@zettel/projection";
 import { placesOf } from "@zettel/projection/internal";
 import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
 import { fallbackCollector } from "@zettel/model/testing";
-import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
+import { debugSetFallbackSinkForTest, projectorStats } from "@zettel/projection/testing";
 import { corrections } from "./repairs.js";
 import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
@@ -233,7 +233,7 @@ const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: re
   specs.forEach((spec, i) => {
     const op = specToConcreteOp(plan, spec, i);
     plan = applyOp(plan, op);
-    const blocksBefore = p.assembledBlocks().length;
+    const blocksBefore = projectorStats(p).assembledBlocks().length;
     const idsBefore = new Set([...d.store.chunks()].map((c) => c.id));
     const storeBefore = d.store;
     d = applyOp(d, op);
@@ -252,7 +252,7 @@ const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: re
       last = decorated;
     }
     if (hits && reported.all().length === 0) {
-      if (p.assembledBlocks().length !== blocksBefore) hits.blocks++;
+      if (projectorStats(p).assembledBlocks().length !== blocksBefore) hits.blocks++;
       // A mark op reuses the store object, whose deltas still describe the splice that made it.
       if (d.store !== storeBefore && d.store.removedChunks().length > 0) hits.removed++;
       if (d.store !== storeBefore && d.store.changedChunks().some((id) => !idsBefore.has(id))) hits.split++;
@@ -435,7 +435,7 @@ test("identity: re-projecting an unchanged doc recomputes 0 chunks", () => {
 
   p.project(d);
   p.project(d); // 0 changes -> 0 chunks recomputed
-  expect(p.recomputes()).toBe(0);
+  expect(projectorStats(p).recomputes()).toBe(0);
 });
 
 test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
@@ -447,7 +447,7 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
   p.project(d);
   d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 1_000_000), "X")]));
   p.project(d);
-  expect(p.recomputes()).toBeLessThanOrEqual(3);
+  expect(projectorStats(p).recomputes()).toBeLessThanOrEqual(3);
 });
 
 // ── End-to-end keystroke locality (Piece 1) — RED first ────────────────────────
@@ -484,7 +484,7 @@ test("insert@0 dirties <= 3 chunks (structural leaf identity, Task 3 split)", ()
   p.project(d);
   d = applyOp(d, spliceAt(d, 0, 0, [text(pid("z", 0), "Z")]));
   p.project(d);
-  expect(p.recomputes()).toBeLessThanOrEqual(3); // structural identity: split leaf + new leaf only
+  expect(projectorStats(p).recomputes()).toBeLessThanOrEqual(3); // structural identity: split leaf + new leaf only
 });
 
 // ── Task 4: bounded-dirty FUZZ PROPERTY — the milestone's real gate ────────────
@@ -554,7 +554,7 @@ test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <
         const content = insLen > 0 ? [text(pid("ins", 1_000_000), "Y".repeat(insLen))] : undefined;
         d = applyOp(d, spliceAt(d, at, clampedDel, content, undefined, undefined, pid("del", 0)));
         p.project(d);
-        expect(p.recomputes()).toBeLessThanOrEqual(8);
+        expect(projectorStats(p).recomputes()).toBeLessThanOrEqual(8);
       },
     ),
     { numRuns: 300, examples: [[2874, 199, 129]] },
@@ -579,7 +579,7 @@ test("bounded-dirty: front-edit (at=0) and end-edit (at=doc end) stay <= 8 chunk
       const content = insLen > 0 ? [text(pid("ins", 1_000_000), "Y".repeat(insLen))] : undefined;
       d = applyOp(d, spliceAt(d, at, del, content, undefined, undefined, pid("del", 0)));
       p.project(d);
-      expect(p.recomputes()).toBeLessThanOrEqual(8);
+      expect(projectorStats(p).recomputes()).toBeLessThanOrEqual(8);
     }
   }
 });
@@ -601,7 +601,7 @@ test("identity: re-projecting an unchanged doc recomputes 0 blocks", () => {
 
   p.project(d);
   p.project(d); // 0 changes -> 0 blocks re-assembled
-  expect(p.blockRecomputes()).toBe(0);
+  expect(projectorStats(p).blockRecomputes()).toBe(0);
 });
 
 test("single splice re-assembles <= 6 blocks, not the whole document (block-incremental assembly, Task 10)", () => {
@@ -617,8 +617,8 @@ test("single splice re-assembles <= 6 blocks, not the whole document (block-incr
   // LEAF_TARGET=64 packs ~2 of these 31-position blocks per chunk — so <=3 dirty
   // chunks can touch at most ~6 blocks. 65 blocks total: a full-forest-rebuild
   // regression (touching all 65) would blow this bound immediately.
-  expect(p.blockRecomputes()).toBeLessThanOrEqual(6);
-  expect(p.blockRecomputes()).toBeGreaterThan(0); // sanity: the edit DID touch something
+  expect(projectorStats(p).blockRecomputes()).toBeLessThanOrEqual(6);
+  expect(projectorStats(p).blockRecomputes()).toBeGreaterThan(0); // sanity: the edit DID touch something
 });
 
 // NOTE on these two regressions: the brief's original framing asked for an EXISTING
@@ -876,7 +876,7 @@ test("identity: re-projecting an unchanged doc recomputes 0 forest entries", () 
   const d: Doc = makeDoc(alternatingBlocks(10, 30), sumTree);
   p.project(d);
   p.project(d); // 0 changes -> 0 corrected parents re-derived
-  expect(p.forestRecomputes()).toBe(0);
+  expect(projectorStats(p).forestRecomputes()).toBe(0);
 });
 
 test("identity: a plain text edit (no indent/turnInto) recomputes 0 forest entries — fast path, no parent recompute", () => {
@@ -885,7 +885,7 @@ test("identity: a plain text edit (no indent/turnInto) recomputes 0 forest entri
   p.project(d);
   d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 1_000_000), "X")])); // pure text insert
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // still correct...
-  expect(p.forestRecomputes()).toBe(0); // ...and the forest layer did ZERO resolveParent work
+  expect(projectorStats(p).forestRecomputes()).toBe(0); // ...and the forest layer did ZERO resolveParent work
 });
 
 test("identity: an addMark/removeMark edit (not parent/blockType) recomputes 0 forest entries", () => {
@@ -894,7 +894,7 @@ test("identity: an addMark/removeMark edit (not parent/blockType) recomputes 0 f
   p.project(d);
   d = applyOp(d, addMark(d, 10, 400, "bold", pid("m", 0), true));
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
-  expect(p.forestRecomputes()).toBe(0); // bold isn't "parent"/"blockType" — no block's corrected parent can move
+  expect(projectorStats(p).forestRecomputes()).toBe(0); // bold isn't "parent"/"blockType" — no block's corrected parent can move
 });
 
 test("valve: a single non-cycle indent recomputes only the predicted set (target + its direct children), not the whole forest", () => {
@@ -907,8 +907,8 @@ test("valve: a single non-cycle indent recomputes only the predicted set (target
   d = applyOp(d, indent(d, target, parent, pid("m", 0)));
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
   // Bounded: the target itself + (at most) its direct children — nowhere near all 65.
-  expect(p.forestRecomputes()).toBeGreaterThan(0);
-  expect(p.forestRecomputes()).toBeLessThan(65);
+  expect(projectorStats(p).forestRecomputes()).toBeGreaterThan(0);
+  expect(projectorStats(p).forestRecomputes()).toBeLessThan(65);
 });
 
 test("valve: a cycle-forming indent falls back to a full rebuild (forestRecomputes == block count) and still matches fresh project", () => {
@@ -922,7 +922,7 @@ test("valve: a cycle-forming indent falls back to a full rebuild (forestRecomput
   p.project(d);
   d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A: closes the cycle
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
-  expect(p.forestRecomputes()).toBe(markerIds.length); // fallback recomputed every block, not just the predicted set
+  expect(projectorStats(p).forestRecomputes()).toBe(markerIds.length); // fallback recomputed every block, not just the predicted set
 });
 
 // ── Cycle-BREAK regression (the incremental valve's blind spot) ───────────────
@@ -977,7 +977,7 @@ test("regression: an indent that BREAKS an existing cycle must full-rebuild — 
   // The break can't be proven local (the shrinking set of formerly-cycle-promoted
   // blocks is exactly the unbounded ripple the valve must guard against) — must
   // force a full rebuild: every block re-derived, not just {A, B}.
-  expect(p.forestRecomputes()).toBe(3);
+  expect(projectorStats(p).forestRecomputes()).toBe(3);
 });
 
 // ── Epoch-gap fallback (Piece D — changedChunks) ──────────────────────────────

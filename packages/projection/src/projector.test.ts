@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { createDoc, pid, text, marker, doc, apply, tx, spliceAt, sumTree, type Doc } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
+import { projectorStats } from "./projector.js";
 
 test("projector matches fresh project on first call and after an edit", () => {
   const p = projector();
@@ -14,9 +15,9 @@ test("recomputes() reports 0 dirty chunks when nothing changed, 1 (arrayStore's 
   const p = projector();
   const d = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"));
   p.project(d);
-  expect(p.recomputes()).toBe(1); // first call: everything is dirty (empty cache)
+  expect(projectorStats(p).recomputes()).toBe(1); // first call: everything is dirty (empty cache)
   p.project(d); // same doc, same store, same markOps -> nothing dirty
-  expect(p.recomputes()).toBe(0);
+  expect(projectorStats(p).recomputes()).toBe(0);
 });
 
 test("a mark op that lands on an untouched chunk is picked up even though the chunk's store version didn't change", () => {

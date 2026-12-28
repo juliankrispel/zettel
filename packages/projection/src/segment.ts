@@ -1,4 +1,4 @@
-import { attrsEqual, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type PositionId, type Schema } from "@zettel/model";
+import { attrsEqual, isDeleted, offsetOf, type AttrType, type Doc, type IslandRun, type MarkSlice, type PositionId, type Run, type Schema } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -142,16 +142,29 @@ export const islandAttrs = (
   return Object.freeze(out);
 };
 
-// 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
-// inline-object / island, and one SegItem per character for text runs (pre-merge).
-export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts: ProjectOpts): Segmentation => {
+export interface SegmentRunsOpts {
+  readonly schema: Schema;
+  readonly projectSlot: (slotDoc: Doc) => ProjTree;
+  readonly showDeleted?: boolean | undefined;
+  readonly classAt?: ((offset: number) => string | undefined) | undefined;
+  /** Emit one text item per code unit (used by the pure `segment` oracle). When false/omitted,
+   *  emits one text item per uniform-attribute slice from `MarkSlice.slices`. */
+  readonly perChar?: boolean | undefined;
+}
+
+/** Converts a live-offset-aligned run sequence into `SegItem[]` using an already-resolved
+ *  `MarkSlice`. Shared by both the pure oracle (`segment`) and the incremental chunk cache so
+ *  marker, inline-object, island, and text projection have a single implementation. */
+export const segmentRuns = (
+  runs: Iterable<Run>,
+  startOffset: number,
+  slice: MarkSlice,
+  opts: SegmentRunsOpts,
+): SegItem[] => {
   const items: SegItem[] = [];
-  const classAt = buildClassAt(resolveDecorations(doc, decorations));
-  const marks = doc.marks.slice(doc.store);
-  const { schema } = opts;
-  const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, { schema });
-  let offset = 0;
-  for (const r of doc.store.runs()) {
+  const { schema, projectSlot, showDeleted, classAt, perChar } = opts;
+  let offset = startOffset;
+  for (const r of runs) {
     if (r.deleted === true) {
       // showDeleted READING: surface a deleted TEXT run at its document position,
       // one node per char (assembleForest's mergeInline coalesces adjacent equal
@@ -159,7 +172,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
       // peer (the deleter) — never a live-space mark fold, since a
       // tombstone has no live offset (its marks are a named deferral). Deleted
       // markers/islands/inline-objects stay fully skipped (v1 = text).
-      if (opts?.showDeleted === true && r.kind === "text") {
+      if (showDeleted === true && r.kind === "text") {
         for (const ch of r.text) {
           items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.peer } } });
         }
@@ -167,7 +180,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
       continue; // a tombstone advances NO live offset (offset only counts live positions)
     }
     if (r.kind === "marker") {
-      const attrs = marks.attrsAt(offset);
+      const attrs = slice.attrsAt(offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
@@ -188,18 +201,41 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts:
       offset += 1; continue;
     }
     if (r.kind === "island") {
-      items.push({ kind: "inline", node: islandNode(r, islandAttrs(() => marks.attrsAt(offset), r, schema), projectSlot) });
+      items.push({ kind: "inline", node: islandNode(r, islandAttrs(() => slice.attrsAt(offset), r, schema), projectSlot) });
       offset += 1; continue;
     }
-    // text: one inline item per character (pre-seam-merge)
-    for (let i = 0; i < r.text.length; i++) {
-      const ch = r.text[i]!, off = offset++;
-      const base = marks.attrsAt(off);
-      const cls = classAt(off);
-      const a = cls === undefined ? base : { ...base, class: cls };
-      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });
+    // text: per-character when requested (or overlaying per-offset decorations), else one item per
+    // uniform-attribute slice from MarkSlice.
+    if (perChar === true || classAt !== undefined) {
+      for (let i = 0; i < r.text.length; i++) {
+        const ch = r.text[i]!, off = offset++;
+        const base = slice.attrsAt(off);
+        const cls = classAt?.(off);
+        const a = cls === undefined ? base : { ...base, class: cls };
+        items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });
+      }
+    } else {
+      const end = offset + r.text.length;
+      for (const s of slice.slices(offset, end)) {
+        items.push({ kind: "inline", node: { kind: "text", text: r.text.slice(s.from - offset, s.to - offset), attrs: s.attrs } });
+      }
+      offset = end;
     }
   }
+  return items;
+};
+
+// 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
+// inline-object / island, and one SegItem per character for text runs (pre-merge).
+export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts: ProjectOpts): Segmentation => {
+  const { schema } = opts;
+  const items = segmentRuns(doc.store.runs(), 0, doc.marks.slice(doc.store), {
+    schema,
+    projectSlot: (slotDoc: Doc): ProjTree => project(slotDoc, undefined, { schema }),
+    showDeleted: opts?.showDeleted,
+    classAt: decorations.length > 0 ? buildClassAt(resolveDecorations(doc, decorations)) : undefined,
+    perChar: true,
+  });
   return { items };
 };
 
@@ -241,44 +277,59 @@ export interface AssembledBlock {
 export const isUnknownBlock = (b: { readonly blockType: string }, schema: Schema): boolean =>
   !schema.knowsBlock(b.blockType);
 
+/** Builds a frozen `BlockNode` with canonical field order (`kind`, `blockType`, `id`, `inline`,
+ *  `children`, optional `unknown`, optional `attrs`). Shared by the pure oracle and incremental
+ *  forest builder so output is bit-identical even under key-order-sensitive serialization. */
+export const makeBlockNode = (
+  ab: Pick<AssembledBlock, "id" | "blockType" | "inline" | "attrs">,
+  children: readonly BlockNode[],
+  schema: Schema,
+): BlockNode => Object.freeze({
+  kind: "block",
+  blockType: ab.blockType,
+  id: ab.id,
+  inline: ab.inline,
+  children,
+  ...(isUnknownBlock(ab, schema) ? { unknown: true as const } : {}),
+  ...(ab.attrs === undefined ? {} : { attrs: ab.attrs }),
+});
+
+/** Rebuilds a frozen `BlockNode` with updated `inline` and/or `children`, preserving canonical
+ *  field order, `unknown`, and `attrs`. Used by the decoration overlay. */
+export const cloneBlockNode = (
+  node: BlockNode,
+  inline: readonly InlineNode[],
+  children: readonly BlockNode[],
+): BlockNode => Object.freeze({
+  kind: "block",
+  blockType: node.blockType,
+  id: node.id,
+  inline,
+  children,
+  ...(node.unknown === true ? { unknown: true as const } : {}),
+  ...(node.attrs === undefined ? {} : { attrs: node.attrs }),
+});
+
 // Build the forest in document order from an ALREADY-CORRECTED parent map (blockId key
-// -> corrected parent, `resolveParent`'s output per block). Split out from `buildForest`
-// (below) so the incremental projector (projector.ts)
-// can build the output tree from a CACHED corrected-parent map on its fast path — reusing
-// this exact node-construction logic — without paying `buildForest`'s O(blocks)
-// `resolveParent` recompute when nothing that could change a corrected parent happened.
+// -> corrected parent, `resolveParent`'s output per block).
 export const buildForestFromCorrectedParents = (
   blocks: readonly AssembledBlock[],
   correctedParent: ReadonlyMap<string, PositionId | undefined>,
   deadTypeOf: DeadTypeResolver | undefined,
   schema: Schema,
 ): ProjTree => {
-  const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
-  const nodes = blocks.map((b) => {
-    const core = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
-    const base = isUnknownBlock(b, schema) ? { ...core, unknown: true as const } : core;
-    const n = b.attrs === undefined ? base : { ...base, attrs: b.attrs };
-    nodeOf.set(key(b.id), n);
-    return n;
-  });
-  // Root-promoted blocks are carried with their AssembledBlock so the shadow pass below
-  // can read the DECLARED (raw) parent — the corrected parent is `undefined` by
-  // definition here and carries no evidence of the intended container.
-  const roots: { node: BlockNode & { _children: BlockNode[] }; ab: AssembledBlock }[] = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i]!, ab = blocks[i]!;
-    const cp = correctedParent.get(key(n.id));
-    if (cp && nodeOf.has(key(cp))) nodeOf.get(key(cp))!._children.push(n);
-    else roots.push({ node: n, ab });
+  const nodeOf = new Map<string, { readonly ab: AssembledBlock; readonly kids: AssembledBlock[] }>();
+  for (const b of blocks) nodeOf.set(key(b.id), { ab: b, kids: [] });
+  const roots: AssembledBlock[] = [];
+  for (const b of blocks) {
+    const cp = correctedParent.get(key(b.id));
+    if (cp && nodeOf.has(key(cp))) nodeOf.get(key(cp))!.kids.push(b);
+    else roots.push(b);
   }
-  // freeze _children into children
-  const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
-    const core = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
-    const base = n.unknown === true ? { ...core, unknown: true as const } : core;
-    return n.attrs === undefined ? base : { ...base, attrs: n.attrs };
-  };
+  const finalize = (ab: AssembledBlock): BlockNode =>
+    makeBlockNode(ab, nodeOf.get(key(ab.id))!.kids.map(finalize), schema);
   const liveType = new Map(blocks.map((b) => [key(b.id), b.blockType]));
-  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), (k) => liveType.get(k), deadTypeOf, schema) };
+  return { kind: "root", children: encloseRootInvalid(roots.map((ab) => ({ node: finalize(ab), ab })), (k) => liveType.get(k), deadTypeOf, schema) };
 };
 
 // Resolves the RAW markerType of a marker that is not among the live blocks — i.e. a

@@ -24,7 +24,7 @@ import { createDoc,
   type Chunk, type Doc, type Fallback, type Run, type RunStore,
 } from "@zettel/model";
 import { fallbackCollector } from "@zettel/model/testing";
-import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
+import { debugSetFallbackSinkForTest, projectorStats } from "@zettel/projection/testing";
 import { project, projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
@@ -244,7 +244,7 @@ test(
       // reported fallback a lie. (It did, for `contiguous-double-insert`, before this loop.)
       const structural: boolean[] = [];
       const reported = collectFallbacks(() => {
-        for (const generation of member.steps(d)) { p.project(generation); structural.push(p.lastStructureDirty()); }
+        for (const generation of member.steps(d)) { p.project(generation); structural.push(projectorStats(p).lastStructureDirty()); }
       });
       expect(reasonsOf(reported), `"${member.name}" on a leaf-aligned record`).toEqual(expected!.reasons);
       // Not just the string: as many generations really took the structural path as the member's
@@ -270,7 +270,7 @@ test("cold start: the first project reports through the sink", () => {
     { layer: "projector", reason: "unverified-successor" },
     { layer: "projector", reason: "cold-start" },
   ]);
-  expect(p.lastStructureDirty(), "fixture check: the cold start really did take the fallback").toBe(true);
+  expect(projectorStats(p).lastStructureDirty(), "fixture check: the cold start really did take the fallback").toBe(true);
 });
 
 // Realistic: two documents through one projector (a branch, an undo, a second record). Also the
@@ -304,7 +304,7 @@ test("leaf split: an insert that overflows a leaf is not a fallback", () => {
   const reported = collectFallbacks(() => { p.project(d); });
   expect([...d.store.chunks()].length, "fixture check: the store really did split a leaf").toBeGreaterThan(before);
   expect(reasonsOf(reported)).toEqual([]);
-  expect(p.lastStructureDirty()).toBe(false);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false);
 });
 
 test("marker inserted mid-block: a moved block boundary is not a fallback", () => {
@@ -313,7 +313,7 @@ test("marker inserted mid-block: a moved block boundary is not a fallback", () =
   p.project(d);
   d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   const reported = collectFallbacks(() => { p.project(d); });
-  expect(p.assembledBlocks().length, "fixture check: the block really did split in two").toBe(2);
+  expect(projectorStats(p).assembledBlocks().length, "fixture check: the block really did split in two").toBe(2);
   expect(reasonsOf(reported)).toEqual([]);
 });
 
@@ -337,7 +337,7 @@ test("chunk-id removal: a successor whose removedChunks() names a chunk is not a
   const reported = collectFallbacks(() => { p.project(shrunk); });
   expect(reasonsOf(reported)).toEqual([]);
   // The dropped chunk's text is gone from the reading: the pass did see the removal.
-  const live = p.assembledBlocks().reduce((n, b) => n + b.inline.reduce((m, i) => m + (i.kind === "text" ? i.text.length : 1), 0), 0);
+  const live = projectorStats(p).assembledBlocks().reduce((n, b) => n + b.inline.reduce((m, i) => m + (i.kind === "text" ? i.text.length : 1), 0), 0);
   expect(live, "fixture check: the dropped chunk's text left the reading").toBe(kept.reduce((n, c) => n + c.liveLength, 0) - 1);
 });
 
@@ -349,10 +349,10 @@ test("marker deleted: a vanished block key, orphaning its child, is not a fallba
       marker(pid("c", 0), "list-item", {}, M), text(pid("c", 1), "child"),
     ]));
   p.project(d);
-  expect(p.assembledBlocks().length).toBe(3);
+  expect(projectorStats(p).assembledBlocks().length).toBe(3);
   d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0
   const reported = collectFallbacks(() => { p.project(d); });
-  expect(p.assembledBlocks().length, "fixture check: the two blocks really did merge").toBe(2);
+  expect(projectorStats(p).assembledBlocks().length, "fixture check: the two blocks really did merge").toBe(2);
   // Pass 3 re-walks only the changed region, and pass 4 re-resolves only the removed block's raw
   // children: the list item it held becomes a root, enclosed in a list.
   expect(reasonsOf(reported)).toEqual([]);

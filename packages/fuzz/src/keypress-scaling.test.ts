@@ -8,7 +8,7 @@
 import { expect, test } from "vitest";
 import { createDoc, pid, text, marker, apply, tx, spliceAt, turnInto, indent, sumTree, type Chunk, type Doc, type Run, type RunStore, type Schema } from "@zettel/model";
 import { fallbackCollector } from "@zettel/model/testing";
-import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
+import { debugSetFallbackSinkForTest, projectorStats } from "@zettel/projection/testing";
 import { kitSchema, projector } from "@zettel/test-islands/bound";
 import { buildAgedRecord, agedRecordBlockOffset } from "./aged-record.js";
 
@@ -41,10 +41,10 @@ test("a BACKSPACE keystroke recomputes O(1) chunks and blocks, independent of re
       const d = backspace(base, agedRecordBlockOffset(blockIndex) + 1);
       p.project(d);
 
-      expect(p.lastStructureDirty(), `n=${n} block=${blockIndex}: a backspace must stay on the fast path`).toBe(false);
-      expect(p.recomputes(), `n=${n} block=${blockIndex}: chunks recomputed`).toBe(1);
-      expect(p.blockRecomputes(), `n=${n} block=${blockIndex}: blocks re-assembled`).toBe(1);
-      expect(p.forestNodeAllocs(), `n=${n} block=${blockIndex}: forest nodes allocated`).toBe(1);
+      expect(projectorStats(p).lastStructureDirty(), `n=${n} block=${blockIndex}: a backspace must stay on the fast path`).toBe(false);
+      expect(projectorStats(p).recomputes(), `n=${n} block=${blockIndex}: chunks recomputed`).toBe(1);
+      expect(projectorStats(p).blockRecomputes(), `n=${n} block=${blockIndex}: blocks re-assembled`).toBe(1);
+      expect(projectorStats(p).forestNodeAllocs(), `n=${n} block=${blockIndex}: forest nodes allocated`).toBe(1);
     }
   }
 });
@@ -64,9 +64,9 @@ test("forest traversal on a flat (unindented) record visits the edited block onl
     d = backspace(d, agedRecordBlockOffset(n - 1) + 1); // edit the LAST block — cheapest case for any O(record) walk from the front
     p.project(d);
 
-    expect(p.lastStructureDirty()).toBe(false);
-    expect(p.forestNodeAllocs()).toBe(1);
-    expect(p.forestVisits(), `n=${n}: the edited root's chain, depth 0`).toBe(1);
+    expect(projectorStats(p).lastStructureDirty()).toBe(false);
+    expect(projectorStats(p).forestNodeAllocs()).toBe(1);
+    expect(projectorStats(p).forestVisits(), `n=${n}: the edited root's chain, depth 0`).toBe(1);
   }
 });
 
@@ -91,7 +91,7 @@ test("a text keystroke walks no chunk of the store, at every size", () => {
     d = backspace(d, agedRecordBlockOffset(n >> 1) + 1);
     reads.yielded = 0;
     p.project({ ...d, store: countingChunks(d.store, reads) });
-    expect(p.lastStructureDirty()).toBe(false);
+    expect(projectorStats(p).lastStructureDirty()).toBe(false);
     expect(reads.yielded, `n=${n}`).toBe(0);
   }
 });
@@ -105,8 +105,8 @@ test("a text keystroke reads the contents of the chunks it rebuilds and no other
     d = backspace(d, agedRecordBlockOffset(n >> 1) + 1);
     reads.n = 0;
     p.project({ ...d, store: countingChunks(d.store, reads) });
-    expect(p.lastStructureDirty()).toBe(false);
-    expect(p.recomputes()).toBe(1);
+    expect(projectorStats(p).lastStructureDirty()).toBe(false);
+    expect(projectorStats(p).recomputes()).toBe(1);
     return reads.n;
   });
   expect(counts).toEqual([4, 4, 4, 4]); // the one rebuilt chunk: runs twice (its first run, then all), version, live length
@@ -126,8 +126,8 @@ test("a text keystroke in a block that spans several chunks: the same work at ev
     d = backspace(d, (n >> 1) * 151 + 75);
     reads.n = 0; reads.yielded = 0;
     p.project({ ...d, store: countingChunks(d.store, reads) });
-    expect(p.lastStructureDirty()).toBe(false);
-    return { yielded: reads.yielded, reads: reads.n, blocks: p.blockRecomputes(), visits: p.forestVisits() };
+    expect(projectorStats(p).lastStructureDirty()).toBe(false);
+    return { yielded: reads.yielded, reads: reads.n, blocks: projectorStats(p).blockRecomputes(), visits: projectorStats(p).forestVisits() };
   });
   expect(passes.map((p) => p.yielded), "chunks yielded by the whole-document walk").toEqual(SIZES.map(() => 0));
   expect(passes[0]!.blocks, "fixture check: one block rebuilt").toBe(1);
@@ -153,7 +153,7 @@ const structuralPass = (n: number, edit: (d: Doc, mid: number) => Doc) => {
   const p = projector({ ...kitSchema, canContain: (parent, child) => { asked++; return kitSchema.canContain(parent, child); } });
   let d = buildAgedRecord(n);
   p.project({ ...d, store: countingChunks(d.store, reads) });
-  const blocks = p.assembledBlocks().length;
+  const blocks = projectorStats(p).assembledBlocks().length;
   d = edit(d, n >> 1);
   reads.n = 0; reads.yielded = 0; asked = 0;
   const collected = fallbackCollector();
@@ -161,8 +161,8 @@ const structuralPass = (n: number, edit: (d: Doc, mid: number) => Doc) => {
   try { p.project({ ...d, store: countingChunks(d.store, reads) }); } finally { restore(); }
   return {
     reasons: collected.all().map((f) => f.reason), yielded: reads.yielded, reads: reads.n,
-    blockDelta: p.assembledBlocks().length - blocks, blockRecomputes: p.blockRecomputes(),
-    forestVisits: p.forestVisits(), forestRecomputes: p.forestRecomputes(), asked,
+    blockDelta: projectorStats(p).assembledBlocks().length - blocks, blockRecomputes: projectorStats(p).blockRecomputes(),
+    forestVisits: projectorStats(p).forestVisits(), forestRecomputes: projectorStats(p).forestRecomputes(), asked,
   };
 };
 
@@ -225,7 +225,7 @@ test("a text keystroke asks the schema nothing about containment, at every size"
     asked = 0;
     d = backspace(d, agedRecordBlockOffset(n >> 1) + 1);
     p.project(d);
-    expect(p.lastStructureDirty()).toBe(false);
+    expect(projectorStats(p).lastStructureDirty()).toBe(false);
     expect(asked, `n=${n}`).toBe(0);
   }
 });

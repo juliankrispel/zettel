@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { createDoc, pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, createAllocator, type Doc, type Run, type PositionId } from "@zettel/model";
 import { project, projector, undo } from "@zettel/test-islands/bound";
+import { projectorStats } from "./projector.js";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 import { rootBlocks } from "./tree.js";
 
@@ -29,12 +30,12 @@ test("multi-chunk-block text edit: fast path re-merges inline across ALL provena
 
   d = backspace(d, 100);
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false); // shape unchanged (no marker moved) → fast path
-  expect(p.blockRecomputes()).toBe(1); // only the one spanning block re-assembled
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // shape unchanged (no marker moved) → fast path
+  expect(projectorStats(p).blockRecomputes()).toBe(1); // only the one spanning block re-assembled
   // The rebuilt block's inline is the whole paragraph re-merged across the seam —
   // deep-equal to pure above already proves it; assert the merged text length too
   // (199 after the one-char backspace), which requires pulling ALL provenance chunks.
-  const blk = p.assembledBlocks()[0]!;
+  const blk = projectorStats(p).assembledBlocks()[0]!;
   expect(blk.inline.map((n) => (n.kind === "text" ? n.text : "")).join("").length).toBe(199);
 });
 
@@ -42,17 +43,17 @@ test("turnInto (fast-path marker case): shape unchanged ⇒ fast path, block ren
   const p = projector();
   let d: Doc = createDoc(sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]));
   eq(p.project(d), project(d));
-  expect(p.assembledBlocks()[0]!.blockType).toBe("paragraph");
+  expect(projectorStats(p).assembledBlocks()[0]!.blockType).toBe("paragraph");
 
   // turnInto appends a blockType mark on the marker — same marker id, so pieceKeys /
   // leadingEmpty are unchanged: this is the ONE marker op that stays on the fast path.
   d = apply(d, tx(meta, turnInto(d, pid("b", 0), "heading", pid("a", 0))));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false); // (a) fast path taken
-  expect(p.blockRecomputes()).toBe(1);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // (a) fast path taken
+  expect(projectorStats(p).blockRecomputes()).toBe(1);
   // (b) CURRENT type, not the stale cached "paragraph" — fails if the rebuild copies
   // blockType from the cached AssembledBlock instead of reading the fresh RawBlock.
-  expect(p.assembledBlocks()[0]!.blockType).toBe("heading");
+  expect(projectorStats(p).assembledBlocks()[0]!.blockType).toBe("heading");
 });
 
 // The four tests below took pass 3's whole-document fallback until 2026-12-10. Pass 3 now
@@ -61,13 +62,13 @@ test("marker inserted mid-block: shape change ⇒ region walk ⇒ the block spli
   const p = projector();
   let d: Doc = createDoc(sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]));
   eq(p.project(d), project(d));
-  expect(p.assembledBlocks().length).toBe(1);
+  expect(projectorStats(p).assembledBlocks().length).toBe(1);
 
   // Insert a marker in the middle of the text — a new block boundary.
   d = apply(d, tx(meta, spliceAt(d, 6, 0, [marker(pid("m", 12), "paragraph")])));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false); // shape (pieceKeys) changed → region walk, not a fallback
-  expect(p.assembledBlocks().length).toBe(2);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // shape (pieceKeys) changed → region walk, not a fallback
+  expect(projectorStats(p).assembledBlocks().length).toBe(2);
 });
 
 test("marker deleted: shape change ⇒ region walk ⇒ the two blocks merge", () => {
@@ -75,26 +76,26 @@ test("marker deleted: shape change ⇒ region walk ⇒ the two blocks merge", ()
   // Two paragraph blocks; delete the SECOND marker so they merge into one.
   let d: Doc = createDoc(sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]));
   eq(p.project(d), project(d));
-  expect(p.assembledBlocks().length).toBe(2);
+  expect(projectorStats(p).assembledBlocks().length).toBe(2);
 
   d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0 at offset 6
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false); // region walk
-  expect(p.assembledBlocks().length).toBe(1);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // region walk
+  expect(projectorStats(p).assembledBlocks().length).toBe(1);
 });
 
 test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ region walk", () => {
   const p = projector();
   let d: Doc = createDoc(sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]));
   eq(p.project(d), project(d));
-  expect(p.assembledBlocks().length).toBe(1); // leading empty → no IMPLICIT block
+  expect(projectorStats(p).assembledBlocks().length).toBe(1); // leading empty → no IMPLICIT block
 
   // Insert text at offset 0, before the marker: the chunk's `leading` flips
   // empty→non-empty, seeding an IMPLICIT block ahead of the marker's block.
   d = apply(d, tx(meta, spliceAt(d, 0, 0, [text(pid("a", 6), "Z")])));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false); // leadingEmpty flipped → shape change → region walk
-  expect(p.assembledBlocks().length).toBe(2);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // leadingEmpty flipped → shape change → region walk
+  expect(projectorStats(p).assembledBlocks().length).toBe(2);
 });
 
 test("leaf split (chunk-id set change): big insert splits a leaf ⇒ region walk patches the maps", () => {
@@ -107,16 +108,16 @@ test("leaf split (chunk-id set change): big insert splits a leaf ⇒ region walk
   // the new chunk id (no cached shape) routes it to the region walk.
   d = apply(d, tx(meta, spliceAt(d, 30, 0, [text(pid("a", 61), "y".repeat(200))])));
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false); // chunk-set change → region walk
-  expect(p.assembledBlocks().length).toBe(1);
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // chunk-set change → region walk
+  expect(projectorStats(p).assembledBlocks().length).toBe(1);
 });
 
 test("single IMPLICIT block (no marker) then a text edit: deep-equal to pure", () => {
   const p = projector();
   let d: Doc = doc(text(pid("b", 0), "hello"));
   eq(p.project(d), project(d));
-  expect(p.assembledBlocks().length).toBe(1);
-  expect(p.assembledBlocks()[0]!.blockType).toBe("paragraph"); // the synthesized IMPLICIT paragraph
+  expect(projectorStats(p).assembledBlocks().length).toBe(1);
+  expect(projectorStats(p).assembledBlocks()[0]!.blockType).toBe("paragraph"); // the synthesized IMPLICIT paragraph
 
   d = backspace(d, 2);
   eq(p.project(d), project(d));
@@ -140,15 +141,15 @@ test("clean-block reference stability: an untouched block's AssembledBlock is ==
 
   d = backspace(d, 10); // offset 10 is in chunk 0, which feeds ONLY block1
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false);
-  expect(p.blockRecomputes()).toBe(1);
-  const block2Before = p.assembledBlocks()[1]!; // the untouched second block
+  expect(projectorStats(p).lastStructureDirty()).toBe(false);
+  expect(projectorStats(p).blockRecomputes()).toBe(1);
+  const block2Before = projectorStats(p).assembledBlocks()[1]!; // the untouched second block
 
   d = backspace(d, 12); // another keystroke in chunk 0 / block1
   eq(p.project(d), project(d));
-  expect(p.lastStructureDirty()).toBe(false);
-  expect(p.blockRecomputes()).toBe(1); // block2 was NOT re-assembled
-  expect(p.assembledBlocks()[1]).toBe(block2Before); // reused by reference (===)
+  expect(projectorStats(p).lastStructureDirty()).toBe(false);
+  expect(projectorStats(p).blockRecomputes()).toBe(1); // block2 was NOT re-assembled
+  expect(projectorStats(p).assembledBlocks()[1]).toBe(block2Before); // reused by reference (===)
 });
 
 // ── Pass-4 forest structural sharing (memoized BlockNode reuse) ─────────────────
@@ -203,7 +204,7 @@ test("cycle formation (A->B, B->A): deep-equal to pure, full rebuild (no stale p
   d = apply(d, tx(meta, indent(d, B, A, pid("m", 1)))); // B -> A: forms the A<->B cycle
   const tree = p.project(d);
   eq(tree, project(d)); // both A and B promoted to root, matching pure
-  expect(p.forestRecomputes()).toBe(3); // cycle formation forces a full rebuild (every block)
+  expect(projectorStats(p).forestRecomputes()).toBe(3); // cycle formation forces a full rebuild (every block)
   expect(isRootChild(tree, A)).toBe(true); // A no longer nested under B — promoted
   expect(isRootChild(tree, B)).toBe(true);
 });
@@ -237,7 +238,7 @@ test("cycle break: the formerly-promoted OUTSIDE block returns to its correct pa
   expect(a.children.length).toBe(1); const b = a.children[0]!; expect(b.id).toEqual(B);
   expect(b.children.length).toBe(1); expect(b.children[0]!.id).toEqual(W);
   expect(isRootChild(tree, W)).toBe(false); // definitively NOT stranded at the stale root
-  expect(p.forestRecomputes()).toBe(3); // cycle-break valve forced a full rebuild
+  expect(projectorStats(p).forestRecomputes()).toBe(3); // cycle-break valve forced a full rebuild
 });
 
 test("deep re-parent identity ripple: every ancestor to root is a NEW node; untouched sibling subtree stays ===", () => {
@@ -309,10 +310,10 @@ test("inline-only change reuses structure: forestNodeAllocs() <= 1+depth, siblin
   d = backspace(d, 280);
   const tree1 = p.project(d);
   eq(tree1, project(d));
-  expect(p.lastStructureDirty()).toBe(false); // pure text edit — fast path
-  expect(p.forestNodeAllocs()).toBeGreaterThan(0);
-  expect(p.forestNodeAllocs()).toBeLessThanOrEqual(1 + gTypes.length); // <= 1 + depth (5)
-  expect(p.forestNodeAllocs()).toBeLessThan(runs.length / 2); // strictly < total blocks (8) — not O(blocks)
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // pure text edit — fast path
+  expect(projectorStats(p).forestNodeAllocs()).toBeGreaterThan(0);
+  expect(projectorStats(p).forestNodeAllocs()).toBeLessThanOrEqual(1 + gTypes.length); // <= 1 + depth (5)
+  expect(projectorStats(p).forestNodeAllocs()).toBeLessThan(runs.length / 2); // strictly < total blocks (8) — not O(blocks)
   // The untouched sibling subtree is reused by reference across the keystroke.
   expect(findNode(tree1, S(0))).toBe(s0);
   expect(findNode(tree1, S(2))).toBe(s2);
@@ -358,13 +359,13 @@ test("route-B deep text edit: forestVisits() <= dirty+depth (sibling subtree ski
   d = backspace(d, 280);
   const tree1 = p.project(d);
   eq(tree1, project(d));
-  expect(p.lastStructureDirty()).toBe(false); // pure text edit ⇒ fast path ⇒ skip enabled
+  expect(projectorStats(p).lastStructureDirty()).toBe(false); // pure text edit ⇒ fast path ⇒ skip enabled
   const totalBlocks = runs.length / 2; // 8
   // dirty(1) + G-chain ancestor depth(5) is the visit budget; the clean sibling root
   // is visited-then-skipped, so the bound the exit bar asserts is ≤ dirty+depth.
-  expect(p.forestVisits()).toBeGreaterThan(0);
-  expect(p.forestVisits()).toBeLessThanOrEqual(1 + gTypes.length); // ≤ dirty + depth
-  expect(p.forestVisits()).toBeLessThan(totalBlocks); // strictly sub-O(blocks): S1/S2 never visited
+  expect(projectorStats(p).forestVisits()).toBeGreaterThan(0);
+  expect(projectorStats(p).forestVisits()).toBeLessThanOrEqual(1 + gTypes.length); // ≤ dirty + depth
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks); // strictly sub-O(blocks): S1/S2 never visited
   // The sibling subtree is grafted forward WHOLE by reference — root AND its deep
   // descendants are === (proof the skip returned the cached subtree without rebuilding).
   expect(findNode(tree1, S(0))).toBe(s0);
@@ -442,9 +443,9 @@ test("route-C leaf turnInto: no corrected parent moves ⇒ fast path, sibling su
   const totalBlocks = runs.length / 2; // 5
   // Fast path: the clean S subtree is visited-then-skipped, never recursed. A
   // structural rebuild (the pre-route-C behavior) would visit all 5 blocks.
-  expect(p.forestVisits()).toBeGreaterThan(0);
-  expect(p.forestVisits()).toBeLessThan(totalBlocks); // strictly sub-O(blocks): S1/S2 never visited
-  expect(p.forestVisits()).toBeLessThanOrEqual(1 + 2); // ≤ dirty(T) + depth(BQ>T = 2)
+  expect(projectorStats(p).forestVisits()).toBeGreaterThan(0);
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks); // strictly sub-O(blocks): S1/S2 never visited
+  expect(projectorStats(p).forestVisits()).toBeLessThanOrEqual(1 + 2); // ≤ dirty(T) + depth(BQ>T = 2)
   expect(findNode(tree1, T)!.blockType).toBe("heading"); // CURRENT type, not stale "paragraph"
   expect(findNode(tree1, S0)).toBe(s0Before); // untouched sibling subtree root reused BY REFERENCE
 });
@@ -478,7 +479,7 @@ test("route-C turnInto on a parent WITH children, containment HOLDS ⇒ fast AND
   const tree1 = p.project(d);
   eq(tree1, project(d)); // bit-identical to pure (child NOT stranded)
   const totalBlocks = runs.length / 2; // 5
-  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast path (S subtree skipped)
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks); // fast path (S subtree skipped)
   const pNode = findNode(tree1, P)!;
   expect(pNode.blockType).toBe("list-item"); // retyped node carries the new type
   expect(pNode.children.some((ch) => ch.id.peer === C.peer && ch.id.counter === C.counter)).toBe(true); // C still hangs off P
@@ -516,8 +517,8 @@ test("route-C turnInto that REPARENTS a child (containment FLIPS) ⇒ patched + 
   // list around it, and grouping reads the roots on either side) and comes back from the cache.
   // Until 2026-12-10 this was a structural rebuild visiting all 5.
   // (forestRecomputes() = predicted.size = |{P, C}| = 2.)
-  expect(p.forestVisits()).toBe(3);
-  expect(p.forestRecomputes()).toBe(2);
+  expect(projectorStats(p).forestVisits()).toBe(3);
+  expect(projectorStats(p).forestRecomputes()).toBe(2);
   expect(findNode(tree1, S0), "the clean S subtree is last pass's").toBe(findNode(tree0, S0));
   expect(isRootChild(tree1, C)).toBe(true); // C promoted to root (reparented)
   expect(isRootChild(tree1, P)).toBe(true);
@@ -544,13 +545,13 @@ test("route-C A→B→A toggle: both keystrokes fast, deep-equal pure, no cached
   d = apply(d, tx(meta, turnInto(d, T, "heading", pid("m", 0)))); // A(paragraph) → B(heading)
   const treeB = p.project(d);
   eq(treeB, project(d));
-  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks); // fast
   expect(findNode(treeB, T)!.blockType).toBe("heading");
 
   d = apply(d, tx(meta, turnInto(d, T, "paragraph", pid("m", 1)))); // B(heading) → A(paragraph)
   const treeA = p.project(d);
   eq(treeA, project(d));
-  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast again
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks); // fast again
   expect(findNode(treeA, T)!.blockType).toBe("paragraph"); // back to A — no stale "heading" residue
 });
 
@@ -570,8 +571,8 @@ test("route-C cycle-forming indent stays structural (parentMapChanged fast path 
   // The cycle branch (NOT the parentMapChanged local-patch) handles this: it sets
   // forestRecomputeCount = assembled.length. The local-patch branches set predicted.size
   // (here |{A,B}| = 2 < 3), so forestRecomputes() === 3 proves the cycle machinery ran.
-  expect(p.forestRecomputes()).toBe(3); // all blocks — full rebuild via the cycle branch
-  expect(p.forestVisits()).toBe(3); // structural: every block visited (skip disabled)
+  expect(projectorStats(p).forestRecomputes()).toBe(3); // all blocks — full rebuild via the cycle branch
+  expect(projectorStats(p).forestVisits()).toBe(3); // structural: every block visited (skip disabled)
   expect(isRootChild(tree, A)).toBe(true);
   expect(isRootChild(tree, B)).toBe(true);
 });
@@ -626,9 +627,9 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   eq(tree1, project(d)); // bit-identical to pure
   // Fast path (route-C): blockquote contains heading too, so T's corrected parent
   // (BQ) is unchanged ⇒ parentMapChanged=false ⇒ O(dirty+depth), not O(blocks).
-  expect(p.forestVisits()).toBeGreaterThan(0);
-  expect(p.forestVisits()).toBeLessThan(totalBlocks);
-  expect(p.forestVisits()).toBeLessThanOrEqual(1 + depthBQtoT);
+  expect(projectorStats(p).forestVisits()).toBeGreaterThan(0);
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks);
+  expect(projectorStats(p).forestVisits()).toBeLessThanOrEqual(1 + depthBQtoT);
   expect(findNode(tree1, T)!.blockType).toBe("heading");
   expect(findNode(tree1, S0)).toBe(s0Before); // sibling subtree untouched by the turnInto keystroke
 
@@ -639,9 +640,9 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   ({ doc: d, history: h } = undo(h, d, alloc, 0));
   const tree2 = p.project(d);
   eq(tree2, project(d)); // bit-identical to pure, again
-  expect(p.forestVisits()).toBeGreaterThan(0);
-  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast path taken on the undo too
-  expect(p.forestVisits()).toBeLessThanOrEqual(1 + depthBQtoT);
+  expect(projectorStats(p).forestVisits()).toBeGreaterThan(0);
+  expect(projectorStats(p).forestVisits()).toBeLessThan(totalBlocks); // fast path taken on the undo too
+  expect(projectorStats(p).forestVisits()).toBeLessThanOrEqual(1 + depthBQtoT);
   expect(findNode(tree2, T)!.blockType).toBe("paragraph"); // restored — no stale "heading" residue
   expect(findNode(tree2, S0)).toBe(s0Before); // sibling subtree === across BOTH keystrokes
 });

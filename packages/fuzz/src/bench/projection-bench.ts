@@ -38,6 +38,7 @@ import {
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
+import { projectorStats } from "@zettel/projection/testing";
 import { addMark, project, projector, removeMark } from "@zettel/test-islands/bound";
 import { stableStringify } from "../conformance.js";
 import { PerformanceObserver } from "node:perf_hooks";
@@ -309,7 +310,7 @@ const runAtScale = (n: number, iters: number, seed: number): RunResult => {
     projTimes.push(projMs);
     totalTimes.push(edit + projMs);
     sink += tree.children.length;
-    const rc = proj.recomputes();
+    const rc = projectorStats(proj).recomputes();
     recomputes.push(rc);
     recomputeHist.set(rc, (recomputeHist.get(rc) ?? 0) + 1);
   }

@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import { createDoc,
-  pid, text, marker, doc, apply, tx, spliceAt, sumTree, attributesAt, attrsEqual, type Doc,
+  pid, text, marker, doc, apply, tx, spliceAt, indent, sumTree, attributesAt, attrsEqual, type Doc,
 } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
+import { projectorStats } from "./projector.js";
 import type { Decoration } from "./segment.js";
 import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
 import { rootBlocks } from "./tree.js";
@@ -83,11 +84,13 @@ test("block-relative decoration probes only decorated inline content after an un
   let d: Doc = createDoc(sumTree(runs));
   const decos: Decoration[] = [{ block: pid("b", 0), from: 1, to: 3, className: "kw" }];
   p.project(d, decos);
-  expect(p.decorationInlineVisits()).toBe(5);
+  expect(projectorStats(p).decorationInlineVisits()).toBe(5);
+  expect(projectorStats(p).decorationNodeVisits()).toBe(1);
 
   d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 236, 0, [text(pid("a", 400), "X")])));
   p.project(d, decos);
-  expect(p.decorationInlineVisits()).toBe(5);
+  expect(projectorStats(p).decorationInlineVisits()).toBe(5);
+  expect(projectorStats(p).decorationNodeVisits()).toBe(1);
 });
 
 test("parity: still deep-equals after an incremental edit (project → tx → re-project) — exercises the incremental path", () => {
@@ -176,12 +179,12 @@ test("no-deco: a text edit still recomputes O(dirty) blocks, sibling block refer
   ];
   let d: Doc = createDoc(sumTree(runs));
   p.project(d);
-  const aBefore = p.assembledBlocks()[0]; // block A's AssembledBlock
+  const aBefore = projectorStats(p).assembledBlocks()[0]; // block A's AssembledBlock
   // edit deep inside block B's text (offset 250) — must not touch block A's chunks
   d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 501), "ZZZ")], undefined, undefined, pid("a", 900))));
   p.project(d);
-  expect(p.assembledBlocks()[0]).toBe(aBefore); // block A reference-stable (reference-skip intact)
-  expect(p.blockRecomputes()).toBeLessThanOrEqual(1); // only block B re-assembled
+  expect(projectorStats(p).assembledBlocks()[0]).toBe(aBefore); // block A reference-stable (reference-skip intact)
+  expect(projectorStats(p).blockRecomputes()).toBeLessThanOrEqual(1); // only block B re-assembled
 });
 
 // ── 3. Unchanged decoration set across projects ⇒ decorated block REFERENCE-STABLE ──
@@ -251,4 +254,77 @@ test("text edit in block B ⇒ decorated block A stays REFERENCE-STABLE across c
   // (see the "attr-key-order" test in section 1 for the general content/attrsEqual
   // guarantee this narrows from).
   expect(JSON.stringify(t2)).toBe(JSON.stringify(project(d, decos)));
+});
+
+// ── 6. BlockDecoration O(decorated + depth) patching, nested anti-churn, shadows, clearing ──
+
+test("block-relative decoration visits only O(decorated + depth) nodes and preserves ancestor identity", () => {
+  const p = projector();
+  const G0 = pid("g", 0), G1 = pid("g", 1), G2 = pid("g", 2);
+  const runs = [
+    marker(G0, "list"), text(pid("gt", 0), "a".repeat(63)),
+    marker(G1, "list-item"), text(pid("gt", 100), "b".repeat(63)),
+    marker(G2, "paragraph"), text(pid("gt", 200), "hello"),
+    ...Array.from({ length: 80 }, (_, i) => [
+      marker(pid("s", i * 100), "paragraph"), text(pid("s", i * 100 + 1), "x".repeat(63)),
+    ]).flat(),
+  ];
+  let d: Doc = createDoc(sumTree(runs));
+  d = apply(d, tx({ origin: "t", peer: "a" }, indent(d, G1, G0, pid("op", 0))));
+  d = apply(d, tx({ origin: "t", peer: "a" }, indent(d, G2, G1, pid("op", 1))));
+
+  const decos: Decoration[] = [{ block: G2, from: 1, to: 4, className: "hl" }];
+  const t1 = p.project(d, decos);
+  expect(JSON.stringify(t1)).toBe(JSON.stringify(project(d, decos)));
+  expect(projectorStats(p).decorationNodeVisits()).toBe(3); // G0 -> G1 -> G2 only (83 total blocks)
+  expect(projectorStats(p).decorationInlineVisits()).toBe(5);
+
+  // Edit an unrelated trailing block: the entire decorated ancestor chain stays reference-stable.
+  d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 3000, 0, [text(pid("a", 999), "Z")])));
+  const t2 = p.project(d, decos);
+  expect(JSON.stringify(t2)).toBe(JSON.stringify(project(d, decos)));
+  expect(projectorStats(p).decorationNodeVisits()).toBe(3);
+  expect(t2.children[0]).toBe(t1.children[0]); // decorated root ancestor G0 ===
+});
+
+test("moving, clearing, and dead-target BlockDecorations stay exact", () => {
+  const p = projector();
+  const d = twoBlockDoc();
+  const dA: Decoration[] = [{ block: pid("b", 0), from: 1, to: 3, className: "kw" }];
+  const dB: Decoration[] = [{ block: pid("b", 10), from: 0, to: 2, className: "hl" }];
+  const t1 = p.project(d, dA);
+  expect(JSON.stringify(t1)).toBe(JSON.stringify(project(d, dA)));
+
+  // Move decoration from A to B: A reverts cleanly to undecorated, B gets decorated.
+  const t2 = p.project(d, dB);
+  expect(JSON.stringify(t2)).toBe(JSON.stringify(project(d, dB)));
+  expect(classesIn(rootBlocks(t2)[0]!)).not.toContain("kw");
+  expect(classesIn(rootBlocks(t2)[1]!)).toContain("hl");
+
+  // Decoration targeting an absent/deleted block is a zero-visit no-op.
+  const t3 = p.project(d, [{ block: pid("ghost", 99), from: 0, to: 2, className: "hl" }]);
+  expect(JSON.stringify(t3)).toBe(JSON.stringify(project(d)));
+  expect(projectorStats(p).decorationNodeVisits()).toBe(0);
+});
+
+test("block-relative decorations on multiple members of one ShadowNode match pure project and reuse shadow", () => {
+  const p = projector();
+  const M0 = pid("m", 0), M1 = pid("m", 1);
+  const d = doc(
+    marker(M0, "list-item"), text(pid("t", 0), "alpha"),
+    marker(M1, "list-item"), text(pid("t", 10), "beta"),
+    marker(pid("p", 0), "paragraph"), text(pid("t", 20), "tail"),
+  );
+  const decos: Decoration[] = [
+    { block: M0, from: 0, to: 2, className: "hl" },
+    { block: M1, from: 1, to: 3, className: "kw" },
+  ];
+  const t1 = p.project(d, decos);
+  expect(t1.children[0]!.kind).toBe("shadow");
+  expect(JSON.stringify(t1)).toBe(JSON.stringify(project(d, decos)));
+  expect(projectorStats(p).decorationNodeVisits()).toBe(2);
+
+  const t2 = p.project(d, decos);
+  expect(t2.children[0]).toBe(t1.children[0]); // decorated shadow reused by reference
+  expect(t2.children[1]).toBe(t1.children[1]); // undecorated sibling reused by reference
 });
