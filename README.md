@@ -28,7 +28,7 @@ export const save = (editor: Editor): { html: string; markdown: string } => ({
 });
 ```
 
-The editor needs a DOM. Give the element `white-space: pre-wrap`: without it, the browser collapses a space at the end of a block, and the next character typed lands before the space. The HTML `toHtml` writes is not sanitised: it is what the views draw, and a view that writes document data into attributes or elements is responsible for it.
+The editor works headlessly right away (`type`, `run`, `select`, `undo`, `redo`, and `@zettel/sync`'s `connect` all run without a DOM) and attaches a live surface when you call `mount(el)`. Give a mounted element `white-space: pre-wrap`: without it, the browser collapses a space at the end of a block, and the next character typed lands before the space. The HTML `toHtml` writes is not sanitised: it is what the views draw, and a view that writes document data into attributes or elements is responsible for it.
 
 ## Add your own block and mark
 
@@ -377,6 +377,113 @@ A relay can be written in any language. Every message is a JSON object, and the 
 
 `@zettel/sync/testing` has `createRelay()`, a relay in memory, which the kitchen sink uses.
 
+## Extensions, decorations and geometry
+
+Rather than spreading `views`, `definitions`, `keys` and `paste` by hand, pass plain-data `Extension` objects in `extensions`. Later extensions override earlier ones for views, `textBlock`, key priority and paste priority; an extension's optional `setup(editor)` runs at construction and its returned teardown runs on `editor.destroy()`. At runtime, `editor.addDecorations(source)` composes multiple decoration sources (prefer block-relative `BlockDecoration` for `O(decorated + depth)` updates), `editor.onSelectionChange(listener)` fires deduplicated selection updates across both headless and mounted editors, and `editor.rectAt(pointOrAnchor)` / `editor.selectionRect()` report viewport bounding boxes for overlays. In `src/readme/extensions.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/extensions.ts -->
+```ts
+import { createEditor, type Editor, type Extension } from "@zettel/editor";
+import { kit } from "@zettel/kit";
+import { callout, calloutKeys, highlight } from "../index.js";
+
+// An extension is plain frozen data: views, definitions, keys, paste, decorations and/or setup.
+export const calloutExtension: Extension = Object.freeze({
+  views: [callout, highlight],
+  keys: [calloutKeys],
+  setup(editor: Editor) {
+    const stop = editor.onSelectionChange(() => {
+      // Viewport coordinates of the live selection (null when headless or blurred).
+      const _rect = editor.selectionRect();
+      void _rect;
+    });
+    return stop;
+  },
+});
+
+// Later extensions override earlier ones for views, textBlock, key priority and paste priority.
+export const makeExtendedEditor = (el: HTMLElement): Editor =>
+  createEditor({ extensions: [kit, calloutExtension] }).mount(el);
+```
+
+## Collaborative presence
+
+`createPresence(editor, { user, send })` from `@zettel/sync` broadcasts the local peer's selection as durable `Anchor` pairs, highlights remote selections with `BlockDecoration`s, and resolves remote caret rectangles with `editor.rectAt`. Presence frames (`isPresenceMessage`) are ephemeral: a relay forwards them to live listeners without appending them to the document log. `mountPresenceOverlay` draws positioned remote caret bars and labels over the editor. In `src/readme/presence.ts`:
+
+<!-- source: packages/outsider-probe/src/readme/presence.ts -->
+```ts
+import type { Editor } from "@zettel/editor";
+import { connect, createPresence, isPresenceMessage, mountPresenceOverlay } from "@zettel/sync";
+
+// Multiplexes document transactions and ephemeral peer presence over one WebSocket.
+export const syncWithPresence = (
+  editor: Editor,
+  overlayHost: HTMLElement,
+  url: string,
+  user: { readonly name: string; readonly color: string },
+): (() => void) => {
+  let socket: WebSocket | undefined;
+  let stopped = false;
+  const send = (message: string): void => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(message);
+  };
+  const link = connect(editor, { send });
+  const presence = createPresence(editor, { user, send });
+  const stopOverlay = mountPresenceOverlay(presence, overlayHost);
+  const open = (): void => {
+    socket = new WebSocket(url);
+    socket.onopen = () => { link.reconnect(send); presence.broadcast(); };
+    socket.onmessage = (event) => {
+      const msg = String(event.data);
+      if (isPresenceMessage(msg)) presence.receive(msg);
+      else link.receive(msg);
+    };
+    socket.onclose = () => { if (!stopped) setTimeout(open, 1000); };
+  };
+  open();
+  return () => { stopped = true; stopOverlay(); presence.destroy(); link.close(); socket?.close(); };
+};
+```
+
+## React
+
+`@zettel/react` wraps `@zettel/editor`'s public surface with StrictMode-safe hooks (`useZettelEditor`, `useEditorState`, `useSelectionRect`, `useDecorations`), `<ZettelEditor />`, `<FloatingToolbar />`, `<SlashMenu />`, and React-portal block and island views (`reactBlockView`, `reactIslandView`). In `packages/react/src/readme-example.tsx`:
+
+<!-- source: packages/react/src/readme-example.tsx -->
+```ts
+import { markAt, toggleMark } from "@zettel/editor";
+import { blocks, kit, marks, setBlockType } from "@zettel/kit";
+import {
+  FloatingToolbar, shallowEqual, SlashMenu, useEditorState, useZettelEditor, ZettelEditor,
+  type SlashMenuItem,
+} from "./index.ts";
+
+const slashItems: readonly SlashMenuItem[] = [
+  { id: "h1", label: "Heading 1", run: (e) => { e.run(setBlockType(blocks.heading)); } },
+  { id: "quote", label: "Quote", run: (e) => { e.run(setBlockType(blocks.blockquote)); } },
+];
+
+export const ExampleApp = () => {
+  const editor = useZettelEditor(() => ({ extensions: [kit] }));
+  const { bold } = useEditorState(
+    editor,
+    (e) => ({ bold: e.state !== undefined && markAt(e.state, marks.bold) === true }),
+    shallowEqual,
+  );
+  return (
+    <>
+      <FloatingToolbar editor={editor}>
+        <button type="button" aria-pressed={bold} onClick={() => editor.run(toggleMark(marks.bold))}>
+          Bold
+        </button>
+      </FloatingToolbar>
+      <ZettelEditor editor={editor} />
+      <SlashMenu editor={editor} items={slashItems} />
+    </>
+  );
+};
+```
+
 ## How it works
 
 The document is a flat sequence of positions: characters, one marker per block, and islands, such as a table, whose slots are documents of their own. Every position has an id made of the name of the peer that created it and a counter, and a deleted position stays in the sequence, marked deleted. A block's marker carries the type and the parent, by id, that it was made with, so nesting is a reference, not a tree. Marks, block attributes, and later changes to a block's type or parent are operations whose ends are anchored to position ids; none of them is written into the text. What you see is a reading of that sequence against the schema: the reading builds the tree of blocks, and where the stored nesting breaks the schema's rules it moves a block to where it may go rather than dropping it. That is why one document reads differently under two schemas, and why a block of a type the schema does not know is kept. Commands do not change the document: they return an edit, and the editor applies it, records it for undo and hands the transaction to `onCommit`.
@@ -391,13 +498,25 @@ npx esbuild packages/kitchen-sink/src/main.ts --bundle --format=esm --outdir=pac
 
 then open http://127.0.0.1:5600/.
 
-Run the tests, then the typecheck, then the browser tests (Playwright):
+Run the tests, typecheck, package build/tarball verification, bundle-size report, and browser tests (Playwright):
 
 ```sh
 node scripts/with-fresh-tmpdir.mjs npx vitest run
 node scripts/typecheck-all.mjs
+pnpm verify:tarballs
+pnpm bench:bundles
 pnpm test:e2e
 ```
+
+Measured production bundle sizes (`pnpm bench:bundles`, esbuild ESM, zero external runtime dependencies):
+
+| Bundle | Min | Gzip | Brotli |
+|---|---:|---:|---:|
+| `@zettel/model` (headless CRDT engine) | 60.7 kB | 21.1 kB | 19.2 kB |
+| `@zettel/editor` (plain-text CRDT editor + DOM view) | 178.2 kB | 62.1 kB | 55.0 kB |
+| `@zettel/editor + @zettel/kit` (full rich-text + Markdown) | 213.7 kB | 74.0 kB | 65.2 kB |
+| `@zettel/editor + @zettel/kit + @zettel/sync` (rich-text + CRDT sync + presence) | 219.2 kB | 76.1 kB | 66.9 kB |
+| `@zettel/editor + @zettel/kit + @zettel/sync + @zettel/react` (React external) | 225.6 kB | 78.2 kB | 68.8 kB |
 
 The browser tests run in Chromium, Firefox and WebKit. Firefox is the one installed on the machine (Playwright's `moz-firefox` channel), so Firefox must be installed. The paste tests use the system clipboard and overwrite it.
 
@@ -406,12 +525,13 @@ The packages:
 - `editor`: `createEditor` and the public surface; start here. It also exports `winningMarkAt` and `MarkOp` for packages like `review` that read who marked what.
 - `kit`: the built-in vocabulary (blocks, marks, their views, keys, commands and Markdown typing and paste) and the Markdown reader and writer, built on `editor`'s public surface only.
 - `review`: proposed edits, replies and mentions (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks and the `mention` inline object) and who wrote what (`authorOf`, `authorship`, `markOpAt`, `deleterOf`), built on `editor`'s public surface only.
-- `sync`: keeps an editor in step with others through a relay, built on `editor`'s public surface only; its `testing` entry has a relay in memory.
+- `sync`: keeps an editor in step with others through a relay plus ephemeral collaborative presence (`createPresence`, `mountPresenceOverlay`), built on `editor`'s public surface only; its `testing` entry has a relay in memory.
+- `react`: React 18/19 hooks (`useZettelEditor`, `useEditorState`, `useSelectionRect`, `useDecorations`), `<ZettelEditor />`, `<FloatingToolbar />`, `<SlashMenu />`, and React-portal block/island views, built on `editor`'s public surface only.
 - `model`: the document, ids, operations, transactions, history, the schema and serialisation. No DOM.
 - `projection`: reads a document against a schema into a tree of blocks.
-- `editor-core`: the DOM-free loop that commits transactions, keeps history and hands out commits.
-- `view-dom`: the contenteditable surface, views, generic commands, paste and HTML output.
-- `island-table`: the table island.
+- `editor-core`: the DOM-free `EditingSession`, transaction loop, commands, and undo selection store.
+- `view-dom`: the contenteditable surface, swappable `InputDriver` seam, views, generic commands, paste and HTML output.
+- `island-table`: the table island (`table`, `headerRow`, Tab/Shift-Tab cell navigation, row/column commands).
 - `island-figure`: the figure island (an image or a read-only media slot, and a caption).
 - `text-diff`: the text diff `view-dom` uses to turn text the browser changed during composition back into edits.
 - `outsider-probe`: an example host package that adds a callout block and a highlight mark.

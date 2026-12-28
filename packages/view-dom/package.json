@@ -6,10 +6,54 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": { "types": "./src/index.ts", "default": "./src/index.ts" },
-    "./island-view": { "types": "./src/islands/island-view.ts", "default": "./src/islands/island-view.ts" },
-    "./testing": { "types": "./src/testing.ts", "default": "./src/testing.ts" }
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./island-view": {
+      "types": "./src/islands/island-view.ts",
+      "default": "./src/islands/island-view.ts"
+    },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "default": "./src/testing.ts"
+    }
   },
-  "dependencies": { "@zettel/model": "workspace:*", "@zettel/projection": "workspace:*", "@zettel/editor-core": "workspace:*", "@zettel/text-diff": "workspace:*" },
-  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/editor": "workspace:*", "@zettel/kit": "workspace:*", "@zettel/review": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
+  "dependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/editor-core": "workspace:*",
+    "@zettel/text-diff": "workspace:*"
+  },
+  "devDependencies": {
+    "@zettel/test-islands": "workspace:*",
+    "@zettel/editor": "workspace:*",
+    "@zettel/kit": "workspace:*",
+    "@zettel/review": "workspace:*",
+    "@zettel/island-table": "workspace:*",
+    "@zettel/island-figure": "workspace:*"
+  },
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./island-view": {
+        "types": "./dist/islands/island-view.d.ts",
+        "import": "./dist/islands/island-view.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "import": "./dist/testing.js"
+      }
+    }
+  }
 }

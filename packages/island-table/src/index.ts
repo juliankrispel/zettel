@@ -61,17 +61,27 @@ export const removeRow = remove("rows");
 /** The op that removes column `id` from the table `islandId`, as `removeRow`. */
 export const removeColumn = remove("columns");
 
+export {
+  tableContext, createTableRuns, addRowAfter, addRowBefore, deleteCurrentRow,
+  addColumnAfter, addColumnBefore, deleteCurrentColumn, toggleHeaderRow,
+  focusTableCell, tabToCell, attachTableNavigation,
+  type TableEditor, type TableContext,
+} from "./commands.js";
+
 /** The table a host lists in `views` and its schema declares. Its view draws one `tr` per live
- *  row and one `td` per live row × live column, each cell its own region. It claims a pasted
- *  `<table>` with a cell: spans become a plain grid, a spanning cell's content at its top-left. */
-export const table = view(defineIsland("table"), (_node, ctx) => {
+ *  row and one `td` (or `th` on row 0 when `headerRow` is true) per live row × live column, each
+ *  cell its own region. It claims a pasted `<table>` with a cell: spans become a plain grid, a
+ *  spanning cell's content at its top-left. */
+export const table = view(defineIsland("table", { attrs: { headerRow: "boolean" } }), (node, ctx) => {
   const el = document.createElement("table");
   const rows = ctx.blocks("rows"), cols = ctx.blocks("columns");
-  for (const row of rows) {
+  const hasHeader = node.attrs.headerRow === true;
+  rows.forEach((row, rowIndex) => {
     const tr = document.createElement("tr");
-    for (const col of cols) tr.appendChild(ctx.slot(cellKey(row, col), document.createElement("td")));
+    const cellTag = hasHeader && rowIndex === 0 ? "th" : "td";
+    for (const col of cols) tr.appendChild(ctx.slot(cellKey(row, col), document.createElement(cellTag)));
     el.appendChild(tr);
-  }
+  });
   return el;
 }, {
   fromHtml: (el) => {

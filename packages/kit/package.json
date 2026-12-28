@@ -5,6 +5,30 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "dependencies": { "@zettel/editor": "workspace:*" },
-  "devDependencies": { "@zettel/model": "workspace:*", "@zettel/projection": "workspace:*", "@zettel/view-dom": "workspace:*", "@zettel/test-islands": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
+  "dependencies": {
+    "@zettel/editor": "workspace:*"
+  },
+  "devDependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/view-dom": "workspace:*",
+    "@zettel/test-islands": "workspace:*",
+    "@zettel/island-table": "workspace:*",
+    "@zettel/island-figure": "workspace:*"
+  },
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  }
 }

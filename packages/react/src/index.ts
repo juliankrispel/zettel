@@ -1,4 +1,6 @@
 export { ZettelEditor, type ZettelEditorProps } from "./ZettelEditor.tsx";
+export { FloatingToolbar, type FloatingToolbarProps } from "./FloatingToolbar.tsx";
+export { SlashMenu, type SlashMenuItem, type SlashMenuProps } from "./SlashMenu.tsx";
 export {
   useZettelEditor, useEditorState, useSelectionRect, useDecorations, shallowEqual,
 } from "./hooks.ts";

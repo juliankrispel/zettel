@@ -9,7 +9,11 @@ import { render, type MountHandle } from "@zettel/view-dom";
 import { probe } from "@zettel/view-dom/testing";
 import { invert, mount, project } from "@zettel/test-islands/bound";
 import { kitDefinitions } from "@zettel/test-islands";
-import { addColumn, addRow, cellKey, removeColumn, removeRow, table, tableIsland } from "./index.js";
+import {
+  addColumn, addColumnAfter, addColumnBefore, addRow, addRowAfter, addRowBefore,
+  attachTableNavigation, cellKey, createTableRuns, deleteCurrentColumn, deleteCurrentRow,
+  focusTableCell, removeColumn, removeRow, table, tableContext, tableIsland, tabToCell, toggleHeaderRow,
+} from "./index.js";
 
 const T = pid("t", 0);
 const tZid = `${T.peer}:${T.counter}`;
@@ -231,4 +235,64 @@ test("the table registers nothing", () => {
   const grown = change(d, "a", addRow(T, pid("a", 10), r1));
   expect(rowsOf(grown)).toEqual(["r:1", "r:2", "a:10"]);
   expect(positionCount(slotOf(grown, "rows"))).toBe(3);
+});
+
+test("table commands: Tab navigation, auto-row append, row/column add/delete, and headerRow toggle", () => {
+  const d = seed([r0, r1], [c0, c1], {
+    [cellKey(r0, c0)]: cell("c00", "A1"),
+    [cellKey(r0, c1)]: cell("c01", "B1"),
+    [cellKey(r1, c0)]: cell("c10", "A2"),
+    [cellKey(r1, c1)]: cell("c11", "B2"),
+  });
+  const h = mounted(d);
+  const ed = {
+    peer: "u",
+    get doc() { return h.getDoc(); },
+    activeSelection: () => h.activeSelection(),
+    dispatchRoot: (op: Op | readonly Op[]) => h.dispatchRoot(op),
+  };
+
+  // Focus cell (r0, c0) and inspect tableContext.
+  expect(focusTableCell(host!, T, r0, c0)).toBe(true);
+  expect(tableContext(ed)).toMatchObject({ rowIndex: 0, colIndex: 0, headerRow: false });
+
+  // Toggle headerRow -> row 0 renders as <th> cells!
+  expect(toggleHeaderRow(ed)).toBe(true);
+  expect(trs(host!)[0]!.querySelectorAll("th")).toHaveLength(2);
+  expect(trs(host!)[1]!.querySelectorAll("td")).toHaveLength(2);
+
+  // Tab advances across cells and appends a new row at the bottom-right cell.
+  const detach = attachTableNavigation(ed, host!);
+  expect(focusTableCell(host!, T, r0, c0)).toBe(true);
+  expect(tabToCell(ed, host!, 1)).toBe(true);
+  expect(tableContext(ed)).toMatchObject({ rowIndex: 0, colIndex: 1 });
+  expect(tabToCell(ed, host!, -1)).toBe(true);
+  expect(tableContext(ed)).toMatchObject({ rowIndex: 0, colIndex: 0 });
+
+  // Jump to last cell (r1, c1) and press Tab via KeyboardEvent -> appends 3rd row & focuses (r2, c0).
+  expect(focusTableCell(host!, T, r1, c1)).toBe(true);
+  host!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true }));
+  expect(trs(host!)).toHaveLength(3);
+  expect(tableContext(ed)).toMatchObject({ rowIndex: 2, colIndex: 0 });
+
+  // Row and column insertion/deletion commands.
+  expect(addRowBefore(ed)).not.toBeNull();
+  expect(trs(host!)).toHaveLength(4);
+  expect(addRowAfter(ed)).not.toBeNull();
+  expect(trs(host!)).toHaveLength(5);
+  expect(deleteCurrentRow(ed)).toBe(true);
+  expect(trs(host!)).toHaveLength(4);
+
+  expect(focusTableCell(host!, T, r0, c0)).toBe(true);
+  expect(addColumnAfter(ed)).not.toBeNull();
+  expect(addColumnBefore(ed)).not.toBeNull();
+  expect(trs(host!)[1]!.querySelectorAll("td")).toHaveLength(4);
+  expect(deleteCurrentColumn(ed)).toBe(true);
+  expect(trs(host!)[1]!.querySelectorAll("td")).toHaveLength(3);
+
+  // createTableRuns builds a 2x3 table with populated cells.
+  const runs = createTableRuns(createAllocator("p", 1), 2, 3);
+  expect(runs).toHaveLength(2);
+  expect(runs[1]!.kind).toBe("island");
+  detach();
 });

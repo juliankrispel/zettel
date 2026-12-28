@@ -5,6 +5,26 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "dependencies": { "@zettel/editor": "workspace:*" },
-  "devDependencies": { "@zettel/kit": "workspace:*", "@zettel/model": "workspace:*" }
+  "dependencies": {
+    "@zettel/editor": "workspace:*"
+  },
+  "devDependencies": {
+    "@zettel/kit": "workspace:*",
+    "@zettel/model": "workspace:*"
+  },
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  }
 }

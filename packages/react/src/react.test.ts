@@ -8,9 +8,9 @@ import {
 } from "@zettel/editor";
 import { blocks, kit, marks, setBlockType } from "@zettel/kit";
 import {
-  reactBlockView, reactIslandView, shallowEqual, useDecorations, useEditorState,
-  usePortalStore, useSelectionRect, useZettelEditor, ZettelEditor,
-  type ReactBlockViewProps, type ReactIslandViewProps,
+  FloatingToolbar, reactBlockView, reactIslandView, shallowEqual, SlashMenu, useDecorations,
+  useEditorState, usePortalStore, useSelectionRect, useZettelEditor, ZettelEditor,
+  type ReactBlockViewProps, type ReactIslandViewProps, type SlashMenuItem,
 } from "./index.ts";
 
 // React 19 testing flag so `act(...)` flushes effects cleanly in jsdom.
@@ -291,4 +291,62 @@ test("reactIslandView mounts interactive React UI and editable slots via slot() 
 
   act(() => { starBtn.click(); });
   expect(container.querySelector<HTMLButtonElement>(".z-card button")?.dataset["starred"]).toBe("true");
+});
+
+test("FloatingToolbar appears only on non-collapsed selections and runs commands without losing focus", () => {
+  let captured!: Editor;
+  const App = () => {
+    const editor = useZettelEditor(() => kit);
+    captured = editor;
+    return createElement("div", null,
+      createElement(FloatingToolbar, { editor, className: "ft" },
+        createElement("button", {
+          type: "button",
+          onClick: () => editor.run(toggleMark(marks.bold)),
+        }, "Bold"),
+      ),
+      createElement(ZettelEditor, { editor }),
+    );
+  };
+
+  renderReact(createElement(App));
+  act(() => { captured.type("hello"); });
+  expect(container.querySelector(".ft")).toBeNull(); // collapsed caret -> hidden
+
+  act(() => { captured.selectAll(); });
+  const toolbar = container.querySelector(".ft");
+  expect(toolbar).not.toBeNull();
+
+  act(() => { toolbar!.querySelector("button")!.click(); });
+  expect(container.querySelector("strong")?.textContent).toBe("hello");
+});
+
+test("SlashMenu filters on /query, removes trigger text, and runs chosen item via keyboard", () => {
+  let captured!: Editor;
+  const items: SlashMenuItem[] = [
+    { id: "h1", label: "Heading 1", keywords: ["title"], run: (e) => { e.run(setBlockType(blocks.heading)); } },
+    { id: "quote", label: "Quote", run: (e) => { e.run(setBlockType(blocks.blockquote)); } },
+  ];
+
+  const App = () => {
+    const editor = useZettelEditor(() => kit);
+    captured = editor;
+    return createElement("div", null,
+      createElement(ZettelEditor, { editor }),
+      createElement(SlashMenu, { editor, items, className: "slash" }),
+    );
+  };
+
+  renderReact(createElement(App));
+  act(() => { captured.type("/he"); });
+  const options = [...container.querySelectorAll('[role="option"]')];
+  expect(options.map((o) => o.textContent)).toEqual(["Heading 1"]);
+
+  // Pressing Enter removes "/he" and converts the block into a heading.
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+  });
+  expect(container.querySelector("h1")).not.toBeNull();
+  expect(container.querySelector("h1")?.textContent).toBe("");
+  expect(container.querySelector('[role="listbox"]')).toBeNull();
 });

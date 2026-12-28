@@ -12,6 +12,8 @@ import { save as saveCallout } from "./out.js";
 import { toolbar } from "./toolbar.js";
 import { pair } from "./two-editors.js";
 import { sync } from "./sync.js";
+import { makeExtendedEditor } from "./extensions.js";
+import { syncWithPresence } from "./presence.js";
 
 const editors: Editor[] = [];
 const cleanups: (() => void)[] = [];
@@ -137,4 +139,49 @@ test("toolbar: a button runs its command, shows as on inside the mark, and markA
   expect(markAt(editor.state!, defaultMarks.bold)).toBe(true);
   select(el.querySelector("p")!, 3, 8);
   expect(markAt(editor.state!, defaultMarks.bold)).toBe(false);
+});
+
+test("extensions: makeExtendedEditor composes kit and calloutExtension", () => {
+  const el = box();
+  const editor = makeExtendedEditor(el);
+  editors.push(editor);
+  expect(editor.schema.block("callout")).toBeDefined();
+  expect(editor.schema.mark("highlight")).toBeDefined();
+});
+
+test("presence: syncWithPresence multiplexes document edits and ephemeral presence over one relay", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  const relay = createRelay();
+  class FakeSocket {
+    static readonly OPEN = 1;
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    private readonly connection = relay.connect((message) => this.onmessage?.({ data: message }));
+    constructor(_url: string) {
+      setTimeout(() => { this.readyState = FakeSocket.OPEN; this.onopen?.(); }, 0);
+    }
+    send(message: string): void { this.connection.receive(message); }
+    close(): void { this.readyState = 3; this.connection.close(); this.onclose?.(); }
+  }
+  vi.stubGlobal("WebSocket", FakeSocket);
+  try {
+    const left = box(), overlay = box();
+    const a = createEditor({ ...kit, peer: "a", doc: fromMarkdown("Hello.") }).mount(left);
+    const b = createEditor({ ...kit, peer: "b", doc: fromMarkdown("Hello.") });
+    editors.push(a, b);
+    cleanups.push(
+      syncWithPresence(a, overlay, "wss://relay.example/doc", { name: "Alice", color: "#2563eb" }),
+      syncWithPresence(b, box(), "wss://relay.example/doc", { name: "Bob", color: "#d97706" }),
+    );
+    await vi.runAllTimersAsync();
+    caret(left.querySelector("p")!, 0);
+    type(left, "Hi ");
+    await vi.runAllTimersAsync();
+    expect(shape(b)).toBe('paragraph "Hi Hello."');
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

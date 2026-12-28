@@ -5,7 +5,34 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "exports": { ".": "./src/index.ts", "./testing": "./src/testing.ts" },
-  "dependencies": { "@zettel/editor": "workspace:*" },
-  "devDependencies": { "@zettel/kit": "workspace:*", "@zettel/island-table": "workspace:*" }
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@zettel/editor": "workspace:*"
+  },
+  "devDependencies": {
+    "@zettel/kit": "workspace:*",
+    "@zettel/island-table": "workspace:*"
+  },
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "import": "./dist/testing.js"
+      }
+    }
+  }
 }
