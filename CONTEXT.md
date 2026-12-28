@@ -58,6 +58,9 @@ Frozen plain data declaring block, mark, inline-object, and island definitions, 
 **Vocabulary**:
 The host-supplied set of `textBlock`, `views`, and headless `definitions` from which an editor's **Schema** is derived.
 
+**Extension**:
+A plain-data composable bundle extending **Vocabulary** with `keys`, `paste`, `decorations` (`DecorationSource`), and an optional `setup(editor)` lifecycle hook (whose returned teardown runs on `editor.destroy()`). Later extensions in `extensions` override earlier ones for views, `textBlock`, key priority, and paste priority.
+
 **Kit**:
 The standard vocabulary package (`@zettel/kit`), built strictly against `@zettel/editor`'s public interface like any outside host package.
 

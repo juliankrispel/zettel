@@ -9,6 +9,51 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { kidsOf, viewOwned, type OffsetMap } from "./render.js";
 
+/** Viewport-relative bounding box (same coordinates as `Element.getBoundingClientRect()`). */
+export interface Rect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+const freezeRect = (r: { left: number; top: number; right: number; bottom: number; width: number; height: number }): Rect =>
+  Object.freeze({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+
+const isNonZeroRect = (r: { left: number; top: number; width: number; height: number }): boolean =>
+  r.width > 0 || r.height > 0 || r.left !== 0 || r.top !== 0;
+
+const ZERO_RECT: Rect = Object.freeze({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
+
+const rectOfRange = (range: Range, hostEl: HTMLElement): Rect => {
+  const hasBound = typeof range.getBoundingClientRect === "function";
+  if (!range.collapsed && hasBound) return freezeRect(range.getBoundingClientRect());
+  if (typeof range.getClientRects === "function") {
+    const rects = range.getClientRects();
+    if (rects.length > 0 && isNonZeroRect(rects[0]!)) return freezeRect(rects[0]!);
+  }
+  if (hasBound) {
+    const bound = range.getBoundingClientRect();
+    if (isNonZeroRect(bound)) return freezeRect(bound);
+  }
+  // Empty block or jsdom fallback (collapsed caret at `<p><br></p>`, or Range without layout APIs):
+  // derive a caret rect at the left edge of the `<br>` or containing element.
+  const container = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+  if (container !== null && hostEl.contains(container)) {
+    const child = range.startContainer instanceof Element ? range.startContainer.childNodes[range.startOffset] : undefined;
+    const target = child instanceof Element ? child : container;
+    if (typeof target.getBoundingClientRect === "function") {
+      const br = target.getBoundingClientRect();
+      return range.collapsed
+        ? freezeRect({ left: br.left, top: br.top, right: br.left, bottom: br.bottom, width: 0, height: br.height })
+        : freezeRect(br);
+    }
+  }
+  return hasBound ? freezeRect(range.getBoundingClientRect()) : ZERO_RECT;
+};
+
 /** Selection read/write/normalization primitives for one mounted editing host. */
 export interface DomSelection {
   renders(doc: Doc, offset: number): boolean;
@@ -23,6 +68,8 @@ export interface DomSelection {
   selOfRange(range: StaticRangeLike | null): Sel | null;
   resolveRange(): Sel | null;
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
+  rectAtOffset(offset: number): Rect | null;
+  selectionRect(): Rect | null;
   currentCaret(): number;
   writeCaret(offset: number): { node: Node; offset: number };
   writeSelection(sel: Sel): void;
@@ -144,6 +191,24 @@ export const createDomSelection = (deps: DomSelectionDeps): DomSelection => {
     return r.backward === true ? { from: r.lo, to: r.hi, backward: true } : { from: r.lo, to: r.hi };
   };
 
+  const rectAtOffset = (offset: number): Rect | null => {
+    let point: { node: Node; offset: number };
+    try { point = offsetToDomPoint(getDoc(), getMap(), offset); }
+    catch { return null; }
+    const range = document.createRange();
+    range.setStart(point.node, point.offset);
+    range.collapse(true);
+    return rectOfRange(range, hostEl);
+  };
+
+  const selectionRect = (): Rect | null => {
+    const s = window.getSelection();
+    if (!s || s.rangeCount === 0) return null;
+    const r = s.getRangeAt(0);
+    if (!hostEl.contains(r.commonAncestorContainer) || isForeign(r.commonAncestorContainer)) return null;
+    return rectOfRange(r, hostEl);
+  };
+
   const currentCaret = (): number => {
     const r = resolveRange();
     return r !== null && r.hi === r.lo ? r.lo : -1;
@@ -252,6 +317,8 @@ export const createDomSelection = (deps: DomSelectionDeps): DomSelection => {
     selOfRange,
     resolveRange,
     selectionOffsets,
+    rectAtOffset,
+    selectionRect,
     currentCaret,
     writeCaret,
     writeSelection,

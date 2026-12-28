@@ -278,6 +278,8 @@ export interface EditingSession<V = unknown> {
   onCommit(listener: CommitListener): () => void;
   subscribe(listener: () => void): () => void;
   notify(): void;
+  onSelChange(listener: () => void): () => void;
+  notifySel(): void;
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   activeSelection(): ActiveSelection | null;
 }
@@ -319,7 +321,10 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
   const proj = projector(schema);
   const undoSels = createUndoSelectionStore<Path>();
   const listeners = new Set<() => void>();
+  const selListeners = new Set<() => void>();
   let sel: Sel = initialCaret(loop.getDoc());
+  const selSig = (s: Sel): string => `${s.lo}|${s.hi}|${s.backward === true ? 1 : 0}`;
+  let lastSelSig = selSig(sel);
   let pendingMarks: Set<string> | null = null;
   let groupSeq = 0;
   let lastGroup: string | null = null;
@@ -327,6 +332,17 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
 
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
+  };
+
+  const notifySel = (): void => {
+    for (const listener of [...selListeners]) listener();
+  };
+
+  const emitSelIfChanged = (): void => {
+    const next = selSig(clampSel(loop.getDoc(), sel));
+    if (next === lastSelSig) return;
+    lastSelSig = next;
+    notifySel();
   };
 
   const nextGroup = (): string => `group-${groupSeq++}`;
@@ -368,12 +384,14 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
       recordUndo(beforeDoc, before, afterDoc, sel);
       resetBurst();
       notify();
+      emitSelIfChanged();
       loop.drainCommits();
     } else if (edit.selection !== undefined) {
       const doc = loop.getDoc();
       const next = clampSel(doc, selOfEditSelection(doc, edit.selection) ?? before);
       if (next.lo !== sel.lo || next.hi !== sel.hi) pendingMarks = null;
       sel = next;
+      emitSelIfChanged();
     } else if (edit.nextMarks !== undefined) {
       pendingMarks = new Set([...edit.nextMarks].filter((name) => {
         const def = schema.mark(name);
@@ -396,6 +414,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
       const clamped = clampSel(loop.getDoc(), next);
       if (clamped.lo !== sel.lo || clamped.hi !== sel.hi) pendingMarks = null;
       sel = clamped;
+      emitSelIfChanged();
     },
     nextGroup,
     state: () => buildCurrentState(sel) ?? undefined,
@@ -424,6 +443,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
         lastGroup = group;
         lastCaretAfter = afterSel.lo;
         notify();
+        emitSelIfChanged();
         loop.drainCommits();
       });
     },
@@ -456,6 +476,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
         if (clamped.lo !== sel.lo || clamped.hi !== sel.hi) pendingMarks = null;
         sel = clamped;
         ok = true;
+        emitSelIfChanged();
       });
       return ok;
     },
@@ -465,6 +486,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
         if (span === null) return;
         pendingMarks = null;
         sel = span;
+        emitSelIfChanged();
       });
     },
     undo() {
@@ -479,6 +501,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
         const afterDoc = loop.getDoc();
         sel = rec !== undefined ? resolveAnchors(afterDoc, rec.before) : clampSel(afterDoc, sel);
         notify();
+        emitSelIfChanged();
         loop.drainCommits();
       });
       return ok;
@@ -495,6 +518,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
         const afterDoc = loop.getDoc();
         sel = rec !== undefined ? resolveAnchors(afterDoc, rec.after) : clampSel(afterDoc, sel);
         notify();
+        emitSelIfChanged();
         loop.drainCommits();
       });
       return ok;
@@ -513,6 +537,7 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
         recordUndo(beforeDoc, beforeSel, afterDoc, sel);
         resetBurst();
         notify();
+        emitSelIfChanged();
         loop.drainCommits();
       });
     },
@@ -524,7 +549,10 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
           snapshotCaret: () => snap,
           restoreCaret: (_s, postDoc) => { sel = resolveAnchors(postDoc, snap); },
         });
-        if (applied) notify();
+        if (applied) {
+          notify();
+          emitSelIfChanged();
+        }
       });
       return applied;
     },
@@ -535,6 +563,11 @@ export const createSession = <V = unknown>(opts: SessionOptions<V>): EditingSess
       return () => { listeners.delete(listener); };
     },
     notify,
+    onSelChange(listener) {
+      selListeners.add(listener);
+      return () => { selListeners.delete(listener); };
+    },
+    notifySel,
     selectionOffsets() {
       const s = clampSel(loop.getDoc(), sel);
       return s.backward === true ? { from: s.lo, to: s.hi, backward: true } : { from: s.lo, to: s.hi };

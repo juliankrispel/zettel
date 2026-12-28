@@ -1,6 +1,6 @@
 export const VIEW_DOM = "0.0.0";
 
-export { mount, viewsOf, declaredViews, type MountHandle, type MountOptions, type CommitOrigin, type Sel, type ActiveSelection } from "./mount.js";
+export { mount, viewsOf, declaredViews, type MountHandle, type MountOptions, type CommitOrigin, type Sel, type ActiveSelection, type Rect } from "./mount.js";
 export { createSyntheticDriver, type InputDriver, type DriverHost, type AttachedDriver, type SyntheticDriverController } from "./driver.js";
 export { createContentEditableDriver } from "./drivers/contenteditable.js";
 export { planEdit, intentOf, isComposition, type Intent } from "./input.js";

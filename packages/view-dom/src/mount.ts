@@ -8,6 +8,7 @@ import {
   removeMark,
   tx,
   offsetOf,
+  resolveAnchor,
   spliceAt,
   docAtPath,
   readingOf,
@@ -56,10 +57,10 @@ import { markNear, type Grouping, type GroupPass } from "./groups.js";
 import { domPointToOffset } from "./selection.js";
 import { defaultPaste } from "./default-paste.js";
 import { slotPath, viewsByType, type OffsetMap } from "./render.js";
-import type { Command, Edit, EditorState, Keymap, PasteHandler } from "./commands.js";
+import type { Command, Edit, EditPoint, EditorState, Keymap, PasteHandler } from "./commands.js";
 import type { View } from "./islands/island-view.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
-import { createDomSelection, restoreCaretIfDisturbed } from "./dom-selection.js";
+import { createDomSelection, restoreCaretIfDisturbed, type Rect } from "./dom-selection.js";
 import {
   blocksUnder,
   createCompositionInverter,
@@ -71,6 +72,7 @@ import type { DriverHost, InputDriver } from "./driver.js";
 import { createContentEditableDriver } from "./drivers/contenteditable.js";
 
 export type { CommitOrigin, Sel, ActiveSelection } from "@zettel/editor-core";
+export type { Rect } from "./dom-selection.js";
 export type { BlockInfo } from "@zettel/model";
 export type { DivergenceEntry } from "./composition-inverter.js";
 
@@ -128,7 +130,11 @@ export interface MountHandle {
   refresh(): void;
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   activeSelection(): ActiveSelection | null;
+  rectAt(target: EditPoint | Anchor): Rect | null;
+  selectionRect(): Rect | null;
   subscribe(listener: () => void): () => void;
+  onSelectionChange(listener: () => void): () => void;
+  checkSelection(): void;
   destroy(): void;
 }
 
@@ -153,6 +159,8 @@ interface MountBinding extends CoordinatedBinding {
   divergence(): DivergenceEntry[];
   resolveDomPoint(node: Node, offset: number): number;
   writeSelection(sel: Sel): void;
+  rectAt(target: EditPoint | Anchor): Rect | null;
+  selectionRect(): Rect | null;
 }
 
 const own = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined =>
@@ -264,9 +272,33 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
     return () => { listeners.delete(listener); };
   };
 
+  const selListeners = new Set<() => void>();
+  let lastSelSig = "";
+  const activeSelectionNow = (): ActiveSelection | null => {
+    if (rootBinding === undefined) return null;
+    const active = slots.activeBinding();
+    const range = active.binding.selectionOffsets();
+    return range === null ? null : { ...range, path: active.prefix };
+  };
+  const selSigOf = (a: ActiveSelection | null): string =>
+    a === null ? "" : `${pathKey(a.path)}|${a.from}|${a.to}|${a.backward === true ? 1 : 0}`;
+  const emitSelectionChange = (): void => {
+    if (rootBinding === undefined) return;
+    const sig = selSigOf(activeSelectionNow());
+    if (sig === lastSelSig) return;
+    lastSelSig = sig;
+    for (const listener of [...selListeners]) listener();
+    session?.notifySel();
+  };
+  const onSelectionChange = (listener: () => void): (() => void) => {
+    selListeners.add(listener);
+    return () => { selListeners.delete(listener); };
+  };
+
   const selectionHandlers = new Set<() => void>();
   const onDocumentSelectionChange = (): void => {
     for (const handler of [...selectionHandlers]) if (selectionHandlers.has(handler)) handler();
+    emitSelectionChange();
   };
   document.addEventListener("selectionchange", onDocumentSelectionChange);
 
@@ -320,7 +352,10 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
       cellHostEls: slots.cellHostEls,
       getDoc: ctx.getDoc,
       getMap: () => map,
-      onWritten: ctx.groups?.drawn,
+      onWritten: () => {
+        ctx.groups?.drawn();
+        emitSelectionChange();
+      },
       getPendingMarks: () => pendingMarks,
       getPendingExpectedCaret: () => pendingExpectedCaret,
       clearPending,
@@ -794,6 +829,21 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
       snapshotCaretAsAnchor: domSel.snapshotCaretAsAnchor,
       restoreCaretFromAnchor: domSel.restoreCaretFromAnchor,
       writeSelection: domSel.writeSelection,
+      rectAt: (target) => {
+        const doc = ctx.getDoc();
+        let off: number;
+        if ("block" in target) {
+          const text = blockModelTextOf(doc, target.block);
+          const blockOff = text === null ? null : offsetOf(doc, target.block);
+          if (text === null || blockOff === null) return null;
+          off = blockOff + 1 + Math.max(0, Math.min(target.offset, text.length) || 0);
+        } else {
+          if (typeof target.ref === "object" && doc.store.offsetOf(target.ref) === null) return null;
+          off = resolveAnchor(doc, target);
+        }
+        return domSel.rectAtOffset(off);
+      },
+      selectionRect: domSel.selectionRect,
       divergence: inverter.divergence,
       resolveDomPoint: (node, offset) => domPointToOffset(ctx.getDoc(), map, node, offset),
       destroy: () => {
@@ -850,7 +900,10 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
         restoreCaret: (snap, postDoc) => rootBinding.restoreCaretFromAnchor(snap, postDoc),
       });
       slots.restoreHeldCaret(held);
-      if (applied) notify();
+      if (applied) {
+        notify();
+        emitSelectionChange();
+      }
     });
   };
   gate = createCompositionGate((txns) => applyExternalNow(txns));
@@ -902,13 +955,21 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
     observeIds: (txn) => loop.observeIds(txn),
     isComposing: () => gate.composing(),
     selectionOffsets: () => rootBinding.selectionOffsets(),
-    activeSelection: () => {
-      const active = slots.activeBinding();
-      const range = active.binding.selectionOffsets();
-      return range === null ? null : { ...range, path: active.prefix };
+    activeSelection: activeSelectionNow,
+    rectAt: (target) => {
+      const fromRoot = rootBinding.rectAt(target);
+      if (fromRoot !== null) return fromRoot;
+      if ("block" in target) {
+        const active = slots.activeBinding().binding;
+        if (active !== rootBinding) return active.rectAt(target);
+      }
+      return null;
     },
+    selectionRect: () => slots.activeBinding().binding.selectionRect(),
     divergence: () => rootBinding.divergence(),
     subscribe,
+    onSelectionChange,
+    checkSelection: emitSelectionChange,
     destroy: () => {
       tracker.disconnect();
       document.removeEventListener("selectionchange", markNearFocus);
@@ -916,6 +977,7 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
       slots.destroy();
       rootBinding.destroy();
       listeners.clear();
+      selListeners.clear();
     },
   };
 

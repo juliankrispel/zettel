@@ -1,7 +1,22 @@
-import { createAllocator, createDoc, marker, sumTree, createSchema, defineBlock, apply, tx, highClock, pidEquals, type BlockDef, type Definitions, type Doc, type Op, type Transaction, type Allocator, type SkipSink, type Schema } from "@zettel/model";
+import { createAllocator, createDoc, marker, sumTree, createSchema, defineBlock, apply, tx, highClock, pidEquals, type Anchor, type BlockDef, type Definitions, type Doc, type Op, type Transaction, type Allocator, type SkipSink, type Schema } from "@zettel/model";
 import { createSession } from "@zettel/editor-core";
-import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditorState, type Grouping } from "@zettel/view-dom";
+import { mount, viewsOf, planEdit, defaultPaste, toHtml as viewToHtml, type MountHandle, type CommitOrigin, type PasteHandler, type Sel, type ActiveSelection, type View, type Command, type Keymap, type BlockHandle, type Edit, type EditPoint, type EditorState, type Grouping, type Rect } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
+
+/** Produces paint decorations for `doc` (prefer `BlockDecoration` for O(decorated + depth) updates). */
+export type DecorationSource = (doc: Doc) => readonly Decoration[];
+
+/** A composable bundle of vocabulary, keymaps, paste handlers, decorations, and/or runtime
+ *  behaviour attached to an `Editor`. Plain data — later extensions in `extensions` override
+ *  earlier ones for views, `textBlock`, key priority, and paste priority. */
+export interface Extension extends Vocabulary {
+  readonly keys?: readonly Keymap[] | undefined;
+  readonly paste?: readonly PasteHandler[] | undefined;
+  readonly decorations?: DecorationSource | undefined;
+  /** Called once when the editor is constructed (before or without `mount`). May return a
+   *  teardown function invoked when `editor.destroy()` is called. */
+  readonly setup?: ((editor: Editor) => (() => void) | void) | undefined;
+}
 
 /** An editor made by `createEditor`. Works headlessly right away via `@zettel/editor-core`'s
  *  `EditingSession`, and attaches a live DOM surface when `mount(el)` is called. */
@@ -43,13 +58,25 @@ export interface Editor {
   isComposing(): boolean;
   /** Calls `listener` after each change, local or applied, and when a command arms marks. */
   subscribe(listener: () => void): () => void;
+  /** Calls `listener` whenever this editor's selection changes (DOM caret moves, programmatic
+   *  `select`/`selectAll`, or edits). Returns an unsubscribe function. */
+  onSelectionChange(listener: () => void): () => void;
+  /** Registers a decoration source painted on every projection; returns a handle that removes it
+   *  and refreshes the mounted view. Safe to call before or after `mount(el)`. */
+  addDecorations(source: DecorationSource): () => void;
   /** Redraws the mounted DOM and its decorations, changing nothing (no-op when headless). */
   refresh(): void;
   /** The selection as document offsets `[from, to)`; null when none or inside an island slot. */
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   /** The selection in its owning host's local offsets; carries a non-empty path in island slots. */
   activeSelection(): ActiveSelection | null;
-  /** Detaches the editor from its DOM element (if mounted). */
+  /** Viewport-relative bounding box for a block-relative `EditPoint` or durable `Anchor`, or
+   *  `null` when headless, deleted, or not rendered in the DOM. */
+  rectAt(target: EditPoint | Anchor): Rect | null;
+  /** Viewport-relative bounding box of the live selection inside this editor, or `null` when
+   *  headless or no selection sits in the editor. */
+  selectionRect(): Rect | null;
+  /** Detaches the editor from its DOM element (if mounted) and tears down extension `setup` hooks. */
   destroy(): void;
 }
 
@@ -102,29 +129,129 @@ const landed = (vocabulary: Vocabulary | undefined, command: Command, text: stri
   return ops.length === 0 ? empty : apply(empty, tx({ origin: "user", peer: "seed", clock: highClock(empty) + 1 }, ...ops));
 };
 
-/** What `createEditor` takes: a vocabulary, and how the editor starts and behaves. */
+/** What `createEditor` takes: a vocabulary, composable extensions, and how the editor starts and behaves. */
 export interface EditorOptions extends Vocabulary {
+  readonly extensions?: readonly Extension[] | undefined;
   readonly peer?: string | undefined;
   readonly doc?: Doc | undefined;
   readonly alloc?: Allocator | undefined;
   readonly onSkip?: SkipSink | undefined;
-  readonly decorations?: ((doc: Doc) => readonly Decoration[]) | undefined;
+  readonly decorations?: DecorationSource | undefined;
   readonly paste?: readonly PasteHandler[] | undefined;
   readonly keys?: readonly Keymap[] | undefined;
   readonly groups?: Grouping | undefined;
 }
 
-/** An editor of `opts`'s vocabulary, backed immediately by a headless `EditingSession`.
- *  All editing methods work headlessly right away; call `mount(el)` to attach a DOM surface. */
+const EMPTY_DECORATIONS: readonly Decoration[] = Object.freeze([]);
+
+// Merges view lists across extension layers so a later layer overrides an earlier layer's view for
+// the same (kind, name), while keeping any duplicate within a single layer intact so `viewsOf`
+// still rejects accidental duplicate registrations in one layer.
+const mergeViewLayers = (layers: readonly (readonly View[])[]): readonly View[] => {
+  const claimedByLater = new Set<string>();
+  const keptReversed: View[] = [];
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const layer = layers[i]!;
+    const layerKeys = new Set<string>();
+    for (let j = layer.length - 1; j >= 0; j--) {
+      const v = layer[j]!;
+      const k = `${v.definition.kind} ${v.definition.name}`;
+      if (claimedByLater.has(k)) continue;
+      layerKeys.add(k);
+      keptReversed.push(v);
+    }
+    for (const k of layerKeys) claimedByLater.add(k);
+  }
+  return keptReversed.reverse();
+};
+
+const resolveEditorConfig = (opts?: EditorOptions) => {
+  const exts = opts?.extensions ?? [];
+  if (exts.length === 0) {
+    const views = opts?.views ?? [];
+    const schema = schemaOf(opts);
+    return {
+      schema,
+      views,
+      keys: opts?.keys ?? [],
+      paste: opts?.paste ?? [defaultPaste()],
+      decorations: opts?.decorations ? [opts.decorations] : [],
+      setups: [] as readonly NonNullable<Extension["setup"]>[],
+    };
+  }
+  let resolvedTextBlock = opts?.textBlock;
+  if (resolvedTextBlock === undefined) {
+    for (let i = exts.length - 1; i >= 0; i--) {
+      if (exts[i]!.textBlock !== undefined) { resolvedTextBlock = exts[i]!.textBlock; break; }
+    }
+  }
+  const viewLayers: (readonly View[])[] = [];
+  for (const ext of exts) if (ext.views && ext.views.length > 0) viewLayers.push(ext.views);
+  if (opts?.views && opts.views.length > 0) viewLayers.push(opts.views);
+  const views = mergeViewLayers(viewLayers);
+
+  const defs: Definitions[] = [];
+  for (const ext of exts) if (ext.definitions !== undefined) defs.push(ext.definitions);
+  if (opts?.definitions !== undefined) defs.push(opts.definitions);
+
+  const keys: Keymap[] = [...(opts?.keys ?? [])];
+  for (let i = exts.length - 1; i >= 0; i--) {
+    const extKeys = exts[i]!.keys;
+    if (extKeys) for (const k of extKeys) keys.push(k);
+  }
+
+  const paste: PasteHandler[] = [...(opts?.paste ?? [])];
+  for (let i = exts.length - 1; i >= 0; i--) {
+    const extPaste = exts[i]!.paste;
+    if (extPaste) for (const p of extPaste) paste.push(p);
+  }
+
+  const decorations: DecorationSource[] = [];
+  for (const ext of exts) if (ext.decorations !== undefined) decorations.push(ext.decorations);
+  if (opts?.decorations !== undefined) decorations.push(opts.decorations);
+
+  const setups: NonNullable<Extension["setup"]>[] = [];
+  for (const ext of exts) if (ext.setup !== undefined) setups.push(ext.setup);
+
+  const schema = schemaOf({ textBlock: resolvedTextBlock, views, definitions: defs });
+  return {
+    schema,
+    views,
+    keys,
+    paste: paste.length > 0 ? paste : [defaultPaste()],
+    decorations,
+    setups,
+  };
+};
+
+/** An editor of `opts`'s vocabulary and extensions, backed immediately by a headless
+ *  `EditingSession`. All editing methods work headlessly right away; call `mount(el)` to attach
+ *  a DOM surface. */
 export const createEditor = (opts?: EditorOptions): Editor => {
-  const schema = schemaOf(opts), views = opts?.views ?? [];
+  const cfg = resolveEditorConfig(opts);
+  const { schema, views, keys, paste } = cfg;
   const peer = opts?.peer ?? genPeer();
   const alloc = opts?.alloc ?? createAllocator(peer, 1);
   const seed: Doc = opts?.doc ?? emptyDocFor(peer, schema);
   const session = createSession<View>({ doc: seed, schema, peer, alloc, views, onSkip: opts?.onSkip });
 
+  const decorationSources = new Set<DecorationSource>(cfg.decorations);
+  const readDecorations = (doc: Doc): readonly Decoration[] => {
+    if (decorationSources.size === 0) return EMPTY_DECORATIONS;
+    if (decorationSources.size === 1) {
+      for (const src of decorationSources) return src(doc);
+    }
+    const out: Decoration[] = [];
+    for (const src of decorationSources) {
+      const batch = src(doc);
+      for (let i = 0; i < batch.length; i++) out.push(batch[i]!);
+    }
+    return out;
+  };
+
   let handle: MountHandle | null = null;
   let rootEl: HTMLElement | null = null;
+  const teardowns: (() => void)[] = [];
 
   const editor: Editor = {
     get peer() { return peer; },
@@ -138,7 +265,7 @@ export const createEditor = (opts?: EditorOptions): Editor => {
       }
       const mountOpts: {
         peer: string;
-        decorations?: (doc: Doc) => readonly Decoration[];
+        decorations: DecorationSource;
         alloc?: Allocator;
         onSkip?: SkipSink;
         paste: readonly PasteHandler[];
@@ -147,10 +274,9 @@ export const createEditor = (opts?: EditorOptions): Editor => {
         keys: readonly Keymap[];
         groups?: Grouping;
         session: typeof session;
-      } = { peer, schema, views, keys: opts?.keys ?? [], paste: opts?.paste ?? [defaultPaste()], session };
+      } = { peer, schema, views, keys, paste, decorations: readDecorations, session };
       mountOpts.alloc = alloc;
       if (opts?.groups !== undefined) mountOpts.groups = opts.groups;
-      if (opts?.decorations !== undefined) mountOpts.decorations = opts.decorations;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       handle = mount(el, session.getDoc(), mountOpts);
       rootEl = el;
@@ -195,6 +321,7 @@ export const createEditor = (opts?: EditorOptions): Editor => {
       if (!sel) throw new Error("@zettel/editor: no window Selection available");
       sel.removeAllRanges();
       sel.addRange(range);
+      handle.checkSelection();
     },
     undo() {
       if (handle) handle.undo();
@@ -220,9 +347,23 @@ export const createEditor = (opts?: EditorOptions): Editor => {
     observeIds(txn) { session.observeIds(txn); },
     isComposing() { return handle ? handle.isComposing() : false; },
     subscribe(listener) { return session.subscribe(listener); },
+    onSelectionChange(listener) { return session.onSelChange(listener); },
+    addDecorations(source) {
+      decorationSources.add(source);
+      handle?.refresh();
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        decorationSources.delete(source);
+        handle?.refresh();
+      };
+    },
     refresh() { handle?.refresh(); },
     selectionOffsets() { return handle ? handle.selectionOffsets() : session.selectionOffsets(); },
     activeSelection() { return handle ? handle.activeSelection() : session.activeSelection(); },
+    rectAt(target) { return handle ? handle.rectAt(target) : null; },
+    selectionRect() { return handle ? handle.selectionRect() : null; },
     destroy() {
       if (handle !== null) {
         const off = handle.selectionOffsets();
@@ -231,7 +372,14 @@ export const createEditor = (opts?: EditorOptions): Editor => {
         handle = null;
         rootEl = null;
       }
+      for (const cleanup of teardowns.splice(0)) cleanup();
     },
   };
+
+  for (const setup of cfg.setups) {
+    const cleanup = setup(editor);
+    if (typeof cleanup === "function") teardowns.push(cleanup);
+  }
+
   return editor;
 };
