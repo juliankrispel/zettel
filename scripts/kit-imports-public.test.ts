@@ -125,6 +125,6 @@ test("every review file imports only names @zettel/editor exports, or review's o
 });
 
 test("every sync file imports only names @zettel/editor exports, or sync's own", () => {
-  expect(SYNC, "the walk found sync's files, the testing helpers included").toEqual(["packages/sync/src/index.ts", "packages/sync/src/testing.ts"]);
+  expect(SYNC, "the walk found sync's files, the testing helpers included").toEqual(expect.arrayContaining(["packages/sync/src/index.ts", "packages/sync/src/presence.ts", "packages/sync/src/testing.ts"]));
   expect(violations(SYNC.map((file) => ({ file, src: read(file) })), exportsOf(read(INDEX))), "A sync file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
 });

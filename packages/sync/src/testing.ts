@@ -38,6 +38,11 @@ export const createRelay = (): Relay => {
             listening.add(to);
             return;
           }
+          // Ephemeral presence frames broadcast to live listeners without entering the durable log.
+          if (typeof m["presence"] === "object" && m["presence"] !== null) {
+            for (const listener of [...listening]) listener(message);
+            return;
+          }
           const logged = JSON.stringify({ ...m, seq: log.length + 1 });
           log.push(logged);
           for (const listener of [...listening]) listener(logged);

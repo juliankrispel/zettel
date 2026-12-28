@@ -30,6 +30,7 @@
     { "path": "packages/kit" },
     { "path": "packages/review" },
     { "path": "packages/sync" },
+    { "path": "packages/react" },
     { "path": "packages/outsider-probe" },
     { "path": "packages/kitchen-sink" }
   ]

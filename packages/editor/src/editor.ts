@@ -30,6 +30,9 @@ export interface Editor {
   /** Draws the document into `el` and makes it editable. Calling `mount` again tears down the
    *  previous DOM mount cleanly before attaching to `el`. Returns this editor. */
   mount(el: HTMLElement): Editor;
+  /** Detaches the DOM surface (if mounted), keeping the headless session and extension `setup`
+   *  hooks alive so `mount(el)` can re-attach cleanly (e.g. across React StrictMode). */
+  unmount(): void;
   /** Inserts `text` at the selection. */
   type(text: string): void;
   /** Applies `command` to the live selection; whether it returned an edit. */
@@ -364,7 +367,7 @@ export const createEditor = (opts?: EditorOptions): Editor => {
     activeSelection() { return handle ? handle.activeSelection() : session.activeSelection(); },
     rectAt(target) { return handle ? handle.rectAt(target) : null; },
     selectionRect() { return handle ? handle.selectionRect() : null; },
-    destroy() {
+    unmount() {
       if (handle !== null) {
         const off = handle.selectionOffsets();
         if (off !== null) session.setSel(off.backward === true ? { lo: off.from, hi: off.to, backward: true } : { lo: off.from, hi: off.to });
@@ -372,6 +375,9 @@ export const createEditor = (opts?: EditorOptions): Editor => {
         handle = null;
         rootEl = null;
       }
+    },
+    destroy() {
+      editor.unmount();
       for (const cleanup of teardowns.splice(0)) cleanup();
     },
   };

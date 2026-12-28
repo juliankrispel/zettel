@@ -64,6 +64,9 @@ A plain-data composable bundle extending **Vocabulary** with `keys`, `paste`, `d
 **Kit**:
 The standard vocabulary package (`@zettel/kit`), built strictly against `@zettel/editor`'s public interface like any outside host package.
 
+**Presence**:
+Ephemeral peer awareness (`@zettel/sync`) broadcasting durable **Anchor** selections and peer metadata without touching the durable transaction log, painting remote selection ranges via `BlockDecoration`s (`O(decorated + depth)`) and positioning remote carets via `editor.rectAt`.
+
 **EditingSession**:
 The DOM-free headless editing engine in `@zettel/editor-core` owning `TxnLoop`, `Schema`, pending marks, `EditorState` construction, headless selection, and **Anchor**-backed undo/redo selection snapshots keyed by `History` `unitId`. Drives both headless `Editor` calls and mounted DOM views.
 

@@ -9,6 +9,12 @@
 //   from the relay  the change as sent, with "seq": its number in the log
 import { decodeTransaction, encodeTransaction, type Editor, type Transaction } from "@zettel/editor";
 
+export {
+  createPresence, isPresenceMessage, mountPresenceOverlay,
+  type Presence, type PresenceOptions, type PresenceSelection, type PeerPresence,
+  type ResolvedPeerPresence, type PresenceOverlayOptions,
+} from "./presence.js";
+
 /** An editor's connection to a relay, made by `connect`. */
 export interface Link {
   /** Hands the link a message the relay sent. */
