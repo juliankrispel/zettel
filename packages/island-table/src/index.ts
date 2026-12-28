@@ -6,7 +6,7 @@
 //
 // Imports only the public `@zettel/model` seam and the `@zettel/view-dom/island-view` subpath, and
 // carries the `dom` lib reference so the view type-checks in DOM-less programs that import it.
-import { arrayStore, defineIsland, marker } from "@zettel/model";
+import { arrayStore, createDoc, defineIsland, marker } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, Splice } from "@zettel/model";
 import { view } from "@zettel/view-dom/island-view";
 
@@ -17,7 +17,7 @@ export const cellKey =(rowId: PositionId, colId: PositionId): SlotId => `${pk(ro
 // Row and column markers are the table's own type, which no schema declares: nothing reads their
 // type, and the slot is never drawn.
 const AXIS = "table-axis";
-const axis = (ids: readonly PositionId[]): Doc => ({ store: arrayStore(ids.map((id) => marker(id, AXIS))), markOps: [] });
+const axis = (ids: readonly PositionId[]): Doc => createDoc(arrayStore(ids.map((id) => marker(id, AXIS))));
 
 /** A table island run at `id` with `rows` and `columns`, in order, and the cell documents in
  *  `cells` (by `cellKey`); a cell left out is empty. A host inserts it with a splice. */

@@ -403,7 +403,7 @@ The browser tests run in Chromium, Firefox and WebKit. Firefox is the one instal
 
 The packages:
 
-- `editor`: `createEditor` and the public surface; start here. It also exports the low-level model names packages like `review` build on: `resolveAnchor`, `retiredSet`, `isLiveClaim`, `stampCompare`, `MarkOp`, `Anchor` and `Stamp`.
+- `editor`: `createEditor` and the public surface; start here. It also exports `winningMarkAt` and `MarkOp` for packages like `review` that read who marked what.
 - `kit`: the built-in vocabulary (blocks, marks, their views, keys, commands and Markdown typing and paste) and the Markdown reader and writer, built on `editor`'s public surface only.
 - `review`: proposed edits, replies and mentions (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks and the `mention` inline object) and who wrote what (`authorOf`, `authorship`, `markOpAt`, `deleterOf`), built on `editor`'s public surface only.
 - `sync`: keeps an editor in step with others through a relay, built on `editor`'s public surface only; its `testing` entry has a relay in memory.

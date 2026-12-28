@@ -4,8 +4,8 @@
 // reading index's fold make the same choice, so they cannot disagree on a winner.
 import { describe, expect, test } from "vitest";
 import {
-  apply, deserialize, doc, effectiveOf, foldTxn, highClock, isDeleted, marker, pid, recomputeIndex,
-  serialize, serializePositionId, text, turnInto, type Doc, type Transaction,
+  apply, deserialize, doc, highClock, isDeleted, marker, pid, readingOf,
+  serialize, text, turnInto, type Doc, type Transaction,
 } from "./index.js";
 import { addMark } from "@zettel/test-islands/bound";
 
@@ -29,7 +29,7 @@ describe("a stamp is the transaction's clock", () => {
     const base = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "hello"));
     expect(highClock(base)).toBe(0);
     const out = apply(base, { meta: { origin: "peer", peer: "p" }, ops: [addMark(base, 1, 4, "bold", clocked("p", 1, 7), true)] });
-    expect(out.markOps.map((m) => "clock" in m.id)).toEqual([false]);
+    expect([...out.marks.ops()].map((m) => "clock" in m.id)).toEqual([false]);
     expect(highClock(cold(out))).toBe(highClock(out));
     expect(highClock(out)).toBe(0);
   });
@@ -41,7 +41,7 @@ describe("a stamp is the transaction's clock", () => {
     expect(highClock(cold(out))).toBe(3);
   });
 
-  test("the reading index's fold strips the op id's clock the same way", () => {
+  test("MarkStore strips the op id's clock the same way", () => {
     const M = pid("s", 2);
     const base = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "x"), marker(M, "paragraph"));
     // Both claims are clockless transactions, so the name decides: "b" wins over "a" whatever
@@ -49,9 +49,7 @@ describe("a stamp is the transaction's clock", () => {
     const ta: Transaction = { meta: { origin: "peer", peer: "a" }, ops: [turnInto(base, M, "heading", clocked("a", 1, 7))] };
     const tb: Transaction = { meta: { origin: "peer", peer: "b" }, ops: [turnInto(base, M, "blockquote", pid("b", 1))] };
     const out = apply(apply(base, ta), tb);
-    const folded = foldTxn(foldTxn(recomputeIndex(base), ta), tb);
-    const key = serializePositionId(M);
-    expect(effectiveOf(recomputeIndex(out).byMarker.get(key)!)?.type).toBe("blockquote");
-    expect(effectiveOf(folded.byMarker.get(key)!)?.type).toBe("blockquote");
+    expect(readingOf(out).blockInfo(M)?.type).toBe("blockquote");
+    expect(readingOf(cold(out)).blockInfo(M)?.type).toBe("blockquote");
   });
 });

@@ -24,6 +24,9 @@ export interface RunStore {
   liveIslands(): Iterable<IslandRun>;
   positionIdAt(liveOffset: number): PositionId;    // LIVE
   offsetOf(id: PositionId): number | null;         // LIVE, collapse-point for a dead id
+  /** Full-space (tombstones included) document-order index of `id`, or null if absent.
+   *  Strict total order across all stored positions, splice-order-preserving. O(log n) in SumTree. */
+  fullOffsetOf(id: PositionId): number | null;     // FULL
   isDeleted(id: PositionId): boolean;              // FULL
   blockAt(liveOffset: number): PositionId | null;  // nearest preceding marker id (summary-guided; O(n) ok in ArrayStore)
   epoch(): number;                                 // a monotonic edit COUNTER (+1 per applySplice/replaceRun). NOT proof of lineage — a sibling/branch/undo store can share an epoch. Use `lineage`/`prevLineage` to verify true succession.

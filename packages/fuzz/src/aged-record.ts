@@ -16,7 +16,7 @@
 // built from nested chains (the shape every existing pass-4 regression uses) cannot exercise
 // root-breadth at all, because it fixes the root count at 1–2 regardless of N. That blind spot is
 // exactly what keypress-scaling.test.ts uses this fixture to close.
-import { pid, text, marker, sumTree, type Doc, type Run } from "@zettel/model";
+import { createDoc, pid, text, marker, sumTree, type Doc, type Run } from "@zettel/model";
 
 // One paragraph EXACTLY fills one SumTree leaf: marker(1) + text(63) = 64 = LEAF_TARGET (see
 // packages/model/src/sumtree.ts and the same trick in projection-incremental.test.ts's
@@ -36,7 +36,7 @@ export const buildAgedRecord = (blocks: number): Doc => {
     runs.push(marker(pid("aged", base), "paragraph"));
     runs.push(text(pid("aged", base + 1), "x".repeat(BLOCK_TEXT_LEN)));
   }
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 // The doc-order text offset of the FIRST character of block `index` (0-based) in a doc built by

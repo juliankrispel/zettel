@@ -71,25 +71,21 @@ describe("@zettel/editor-core purity gate (ADR 017, teeth for the deferral)", ()
     ).toEqual([]);
   });
 
-  test("every import resolves to @zettel/model or a sibling module in this package", () => {
+  test("every import resolves to @zettel/model, @zettel/projection, or a sibling module in this package", () => {
     // The dependency arrow points ONE way only: the DOM mount and the collaboration client
-    // call INTO editor-core, never the reverse. So no module here may import from any package
-    // other than @zettel/model -- not @zettel/view-dom (DOM-typed), not @zettel/editor, not
-    // @zettel/projection. Relative (`./`) imports are fine: they can only reach sibling modules
-    // in THIS package, which the DOM-identifier gate above already proves are DOM-free too.
+    // call INTO editor-core, never the reverse. Only DOM-free core packages (@zettel/model and
+    // @zettel/projection) or relative sibling modules are allowed here.
+    const ALLOWED = new Set(["@zettel/model", "@zettel/projection", "@zettel/projection/internal"]);
     const disallowed: string[] = [];
     for (const { name, source } of sourceFiles) {
       for (const spec of importSpecs(source)) {
-        if (spec !== "@zettel/model" && !spec.startsWith("./")) disallowed.push(`${name}: ${spec}`);
+        if (!ALLOWED.has(spec) && !spec.startsWith("./")) disallowed.push(`${name}: ${spec}`);
       }
     }
     expect(
       disallowed,
-      `@zettel/editor-core may import only from "@zettel/model" (or its own sibling modules) -- ` +
-        `found extra package import(s): ${disallowed.join(", ")}.\n` +
-        "Zero DOM imports means zero imports from any package that itself carries DOM types " +
-        "(view-dom's reconcile/render/selection, editor's mount re-export) -- @zettel/model is " +
-        "the ONLY external dependency this core gets to keep.",
+      `@zettel/editor-core may import only from @zettel/model, @zettel/projection, or sibling modules -- ` +
+        `found extra package import(s): ${disallowed.join(", ")}.`,
     ).toEqual([]);
   });
 

@@ -2,7 +2,6 @@ import { attrsEqual, isDeleted, offsetOf, type AttrType, type Doc, type IslandRu
 import type { BlockNode, ChildNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
-import { buildMarkIndex } from "./mark-index.js";
 import { islandNode } from "./island-slot-docs.js";
 
 export type { RawBlock };
@@ -148,15 +147,7 @@ export const islandAttrs = (
 export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts: ProjectOpts): Segmentation => {
   const items: SegItem[] = [];
   const classAt = buildClassAt(resolveDecorations(doc, decorations));
-  // Mark attributes come from the index, NOT from `attributesAt(doc, offset)` per offset.
-  // Both fold identically by construction (mark-index.ts's header states the obligation;
-  // mark-index-retirement.test.ts asserts equality at every offset) — the difference is
-  // WHERE the anchor resolution happens. `attributesAt` re-resolves every mark op's two
-  // anchors on every call, so calling it once per character made this O(chars x markOps)
-  // sumtree/HAMT walks: one 12,845-char comment body with 76 marks cost 956 ms. The index
-  // pays those resolutions ONCE per doc, which is the same trick `projector.ts`'s main-doc
-  // text path already uses via `foldAttrsAt`. Pinned by segment-scaling.test.ts.
-  const marks = buildMarkIndex(doc);
+  const marks = doc.marks.slice(doc.store);
   const { schema } = opts;
   const projectSlot = (slotDoc: Doc): ProjTree => project(slotDoc, undefined, { schema });
   let offset = 0;

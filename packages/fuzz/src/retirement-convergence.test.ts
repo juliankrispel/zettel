@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { expect, test } from "vitest";
 import {
-  pid, text, doc, retireMark, attributesAt, retiredSet,
+  createDoc, pid, text, doc, retireMark, attributesAt, retiredSet,
   serialize, deserialize, positionCount, type Doc, type MarkOp,
 } from "@zettel/model";
 import { addMark, removeMark } from "@zettel/test-islands/bound";
@@ -54,7 +54,7 @@ const arbOps = arbPool.chain((pool) =>
 );
 
 const readingOf = (ops: readonly MarkOp[]): (Record<string, unknown> | undefined)[] => {
-  const d: Doc = { ...base, markOps: [...ops] };
+  const d: Doc = createDoc(base.store, ops);
   return Array.from({ length: N }, (_, off) => ({ ...attributesAt(d, off) }));
 };
 
@@ -92,7 +92,7 @@ test("convergence: every delivery order of the same op set yields the identical 
       }
       expect(readingOf(shuffled)).toEqual(expected);
     }
-    const canonical = deserialize(serialize({ ...base, markOps: [...ops] }));
+    const canonical = deserialize(serialize(createDoc(base.store, ops)));
     expect(Array.from({ length: N }, (_, off) => ({ ...attributesAt(canonical, off) }))).toEqual(expected);
     return true;
   }), { numRuns: 300 });

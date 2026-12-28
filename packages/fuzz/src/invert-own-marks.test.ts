@@ -7,7 +7,7 @@
 // the trial path's mark diff emits nothing, and the inverse undoes the transaction, text and marks.
 import { expect, test } from "vitest";
 import fc from "fast-check";
-import {
+import { createDoc,
   apply, applyOp, attributesAt, createAllocator, marker, materialize, pid, positionCount, retireMark, revive, spliceAt, sumTree, text, tx,
   type Doc, type MarkOp, type Op, type PositionId, type Transaction,
 } from "@zettel/model";
@@ -42,7 +42,7 @@ const valueOf = (type: MarkSpec["type"]): unknown => (type === "link" ? "https:/
 // Two paragraphs of text with marks over them, and a range already deleted so a revive has
 // tombstones to bring back.
 const startOf = (marks: readonly MarkSpec[], cutAt: number): Doc => {
-  let d: Doc = { store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefghijklmn"), marker(pid("a", 20), "paragraph"), text(pid("a", 21), "opqrstuvwxyz")]), markOps: [] };
+  let d: Doc = createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefghijklmn"), marker(pid("a", 20), "paragraph"), text(pid("a", 21), "opqrstuvwxyz")]));
   marks.forEach((m, i) => {
     const n = positionCount(d);
     const from = 1 + (m.from % (n - 1));
@@ -105,7 +105,7 @@ const opsOf = (before: Doc, steps: readonly Step[]): Op[] => {
       const [p, q] = [own[s.a % own.length]!, own[s.b % own.length]!].sort((x, y) => x - y) as [number, number];
       push(addMark(d, p, q + 1, s.type, id, valueOf(s.type)));
     } else {
-      const live = d.markOps.filter((op) => op.target === undefined);
+      const live = [...d.marks.ops()].filter((op) => op.target === undefined);
       if (live.length === 0) return;
       const target = live[s.pick % live.length]!;
       // Odd picks retire by the target's own anchors (as retireMark writes it); even ones by a
@@ -178,7 +178,7 @@ test("a transaction marking only what one of its own splices inserted needs no m
         // anchors, a shape no writer makes (retireMark copies them): the restricted diff reads a
         // retirement's own span, so it misses that target. Real retirements are checked.
         const undone = apply(apply(before, t), inverse);
-        const all = [...before.markOps, ...t.ops.flatMap((op) => (op.op === "mark" ? [op.markOp] : []))];
+        const all = [...before.marks.ops(), ...t.ops.flatMap((op) => (op.op === "mark" ? [op.markOp] : []))];
         const named = (id: PositionId) => all.find((m) => m.id.peer === id.peer && m.id.counter === id.counter);
         const offAnchors = t.ops.some((op) => op.op === "mark" && op.markOp.target !== undefined &&
           JSON.stringify([op.markOp.start, op.markOp.end]) !== JSON.stringify([named(op.markOp.target)?.start, named(op.markOp.target)?.end]));

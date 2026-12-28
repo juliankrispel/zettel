@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, createSchema, defineBlock, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
+import { createDoc, apply, createSchema, defineBlock, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/test-islands/bound";
 import { projector } from "./projector.js";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
@@ -32,15 +32,12 @@ test("one projector under a custom schema, across edits, equals the cold reading
   // blocks in different chunks, so an edit in one leaves the others' nodes reusable.
   const meta = { origin: "t", peer: "t" } as const;
   const A = pid("a", 0), P = pid("p", 0), H = pid("h", 0), K = pid("k", 0);
-  const d0: Doc = {
-    store: sumTree([
+  const d0: Doc = createDoc(sumTree([
       marker(A, "blockquote"),
       marker(P, "paragraph", {}, A), text(pid("p", 1), "p".repeat(300)),
       marker(H, "heading", {}, A), text(pid("h", 1), "h".repeat(300)),
       marker(K, "heading", {}, A), text(pid("k", 1), "k".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   const cold = (d: Doc): ProjTree => project(d, undefined, { schema: headingsOnly });
   const p = projector(headingsOnly);
 

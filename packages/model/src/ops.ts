@@ -4,10 +4,10 @@ import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import type { RunStore } from "./store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
+import { EMPTY_MARK_STORE } from "./mark-store.js";
 import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
 import type { Skip, SkipSink } from "./skip.js";
-import { carryIndex } from "./index-carry.js";
 import { idOfPositionInRun, outOfOrder } from "./insert-order.js";
 import { findIsland } from "./resolve-island.js";
 import { ownSlot } from "./own-slot.js";
@@ -52,7 +52,7 @@ export type Op = Splice | MarkChange;
 // its `livenessId` so the liveness register compares clock first, name second.
 export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): Doc => {
   const placed = op.op === "splice" && !op.path?.length ? placeSplice(doc, op, onSkip) : op;
-  return placed === undefined ? doc : carryIndex(doc, applyOpUncached(doc, placed, onSkip, clock), placed);
+  return placed === undefined ? doc : applyOpUncached(doc, placed, onSkip, clock);
 };
 
 const at = (id: PositionId): string => `${id.peer}@${id.counter}`;
@@ -135,38 +135,33 @@ const applyOpUncached = (doc: Doc, op: Op, onSkip?: SkipSink, clock?: number): D
     const hit = findIsland(doc, step!.islandId);
     if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.peer}@${step!.islandId.counter}, not in doc`);
     const isl = hit.island;
-    const slot = ownSlot(isl, step!.slotId) ?? { store: arrayStore([]), markOps: [] };
+    const slot = ownSlot(isl, step!.slotId) ?? { store: arrayStore([]), marks: EMPTY_MARK_STORE };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip, clock);
     if (newSlot === slot) return doc;
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
     // replaceRun path-copies only the island's own chunk/leaf — the outer store
     // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version.
     // Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
-    return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps };
+    return { store: doc.store.replaceRun(isl.id, updatedIsland), marks: doc.marks };
   }
 
   if (op.op === "mark") {
-    // A mark op is one id, whatever clock stamps it. Looking for it is folded into the copy the
-    // log needs anyway, so a mark change still walks the log once.
-    const { peer, counter } = op.markOp.id;
-    const n = doc.markOps.length;
-    const markOps = new Array<MarkOp>(n + 1);
-    for (let i = 0; i < n; i++) {
-      const m = doc.markOps[i]!;
-      if (m.id.counter === counter && m.id.peer === peer) return skip("already-applied", `mark ${at(op.markOp.id)} is in the doc's mark log`);
-      markOps[i] = m;
-    }
-    markOps[n] = { ...op.markOp, id: txnStamp(op.markOp.id, clock) };
-    return { ...doc, markOps };
+    const stamped: MarkOp = { ...op.markOp, id: txnStamp(op.markOp.id, clock) };
+    const marks = doc.marks.add(doc.store, stamped);
+    if (marks === doc.marks) return skip("already-applied", `mark ${at(op.markOp.id)} is in the doc's mark store`);
+    return { store: doc.store, marks };
   }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.
   // The stamp travels in `applySplice`'s existing `livenessId` parameter, so every backend and
-  // fast path carries the clock with no signature change of its own.
+  // the mark store apply the same LWW rule. Pure text splices reuse `doc.marks` in O(1).
   const insert = op.insert;
   const stamp = op.livenessId === undefined ? undefined : txnStamp(op.livenessId, clock);
-  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
+  const content = insert?.content ?? [];
+  const store = doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, insert?.after ?? "doc-start", content);
+  const marks = doc.marks.applySplice(op.deleteIds, op.reviveIds ?? [], stamp, content);
+  return { store, marks };
 };
 
 // The (delete, revive) id sets one splice resolves against, keyed for O(1) lookup.

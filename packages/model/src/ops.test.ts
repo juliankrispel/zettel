@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, island, doc } from "./fixtures.js";
-import { materialize, isDeleted, type Doc } from "./doc.js";
+import { createDoc, materialize, isDeleted, type Doc } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import { anchorAt } from "./anchor.js";
 import type { MarkChange } from "./ops.js";
@@ -35,7 +35,7 @@ test("applyOp of a mark change appends to markOps and leaves runs untouched", ()
     markOp: { id: pid("a", 3), type: "bold", action: "add", start: anchorAt(d, 0, "after"), end: anchorAt(d, 3, "before") },
   };
   const d2 = applyOp(d, mark);
-  expect(d2.markOps).toHaveLength(1);
+  expect(d2.marks.size).toBe(1);
   expect(materialize(d2)).toBe("abc"); // runs unchanged
 });
 
@@ -46,7 +46,7 @@ test("splice preserves existing markOps", () => {
     markOp: { id: pid("a", 3), type: "bold", action: "add", start: anchorAt(base, 0, "after"), end: anchorAt(base, 3, "before") },
   });
   const d2 = applyOp(withMark, spliceAt(withMark, 1, 0, [text(pid("b", 4), "X")]));
-  expect(d2.markOps).toHaveLength(1);
+  expect(d2.marks.size).toBe(1);
   expect(materialize(d2)).toBe("aXbc");
 });
 
@@ -93,7 +93,7 @@ test("in-slot edit keeps the outer sumTree store multi-chunk (no collapse)", () 
   const bigText = text(pid("a", 0), "x".repeat(300)); // forces multiple sumTree leaves (LEAF_TARGET=64)
   const islandRun = island(islandId, "figure", {}, { body: inner });
   const store = sumTree([bigText, islandRun]);
-  const before: Doc = { store, markOps: [] };
+  const before: Doc = createDoc(store);
 
   const beforeChunks = [...before.store.chunks()];
   expect(beforeChunks.length).toBeGreaterThan(1); // sanity: genuinely multi-chunk

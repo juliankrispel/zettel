@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, turnInto, type Doc, type PositionId } from "@zettel/model";
+import { createDoc, applyOp, attributesAt, spliceAt, createSchema, defineBlock, doc, marker, offsetOf, pid, sumTree, text, turnInto, type Doc, type PositionId } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
 
@@ -112,17 +112,14 @@ test("one projector, across an edit: a changed attribute reaches the reused tree
   // store with long text puts the blocks in different chunks, so a mark over one marker leaves
   // the other chunks clean and their nodes can be reused.
   const item = pid("item", 0), o1 = pid("o1", 0), o2 = pid("o2", 0);
-  let d0: Doc = {
-    store: sumTree([
+  let d0: Doc = createDoc(sumTree([
       marker(L, "list"),
       marker(item, "list-item", {}, L), text(pid("item", 1), "i".repeat(300)),
       marker(O, "ordered-list", {}, item),
       marker(o1, "list-item", {}, O), text(pid("o1", 1), "f".repeat(300)),
       marker(o2, "list-item", {}, O), text(pid("o2", 1), "s".repeat(300)),
       marker(C, "code", {}, item), text(pid("c", 1), "c".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   d0 = setAttr(d0, O, "start", 4);
   d0 = setAttr(d0, C, "lang", "ts");
   const p = projector();
@@ -149,16 +146,13 @@ test("one projector, across an edit: a type change changes which attributes are 
   // list > list-item I (checked) ; ordered-list O (start 4) > list-item ; paragraph P. A chunked
   // store with long text keeps P in a chunk of its own, so its node can be reused.
   const oi = pid("oi", 0);
-  let d0: Doc = {
-    store: sumTree([
+  let d0: Doc = createDoc(sumTree([
       marker(L, "list"),
       marker(I, "list-item", {}, L), text(pid("i", 1), "i".repeat(300)),
       marker(O, "ordered-list"),
       marker(oi, "list-item", {}, O), text(pid("oi", 1), "o".repeat(300)),
       marker(P, "paragraph"), text(pid("p", 1), "p".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   d0 = setAttr(d0, I, "checked", true);
   d0 = setAttr(d0, O, "start", 4);
   const p = projector();

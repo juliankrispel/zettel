@@ -1,6 +1,6 @@
 import {
-  pidEquals,
-  type ChunkId, type Doc, type FallbackSink, type PositionId, type Run, type Schema,
+  pidEquals, resolveAnchorInStore,
+  type Anchor, type ChunkId, type Doc, type FallbackSink, type MarkStore, type PositionId, type Run, type Schema,
 } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, ProjTree } from "./tree.js";
 import {
@@ -9,7 +9,6 @@ import {
   type AbsoluteDecoration, type AssembledBlock, type DeadTypeResolver, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
-import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
 import { islandNode } from "./island-slot-docs.js";
 
@@ -214,20 +213,19 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // document, changing one island's PROPS only (leaving all 30 of its slot docs
 // reference-identical) cost 124-886 ms of re-projecting slots nobody had touched.
 // Pinned by island-slot-reuse.test.ts.
-const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex, projectSlot: (d: Doc) => ProjTree, schema: Schema): SegItem[] => {
+const buildChunkItems = (doc: Doc, runs: readonly Run[], chunkLo: number, chunkHi: number, projectSlot: (d: Doc) => ProjTree, schema: Schema, anchorCache: Map<Anchor, number>): SegItem[] => {
   const items: SegItem[] = [];
-  // A chunk with no live position holds only tombstones, which make no item. Its query would read
-  // every mark collapsed at its offset, and a range delete leaves every mark on it there.
+  // A chunk with no live position holds only tombstones, which make no item.
   if (chunkLo === chunkHi) return items;
   const t0Overlap = _t();
-  const overlapping = idx.overlap(chunkLo, chunkHi);
+  const slice = doc.marks.slice(doc.store, chunkLo, chunkHi, anchorCache);
   _acc("pass2_overlap", t0Overlap);
   let offset = chunkLo;
   const t0Fold = _t();
   for (const r of runs) {
     if (r.deleted) continue; // tombstone: invisible to projection, no offset advance
     if (r.kind === "marker") {
-      const attrs = foldAttrsAt(overlapping, offset);
+      const attrs = slice.attrsAt(offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
@@ -250,21 +248,14 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       continue;
     }
     if (r.kind === "island") {
-      items.push({ kind: "inline", node: islandNode(r, islandAttrs(() => foldAttrsAt(overlapping, offset), r, schema), projectSlot) });
+      items.push({ kind: "inline", node: islandNode(r, islandAttrs(() => slice.attrsAt(offset), r, schema), projectSlot) });
       offset += 1;
       continue;
     }
-    // text: one inline item per stretch between the overlapping marks' edges, where every
-    // character is covered by the same marks (assembleForest coalesces equal neighbours).
+    // text: one inline item per uniform-attribute slice from MarkSlice.
     const end = offset + r.text.length;
-    for (let at = offset; at < end;) {
-      let next = end;
-      for (const m of overlapping) {
-        if (m.s > at && m.s < next) next = m.s;
-        if (m.e > at && m.e < next) next = m.e;
-      }
-      items.push({ kind: "inline", node: { kind: "text", text: r.text.slice(at - offset, next - offset), attrs: foldAttrsAt(overlapping, at) } });
-      at = next;
+    for (const s of slice.slices(offset, end)) {
+      items.push({ kind: "inline", node: { kind: "text", text: r.text.slice(s.from - offset, s.to - offset), attrs: s.attrs } });
     }
     offset = end;
   }
@@ -331,7 +322,7 @@ export const placesOf = (p: Projector, tree: ProjTree): ((id: PositionId) => Pla
 
 export const projector = (schema: Schema): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
-  let prevMarkOpCount = 0;
+  let lastMarks: MarkStore | undefined = undefined;
   // ISLAND SLOT MEMO. Keyed on the slot Doc's OBJECT IDENTITY, which is a sound key precisely
   // because Docs are immutable: `apply` returns a new Doc for any real change, so a hit means
   // the content provably did not change, and a miss (new object) always re-projects. This is
@@ -358,7 +349,6 @@ export const projector = (schema: Schema): Projector => {
   // can't be spoofed. `undefined` at cold start ⇒ neither branch matches ⇒ the O(chunks)
   // version-diff fallback fires against the empty cache and correctly dirties every chunk.
   let lastLineage: symbol | undefined = undefined;
-  let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
   let lastStructureDirty = true; // whether the last call took the fallback (test-only)
@@ -475,8 +465,7 @@ export const projector = (schema: Schema): Projector => {
   // runs exactly as a fresh projector()'s first call would (empty caches ⇒ everything rebuilt).
   const resetIncrementalState = (): void => {
     cache = new Map();
-    prevMarkOpCount = 0;
-    markIndex = null;
+    lastMarks = undefined;
     lastStructureDirty = true;
     blockCache = new Map();
     assembledCache = [];
@@ -996,7 +985,11 @@ export const projector = (schema: Schema): Projector => {
     // and empty caches — so deriving the reason down there would mean re-computing a fact this
     // branch already knew and threw away. Consumed by `structureDirtyReason` below.
     let resetReason: string | null = null;
-    if (lastLineage !== undefined && lineage !== lastLineage && doc.store.prevLineage !== lastLineage) {
+    const markDelta = lastMarks === undefined ? null : doc.marks.opsSince(lastMarks);
+    if (lastLineage !== undefined && (
+      (lineage !== lastLineage && doc.store.prevLineage !== lastLineage) ||
+      markDelta === null
+    )) {
       resetIncrementalState();
       lastLineage = undefined; // treat the remainder of this pass as a cold start
       resetReason = "foreign-lineage";
@@ -1071,20 +1064,23 @@ export const projector = (schema: Schema): Projector => {
     // its block's piece in last pass's provenance, when the store is last pass's or a verified
     // successor and that chunk was not removed. A chunk the splice did not change still holds the
     // marker; one it changed is already dirty, as is any chunk the marker moved to.
-    const newOps = doc.markOps.slice(prevMarkOpCount);
-    const t0Addops = _t();
-    if (markIndex === null) markIndex = createPositionIndexedMarkIndex(doc);
-    else markIndex.addOps(doc, newOps);
-    const idx: PositionIndexedMarkIndex = markIndex;
-    _acc("addops", t0Addops);
+    // Mark-dirty: resolve ONLY the new ops appended since the last call via `MarkStore.opsSince`
+    // (O(delta); empty on cold/reset passes where all chunks are already splice-dirty).
+    const newOps = lastMarks === undefined ? [] : (markDelta ?? []);
     const t0Mark = _t();
     const markerChunk = (s: number): ChunkId | undefined => {
       const piece = provenanceOfBlock.get(blockKey(doc.store.positionIdAt(s)))?.find((p) => p.kind === "piece");
       return removedIds === undefined || piece === undefined || removedIds.includes(piece.chunkId) ? undefined : piece.chunkId;
     };
+    const anchorCache = new Map<Anchor, number>();
+    const anchorAt = (a: Anchor): number => {
+      let v = anchorCache.get(a);
+      if (v === undefined) anchorCache.set(a, (v = resolveAnchorInStore(doc.store, a)));
+      return v;
+    };
     for (const op of newOps) {
-      const s = idx.at(op.start);
-      const e = idx.at(op.end);
+      const s = anchorAt(op.start);
+      const e = anchorAt(op.end);
       const own = e === s + 1 ? markerChunk(s) : undefined;
       if (own !== undefined) { dirty.add(own); continue; }
       const chunks = allChunks();
@@ -1114,7 +1110,7 @@ export const projector = (schema: Schema): Projector => {
     let shapeMoved = false;
     const dirtyChunks = chunkList(dirty);
     for (const c of dirtyChunks) {
-      const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot, schema);
+      const items = buildChunkItems(doc, c.runs, c.lo, c.hi, projectSlot, schema, anchorCache);
       const segments = segmentChunkItems(items);
       const shape = chunkShape(segments);
       // Compare to the OLD cached shape (read BEFORE it's overwritten below). A missing old
@@ -1125,7 +1121,7 @@ export const projector = (schema: Schema): Projector => {
       recomputeCount++;
     }
     _acc("pass2_total", t0Pass2);
-    prevMarkOpCount = doc.markOps.length;
+    lastMarks = doc.marks;
     lastRecomputes = recomputeCount;
 
     // Chunk-id REMOVAL (a vanished old id): blocks may have lived in it, so pass 3 re-walks, and its

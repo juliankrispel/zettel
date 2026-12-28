@@ -1,11 +1,11 @@
 import { test, expect } from "vitest";
-import { doc, island, marker, pid, sumTree, text } from "./index.js";
+import { createDoc, doc, island, marker, pid, sumTree, text } from "./index.js";
 import {
   debugLiveIslandLeafVisits,
   debugResetLiveIslandLeafVisits,
 } from "./sumtree.js";
 import type { IslandRun, Run } from "./runs.js";
-import { debugSetReadingFallbackSinkForTest, islandReadingOf, readingOf } from "./reading.js";
+import { islandReadingOf, readingOf } from "./reading.js";
 
 const paragraphRuns = (peer: string, blocks: number): Run[] => {
   const runs: Run[] = [];
@@ -24,15 +24,12 @@ test("topLevelIslands returns frozen plain identities in document order, live an
   });
   const dead = { ...island(pid("dead", 0), "figure"), deleted: true } satisfies IslandRun;
   const later = island(pid("later", 0), "figure");
-  const d = {
-    store: sumTree([
+  const d = createDoc(sumTree([
       marker(pid("p", 0), "paragraph"),
       outer,
       dead,
       later,
-    ]),
-    markOps: [],
-  };
+    ]));
 
   const found = islandReadingOf(d).topLevelIslands();
 
@@ -50,7 +47,7 @@ test("topLevelIslands returns frozen plain identities in document order, live an
 
 test("an island-free SumTree enters zero leaves regardless of surrounding prose size", () => {
   for (const blocks of [8, 64, 512]) {
-    const d = { store: sumTree(paragraphRuns(`plain-${blocks}`, blocks)), markOps: [] };
+    const d = createDoc(sumTree(paragraphRuns(`plain-${blocks}`, blocks)));
     debugResetLiveIslandLeafVisits();
 
     expect(islandReadingOf(d).topLevelIslands()).toEqual([]);
@@ -65,7 +62,7 @@ test("sparse island lookup visits island-bearing leaves, not every prose leaf", 
   const measured = [8, 64, 512].map((blocks) => {
     const runs = paragraphRuns(`sparse-${blocks}`, blocks);
     runs.push(island(pid(`sparse-island-${blocks}`, 0), "figure"));
-    const d = { store: sumTree(runs), markOps: [] };
+    const d = createDoc(sumTree(runs));
     debugResetLiveIslandLeafVisits();
     const found = islandReadingOf(d).topLevelIslands();
     return { blocks, found, visits: debugLiveIslandLeafVisits() };
@@ -77,14 +74,9 @@ test("sparse island lookup visits island-bearing leaves, not every prose leaf", 
   expect(measured.map(({ visits }) => visits)).toEqual([1, 1, 1]);
 });
 
-test("islandReadingOf does not consult or report through the unrelated marker-index fallback", () => {
-  const d = { store: sumTree(paragraphRuns("no-index", 64)), markOps: [] };
-  const fallbacks: string[] = [];
-  const restore = debugSetReadingFallbackSinkForTest((fallback) => fallbacks.push(fallback.reason));
-  try {
-    expect(islandReadingOf(d).topLevelIslands()).toEqual([]);
-  } finally {
-    restore();
-  }
-  expect(fallbacks).toEqual([]);
+test("islandReadingOf agrees with readingOf without walking prose leaves", () => {
+  const d = createDoc(sumTree(paragraphRuns("no-index", 64)));
+  debugResetLiveIslandLeafVisits();
+  expect(islandReadingOf(d).topLevelIslands()).toEqual([]);
+  expect(debugLiveIslandLeafVisits()).toBe(0);
 });

@@ -9,7 +9,7 @@
 // The documents are sum trees: a `doc(...)` array store makes the projector hand back new nodes for
 // every block, so every edit redraws every block's text and collapses every Range on its own.
 import { test, expect, afterEach } from "vitest";
-import { marker, pid, spliceAt, sumTree, text, tx, type Doc, type Run } from "@zettel/model";
+import { createDoc, marker, pid, spliceAt, sumTree, text, tx, type Doc, type Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 import { probe } from "./testing.js";
@@ -27,7 +27,7 @@ afterEach(() => {
 const doc300 = (): Doc => {
   const runs: Run[] = [];
   for (let i = 0; i < 300; i++) runs.push(marker(pid("a", i * 10), "paragraph"), text(pid("a", i * 10 + 1), "abcd"));
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 const blocks = (): Element[] => [...root.querySelectorAll("[data-z]")];

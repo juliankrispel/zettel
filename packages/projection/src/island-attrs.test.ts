@@ -1,6 +1,6 @@
 // An island's declared attributes are marks on its position; both readings put them on its node.
 import { describe, expect, test } from "vitest";
-import {
+import { createDoc,
   addMark, apply, createSchema, defineBlock, defineIsland, defineMark, doc, island, marker, offsetOf, pid, revive, setIslandAttr, spliceAt, sumTree, text, tx, withClock,
   type Doc, type MarkOpId, type Props, type Schema,
 } from "@zettel/model";
@@ -138,13 +138,10 @@ describe.each(readers)("island attrs through %s", (_name, make) => {
 
 test("the incremental projector returns a new island node after a width mark and reuses an unrelated paragraph", () => {
   // A chunked store with long text puts the second paragraph in a chunk of its own.
-  const chunked: Doc = {
-    store: sumTree([
+  const chunked: Doc = createDoc(sumTree([
       marker(pid("m", 0), "paragraph"), text(pid("t", 0), "a"), island(ISLAND, "figure", {}, slots()), text(pid("u", 0), "b".repeat(300)),
       marker(pid("m", 1), "paragraph"), text(pid("v", 0), "o".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   const p = projector(withDef);
   const before = p.project(chunked);
   const after = p.project(setWidth(chunked, 200, 1));

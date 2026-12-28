@@ -14,21 +14,24 @@ test("renders a heading marker as h1", () => {
   expect(h.textContent).toBe("Title");
 });
 
-test("renders a details block as native disclosure with its own text in summary", () => {
+test("renders an editable details block as a non-native disclosure with its own text in its summary host", () => {
   const details = pid("base", 0);
   const d = doc(
     marker(details, "details"), text(pid("base", 1), "Why it matters"),
     marker(pid("base", 20), "paragraph", {}, details), text(pid("base", 21), "Hidden body"),
   );
   const { root, map } = render(project(d));
-  const disclosure = root.querySelector("details")!;
-  const summary = disclosure.querySelector(":scope > summary")!;
+  const disclosure = root.querySelector<HTMLElement>("[data-z-details]")!;
+  const summary = disclosure.querySelector(":scope > [data-z-details-summary]")!;
+  const toggle = disclosure.querySelector(":scope > [data-z-details-toggle]")!;
 
-  expect(disclosure.open).toBe(false);
+  expect(disclosure.tagName).toBe("DIV");
+  expect(disclosure.hasAttribute("data-open")).toBe(false);
   expect(summary.textContent).toBe("Why it matters");
-  expect(summary.querySelector("[data-z-details-toggle]")?.getAttribute("aria-label")).toBe("Expand details");
+  expect(summary.getAttribute("data-z-text")).toBe("true");
+  expect(toggle.getAttribute("aria-label")).toBe("Expand details");
   expect(disclosure.querySelector(":scope > p")?.textContent).toBe("Hidden body");
-  expect([map.blocks.get(disclosure)!.inlines[0]!.node === summary.firstChild, summary.lastChild === summary.querySelector("[data-z-details-toggle]")]).toEqual([true, true]);
+  expect([map.blocks.get(disclosure)!.inlines[0]!.node === summary.firstChild, summary.nextElementSibling === toggle]).toEqual([true, true]);
 });
 
 test("renders underline and strikethrough as live semantic <u>/<s> wrappers", () => {

@@ -1,6 +1,8 @@
 export const VIEW_DOM = "0.0.0";
 
-export { mount, viewsOf, declaredViews, type MountHandle, type CommitOrigin, type Sel, type ActiveSelection } from "./mount.js";
+export { mount, viewsOf, declaredViews, type MountHandle, type MountOptions, type CommitOrigin, type Sel, type ActiveSelection } from "./mount.js";
+export { createSyntheticDriver, type InputDriver, type DriverHost, type AttachedDriver, type SyntheticDriverController } from "./driver.js";
+export { createContentEditableDriver } from "./drivers/contenteditable.js";
 export { planEdit, intentOf, isComposition, type Intent } from "./input.js";
 export { keymap, toggleMark, setMark, markAt, attrsOf, setAttr, deleteText, insertText, insertBlock, moveBlock, removeBlock, retype, setBlockAttr, markText, islandAt, split, offsetAt, blockBefore, blockAfter, atBlockStart, atBlockEnd, join, backspaceAtLineStart, deleteAtLineEnd, selectedBlocks, stay, combine, type EditPoint, type Command, type EditorState, type BlockHandle, type Point, type EditorSelection, type Edit, type Keymap, type Clipboard, type PasteHandler } from "./commands.js";
 export { defaultPaste, landPaste, richHtml } from "./default-paste.js";

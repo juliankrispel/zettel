@@ -17,7 +17,7 @@ const P = pid("p", 0), C = pid("c", 0);
 test("a details with an empty summary and a child paragraph keeps a line in its summary, and the caret goes there", () => {
   const d = doc(marker(C, "details"), marker(P, "paragraph", {}, C), text(pid("p", 1), "body"));
   const { root, map } = drawn(d);
-  const summary = root.querySelector("summary")!;
+  const summary = root.querySelector("[data-z-details-summary]")!;
   expect([[...summary.childNodes].filter((n) => n.nodeName === "BR").length, offsetToDomPoint(d, map, 1).node]).toEqual([1, summary]);
 });
 

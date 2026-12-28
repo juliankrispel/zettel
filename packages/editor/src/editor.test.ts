@@ -51,9 +51,35 @@ test("opts.groups draws the top-level blocks in groups, and typing lands in them
   expect(el.querySelector("[data-z-group] > p")!.textContent).toBe("hello");
 });
 
-test("editing before mount throws a clear error", () => {
-  const e = createEditor();
-  expect(() => e.type("x")).toThrow(/mount/i);
+test("editing works headlessly before mount and carries doc, history, and listeners into mount(el)", () => {
+  const e = createEditor(kit);
+  const origins: string[] = [];
+  let subCalls = 0;
+  e.onCommit((_txn, meta) => origins.push(meta.origin));
+  e.subscribe(() => { subCalls++; });
+
+  e.type("hello");
+  e.selectAll();
+  expect(e.run(toggleMark(defaultMarks.bold))).toBe(true);
+  expect(attributesAt(e.doc, 2)["bold"]).toBe(true);
+  expect(origins).toEqual(["edit", "edit"]);
+  expect(subCalls).toBe(2);
+
+  // Mounting draws the headless state and preserves pre-mount undo history & listeners.
+  e.mount(el);
+  expect(el.querySelector("strong")?.textContent).toBe("hello");
+  e.undo();
+  expect(el.querySelector("strong")).toBeNull();
+  expect(attributesAt(e.doc, 2)["bold"]).toBeUndefined();
+  expect(origins).toEqual(["edit", "edit", "undo"]);
+  expect(subCalls).toBe(3);
+
+  // Re-mounting onto a second element cleans up the first mount cleanly.
+  e.mount(el2);
+  expect(el2.textContent).toBe("hello");
+  e.type("!");
+  expect(el2.textContent).toBe("hello!");
+  e.destroy();
 });
 
 test("reload continues cleanly: further edits after reload work and don't collide ids", () => {

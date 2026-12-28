@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { applyOp, marker, pid, spliceAt, sumTree, text, type Doc, type Run } from "@zettel/model";
+import { createDoc, applyOp, marker, pid, spliceAt, sumTree, text, type Doc, type Run } from "@zettel/model";
 import { kit } from "@zettel/kit";
 import { projector } from "@zettel/test-islands/bound";
 import { redraw, type Drawn } from "./reconcile.js";
@@ -14,7 +14,7 @@ const byType = viewsByType(kit.views);
 const paragraphs = (n: number): Doc => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) runs.push(marker(pid("a", i * 100), "paragraph"), text(pid("a", i * 100 + 1), "abc"));
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 const sizes = (root: HTMLElement): number[] => [...root.children].map((g) => g.children.length);

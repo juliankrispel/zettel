@@ -38,6 +38,9 @@ importers:
 
   packages/editor:
     dependencies:
+      '@zettel/editor-core':
+        specifier: workspace:*
+        version: link:../editor-core
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
@@ -69,6 +72,9 @@ importers:
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../projection
     devDependencies:
       '@zettel/editor':
         specifier: workspace:*

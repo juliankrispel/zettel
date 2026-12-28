@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import {
+import { createDoc,
   emptyDoc, apply, pid, findIsland, requireIsland, IslandAbsentError, docAtPath, findIslandAt,
   type Skip,
 } from "./index.js";
@@ -10,7 +10,7 @@ const isl = (peer: string, c: number): IslandRun => ({
   kind: "island", id: pid(peer, c), islandType: "comment-thread", props: {}, slots: { body: emptyDoc() },
 });
 const meta = { origin: "test", peer: "t" };
-const placedDoc = (i: IslandRun) => ({ store: arrayStore([i]), markOps: [] });
+const placedDoc = (i: IslandRun) => (createDoc(arrayStore([i])));
 
 describe("the resolution seam (spec §2)", () => {
   test("finds a placed island", () => {

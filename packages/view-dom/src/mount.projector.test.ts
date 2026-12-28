@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect } from "vitest";
-import { sumTree, marker, text, pid, materialize } from "@zettel/model";
+import { createDoc, sumTree, marker, text, pid, materialize } from "@zettel/model";
 import { mount } from "@zettel/test-islands/bound";
 
 // Smoke test: the mount loop must work identically on a sumTree-backed
@@ -9,15 +9,12 @@ import { mount } from "@zettel/test-islands/bound";
 // forward-lineage projector() session meaningful (arrayStore has no chunk
 // identity for it to key on).
 test("mount renders a sumTree-backed doc and getDoc() materializes it back", () => {
-  const start = {
-    store: sumTree([
+  const start = createDoc(sumTree([
       marker(pid("base", 0), "paragraph"),
       text(pid("base", 1), "hello"),
       marker(pid("base", 2), "paragraph"),
       text(pid("base", 3), "world"),
-    ]),
-    markOps: [],
-  };
+    ]));
   const root = document.createElement("div");
   const handle = mount(root, start);
 

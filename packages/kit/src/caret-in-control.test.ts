@@ -43,7 +43,7 @@ test("a range touching the toggle, and a caret on a figure's media, are left whe
   const d = doc(marker(pid("g", 0), "paragraph"), figureIsland(pid("f", 0), doc(marker(pid("fm", 0), "paragraph"), text(pid("fm", 1), "image")), doc(marker(pid("fc", 0), "paragraph"))), marker(D, "details"), text(pid("D", 1), "Why"), marker(pid("h", 0), "paragraph", {}, D), text(pid("h", 1), "Hidden"));
   handle = mount(root, d, { views: [...kit.views, ...builtinIslandsForTest], schema: testSchema });
   const button = root.querySelector<HTMLElement>("[data-z-details-toggle]")!;
-  const summaryText = button.previousSibling!;
+  const summaryText = root.querySelector("[data-z-details-summary]")!.firstChild!;
   const s = window.getSelection()!;
   s.setBaseAndExtent(button, 0, summaryText, 2);
   document.dispatchEvent(new Event("selectionchange"));

@@ -51,7 +51,7 @@ test("apply is always the last step, for every non-pending member", () => {
     expect(materialize(final), `${m.name}: apply(d) text must match steps(d)'s last generation`).toBe(materialize(last));
     expect(final.store.liveLength(), `${m.name}: liveLength`).toBe(last.store.liveLength());
     expect(final.store.fullLength(), `${m.name}: fullLength`).toBe(last.store.fullLength());
-    expect(final.markOps, `${m.name}: markOps`).toEqual(last.markOps);
+    expect([...final.marks.ops()], `${m.name}: marks`).toEqual([...last.marks.ops()]);
   }
 });
 

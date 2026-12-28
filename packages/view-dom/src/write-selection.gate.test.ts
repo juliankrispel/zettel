@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "vitest";
 
-const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "mount.ts"), "utf8");
+const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "dom-selection.ts"), "utf8");
 
 const writeSelectionBody = (): string => {
   const start = source.indexOf("const writeSelection = (sel: Sel): void => {");

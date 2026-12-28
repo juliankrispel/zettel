@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
+import { markSlice } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import { attributesAt } from "./marks.js";
 import { addMark, removeMark } from "@zettel/test-islands/bound";
@@ -81,7 +82,7 @@ test("concurrent turnInto resolves last-writer-wins", () => {
 // you nothing about why; the count is the defect stated directly. `offsetOf` is the store call
 // every `resolveAnchor` bottoms out in (doc.ts: `offsetOf = (doc, id) => doc.store.offsetOf(id)`),
 // so counting it counts the work.
-test("resolving a doc's marks happens once for the doc, not once per offset asked about", () => {
+test("markSlice resolves overlapping marks once for the window, not once per offset asked about", () => {
   let d = applyOp(base, addMark(base, 0, 4, "bold", pid("a", 0), true));
   d = applyOp(d, addMark(d, 1, 3, "italic", pid("a", 1), true));
 
@@ -94,22 +95,20 @@ test("resolving a doc's marks happens once for the doc, not once per offset aske
     store: { ...d.store, offsetOf: (id: Parameters<typeof real>[0]) => { lookups += 1; return real(id); } },
   } as typeof d;
 
-  // The SAME doc object throughout -- a fresh wrapper each time would be a different doc, and
-  // asking a different doc is exactly when re-resolution is correct.
-  expect(attributesAt(counting, 0)).toEqual({ bold: true });
-  expect(attributesAt(counting, 1)).toEqual({ bold: true, italic: true });
-  expect(attributesAt(counting, 2)).toEqual({ bold: true, italic: true });
-  expect(attributesAt(counting, 3)).toEqual({ bold: true });
+  const slice = markSlice(counting);
+  expect(slice.attrsAt(0)).toEqual({ bold: true });
+  expect(slice.attrsAt(1)).toEqual({ bold: true, italic: true });
+  expect(slice.attrsAt(2)).toEqual({ bold: true, italic: true });
+  expect(slice.attrsAt(3)).toEqual({ bold: true });
   const afterFour = lookups;
 
-  // Two marks, two anchors each. Anything above this means a later call re-resolved what the
-  // first already knew; four calls x two marks x two anchors = 16 is the shape of the defect.
-  expect(afterFour, "four questions about one unchanged doc must not resolve its marks four times")
+  // Two marks, two anchors each. Anything above this means anchors were re-resolved per offset.
+  expect(afterFour, "four questions on one MarkSlice must not resolve marks four times")
     .toBeLessThanOrEqual(4);
 
   // And asking again costs nothing at all.
-  attributesAt(counting, 2);
-  expect(lookups, "a fifth question about the same doc must resolve nothing new").toBe(afterFour);
+  slice.attrsAt(2);
+  expect(lookups, "a fifth question on the same MarkSlice must resolve nothing new").toBe(afterFour);
 });
 
 test("a doc that has actually changed is resolved afresh, not answered from the old one", () => {

@@ -2,6 +2,7 @@ import type { PositionId } from "./ids.js";
 import type { SlotId } from "./props.js";
 import type { Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
+import { EMPTY_MARK_STORE } from "./mark-store.js";
 import { findIsland, IslandAbsentError } from "./resolve-island.js";
 import { ownSlot } from "./own-slot.js";
 
@@ -15,7 +16,7 @@ export type Path = readonly IslandStep[];
 // import cycle (type-only mostly, but array-store.ts is a value import here), so calling
 // arrayStore() eagerly at module-eval time risks a TDZ depending on load order. Building
 // the empty Doc lazily, inside a function body, keeps the call safely deferred.
-export const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
+export const emptyDoc = (): Doc => ({ store: arrayStore([]), marks: EMPTY_MARK_STORE });
 
 // Resolve the slot Doc reached by walking `path` (each step: the island run with
 // islandId, then its slots[slotId]). A missing ISLAND refuses (throws IslandAbsentError —

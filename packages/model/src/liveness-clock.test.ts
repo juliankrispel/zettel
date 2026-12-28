@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { pid, type PositionId } from "./ids.js";
 import { island, marker, text } from "./fixtures.js";
-import { isDeleted, type Doc } from "./doc.js";
+import { createDoc, isDeleted, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
 import { apply, type Transaction } from "./transaction.js";
 import { serialize } from "./serialize.js";
-import { foldTxn, recomputeIndex } from "./reading-index.js";
+import { readingOf } from "./reading.js";
 import type { Path } from "./islands.js";
 import type { IslandRun, Run } from "./runs.js";
 
@@ -40,7 +40,7 @@ const splice = (
 });
 
 describe.each(backends)("text liveness by stamp (%s)", (_name, store) => {
-  const mk = (runs: readonly Run[]): Doc => ({ store: store(runs), markOps: [] });
+  const mk = (runs: readonly Run[]): Doc => (createDoc(store(runs)));
   const base = mk([text(P, "a")]);
   const del = (peer: string, counter: number, clock: number | undefined): Transaction =>
     splice("del", P, peer, counter, clock);
@@ -85,15 +85,13 @@ describe.each(backends)("text liveness by stamp (%s)", (_name, store) => {
     expect(isDeleted(isl.slots[SLOT]!, P)).toBe(true);
   });
 
-  test("the incremental reading index agrees with a fresh recompute", () => {
+  test("MarkStore liveness agrees with RunStore on markers", () => {
     const M = pid("x", 50);
     const start = mk([marker(M, "paragraph"), text(pid("x", 51), "a")]);
     const t1 = splice("rev", M, "z", 1, 1);
     const t2 = splice("del", M, "a", 1, 2);
     const d = apply(apply(start, t1), t2);
     expect(isDeleted(d, M)).toBe(true);
-    const folded = foldTxn(foldTxn(recomputeIndex(start), t1), t2);
-    expect(folded).toEqual(recomputeIndex(d));
-    expect(folded.byMarker.get([...folded.byMarker.keys()][0]!)!.run!.deleted).toBe(true);
+    expect(readingOf(d).blockInfo(M)).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { probe } from "./testing.js";
-import { doc, marker, text, pid, sumTree, attributesAt, attrsEqual, type Attrs } from "@zettel/model";
+import { createDoc, doc, marker, text, pid, sumTree, attributesAt, attrsEqual, type Attrs } from "@zettel/model";
 import type { Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
@@ -263,7 +263,7 @@ const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   }
   return runs;
 };
-const sumTreeDoc = () => ({ store: sumTree(flatRuns("base")), markOps: [] });
+const sumTreeDoc = () => (createDoc(sumTree(flatRuns("base"))));
 
 test("Gate 3 -- sumTree multi-block doc, single-block format toggle: touched===1, other blocks' elements reference-stable", () => {
   handle = mount(root, sumTreeDoc());

@@ -3,7 +3,7 @@
 // storeB — arrayStore vs sumTree must be bit-identical over random op sequences.
 import { test, expect } from "vitest";
 import fc from "fast-check";
-import {
+import { createDoc,
   arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength, deserialize, serialize,
   type Doc, type IslandRun, type PositionId, type Run, type RunStore, type IdMap,
 } from "@zettel/model";
@@ -236,7 +236,7 @@ test("liveIslands refolds an aged split tree across sole-island delete, revive, 
   expectIslandParity(oracle, tree);
   expectTreeIslandCost(tree, oneIsland, 1);
 
-  const reloaded = deserialize(serialize({ store: tree, markOps: [] }));
+  const reloaded = deserialize(serialize(createDoc(tree)));
   expect(islandFingerprint(reloaded.store)).toBe(oneIsland);
   expectTreeIslandCost(reloaded.store, oneIsland, 1);
 });
@@ -343,8 +343,8 @@ test("replaceRun (Task 5): direct RunStore method is bit-identical between array
 
       const storeA2 = docA.store.replaceRun(islandId, updated);
       const storeB2 = docB.store.replaceRun(islandId, updated);
-      const docA2: Doc = { store: storeA2, markOps: docA.markOps };
-      const docB2: Doc = { store: storeB2, markOps: docB.markOps };
+      const docA2: Doc = { store: storeA2, marks: docA.marks };
+      const docB2: Doc = { store: storeB2, marks: docB.marks };
 
       const mA = materialize(docA2), mB = materialize(docB2);
       if (mA !== mB) throw new Error(`replaceRun materialize mismatch\n  A=${mA}\n  B=${mB}`);

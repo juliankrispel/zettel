@@ -24,7 +24,7 @@
 //
 // Run: `pnpm -w exec tsx packages/fuzz/src/invert-bench.ts`
 import {
-  pid, sumTree, text, marker, tx, createAllocator,
+  createDoc, pid, sumTree, text, marker, tx, createAllocator,
   type Doc, type Op, type Transaction,
 } from "@zettel/model";
 import { debugBuildTreeCount, debugResetBuildTreeCount } from "@zettel/model/testing";
@@ -64,10 +64,8 @@ const fmt = (ms: number): string => `${ms.toFixed(4)} ms`;
 // ── Row 1: small-txn / large-doc ─────────────────────────────────────────────────────
 // ~100k text atoms as one contiguous run (built via a single `text()` call — no per-atom
 // op loop), then ONE bold-toggle transaction covering a small span near the middle.
-const buildLargeDoc = (n: number): Doc => ({
-  store: sumTree([text(pid("base", 0), "x".repeat(n))]),
-  markOps: [],
-});
+const buildLargeDoc = (n: number): Doc =>
+  createDoc(sumTree([text(pid("base", 0), "x".repeat(n))]));
 
 const runSmallTxnLargeDoc = (docSize: number, spanLen: number, iters: number, warmup: number): { ms: number; touched: number } => {
   const before = buildLargeDoc(docSize);
@@ -114,7 +112,7 @@ const buildHeavyMarkTxn = (
 const runHeavyMarksTxn = (
   docSize: number, opsPerType: number, spanLen: number, iters: number, warmup: number,
 ): { ms: number; markOpCount: number } => {
-  const before: Doc = { store: sumTree([text(pid("base", 0), "x".repeat(docSize))]), markOps: [] };
+  const before: Doc = createDoc(sumTree([text(pid("base", 0), "x".repeat(docSize))]));
   const rnd = mulberry32(0xC0FFEE);
   const t = buildHeavyMarkTxn(before, opsPerType, spanLen, rnd);
   const alloc = createAllocator(PEER, 1_000_000);

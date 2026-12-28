@@ -1,8 +1,8 @@
 import type { PositionId, Stamp } from "./ids.js";
 import type { Anchor } from "./anchor.js";
-import { serializePositionId, stampCompare } from "./ids.js";
-import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
-import { anchorAt, resolveAnchor, type Bias, type Positions } from "./anchor.js";
+import { serializePositionId } from "./ids.js";
+import type { Attrs } from "./attrs.js";
+import { anchorAt, type Bias, type Positions } from "./anchor.js";
 import { offsetOf } from "./doc.js";
 import type { Doc } from "./doc.js";
 import type { MarkChange } from "./ops.js";
@@ -14,8 +14,7 @@ import type { Schema } from "./schema.js";
 export type MarkOpId = Stamp;
 export type MarkAction = "add" | "remove";
 /** One mark change a document holds: a mark of `type` added over, or removed from, the text
- *  between two anchors. A host that reads who changed what walks `doc.markOps` with
- *  `retiredSet` and `isLiveClaim`. */
+ *  between two anchors. Read winning claims via `winningMarkAt(doc, offset, type)`. */
 export interface MarkOp {
   /** The change's name: its writer's id, with its clock. */
   readonly id: MarkOpId;
@@ -41,8 +40,6 @@ export interface MarkOp {
 // mechanism extended one clause: positions die by name (livenessId), and now claims do too.
 // Keyed by the SERIALIZED id because PositionId is a structural object and Set uses reference
 // identity.
-/** The changes `ops` take back by name (each remove's `target`), as serialized ids: pass it to
- *  `isLiveClaim`. */
 export const retiredSet = (ops: readonly MarkOp[]): ReadonlySet<string> => {
   const out = new Set<string>();
   for (const op of ops) {
@@ -51,67 +48,15 @@ export const retiredSet = (ops: readonly MarkOp[]): ReadonlySet<string> => {
   return out;
 };
 
-// The single rule every reader in the repo folds through — model, projection and
-// layout alike. An op is a live claim iff it is not itself an id-form remove (those are
-// retirements, never claims) and no remove has named it. Keeping this in ONE place is what
-// makes the "every reader updates together" requirement reviewable.
-/** Whether `op` still claims its mark: it is not itself a remove that takes a change back, and no
- *  change in `retired` (from `retiredSet`) takes it back. */
+// An op is a live claim iff it is not itself an id-form remove (those are retirements, never
+// claims) and no remove has named it.
 export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean => {
   if (op.action === "remove" && op.target !== undefined) return false;
   return !retired.has(serializePositionId(op.id));
 };
 
-/** One live claim with its anchors already turned into offsets, for a doc that is not changing. */
-interface ResolvedClaim { readonly op: MarkOp; readonly start: number; readonly end: number }
-
-// ── THE MEMO ───────────────────────────────────────────────────────────────────────────────────
-//
-// ONE RESOLUTION PER DOC, NOT ONE PER CALL. `attributesAt` used to re-resolve every mark in the
-// document on every call, and its callers ask it once per block: a per-block reader
-// reads a block's effective parent that way, so reading a
-// 157-block document carrying 209 marks cost ~65,600 `resolveAnchor` calls -- two nested loops with
-// the position lookup on the inside, O(blocks x marks), degrading as a document gains comments.
-// Measured: 72ms of a 120ms keystroke, and 70.8ms -> 1.4ms once hoisted, answers
-// byte-identical.
-//
-// Keyed on the `(store, markOps)` PAIR by identity: every op returns a new `{store, markOps}` object,
-// so a doc that has changed is never the doc that was cached. BOTH halves are load-bearing here.
-// The store alone is not enough -- `mark --set` changes the mark log with no splice at all, and
-// this is the function that reads it. `markOps` alone is not enough either: an anchor resolves
-// through the store, so a splice moves these offsets while the mark log stands still.
-//
-// A WeakMap rather than a sized cache: entries die with the docs that own them, so probe docs
-// cost nothing and there is no capacity number to tune.
-const resolvedMarksMemo = new WeakMap<object, {
-  readonly markOps: readonly MarkOp[];
-  readonly claims: readonly ResolvedClaim[];
-}>();
-
-const resolvedClaims = (doc: Doc): readonly ResolvedClaim[] => {
-  const cached = resolvedMarksMemo.get(doc.store);
-  if (cached !== undefined && cached.markOps === doc.markOps) return cached.claims;
-  const retired = retiredSet(doc.markOps);
-  const claims: ResolvedClaim[] = [];
-  for (const op of doc.markOps) {
-    if (!isLiveClaim(op, retired)) continue; // retired by name, or a retirement itself
-    claims.push({ op, start: resolveAnchor(doc, op.start), end: resolveAnchor(doc, op.end) });
-  }
-  resolvedMarksMemo.set(doc.store, { markOps: doc.markOps, claims });
-  return claims;
-};
-
-export const attributesAt = (doc: Doc, offset: number): Attrs => {
-  const winner = new Map<string, MarkOp>();
-  for (const { op, start, end } of resolvedClaims(doc)) {
-    if (offset < start || offset >= end) continue; // half-open [start, end)
-    const cur = winner.get(op.type);
-    if (cur === undefined || stampCompare(op.id, cur.id) > 0) winner.set(op.type, op);
-  }
-  const out: Record<string, unknown> = {};
-  for (const [type, op] of winner) if (op.action === "add") out[type] = op.value ?? true;
-  return Object.keys(out).length ? Object.freeze(out) : EMPTY_ATTRS;
-};
+export const attributesAt = (doc: Doc, offset: number): Attrs =>
+  doc.marks.attrsAt(doc.store, offset);
 
 // A mark's edge rule. Expanding (bold-like): start binds "after", end binds "before", so text
 // typed at either edge joins the mark. Non-expanding: start binds "before", end binds "after",

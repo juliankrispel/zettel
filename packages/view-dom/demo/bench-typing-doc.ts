@@ -1,4 +1,4 @@
-import { doc, marker, pid, sumTree, text, type Doc, type PositionId, type Run } from "@zettel/model";
+import { createDoc, doc, marker, pid, sumTree, text, type Doc, type PositionId, type Run } from "@zettel/model";
 import { cellKey, tableIsland } from "@zettel/island-table";
 import { figureIsland } from "@zettel/island-figure";
 
@@ -98,5 +98,5 @@ export const benchDoc = (n: number): BenchDoc => {
     if (middle === "" && i >= (n >> 1) - 20 && i % 40 !== 4) middle = z(p);
     if (blocks <= n - 3) end = z(p);
   }
-  return { doc: { store: sumTree(runs), markOps: [] }, blocks, targets: { start, middle, end, listItem, table } };
+  return { doc: createDoc(sumTree(runs)), blocks, targets: { start, middle, end, listItem, table } };
 };

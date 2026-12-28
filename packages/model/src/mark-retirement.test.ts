@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
+import { createDoc } from "./doc.js";
 import { text, doc } from "./fixtures.js";
 import { anchorAt } from "./anchor.js";
 import { attributesAt, retiredSet, isLiveClaim, retireMark, type MarkOp } from "./marks.js";
@@ -19,7 +20,7 @@ const base = doc(text(pid(IMPORT, 1), "abc")); // offsets 0..2; "b" = [1,2)
 const start = anchorAt(base, 1, "before");
 const end = anchorAt(base, 2, "after");
 
-const at = (ops: MarkOp[]) => attributesAt({ ...base, markOps: ops }, 1);
+const at = (ops: MarkOp[]) => attributesAt(createDoc(base.store, ops), 1);
 
 const original: MarkOp = { id: pid(IMPORT, 50), type: "gloss", action: "add", start, end, value: "a slip" };
 const retire: MarkOp = { id: pid(MIGRATE, 0), type: "gloss", action: "remove", start, end, target: original.id };
@@ -101,7 +102,7 @@ test("retiredSet / isLiveClaim expose the rule directly", () => {
 // that the retired id STAYS retired (the set is grow-only; the old op does not come back).
 
 test("undoing a retirement re-adds with a NEW id, and the retired id stays retired", () => {
-  const withMark = { ...base, markOps: [original] };
+  const withMark = createDoc(base.store, [original]);
   expect(attributesAt(withMark, 1)["gloss"], "fixture: the mark is live before retirement").toBe("a slip");
 
   const alloc = createAllocator("cc/undoer", 5000);
@@ -115,13 +116,14 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   // The value is restored...
   expect(attributesAt(undone, 1)["gloss"]).toBe("a slip");
   // ...by a NEW op, not by the original coming back to life.
-  const restorer = undone.markOps.find((op) =>
+  const undoneOps = [...undone.marks.ops()];
+  const restorer = undoneOps.find((op) =>
     op.action === "add" && op.type === "gloss" && op.value === "a slip"
     && !(op.id.peer === original.id.peer && op.id.counter === original.id.counter));
   expect(restorer, "a fresh add carries the restored value").toBeTruthy();
   // ...and the retired set never shrinks: the original id is retired forever.
-  expect(retiredSet(undone.markOps).has(serializePositionId(original.id))).toBe(true);
-  expect(isLiveClaim(original, retiredSet(undone.markOps))).toBe(false);
+  expect(retiredSet(undoneOps).has(serializePositionId(original.id))).toBe(true);
+  expect(isLiveClaim(original, retiredSet(undoneOps))).toBe(false);
 });
 
 // The fifth reader to honour retirement, the attribution fold, is pinned in

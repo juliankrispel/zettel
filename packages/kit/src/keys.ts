@@ -349,63 +349,6 @@ export const leftIntoSummary: Command = across(intoSummary, false);
  *  past the summary's end selected nothing (measured 2026-12-25; Julian, 'Bind Shift only'). */
 export const extendOutOfSummary: Command = across(pastSummary, true);
 export const extendIntoSummary: Command = across(intoSummary, true);
-/** While a selection runs over a details' summary into a block outside it, or from a block outside
- *  it into the summary, Shift+ArrowRight and Shift+ArrowLeft move its focus one character, across a
- *  line's edge to the next or last line. Chromium cannot move it there: past the seam every press left
- *  it where it was, on a bare page too, and from the line above it threw the focus back beside the
- *  anchor (measured 2026-12-25; Julian, 'Kit steps the focus too'); from the code block above it sat
- *  on the summary's start for four presses (measured 2026-12-26; Julian, 'Kit steps it too'). An
- *  island is one character. */
-export const stepFocusForward: Command = (state) => stepFocus(state, true, step);
-export const stepFocusBack: Command = (state) => stepFocus(state, false, step);
-/** With Alt, the word keys on macOS, the focus goes to the end of the next word or back to the start
- *  of the last one, as WebKit's own, in every engine: Chromium's Shift+Alt+ArrowRight from the code
- *  block above jumped past the details onto the callout's label, and its Shift+Alt+ArrowLeft from the
- *  body stuck on the summary, and Firefox's stopped at more punctuation and at a line's end (measured
- *  2026-12-26; Julian, 'Chromium word keys', 'Kit's, as WebKit'). The binding is Alt-Shift on every
- *  platform, where only macOS makes it the word key. */
-export const stepWordForward: Command = (state) => stepFocus(state, true, wordStep);
-export const stepWordBack: Command = (state) => stepFocus(state, false, wordStep);
-type At = { readonly block: BlockHandle; readonly offset: number };
-const stepFocus = (state: EditorState, forward: boolean, by: (state: EditorState, p: At, forward: boolean) => At | undefined): Edit | null => {
-  const s = state.selection;
-  if (s.kind !== "cursor" && s.kind !== "range") return null;
-  const [anchor, focus] = s.kind === "cursor" ? [s, s] : [s.anchor, s.focus];
-  const to = by(state, focus, forward);
-  // A range over a summary's edge, or a step that takes the focus over one from the anchor's block.
-  const over = s.kind === "range" && selectedBlocks(state).some((b) => b.type === details.name && !(pidEquals(b.id, s.start.block.id) && pidEquals(b.id, s.end.block.id)));
-  const onto = to !== undefined && !pidEquals(to.block.id, anchor.block.id) && (to.block.type === details.name || anchor.block.type === details.name);
-  return to === undefined || !(over || onto) ? null : { selection: { anchor: { block: anchor.block.id, offset: anchor.offset }, focus: { block: to.block.id, offset: to.offset } } };
-};
-// The next or last block with a line of its own.
-const nextLine = (state: EditorState, block: BlockHandle, forward: boolean): BlockHandle | undefined => {
-  let next = forward ? blockAfter(state, block) : blockBefore(state, block);
-  while (next !== undefined && noLine.has(next.type) && next.isEmpty && next.children.length > 0) next = forward ? blockAfter(state, next) : blockBefore(state, next);
-  return next;
-};
-// One grapheme on from `p`, or at its block's edge the edge of the next or last block with a line.
-const step = (state: EditorState, p: At, forward: boolean): At | undefined => {
-  const { block, offset } = p;
-  if (forward ? offset < block.length : offset > 0) {
-    const starts = [...new Intl.Segmenter().segment(block.text)].map((g) => g.index);
-    const to = forward ? (starts.find((i) => i > offset) ?? block.length) : starts.filter((i) => i < offset).at(-1);
-    return to === undefined ? undefined : { block, offset: to };
-  }
-  const next = nextLine(state, block, forward);
-  return next === undefined ? undefined : { block: next, offset: forward ? 0 : next.length };
-};
-// The end of the next word from `p`, or the start of the last one, on in the next or last block with
-// a line when this one has none left; with no word left at all, the last line's edge.
-const wordStep = (state: EditorState, p: At, forward: boolean): At | undefined => {
-  for (let { block, offset } = p; ; ) {
-    const words = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(block.text)].filter((w) => w.isWordLike);
-    const word = forward ? words.find((w) => w.index + w.segment.length > offset) : words.filter((w) => w.index < offset).at(-1);
-    if (word !== undefined) return { block, offset: forward ? word.index + word.segment.length : word.index };
-    const next = nextLine(state, block, forward);
-    if (next === undefined) return offset === (forward ? block.length : 0) ? undefined : { block, offset: forward ? block.length : 0 };
-    [block, offset] = [next, forward ? 0 : next.length];
-  }
-};
 // The first block in a details' body with a line of its own. A list, or a quote around blocks,
 // draws none: the caret goes to its first child. An emptied list item or summary draws one, as its
 // view names its text's host.
@@ -624,10 +567,8 @@ export const bindings = {
   "Shift-Enter": [leaveMultiline],
   ArrowLeft: [leftIntoSummary, leftOutOfListItem],
   ArrowRight: [rightOutOfSummary],
-  "Shift-ArrowLeft": [extendIntoSummary, stepFocusBack],
-  "Shift-ArrowRight": [extendOutOfSummary, stepFocusForward],
-  "Alt-Shift-ArrowLeft": [stepWordBack],
-  "Alt-Shift-ArrowRight": [stepWordForward],
+  "Shift-ArrowLeft": [extendIntoSummary],
+  "Shift-ArrowRight": [extendOutOfSummary],
   "Mod-k": [promptLink()],
 } as const satisfies Record<string, readonly Command[]>;
 

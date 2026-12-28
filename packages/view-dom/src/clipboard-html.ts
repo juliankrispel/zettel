@@ -1,4 +1,4 @@
-import { addMark, apply, arrayStore, marker, text, type Allocator, type Doc, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
+import { addMark, apply, arrayStore, createDoc, marker, text, type Allocator, type Doc, type BlockDef, type IslandRun, type PositionId, type Run, type Schema } from "@zettel/model";
 import { attrFits } from "@zettel/projection";
 import type { Block, Island, Mark, PasteCtx, View } from "./islands/island-view.js";
 import { elementsOf, kidsOf } from "./render.js";
@@ -37,6 +37,7 @@ const BLOCK_SELECTOR = [...BLOCK_TAGS].join(",");
 // The block tags that only group what they hold: one around a lone paragraph is no block of its own.
 const WRAPPERS = new Set(["DIV", "SECTION", "ARTICLE"]);
 const TEXT_BLOCKS = new Set(["P", "ADDRESS", "H1", "H2", "H3", "H4", "H5", "H6"]);
+const IGNORED = "script,style,meta,input,button,[data-z-card-part]";
 const RICH_SELECTOR = "p,div,address,article,aside,section,strong,b,em,i,u,ins,s,strike,del,code,a[href],[style],details,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,pre,figure,img,table";
 
 // The pasted body, with every group (groups.ts) a native copy across a grouped mount carried
@@ -175,7 +176,7 @@ class Reader {
     const walk = (node: Node): void => {
       if (node.nodeType === Node.TEXT_NODE) { value += node.nodeValue ?? ""; return; }
       if (!(node instanceof HTMLElement)) return;
-      if (node.matches("script,style,meta,input,button,[data-z-card-part]")) return;
+      if (node.matches(IGNORED)) return;
       if (node.tagName === "BR") { value += "\n"; return; }
       if (this.blockLevel(node) && node.tagName !== "DIV") return;
       const from = value.length;
@@ -278,7 +279,7 @@ const pasteCtx = (alloc: Allocator, schema: Schema, reader: Reader): PasteCtx =>
     if (values.some((node) => reader.blockLevel(node))) nested.blocks(values);
     else nested.block(schema.textBlock, reader.inline(values));
     const { content, marks } = declared(nested, schema);
-    let result: Doc = { store: arrayStore(content), markOps: [] };
+    let result: Doc = createDoc(arrayStore(content));
     if (marks.length > 0) {
       const ops = marks.map((mark) => addMark(result, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value, undefined, schema));
       result = apply(result, { ops, meta: { origin: "paste", peer: alloc.peer } });
@@ -341,7 +342,7 @@ class Builder {
     if (el.tagName === "PRE") { this.block(name, { text: el.textContent ?? "", marks: [] }, parent, attrs, true); return true; }
     const item = this.schema.block(name)?.contains.find((type) => this.schema.block(type)?.text === true);
     if ((el.tagName === "UL" || el.tagName === "OL") && item !== undefined) { this.listChildren(el, this.block(name, undefined, parent, attrs), name, item); return true; }
-    const summary = el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null;
+    const summary = el.querySelector(":scope > [data-z-text]") ?? (el.tagName === "DETAILS" ? el.querySelector(":scope > summary") : null);
     const viewClaims = (node: Node): boolean => node instanceof HTMLElement && (this.r.island(node) !== null || this.r.block(node) !== null);
     const own: Node[] = summary ? kidsOf(summary)
       : !text ? []
@@ -390,6 +391,7 @@ class Builder {
     for (const each of nodes) {
       const node = soleImage(each) ?? each;
       if (node instanceof HTMLElement && (this.claim(node, parent, flush) || this.claimBlock(node, parent, flush))) continue;
+      if (node instanceof HTMLElement && node.matches("[data-z-card-part]")) continue;
       if (node instanceof HTMLElement && this.r.blockLevel(node)) {
         flush();
         this.element(node, parent);

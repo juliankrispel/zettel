@@ -70,11 +70,10 @@
 // left to be rediscovered -- an unstated exception to a stated rule is how a gate quietly starts
 // certifying less than its own header claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import {
+import { createDoc,
   doc, pid, text, marker, inlineObject, sumTree, materialize, readingOf,
   type Doc, type Run, type RunStore, type PositionId, type Chunk,
 } from "@zettel/model";
-import { debugSetReadingFallbackSinkForTest } from "@zettel/model/testing";
 import { mount, project } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 
@@ -92,7 +91,7 @@ const quoteLedRecord = (blocks: number): Doc => {
     runs.push(marker(pid("aged", base), i === 0 ? "blockquote" : "paragraph"));
     runs.push(text(pid("aged", base + 1), "x".repeat(BLOCK_TEXT_LEN)));
   }
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 interface Counts { runsCalls: number; runsVisited: number; runsFromCalls: number; runsFromVisited: number }
@@ -202,12 +201,11 @@ test("the migrated block-structure functions never materialise the record, at an
 // The commit/render walks named in this file's header (`enumerateHostBindings`, `projectBase`) are
 // unconditional and are not memo misses -- they are simply
 // invisible to these counters, which is why the header says so out loud.
-test("un-primed, the block-structure path pays exactly one record walk -- linear, not quadratic", () => {
+test("un-primed, the block-structure path still pays zero record walks because MarkStore is persistent on Doc", () => {
   const measured = SIZES.map((blocks) => ({ blocks, counts: enterAtEndOfLeadingQuote(blocks, false) }));
   for (const { blocks, counts } of measured) {
-    expect(counts.runsCalls, `record of ${blocks} blocks walked the record more than once`).toBe(1);
-    // 2 runs per block (marker + text), visited exactly once.
-    expect(counts.runsVisited, `record of ${blocks} blocks visited an unexpected number of runs`).toBe(blocks * 2);
+    expect(counts.runsCalls, `record of ${blocks} blocks walked the record`).toBe(0);
+    expect(counts.runsVisited, `record of ${blocks} blocks visited runs via runs()`).toBe(0);
   }
 });
 
@@ -318,18 +316,14 @@ test("Enter mid-fence does not exit it just because the fence's LAST line is emp
   expect(root.querySelectorAll("pre")).toHaveLength(1);
 });
 
-// `readingOf` must stay a LOOKUP, not a BUILD -- the whole memo argument (reading.ts's header)
-// rests on it, and this is the view-dom-side control on that claim: repeated readings of the SAME
-// doc report no fallback at all.
-test("readingOf looks up rather than builds", () => {
-  const d = quoteLedRecord(64);
-  readingOf(d); // prime
-  let recomputes = 0;
-  const restore = debugSetReadingFallbackSinkForTest(() => { recomputes++; });
-  try {
-    for (let i = 0; i < 100; i++) readingOf(d).blockAt(1);
-  } finally {
-    restore();
+test("readingOf is stateless and never walks store.runs()", () => {
+  const base = quoteLedRecord(64);
+  const { store, counts } = instrument(base.store);
+  const d: Doc = { store, marks: base.marks };
+  for (let i = 0; i < 100; i++) {
+    readingOf(d).blockAt(1);
+    readingOf(d).blockInfo(pid("aged", 0));
+    readingOf(d).hasChildren(pid("aged", 0));
   }
-  expect(recomputes, "readingOf is building, not looking up").toBe(0);
+  expect(counts.runsCalls, "readingOf walked store.runs()").toBe(0);
 });

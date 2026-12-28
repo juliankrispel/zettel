@@ -4,13 +4,13 @@
 // linear in the blocks: the collapsed marks read once per live chunk, not once per tombstone-only
 // chunk, and the list's key list rebuilt once, not shifted once per child.
 import { test, expect } from "vitest";
-import { applyOp, marker, pid, spliceAt, sumTree, text, type Doc, type MarkOp, type Run } from "@zettel/model";
+import { applyOp, createDoc, marker, pid, spliceAt, sumTree, text, type Doc, type MarkOp, type Run } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
 import { stableStringify } from "./conformance.js";
 
 const N = 1_000;
 
-const docOf = (runs: Run[], markOps: MarkOp[] = []): Doc => ({ store: sumTree(runs), markOps });
+const docOf = (runs: Run[], markOps: MarkOp[] = []): Doc => createDoc(sumTree(runs), markOps);
 const cut = (d: Doc, at: number, n: number): Doc => applyOp(d, spliceAt(d, at, n, undefined, undefined, undefined, pid("z", 1)));
 
 // The elements every `Array.prototype.splice` call during `f` moved: those at and after its start.

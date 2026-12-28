@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { sumTree, marker, text, pid, spliceAt, applyOp, createAllocator, type Doc } from "@zettel/model";
+import { createDoc, sumTree, marker, text, pid, spliceAt, applyOp, createAllocator, type Doc } from "@zettel/model";
 import { projector } from "@zettel/test-islands/bound";
 import { reconcile } from "./reconcile.js";
 import { rootBlocks } from "@zettel/projection";
@@ -14,14 +14,11 @@ import { rootBlocks } from "@zettel/projection";
 // would with short text), editing any one of them would dirty the whole chunk and every
 // block's BlockNode would be rebuilt, defeating the very reference-stability this reconcile
 // path depends on.
-const threeParagraphDoc = (): Doc => ({
-  store: sumTree([
+const threeParagraphDoc = (): Doc => (createDoc(sumTree([
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a".repeat(63)),
     marker(pid("base", 64), "paragraph"), text(pid("base", 65), "b".repeat(63)),
     marker(pid("base", 128), "paragraph"), text(pid("base", 129), "c".repeat(63)),
-  ]),
-  markOps: [],
-});
+  ])));
 
 test("reference-skip: editing block 2's text only touches block 2; blocks 1 and 3 keep their elements", () => {
   const doc1 = threeParagraphDoc();

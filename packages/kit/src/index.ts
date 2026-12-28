@@ -23,7 +23,7 @@ const kitSchema = schemaOf(kit);
 export { blocks, marks } from "./vocabulary.js";
 export { safeHref } from "./views.js";
 export {
-  bindings, indentListItem, outdentListItem, outdentFirstListItem, leaveMultiline, leaveEmptyListItem, leftOutOfListItem, leftIntoSummary, rightOutOfSummary, extendIntoSummary, extendOutOfSummary, stepFocusBack, stepFocusForward, stepWordBack, stepWordForward, deleteAtSummaryEnd, joinListItem, joinAfterDetails, removeEmptyBefore, keepDetailsBack, keepDetailsForward, pullUpFirstBlock, pullUpFirstBlockForward, pullFirstItem,
+  bindings, indentListItem, outdentListItem, outdentFirstListItem, leaveMultiline, leaveEmptyListItem, leftOutOfListItem, leftIntoSummary, rightOutOfSummary, extendIntoSummary, extendOutOfSummary, deleteAtSummaryEnd, joinListItem, joinAfterDetails, removeEmptyBefore, keepDetailsBack, keepDetailsForward, pullUpFirstBlock, pullUpFirstBlockForward, pullFirstItem,
   pullIntoListItem, splitListItem, leaveContainer, enterBeforeHeading, splitInContainer, toggleList, toggleTodoList, wrapInDetails, setBlockType, promptLink,
   intoList, todoSiblings,
 } from "./keys.js";
@@ -41,6 +41,10 @@ export { markdownWriter, type MarkdownWriter, type BlockWriter, type MarkWriter 
  *  tree; headless Chromium's CDP tree hides it); VoiceOver speech and other platforms are not
  *  checked. */
 export const groupCss = "[data-z-group]:not([data-z-near], :first-child, :last-child) { content-visibility: auto; contain-intrinsic-size: auto 3000px; }";
+
+/** The CSS a host adds beside an editor using the kit's details view: hides a closed editable
+ *  details' body (`data-open` absent) while keeping its summary line and toggle visible. */
+export const detailsCss = ".z-details:not([data-open]) > :not(.z-details-summary):not(.z-details-toggle) { display: none; }";
 
 /** The document as Markdown, read against `schema` (the kit's when omitted). `writers` spell the
  *  host's own blocks and marks; what has no spelling is told to `onSkip`. Blocks are separated by

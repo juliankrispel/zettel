@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { applyOp, attributesAt, marker, offsetOf, pid, sumTree, text, type Doc } from "@zettel/model";
+import { createDoc, applyOp, attributesAt, marker, offsetOf, pid, sumTree, text, type Doc } from "@zettel/model";
 import { addMark, mount, project, render } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./mount.js";
 
@@ -17,13 +17,10 @@ const L = pid("l", 0), T = pid("t", 0), P = pid("p", 0);
 
 // list > task item (unchecked) "todo" ; paragraph with text long enough to sit in its own chunk.
 const fixture = (): Doc => {
-  const d: Doc = {
-    store: sumTree([
+  const d: Doc = createDoc(sumTree([
       marker(L, "list"), marker(T, "list-item", {}, L), text(pid("t", 1), "todo"),
       marker(P, "paragraph"), text(pid("p", 1), "s".repeat(400)),
-    ]),
-    markOps: [],
-  };
+    ]));
   return applyOp(d, addMark(d, 1, 2, "checked", pid("m", 0), false));
 };
 

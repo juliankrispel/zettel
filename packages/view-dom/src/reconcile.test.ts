@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
-import {
+import { createDoc,
   doc, marker, text, pid, applyOp,
   sumTree, spliceAt, createAllocator, offsetOf, serializePositionId, type Doc,
 } from "@zettel/model";
@@ -8,17 +8,17 @@ import { tableIsland, cellKey, builtinIslandsForTest } from "@zettel/test-island
 import { addMark, project, projector, reconcile, removeMark, render } from "@zettel/test-islands/bound";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 
-test("reconciling details preserves its native open state and disclosure DOM", () => {
+test("reconciling details preserves its open state and disclosure DOM", () => {
   const details = pid("a", 0), body = pid("a", 20);
   const d1 = doc(
     marker(details, "details"), text(pid("a", 1), "Details"),
     marker(body, "paragraph", {}, details), text(pid("a", 21), "Body"),
   );
   const { root } = render(project(d1));
-  const disclosure = root.querySelector("details")!;
-  const summary = disclosure.querySelector("summary")!;
+  const disclosure = root.querySelector("[data-z-details]")!;
+  const summary = disclosure.querySelector("[data-z-details-summary]")!;
   const paragraph = disclosure.querySelector("p")!;
-  disclosure.open = true;
+  disclosure.setAttribute("data-open", "");
 
   const d2 = doc(
     marker(details, "details"), text(pid("a", 1), "More details"),
@@ -26,9 +26,9 @@ test("reconciling details preserves its native open state and disclosure DOM", (
   );
   reconcile(root, project(d2));
 
-  expect(root.querySelector("details")).toBe(disclosure);
-  expect(disclosure.open).toBe(true);
-  expect(disclosure.querySelector("summary")).toBe(summary);
+  expect(root.querySelector("[data-z-details]")).toBe(disclosure);
+  expect(disclosure.hasAttribute("data-open")).toBe(true);
+  expect(disclosure.querySelector("[data-z-details-summary]")).toBe(summary);
   expect(summary.textContent).toBe("More details");
   expect(disclosure.querySelector("p")).toBe(paragraph);
 });
@@ -603,7 +603,7 @@ const twoSiblingListsDoc = (): Doc => {
     marker(pid("b", 100), "list-item", {}, pid("b", 0)),
     text(pid("b", 101), "DDD" + "d".repeat(60)), // 63 chars
   ];
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 test("reference-skipped CONTAINER re-records its children into the fresh OffsetMap: a caret in an untouched sibling list's second item resolves to that item (not the list's own start), and offsetToDomPoint into it does not throw", () => {

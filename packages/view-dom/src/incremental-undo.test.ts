@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import {
+import { createDoc,
   sumTree,
   marker,
   text,
@@ -39,7 +39,7 @@ const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   }
   return runs;
 };
-const flatDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(peerId, n)), markOps: [] });
+const flatDoc = (peerId = "base", n = BLOCK_COUNT): Doc => (createDoc(sumTree(flatRuns(peerId, n))));
 
 test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flows through changedChunks into the projector's dirty set", () => {
   const doc1 = flatDoc();

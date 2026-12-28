@@ -209,7 +209,7 @@ test("the kit's joins bring no island into a list item or a details", () => {
   const list = (): Doc => doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("it", 0), "Item"), ...tableRuns(2));
   expect(edit(list(), at(I, 4), key("Delete", "deleteContentForward"))).toMatchObject({ after: "ul Item | p {I} | p After", caret: "island" });
   const details = (): Doc => doc(marker(D, "details"), text(pid("s", 0), "Sum"), marker(N, "paragraph", {}, D), text(pid("in", 0), "Inside"), ...tableRuns(2));
-  expect(edit(details(), at(P1, 0), key("Backspace", "deleteContentBackward")).after).toBe("details SumInside | p {I} | p After");
+  expect(edit(details(), at(P1, 0), key("Backspace", "deleteContentBackward")).after).toBe("div SumInside | p {I} | p After");
   const items = (): Doc => doc(marker(L, "list"), marker(I, "list-item", {}, L), text(pid("it", 0), "Item"), marker(N, "list-item", {}, L), ...tableRuns(3, 4), marker(P2, "paragraph"), text(pid("b", 0), "After"));
   expect(edit(items(), at(N, 0), key("Backspace", "deleteContentBackward"))).toMatchObject({ after: "ul Item{I} | p After", caret: "line -1 @4" });
 });

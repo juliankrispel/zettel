@@ -6,16 +6,12 @@ import { join, relative, sep } from "node:path";
  *
  *   store.runs()   -- every run, tombstones included; O(record), store.ts's own header
  *   store.chunks() -- O(chunks); banned beside runs() so a rename is not an escape
- *   x.markOps      -- the whole mark log; O(mark log)
- *
- * `markOps` is banned as a READ OF THE RECORD'S MARK LOG -- `x.markOps`, with a receiver. It is
- * NOT banned as a local identifier: `const markOps: MarkChange[] = ...` and `markOps.push(...)`
- * BUILD a transaction and are writes. Optional chaining (`doc?.markOps`) is a read like `.`.
+ *   marks.ops()    -- the whole mark store log; O(mark log). Bounded `marks.opsSince(prev)` is NOT banned.
  */
 export const BANNED = {
   "store.runs()": /(?:\.|\?\.)store(?:\.|\?\.)runs\(\)/g,
   "store.chunks()": /(?:\.|\?\.)store(?:\.|\?\.)chunks\(\)/g,
-  "doc.markOps": /[A-Za-z_$][\w$]*(?:\.|\?\.)markOps\b/g,
+  "marks.ops()": /(?:\.|\?\.)marks(?:\.|\?\.)ops\(\)/g,
 } as const;
 
 export type BannedName = keyof typeof BANNED;

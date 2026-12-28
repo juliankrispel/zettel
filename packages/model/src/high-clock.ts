@@ -86,7 +86,7 @@ const walkRun = (run: Run): number =>
 const walk = (doc: Doc): number => {
   let high = 0;
   for (const run of doc.store.runs()) high = Math.max(high, walkRun(run));
-  for (const op of doc.markOps) high = Math.max(high, clockOf(op.id));
+  for (const op of doc.marks.ops()) high = Math.max(high, clockOf(op.id));
   return high;
 };
 

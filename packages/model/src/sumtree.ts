@@ -556,6 +556,20 @@ const offsetOf = (idIndex: IdIndex, liveStartOf: (leaf: Leaf) => number, id: Pos
   return null; // unreachable: idIndex guarantees the id lives in this leaf
 };
 
+// FULL-space (tombstones included) document-order index of `id`. O(log n) via idIndex + locate.
+const fullOffsetOf = (idIndex: IdIndex, fullStartOf: (leaf: Leaf) => number, id: PositionId): number | null => {
+  const leaf = leafOf(idIndex, id);
+  if (!leaf) return null;
+  const base = fullStartOf(leaf);
+  let acc = 0;
+  for (const r of leafRuns(leaf)) {
+    const within = runContains(r, id);
+    if (within >= 0) return base + acc + within;
+    acc += runLength(r);
+  }
+  return null; // unreachable: idIndex guarantees the id lives in this leaf
+};
+
 const isDeleted = (idIndex: IdIndex, id: PositionId): boolean => {
   const leaf = leafOf(idIndex, id);
   if (!leaf) return false;
@@ -1129,18 +1143,22 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
   const { root, idIndex, nextCounter } = built;
   const lineage = Symbol("store"); // process-unique identity for THIS store version
   const chunkOf = (leaf: Leaf): Chunk => ({ id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen });
-  // A one-leaf memo of this (immutable) store's live starts: a bulk edit asks `offsetOf` for
-  // many ids of one leaf in a row (`placeSplice` checks every id it deletes), and pays one
-  // descent per leaf rather than one per id.
+  // A one-leaf memo of this (immutable) store's live and full starts: a bulk edit or mark query
+  // asks `offsetOf`/`fullOffsetOf` for many ids of one leaf in a row, and pays one descent per
+  // leaf rather than one per id.
   let memoLeaf: Leaf | undefined;
-  let memoStart = 0;
-  const liveStartOf = (leaf: Leaf): number => {
+  let memoLiveStart = 0;
+  let memoFullStart = 0;
+  const locateLeaf = (leaf: Leaf): void => {
     if (leaf !== memoLeaf) {
-      memoStart = locate(root, leaf.key).liveStart;
+      const at = locate(root, leaf.key);
+      memoLiveStart = at.liveStart;
+      memoFullStart = at.fullStart;
       memoLeaf = leaf;
     }
-    return memoStart;
   };
+  const liveStartOf = (leaf: Leaf): number => { locateLeaf(leaf); return memoLiveStart; };
+  const fullStartOf = (leaf: Leaf): number => { locateLeaf(leaf); return memoFullStart; };
   const store: RunStore = {
     liveLength: () => root.summary.liveLen,
     fullLength: () => root.summary.fullLen,
@@ -1176,6 +1194,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     liveIslands: () => liveIslands(root),
     positionIdAt: (o) => positionIdAt(root, o),
     offsetOf: (id) => offsetOf(idIndex, liveStartOf, id),
+    fullOffsetOf: (id) => fullOffsetOf(idIndex, fullStartOf, id),
     isDeleted: (id) => isDeleted(idIndex, id),
     blockAt: (o) => blockAt(root, o),
     epoch: () => epoch,

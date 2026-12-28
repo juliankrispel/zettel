@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid, pidCompare, type PositionId } from "./ids.js";
 import { text, marker } from "./fixtures.js";
-import { isDeleted, materialize, type Doc } from "./doc.js";
+import { createDoc, isDeleted, materialize, type Doc } from "./doc.js";
 import { applyOp, revive, type Op } from "./ops.js";
 import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
@@ -26,8 +26,8 @@ import type { Run } from "./runs.js";
 // via an undo. Every one of the revise's deletes lost the register race; all of its inserts landed.
 
 const onBoth = (runs: readonly Run[]): Doc[] => [
-  { store: arrayStore(runs), markOps: [] },
-  { store: sumTree(runs), markOps: [] },
+  createDoc(arrayStore(runs)),
+  createDoc(sumTree(runs)),
 ];
 
 // The two peers, named for what the comparator does with them:
@@ -89,7 +89,7 @@ test("FIELD FAILURE: a higher-peer revive makes the revise interleave old and ne
   // undo stamps every position with a livenessId that LOW can never outrank.
   const watermarked: Op[] = [
     { op: "splice", deleteIds: [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], livenessId: pid(HIGH, 450) },
-    revive({ store: arrayStore(baseRuns), markOps: [] }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
+    revive(createDoc(arrayStore(baseRuns)), [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
   ];
   // The watermark is invisible in the reading: the block is byte-identical to where it started.
   expect(readAfter(watermarked)).toBe("keepdrop");
@@ -107,7 +107,7 @@ test("the same revise, from a seat that outranks the watermark, replaces the blo
   // the peer name the cause rather than a correlate.
   const watermarked: Op[] = [
     { op: "splice", deleteIds: [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], livenessId: pid(HIGH, 450) },
-    revive({ store: arrayStore(baseRuns), markOps: [] }, [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
+    revive(createDoc(arrayStore(baseRuns)), [...oldIds(OLD_A, 4), ...oldIds(OLD_B, 4)], pid(HIGH, 452)),
   ];
   expect(readAfter([...watermarked, ...revise("zz/claude")])).toBe("NEW1NEW2");
 });

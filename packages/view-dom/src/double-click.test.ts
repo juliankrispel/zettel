@@ -133,7 +133,7 @@ test("a double-click past a closed details block's summary, selecting across its
     window.getSelection()!.setBaseAndExtent(textNode(root, "Why"), 3, textNode(root, "After").parentElement!, 0);
     textNode(root, "Why").parentElement!.dispatchEvent(new MouseEvent("mouseup", { detail: 2, button: 0, bubbles: true, cancelable: true }));
     textNode(root, "Why").dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
-    const got = [...root.querySelectorAll("summary, p")].map((el) => el.textContent);
+    const got = [...root.querySelectorAll("[data-z-details-summary], p")].map((el) => el.textContent);
     h.destroy();
     root.remove();
     expect(got).toEqual(["WhyX", "Hidden", "After"]);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { probe } from "./testing.js";
-import {
+import { createDoc,
   sumTree,
   marker,
   text,
@@ -55,7 +55,7 @@ const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   }
   return runs;
 };
-const flatDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(peerId, n)), markOps: [] });
+const flatDoc = (peerId = "base", n = BLOCK_COUNT): Doc => (createDoc(sumTree(flatRuns(peerId, n))));
 const blockText = (i: number): string => " " + charFor(i).repeat(LEAF - 1); // marker (literal space) + this block's text
 
 // The cross-block span shared by Gates 1 & 2: starts mid-block-2's text (block 2's OWN

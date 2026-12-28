@@ -33,7 +33,7 @@
 // Run: `pnpm bench:projection` (node --expose-gc --max-old-space-size, see package.json).
 
 import {
-  sumTree, arrayStore, pid, text, marker, turnInto, spliceAt, applyOp,
+  createDoc, sumTree, arrayStore, pid, text, marker, turnInto, spliceAt, applyOp,
   materialize,
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
@@ -250,14 +250,14 @@ interface RunResult {
 const runAtScale = (n: number, iters: number, seed: number): RunResult => {
   process.stderr.write(`\n[N=${n}] building base doc (${n} live positions, marker every ${MARKER_EVERY})…\n`);
   const { runs, markerIds } = buildBaseRuns(n);
-  const baseDoc: Doc = { store: sumTree(runs), markOps: [] };
+  const baseDoc: Doc = createDoc(sumTree(runs));
   const chunkCount = [...baseDoc.store.chunks()].length;
 
   process.stderr.write(`[N=${n}] applying mark ops (~5% boundary density, bold/italic/link overlapping)…\n`);
   const markOps = buildMarkOps(baseDoc, n);
   let docWithMarks = baseDoc;
   for (const op of markOps) docWithMarks = applyOp(docWithMarks, op);
-  const markOpsCount = docWithMarks.markOps.length;
+  const markOpsCount = docWithMarks.marks.size;
   process.stderr.write(`[N=${n}] chunks=${chunkCount}  markOps=${markOpsCount}\n`);
 
   // Plan pass (untimed): pre-generate the Op[] against an evolving planDoc — ops
@@ -439,7 +439,7 @@ const buildIslandDoc = (): { doc: Doc; rows: PositionId[]; cols: PositionId[] } 
   for (const rowId of rows) {
     for (const colId of cols) {
       const cellId = pid(`cell${rowId.counter}_${colId.counter}`, 0);
-      cells[cellKey(rowId, colId)] = { store: arrayStore([text(cellId, "z".repeat(CELL_CHARS))]), markOps: [] };
+      cells[cellKey(rowId, colId)] = createDoc(arrayStore([text(cellId, "z".repeat(CELL_CHARS))]));
     }
   }
   const islandId = pid("table", 0);
@@ -449,7 +449,7 @@ const buildIslandDoc = (): { doc: Doc; rows: PositionId[]; cols: PositionId[] } 
     island,
     text(pid("outerB", 0), "x".repeat(OUTER_PAD)),
   ];
-  return { doc: { store: sumTree(outerRuns), markOps: [] }, rows, cols };
+  return { doc: createDoc(sumTree(outerRuns)), rows, cols };
 };
 
 interface IslandRunResult {
@@ -563,7 +563,7 @@ interface HistoryResult {
 const runHistoryBench = (n: number, versions: number, seed: number): HistoryResult => {
   process.stderr.write(`\n[history] building base doc (${n} live positions)…\n`);
   const { runs } = buildBaseRuns(n);
-  let docWithMarks: Doc = { store: sumTree(runs), markOps: [] };
+  let docWithMarks: Doc = createDoc(sumTree(runs));
   for (const op of buildMarkOps(docWithMarks, n)) docWithMarks = applyOp(docWithMarks, op);
 
   // Pre-generate a SPLICE-ONLY op stream against an evolving planDoc (see header:
@@ -610,7 +610,7 @@ const runHistoryBench = (n: number, versions: number, seed: number): HistoryResu
   gcNow();
   const s0 = heapUsed();
   const { runs: freshRuns } = buildBaseRuns(n);
-  const standalone: Doc = { store: sumTree(freshRuns), markOps: [] };
+  const standalone: Doc = createDoc(sumTree(freshRuns));
   sink += standalone.store.liveLength();
   gcNow();
   const s1 = heapUsed();

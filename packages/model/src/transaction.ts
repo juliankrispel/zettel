@@ -5,7 +5,6 @@ import { runLength, type Run } from "./runs.js";
 import type { AnchorRef } from "./anchor.js";
 import { carryHighClock } from "./high-clock.js";
 import { applyOp, type MarkChange, type Op, type Splice } from "./ops.js";
-import { txnStamp } from "./txn-stamp.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 import type { Schema } from "./schema.js";
 import type { SkipSink } from "./skip.js";
@@ -48,23 +47,11 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc => {
   return out;
 };
 
-// `ops` applied in order, as `applyOp` applies each, except that a run of mark ops on the outer
-// document copies its mark log once rather than once per op (a paste of k todos is k mark ops),
-// refusing a repeated id as `applyOp` does. A mark op carries no reading index (index-carry.ts).
+// `ops` applied in order via `applyOp`. Because `MarkStore.add` is O(log m) persistent, a run of
+// mark ops needs no special batch array copy.
 const applyAll = (doc: Doc, ops: readonly Op[], onSkip: SkipSink | undefined, clock: number): Doc => {
-  const outer = (op: Op | undefined): op is MarkChange => op?.op === "mark" && !op.path?.length;
   let d = doc;
-  for (let i = 0; i < ops.length;) {
-    if (!outer(ops[i]) || !outer(ops[i + 1])) { d = applyOp(d, ops[i]!, onSkip, clock); i++; continue; }
-    const markOps = d.markOps.slice();
-    const held = new Set(markOps.map((m) => `${m.id.peer}@${m.id.counter}`));
-    for (let op = ops[i]; outer(op); op = ops[++i]) {
-      const key = `${op.markOp.id.peer}@${op.markOp.id.counter}`;
-      if (held.has(key)) onSkip?.({ code: "already-applied", detail: `mark ${key} is in the doc's mark log` });
-      else { held.add(key); markOps.push({ ...op.markOp, id: txnStamp(op.markOp.id, clock) }); }
-    }
-    if (markOps.length > d.markOps.length) d = { ...d, markOps };
-  }
+  for (const op of ops) d = applyOp(d, op, onSkip, clock);
   return d;
 };
 

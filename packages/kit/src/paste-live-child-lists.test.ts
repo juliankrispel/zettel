@@ -4,7 +4,7 @@
 // rebuilds it: after one read of the root's `childNodes`, a paste of n lines costs O(n) per line.
 // Reconcile walks children with firstChild/nextSibling instead.
 import { test, expect, afterEach } from "vitest";
-import { marker, pid, sumTree, text, type Doc } from "@zettel/model";
+import { createDoc, marker, pid, sumTree, text, type Doc } from "@zettel/model";
 import { createEditor, type Editor } from "@zettel/editor";
 import { fromMarkdown, kit } from "./index.js";
 
@@ -52,12 +52,12 @@ const pasteInto = (seed: Doc, caretType: string, source: string, opts: { html?: 
 const lines = (shape: (i: number) => string): string => Array.from({ length: N }, (_, i) => shape(i)).join("\n");
 
 test("a paste of 2,000 lines into a top-level paragraph reads no live child list", () => {
-  const { reads, blocks } = pasteInto({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] }, "paragraph", lines((i) => `line ${i}`));
+  const { reads, blocks } = pasteInto(createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")])), "paragraph", lines((i) => `line ${i}`));
   expect(blocks).toBe(N);
   expect(reads.length, reads.slice(0, 8).join("\n")).toBe(0);
 });
 
-const paragraphDoc = (): Doc => ({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] });
+const paragraphDoc = (): Doc => (createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")])));
 
 test("a paste of 2,000 lines into a grouped editor reads no live child list", () => {
   const { reads, blocks } = pasteInto(paragraphDoc(), "paragraph", lines((i) => `line ${i}`), { grouped: true });

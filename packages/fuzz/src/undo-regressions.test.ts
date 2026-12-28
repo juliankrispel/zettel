@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import {
+import { createDoc,
   pid, text, marker, doc, sumTree, apply, tx, spliceAt, indent, turnInto,
   resolveAnchor, attributesAt, emptyHistory, commit, createAllocator,
   type Doc, type PositionId,
@@ -45,14 +45,11 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
   // chars) so their chunks never straddle — the clean per-block separation the
   // reference-identity check below depends on (same fixture shape as the route-C
   // tests in projection-incremental.test.ts).
-  let d: Doc = {
-    store: sumTree([
+  let d: Doc = createDoc(sumTree([
       marker(A, "list"), text(pid("at", 0), "a".repeat(63)),
       marker(B, "list-item"), text(pid("bt", 0), "b".repeat(63)), // B: no declared parent — an orphan/unparented root block
       marker(C, "paragraph"), text(pid("ct", 0), "c".repeat(63)), // C: unrelated root block
-    ]),
-    markOps: [],
-  };
+    ]));
   const p = projector();
   eq(p.project(d), project(d)); // cold start warms the caches
   expect(isRootChild(project(d), B)).toBe(true); // B starts unparented (at root)

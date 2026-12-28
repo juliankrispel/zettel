@@ -3,7 +3,7 @@ import { createAllocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { positionCount } from "./doc.js";
 import { runLength } from "./runs.js";
-import { attributesAt, addMark, removeMark } from "./marks.js";
+import { addMark, removeMark } from "./marks.js";
 import { resolveAnchor } from "./anchor.js";
 import type { Op, MarkChange } from "./ops.js";
 import { docAtPath, type Path } from "./islands.js";
@@ -64,12 +64,18 @@ const emitSegment = (
     out.push(path ? { ...m, path } : m);
     runStart = -1;
   };
-  for (let o = segStart; o < segEnd; o++) {
-    const va = attributesAt(beforeSlot, o)[type];
-    const vd = attributesAt(DSlot, o)[type];
-    if (sameMarkValue(va, vd)) { flush(o); continue; }
-    if (runStart >= 0 && !sameMarkValue(va, runVal)) flush(o);
-    if (runStart < 0) { runStart = o; runVal = va; }
+  const beforeSlice = beforeSlot.marks.slice(beforeSlot.store, segStart, segEnd);
+  const afterSlice = DSlot.marks.slice(DSlot.store, segStart, segEnd);
+  for (let o = segStart; o < segEnd;) {
+    const next = Math.min(beforeSlice.nextEdge(o, segEnd), afterSlice.nextEdge(o, segEnd));
+    const va = beforeSlice.attrsAt(o)[type];
+    const vd = afterSlice.attrsAt(o)[type];
+    if (sameMarkValue(va, vd)) { flush(o); }
+    else {
+      if (runStart >= 0 && !sameMarkValue(va, runVal)) flush(o);
+      if (runStart < 0) { runStart = o; runVal = va; }
+    }
+    o = next;
   }
   flush(segEnd);
 };

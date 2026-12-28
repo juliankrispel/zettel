@@ -146,14 +146,14 @@ test("rich clipboard HTML preserves nested blocks and inline formatting", () => 
     `<details><summary>Why</summary><p><strong>Bold</strong>, <em>italic</em>, <u>underlined</u>, <s>struck</s> and <a href="https://example.com">linked</a></p><ol><li>first</li><li>second</li></ol></details>`,
   );
 
-  expect([...root.children].map((el) => el.tagName)).toEqual(["DETAILS"]);
-  expect(root.querySelector("details > summary")!.textContent).toBe("Why");
-  expect(root.querySelector("details > p > strong")!.textContent).toBe("Bold");
-  expect(root.querySelector("details > p > em")!.textContent).toBe("italic");
-  expect(root.querySelector("details > p > u")!.textContent).toBe("underlined");
-  expect(root.querySelector("details > p > s")!.textContent).toBe("struck");
-  expect(root.querySelector("details > p > a")!.getAttribute("href")).toBe("https://example.com");
-  expect([...root.querySelectorAll("details > ol > li")].map((li) => li.textContent)).toEqual(["first", "second"]);
+  expect([...root.children].map((el) => el.hasAttribute("data-z-details"))).toEqual([true]);
+  expect(root.querySelector("[data-z-details] > [data-z-details-summary]")!.textContent).toBe("Why");
+  expect(root.querySelector("[data-z-details] > p > strong")!.textContent).toBe("Bold");
+  expect(root.querySelector("[data-z-details] > p > em")!.textContent).toBe("italic");
+  expect(root.querySelector("[data-z-details] > p > u")!.textContent).toBe("underlined");
+  expect(root.querySelector("[data-z-details] > p > s")!.textContent).toBe("struck");
+  expect(root.querySelector("[data-z-details] > p > a")!.getAttribute("href")).toBe("https://example.com");
+  expect([...root.querySelectorAll("[data-z-details] > ol > li")].map((li) => li.textContent)).toEqual(["first", "second"]);
 });
 
 test("inline rich HTML stays inline and preserves marks", () => {
@@ -403,10 +403,10 @@ test("multi-line paste inside a list item makes SIBLING list items, not paragrap
 
 test("multi-line paste inside details stays inside the disclosure", () => {
   handle = mount(root, detailsDoc());
-  caretIn("details > p", 0, "inside".length);
+  caretIn("[data-z-details] > p", 0, "inside".length);
   firePaste("\none\ntwo");
 
-  expect([...root.querySelectorAll("details > p")].map((p) => p.textContent)).toEqual(["inside", "one", "two"]);
+  expect([...root.querySelectorAll("[data-z-details] > p")].map((p) => p.textContent)).toEqual(["inside", "one", "two"]);
   expect(root.querySelectorAll(":scope > p")).toHaveLength(0);
   expect(probe(handle).escapes()).toBe(0);
 });

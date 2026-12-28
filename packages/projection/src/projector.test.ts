@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, apply, tx, spliceAt, sumTree, type Doc } from "@zettel/model";
+import { createDoc, pid, text, marker, doc, apply, tx, spliceAt, sumTree, type Doc } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
 
 test("projector matches fresh project on first call and after an edit", () => {
@@ -33,7 +33,7 @@ test("a mark op that lands on an untouched chunk is picked up even though the ch
 test("projector is bit-identical to fresh project on a multi-chunk sumTree doc across several edits", () => {
   const p = projector();
   const runs = [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200)), marker(pid("b", 300), "heading"), text(pid("b", 301), "y".repeat(200))];
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 
   d = apply(d, tx({ origin: "t", peer: "a" }, addMark(d, 5, 210, "bold", pid("a", 0), true))); // crosses a chunk seam

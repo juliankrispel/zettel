@@ -211,7 +211,7 @@ test("Mod-b over a range in a cell, dispatched at the cell host, bolds the text 
   // The event bubbles to the root host too; it still makes one mark op, not an add and a remove.
   // Not red-proven: it stays green with the root's `handled`, `isForeign` and view-owned guards
   // each disabled, so what keeps the root from acting a second time is not yet named.
-  expect([e.defaultPrevented, slot.markOps.map((m) => [m.action, m.type]), [...td.querySelectorAll("strong")].map((s) => s.textContent), probe(handle).bailed()])
+  expect([e.defaultPrevented, [...slot.marks.ops()].map((m) => [m.action, m.type]), [...td.querySelectorAll("strong")].map((s) => s.textContent), probe(handle).bailed()])
     .toEqual([true, [["add", "bold"]], ["AA"], 0]);
 });
 

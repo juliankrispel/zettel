@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { schemaOf, type Doc, type MarkOp } from "@zettel/editor";
-import { addMark as addMarkWith, anchorAt, applyOp, attributesAt, doc, isDeleted, marker, offsetOf, pid, text } from "@zettel/model";
+import { addMark as addMarkWith, anchorAt, applyOp, attributesAt, createDoc, doc, isDeleted, marker, offsetOf, pid, text } from "@zettel/model";
 import { authorOf, authorship, deleterOf, markOpAt } from "./attribution.js";
 
 const schema = schemaOf();
@@ -119,12 +119,12 @@ const retire: MarkOp = { id: pid(MIGRATE, 0), type: "gloss", action: "remove", s
 const replacement: MarkOp = { id: pid(MIGRATE, 1), type: "gloss", action: "add", start, end, value: "handle:1" };
 
 test("markOpAt does not credit the author of a retired mark", () => {
-  expect(markAuthorAt({ ...glossed, markOps: [original] }, 1, "gloss"), "fixture: the author is credited while live").toBe(IMPORT);
-  expect(markAuthorAt({ ...glossed, markOps: [original, retire] }, 1, "gloss")).toBeUndefined();
+  expect(markAuthorAt(createDoc(glossed.store, [original]), 1, "gloss"), "fixture: the author is credited while live").toBe(IMPORT);
+  expect(markAuthorAt(createDoc(glossed.store, [original, retire]), 1, "gloss")).toBeUndefined();
 });
 
 test("markOpAt credits the live replacement's author, not the retired original's", () => {
-  expect(markAuthorAt({ ...glossed, markOps: [original, retire, replacement] }, 1, "gloss")).toBe(MIGRATE);
+  expect(markAuthorAt(createDoc(glossed.store, [original, retire, replacement]), 1, "gloss")).toBe(MIGRATE);
 });
 
 test("markOpAt names the clock winner, whatever the names", () => {

@@ -4,8 +4,8 @@
 // validated bit-for-bit against it here. See
 // packages/fuzz/src/regressions/README.md for the write-up; ArrayStore is never deleted.
 import {
-  arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
-  type Doc, type IslandRun, type Op, type PositionId, type Run, type RunStore,
+  arrayStore, createDoc, markStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
+  type Doc, type IslandRun, type MarkStoreFactory, type Op, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
 import { debugCheckTree } from "@zettel/model/testing";
 import { project } from "@zettel/test-islands/bound";
@@ -13,9 +13,9 @@ import { project } from "@zettel/test-islands/bound";
 // A backend constructor: same shape as `arrayStore` (and the future `sumTree`).
 export type StoreFactory = (runs: readonly Run[]) => RunStore;
 
-// The `makeDoc` seam: build a Doc whose `.store` comes from an arbitrary storeFactory.
-export const makeDoc = (runs: readonly Run[], storeFactory: StoreFactory): Doc =>
-  ({ store: storeFactory(runs), markOps: [] });
+// The `makeDoc` seam: build a Doc whose `.store` and `.marks` come from arbitrary factories.
+export const makeDoc = (runs: readonly Run[], storeFactory: StoreFactory, marksFactory: MarkStoreFactory = markStore): Doc =>
+  createDoc(storeFactory(runs), [], marksFactory);
 
 // An abstract, backend-independent description of one splice: interpreted against
 // whatever doc state exists at that point in the sequence (offsets are clamped to

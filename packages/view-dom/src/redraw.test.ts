@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { applyOp, indent, marker, pid, positionCount, spliceAt, sumTree, text, turnInto, tx, type Doc, type MarkerRun, type Op, type Run } from "@zettel/model";
+import { createDoc, applyOp, indent, marker, pid, positionCount, spliceAt, sumTree, text, turnInto, tx, type Doc, type MarkerRun, type Op, type Run } from "@zettel/model";
 import { kit } from "@zettel/kit";
 import { mount, projector, reconcile } from "@zettel/test-islands/bound";
 import { redraw, type Drawn } from "./reconcile.js";
@@ -15,7 +15,7 @@ const byType = viewsByType(kit.views);
 const paragraphs = (n: number, body = "abc"): Doc => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) runs.push(marker(pid("a", i * 100), "paragraph"), text(pid("a", i * 100 + 1), body));
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 afterEach(() => { vi.restoreAllMocks(); });

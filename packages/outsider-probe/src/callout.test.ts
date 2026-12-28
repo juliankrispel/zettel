@@ -486,7 +486,7 @@ test("a delete with no key, after a details, joins a callout's text or a paragra
   el.replaceChildren();
   fromPage('<details><summary>Why</summary><p>One</p></details><p>After</p>');
   ed().select({ anchor: { block: lastId(), offset: 0 } });
-  bare(() => new StaticRange({ startContainer: [...el.querySelector("summary")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!, startOffset: 3, endContainer: el.querySelector("details + p")!.firstChild!, endOffset: 0 }));
+  bare(() => new StaticRange({ startContainer: [...el.querySelector("[data-z-details-summary]")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!, startOffset: 3, endContainer: el.querySelector("[data-z-details] + p")!.firstChild!, endOffset: 0 }));
   await Promise.resolve();
   out.push(shape(ed()));
   expect(out).toEqual(['details "Why"\n  paragraph "OneCareful"\ncallout[tone=warn]\n  paragraph "Inside"', 'details "Why"\n  paragraph "OneAfter"']);
@@ -509,9 +509,9 @@ test("Alt+ and Mod+Backspace just after a details join a callout's text or a par
       const key = new KeyboardEvent("keydown", { key: "Backspace", altKey: mod === "alt", metaKey: mod === "mod", shiftKey: shift, cancelable: true, bubbles: true });
       el.dispatchEvent(key);
       if (!key.defaultPrevented) {
-        const body = el.querySelector("details p")!.firstChild!;
+        const body = el.querySelector("[data-z-details] p")!.firstChild!;
         const e = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
-        Object.defineProperty(e, "getTargetRanges", { value: () => [new StaticRange({ startContainer: body, startOffset: 4, endContainer: el.querySelector("aside button")?.firstChild ?? el.querySelector("details + p")!.firstChild!, endOffset: el.querySelector("aside") === null ? 0 : 4 })] });
+        Object.defineProperty(e, "getTargetRanges", { value: () => [new StaticRange({ startContainer: body, startOffset: 4, endContainer: el.querySelector("aside button")?.firstChild ?? el.querySelector("[data-z-details] + p")!.firstChild!, endOffset: el.querySelector("aside") === null ? 0 : 4 })] });
         el.dispatchEvent(e);
       }
       await Promise.resolve();

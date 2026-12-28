@@ -6,7 +6,7 @@
 // and the inverse undoes the transaction, text and marks alike.
 import { expect, test } from "vitest";
 import fc from "fast-check";
-import {
+import { createDoc,
   apply, applyOp, attributesAt, createAllocator, marker, materialize, pid, positionCount, revive, spliceAt, sumTree, text, tx,
   type Doc, type Op, type PositionId,
 } from "@zettel/model";
@@ -29,7 +29,7 @@ const arbMark = fc.record({ from: fc.nat({ max: 30 }), width: fc.integer({ min: 
 // Two paragraphs of text with marks over them, and a range already deleted so a revive has
 // tombstones to bring back.
 const startOf = (marks: readonly { from: number; width: number; type: string }[], cutAt: number): Doc => {
-  let d: Doc = { store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefghijklmn"), marker(pid("a", 20), "paragraph"), text(pid("a", 21), "opqrstuvwxyz")]), markOps: [] };
+  let d: Doc = createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefghijklmn"), marker(pid("a", 20), "paragraph"), text(pid("a", 21), "opqrstuvwxyz")]));
   marks.forEach((m, i) => {
     const n = positionCount(d);
     const from = 1 + (m.from % (n - 1));

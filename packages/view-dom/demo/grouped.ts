@@ -1,4 +1,4 @@
-import { doc, marker, materialize, pid, sumTree, text, type Doc, type PositionId, type Run } from "@zettel/model";
+import { createDoc, doc, marker, materialize, pid, sumTree, text, type Doc, type PositionId, type Run } from "@zettel/model";
 import { cellKey, table, tableIsland } from "@zettel/island-table";
 import { createEditor } from "../../editor/src/index.js";
 import { groupCss, kit } from "../../kit/src/index.js";
@@ -39,7 +39,7 @@ const build = (): Doc => {
     runs.push(marker(next(), "paragraph"));
     t(`Paragraph ${i}.`);
   }
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 const host = document.getElementById("editor")!;

@@ -154,7 +154,7 @@ test("Enter at a cursor in an empty list item in a made-up list", () => {
   // "cc" stays in the made-up list (at cbd82bf it moved into a new list of its own).
   const after = h().getDoc();
   expect([...after.store.runs()]).toEqual([...d.store.runs()]);
-  expect(after.markOps.map((m) => [m.action, m.type, m.value, m.start.ref, m.end.ref])).toEqual([["add", "blockType", "paragraph", B, B], ["add", "parent", "root", B, B]]);
+  expect([...after.marks.ops()].map((m) => [m.action, m.type, m.value, m.start.ref, m.end.ref])).toEqual([["add", "blockType", "paragraph", B, B], ["add", "parent", "root", B, B]]);
 });
 
 test("Enter at a cursor in an empty list item stored with no parent", () => {

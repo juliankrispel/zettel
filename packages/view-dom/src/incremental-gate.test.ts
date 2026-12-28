@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
 import * as model from "@zettel/model";
-import {
+import { createDoc,
   sumTree,
   arrayStore,
   marker,
@@ -46,8 +46,8 @@ const flatRuns = (peerId: string, n = BLOCK_COUNT): Run[] => {
   return runs;
 };
 
-const sumTreeDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(peerId, n)), markOps: [] });
-const arrayStoreDoc = (peerId = "base", n = BLOCK_COUNT): Doc => ({ store: arrayStore(flatRuns(peerId, n)), markOps: [] });
+const sumTreeDoc = (peerId = "base", n = BLOCK_COUNT): Doc => (createDoc(sumTree(flatRuns(peerId, n))));
+const arrayStoreDoc = (peerId = "base", n = BLOCK_COUNT): Doc => (createDoc(arrayStore(flatRuns(peerId, n))));
 
 const CHECKED_TASK_COUNT = 40;
 const TASK_TEXT = "x".repeat(LEAF - 2);
@@ -58,7 +58,7 @@ const checkedTaskDoc = (): Doc => {
     runs.push(marker(pid("tasks", 1 + i * LEAF), "list-item", {}, listId));
     runs.push(text(pid("tasks", 2 + i * LEAF), TASK_TEXT));
   }
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   for (let i = 0; i < CHECKED_TASK_COUNT; i++) {
     const itemOffset = 1 + i * LEAF;
     d = applyOp(d, addMark(d, itemOffset, itemOffset + 1, "checked", pid("checked", i), i % 2 === 0));
@@ -128,7 +128,7 @@ const containerDoc = (): Doc => {
     runs.push(marker(pid("cont", 1 + i * LEAF), "list-item", {}, listId));
     runs.push(text(pid("cont", 2 + i * LEAF), "x".repeat(LEAF - 2)));
   }
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 test("Gate 1d -- inside a container, the FIRST keystroke after mount costs what the second does", () => {
@@ -205,7 +205,7 @@ const nestedListDoc = (): Doc => {
     runs.push(marker(pid("nest", at), "list-item", {}, subId)); at++;   // the nested option-shaped child
     runs.push(text(pid("nest", at), TASK_TEXT)); at += TASK_TEXT.length;
   }
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   for (let i = 0; i < NESTED_GROUPS; i++) {
     d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", i), i % 2 === 0));
   }
@@ -255,7 +255,7 @@ test("Gate 2 -- arrayStore non-vacuity twin: the SAME edit touches ALL 40 blocks
   const sGen2 = reconcile(sRoot, sTree2, sGen1.nodeMap);
   expect(sGen2.touched).toBe(1); // contrast anchor, re-proven in the same test as the twin below
 
-  // arrayStore side (the non-vacuity twin): { store: arrayStore(runs), markOps: [] }.
+  // arrayStore side (the non-vacuity twin): createDoc(arrayStore(runs)).
   const aDoc1 = arrayStoreDoc();
   const aP = projector();
   const aTree1 = aP.project(aDoc1);
@@ -385,7 +385,7 @@ test("Gate 5 -- non-successor full fallback: reconciling an unrelated doc B agai
     marker(pid("other", 20), "paragraph"), text(pid("other", 21), "one"),
     marker(pid("other", 40), "paragraph"), text(pid("other", 41), "two"),
   ];
-  const docB: Doc = { store: sumTree(otherRuns), markOps: [] };
+  const docB: Doc = createDoc(sumTree(otherRuns));
 
   const treeB = p.project(docB);
   expect(treeB.children.length).toBe(3);

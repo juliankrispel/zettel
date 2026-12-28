@@ -4,9 +4,8 @@ import { doc, marker, text } from "./fixtures.js";
 import { attributesAt, retireMark, turnInto, type MarkOp } from "./marks.js";
 import { addMark } from "@zettel/test-islands/bound";
 import { apply, tx, type Transaction } from "./transaction.js";
-import { effectiveOf, foldTxn, recomputeIndex } from "./reading-index.js";
+import { readingOf } from "./reading.js";
 import type { Doc } from "./doc.js";
-import { serializePositionId } from "./ids.js";
 
 // A mark is a last-writer-wins claim decided by the transaction's Lamport clock first and the
 // writer's name only on a tie. The mark branch of `applyOp` stamps `meta.clock` onto the op id.
@@ -38,30 +37,24 @@ describe("marks decided by clock", () => {
       tx(meta("a", undefined), addMark(base, 1, 4, "bold", pid("a", 1), "low")),
     );
     expect(attributesAt(d, 1)["bold"]).toBe("high");
-    expect(d.markOps.every((m) => !("clock" in m.id))).toBe(true);
+    expect([...d.marks.ops()].every((m) => !("clock" in m.id))).toBe(true);
   });
   test("retirement by name still retires regardless of clock", () => {
     const d1 = apply(base, add("z", 1, 9, "high"));
-    const target: MarkOp = d1.markOps[0]!;
+    const target: MarkOp = [...d1.marks.ops()][0]!;
     const d2 = apply(d1, tx(meta("a", 1), retireMark(target, pid("a", 2))));
     expect(attributesAt(d2, 1)["bold"]).toBeUndefined();
   });
 });
 
-describe("the reading index picks the clock winner", () => {
+describe("the mark store picks the clock winner for blockType", () => {
   const blocks = (): Doc => doc(marker(pid("t", 1), "paragraph"), text(pid("t", 2), "abc"));
-  test("blockType: fold equals recompute and the later clock wins", () => {
+  test("blockType: later clock wins in Reading and attributesAt", () => {
     const start = blocks();
     const hi = tx(meta("z", 1), turnInto(start, pid("t", 1), "heading", pid("z", 1)));
     const lo = tx(meta("a", 2), turnInto(start, pid("t", 1), "list-item", pid("a", 1)));
-    let d = start;
-    let state = recomputeIndex(start);
-    for (const t of [hi, lo]) {
-      d = apply(d, t);
-      state = foldTxn(state, t);
-      expect(state).toEqual(recomputeIndex(d));
-    }
-    const entry = state.byMarker.get(serializePositionId(pid("t", 1)))!;
-    expect(effectiveOf(entry)?.type).toBe("list-item");
+    const d = apply(apply(start, hi), lo);
+    expect(readingOf(d).blockInfo(pid("t", 1))?.type).toBe("list-item");
+    expect(attributesAt(d, 0)["blockType"]).toBe("list-item");
   });
 });

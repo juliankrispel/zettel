@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { doc, marker, materialize, pid, setIslandAttr, spliceAt, sumTree, text, tx, type Op, type Skip } from "@zettel/model";
+import { createDoc, doc, marker, materialize, pid, setIslandAttr, spliceAt, sumTree, text, tx, type Op, type Skip } from "@zettel/model";
 import { createTxnLoop } from "@zettel/test-islands/bound";
 
 const base = () => doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "xy"));
@@ -90,7 +90,7 @@ test("a refused queued dispatch does not strand the next one, and its error surf
 
 const stores = [
   ["arrayStore", base],
-  ["sumTree", () => ({ store: sumTree([...base().store.runs()]), markOps: [] })],
+  ["sumTree", () => (createDoc(sumTree([...base().store.runs()])))],
 ] as const;
 
 for (const [name, make] of stores) {

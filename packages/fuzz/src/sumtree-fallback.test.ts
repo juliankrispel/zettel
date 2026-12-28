@@ -24,7 +24,7 @@
 // sumtree.test.ts:481's fixture-then-edit sequence relies on. Audit note 10's two named gaps (an
 // ordinary typing burst; a range-delete-with-insert at a chunk seam) are closed below by name.
 import { expect, test } from "vitest";
-import { arrayStore, marker, pid, sumTree, text, type Doc, type Fallback, type PositionId, type Run, type RunStore } from "@zettel/model";
+import { createDoc, arrayStore, marker, pid, sumTree, text, type Doc, type Fallback, type PositionId, type Run, type RunStore } from "@zettel/model";
 import {
   debugBuildTreeCount, debugLivenessKeyCount, debugResetBuildTreeCount, debugResetLivenessKeyCount,
   debugSetFallbackSinkForTest, fallbackCollector,
@@ -76,7 +76,7 @@ const leafOfLiveOffset = (store: RunStore, offset: number): number => {
 const headroomDoc = (): Doc => {
   const runs: Run[] = [marker(pid("b", 0), "paragraph")];
   for (let i = 0; i < 4; i++) runs.push(text(pid("b", 1 + i * 8), "x".repeat(8)));
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 // THE SEAM FIXTURE. marker(1) + text(64): 1 + 64 = 65 > 64, so `chunkRuns` closes the leaf after
@@ -96,13 +96,10 @@ const headroomDoc = (): Doc => {
 // on leaf 1. Neither is a multi-leaf span. Measured: making `tryFastRangeDelete` decline
 // unconditionally leaves this gate GREEN on all three fixtures and reddens only the seam TEST
 // below. The corpus does not exercise the second fast path at all — see that test.
-const seamDoc = (): Doc => ({
-  store: sumTree([
+const seamDoc = (): Doc => (createDoc(sumTree([
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(64)),
     marker(pid("b", 65), "paragraph"), text(pid("b", 66), "y".repeat(64)),
-  ]),
-  markOps: [],
-});
+  ])));
 
 // LEAF-FULL, and this repo's own realistic prose fixture: marker(1) + text(63) = 64 = LEAF_TARGET
 // exactly, so every block is one full leaf and every insert SPLITS one. Load-bearing here for the

@@ -1,4 +1,4 @@
-import type { Doc } from "./doc.js";
+import { createDoc, type Doc } from "./doc.js";
 import type { Run, IslandRun, TextRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import { pidCompare, serializePositionId, type PositionId } from "./ids.js";
@@ -69,7 +69,7 @@ const coalesce = (runs: readonly Run[]): Run[] => {
 
 const docBody = (d: Doc): DocBody => ({
   runs: coalesce([...d.store.runs()]).map(runToSer),
-  markOps: [...d.markOps].sort((a, b) => pidCompare(a.id, b.id)), // canonical log order
+  markOps: [...d.marks.ops()].sort((a, b) => pidCompare(a.id, b.id)), // canonical log order
 });
 
 const runToSer = (r: Run): unknown => {
@@ -104,10 +104,7 @@ const bodyToDoc = (b: Partial<DocBody>): Doc => {
     throw new Error(`@zettel/model: malformed doc body — "runs" must be an array`);
   if (b.markOps !== undefined && !Array.isArray(b.markOps))
     throw new Error(`@zettel/model: malformed doc body — "markOps" must be an array`);
-  return {
-    store: sumTree((b.runs ?? []).map(serToRun)),
-    markOps: (b.markOps ?? []) as Doc["markOps"],
-  };
+  return createDoc(sumTree((b.runs ?? []).map(serToRun)), (b.markOps ?? []) as readonly MarkOp[]);
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>

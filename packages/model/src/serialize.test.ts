@@ -89,7 +89,7 @@ test("markOps canonicalize by pidCompare but resolve identically (projection-saf
   const d = apply(withBold, tx({ origin: "e2", peer: "a" }, addMark(withBold, 0, 5, "italic", pid("a", 5))));
 
   // sanity: append order really does differ from pidCompare order
-  expect(d.markOps.map((m) => m.id)).toEqual([pid("z", 0), pid("a", 5)]);
+  expect([...d.marks.ops()].map((m) => m.id)).toEqual([pid("z", 0), pid("a", 5)]);
   expect(pidCompare(pid("a", 5), pid("z", 0))).toBeLessThan(0);
 
   const s = serialize(d);

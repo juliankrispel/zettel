@@ -434,7 +434,7 @@ test("Enter in a details summary opens the details", async () => {
   select(4);
   enter();
   await new Promise((r) => setTimeout(r, 0));
-  expect(root.querySelector("details")!.open).toBe(true);
+  expect(root.querySelector("[data-z-details]")!.hasAttribute("data-open")).toBe(true);
 });
 
 // Enter at the start of a heading's text keeps the heading: an empty text block goes before it and

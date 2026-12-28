@@ -6,7 +6,7 @@
 // counters, never wall time, so a regression cannot hide
 // behind a fast machine.
 import { expect, test } from "vitest";
-import { pid, text, marker, apply, tx, spliceAt, turnInto, indent, sumTree, type Chunk, type Doc, type Run, type RunStore, type Schema } from "@zettel/model";
+import { createDoc, pid, text, marker, apply, tx, spliceAt, turnInto, indent, sumTree, type Chunk, type Doc, type Run, type RunStore, type Schema } from "@zettel/model";
 import { fallbackCollector } from "@zettel/model/testing";
 import { debugSetFallbackSinkForTest } from "@zettel/projection/testing";
 import { kitSchema, projector } from "@zettel/test-islands/bound";
@@ -119,7 +119,7 @@ test("a text keystroke in a block that spans several chunks: the same work at ev
   const passes = SIZES.map((n) => {
     const runs: Run[] = [];
     for (let i = 0; i < n; i++) runs.push(marker(pid("long", i * 151), "paragraph"), text(pid("long", i * 151 + 1), "x".repeat(150)));
-    let d: Doc = { store: sumTree(runs), markOps: [] };
+    let d: Doc = createDoc(sumTree(runs));
     const reads = { n: 0, yielded: 0 };
     const p = projector();
     p.project({ ...d, store: countingChunks(d.store, reads) });

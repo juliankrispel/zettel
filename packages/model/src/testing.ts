@@ -10,5 +10,4 @@ export {
   debugTreeNodeVisits, debugResetTreeNodeVisits, debugCheckTree,
   debugSetFallbackSinkForTest,
 } from "./sumtree.js";
-export { debugSetReadingFallbackSinkForTest, debugMemoStateForTest, type ReadingFallbackReason } from "./reading.js";
-export { debugFoldEntryVisits, debugResetFoldEntryVisits } from "./reading-index.js";
+export { debugMarkTreeVisits, debugResetMarkTreeVisits } from "./mark-store.js";

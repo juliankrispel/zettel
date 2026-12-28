@@ -3,7 +3,7 @@
 // beside projection-differential.test.ts's many-roots arm; the gates below hold the root pass to
 // linear work, counted in position reads, and to no call-argument spread over the root list.
 import { test, expect } from "vitest";
-import { applyOp, marker, pid, revive, spliceAt, sumTree, text, type Doc, type Run } from "@zettel/model";
+import { createDoc, applyOp, marker, pid, revive, spliceAt, sumTree, text, type Doc, type Run } from "@zettel/model";
 import { project, projector } from "@zettel/test-islands/bound";
 import { stableStringify } from "./conformance.js";
 
@@ -13,7 +13,7 @@ const blocks = (peer: string, n: number, type: (i: number) => string): Run[] => 
   for (let i = 0; i < n; i++) { runs.push(marker(pid(peer, 2 * i), type(i))); runs.push(text(pid(peer, 2 * i + 1), "x")); }
   return runs;
 };
-const docOf = (runs: Run[]): Doc => ({ store: sumTree(runs), markOps: [] });
+const docOf = (runs: Run[]): Doc => (createDoc(sumTree(runs)));
 const cut = (d: Doc, at: number, n: number): Doc => applyOp(d, spliceAt(d, at, n, undefined, undefined, undefined, pid("z", 1)));
 
 // `d` with a store whose position reads are counted, and refused past `budget`: a pass that reads

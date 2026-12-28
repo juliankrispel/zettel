@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid, type PositionId } from "./ids.js";
 import { text, marker, doc } from "./fixtures.js";
-import { isDeleted, materialize, positionCount, type Doc } from "./doc.js";
+import { createDoc, isDeleted, materialize, positionCount, type Doc } from "./doc.js";
 import { applyOp, revive, type Op } from "./ops.js";
 import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
@@ -19,8 +19,8 @@ import type { Run } from "./runs.js";
 // Run a doc on both backends so the register logic is verified on the array oracle AND
 // the sumTree (where revives take the rebuild-first path).
 const onBoth = (runs: readonly Run[]): Doc[] => [
-  { store: arrayStore(runs), markOps: [] },
-  { store: sumTree(runs), markOps: [] },
+  createDoc(arrayStore(runs)),
+  createDoc(sumTree(runs)),
 ];
 
 const del = (ids: PositionId[], livenessId: PositionId): Op => ({ op: "splice", deleteIds: ids, livenessId });

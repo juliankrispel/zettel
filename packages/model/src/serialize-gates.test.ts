@@ -36,7 +36,7 @@ test("table with tombstoned rows + a bold cell round-trips (nested markOps canon
   const s = serialize(d);
   expect(serialize(deserialize(s))).toBe(s);
   const isl = [...deserialize(s).store.runs()].find((r) => r.kind === "island") as IslandRun;
-  expect(isl.slots[key]?.markOps.length).toBe(1); // the bold survives in the rehydrated slot
+  expect(isl.slots[key]?.marks.size).toBe(1); // the bold survives in the rehydrated slot
   expect([...isl.slots["rows"]!.store.runs()].map((r) => r.deleted === true)).toEqual([false, true]); // so does the tombstoned row
 });
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { probe } from "./testing.js";
-import { doc, marker, text, pid, materialize, sumTree, type Doc } from "@zettel/model";
+import { createDoc, doc, marker, text, pid, materialize, sumTree, type Doc } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
@@ -242,7 +242,7 @@ const nestedSumTreeDoc = (): Doc => {
     marker(pid("a", 200), "list-item", {}, listId),
     text(pid("a", 201), "CCC" + "c".repeat(60)), // 63 chars: item 2 alone fills leaf 2 exactly
   ];
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 // THE MEASUREMENT (real numbers, verified by direct instrumentation before

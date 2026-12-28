@@ -1,19 +1,36 @@
 import { blockContent } from "./block-reading.js";
 import type { PositionId } from "./ids.js";
 import type { MarkOp } from "./marks.js";
+import { markStore, type MarkSlice, type MarkStore, type MarkStoreFactory } from "./mark-store.js";
 import type { RunStore } from "./store.js";
 
-// Doc talks only to its store, never a raw run array, so any RunStore backend is a drop-in.
+// Doc talks only to its RunStore and MarkStore, never a raw run or mark array, so any backend
+// adapter is a drop-in.
 /** A document: its blocks, text and islands, deleted ones included, and the marks on them. A host
  *  gets one from `editor.doc`, `deserialize` or `docFrom` and reads it with `project`, `serialize`
  *  or `toMarkdown`; a document never changes, and each edit makes a new one. */
 export interface Doc {
   /** Its positions, live and deleted, in document order. */
   readonly store: RunStore;
-  /** Every mark change it holds, retired ones included: a mark's value is read by folding them,
-   *  so the last in the list need not be the one that wins. */
-  readonly markOps: readonly MarkOp[];
+  /** Its persistent mark store: every mark change (retired ones included) plus indexed point and
+   *  range queries. */
+  readonly marks: MarkStore;
 }
+
+/** Construct a `Doc` over `store` and optional initial `ops` (using `markStore` by default). */
+export const createDoc = (
+  store: RunStore,
+  ops: readonly MarkOp[] = [],
+  marksFactory: MarkStoreFactory = markStore,
+): Doc => ({ store, marks: marksFactory(store, ops) });
+
+/** The winning live `MarkOp` of `type` covering live `offset`, or `undefined`. */
+export const winningMarkAt = (doc: Doc, offset: number, type: string): MarkOp | undefined =>
+  doc.marks.winnerAt(doc.store, offset, type);
+
+/** Resolved, immutable window over live marks overlapping `[lo, hi)` (whole doc when omitted). */
+export const markSlice = (doc: Doc, lo?: number, hi?: number): MarkSlice =>
+  doc.marks.slice(doc.store, lo, hi);
 
 // LIVE space: count live positions only
 export const positionCount = (doc: Doc): number => doc.store.liveLength();

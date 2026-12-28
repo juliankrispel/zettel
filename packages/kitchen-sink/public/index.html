@@ -42,14 +42,13 @@
   blockquote { margin: .5rem 0; padding-left: .9rem; border-left: 3px solid var(--line); color: var(--muted); }
   li.z-task-list-item { list-style: none; margin-left: -1.3rem; }
   li.z-task-list-item > input { margin: 0 .45rem 0 0; }
-  details { border: 1px solid var(--line); border-radius: 5px; padding: .25rem .6rem; margin: .5rem 0; }
-  summary { font-weight: 600; list-style: none; position: relative; }
-  /* The toggle follows the summary's text and sits in its left padding: drawn first, Firefox's arrows
-     passed over the summary's line; in flow at the line's end, its ArrowDown did. */
-  summary:has(> .z-details-toggle) { padding-left: 1.4rem; }
-  .z-details-toggle { position: absolute; left: 0; top: 0; padding: 0 .3rem; }
+  details, .z-details { border: 1px solid var(--line); border-radius: 5px; padding: .25rem .6rem; margin: .5rem 0; position: relative; }
+  summary, .z-details-summary { font-weight: 600; list-style: none; }
+  .z-details > .z-details-summary { padding-left: 1.4rem; }
+  .z-details:not([data-open]) > :not(.z-details-summary):not(.z-details-toggle) { display: none; }
+  .z-details-toggle { position: absolute; left: .6rem; top: .25rem; padding: 0 .3rem; }
   .z-details-toggle::before { content: "\25B8"; }
-  details[open] .z-details-toggle::before { content: "\25BE"; }
+  .z-details[data-open] > .z-details-toggle::before { content: "\25BE"; }
   aside.callout { margin: .5rem 0; padding: .4rem .75rem; border-radius: 5px; border-left: 4px solid var(--accent); background: var(--tint); }
   aside.callout[data-tone="warn"] { border-color: #d08a1e; background: light-dark(#fdf3e1, #33291a); }
   .callout-tone { float: right; }

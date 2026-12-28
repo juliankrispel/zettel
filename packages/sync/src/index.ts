@@ -43,10 +43,9 @@ const linkId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
 
 /**
- * Connects `editor` to a relay through `send`, and says hello: "after 0". Each change the editor
- * commits (undo and redo included) is sent; each change the relay sends is applied once, in the
- * relay's order, and a change that arrives early waits for the ones before it. The editor must be
- * mounted.
+ * Connects `editor` (headless or mounted) to a relay through `send`, and says hello: "after 0".
+ * Each change the editor commits (undo and redo included) is sent; each change the relay sends is
+ * applied once, in the relay's order, and a change that arrives early waits for the ones before it.
  */
 export const connect = (editor: Editor, options: { readonly send: (message: string) => void }): Link => {
   let send = options.send;

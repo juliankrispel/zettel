@@ -32,19 +32,19 @@ const countIn = (line: string, callee: keyof typeof BANNED): number =>
   stripComments(line).match(new RegExp(BANNED[callee].source, "g"))?.length ?? 0;
 
 test("a line carrying two sites counts as two -- grep -c would say one", () => {
-  expect(countIn("for (const op of doc.markOps) out.push(other.markOps.length);", "doc.markOps")).toBe(2);
+  expect(countIn("for (const op of doc.marks.ops()) out.push([...other.marks.ops()].length);", "marks.ops()")).toBe(2);
 });
 
 test("a comment that merely mentions a door is not a call site", () => {
   expect(countIn("// doc.store.runs() is the door", "store.runs()")).toBe(0);
 });
 
-test("markOps CONSTRUCTION is a write, and the scanner must not count it", () => {
-  expect(countIn("const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));", "doc.markOps")).toBe(0);
+test("bounded marks.opsSince(prev) is NOT a whole-record read", () => {
+  expect(countIn("const delta = doc.marks.opsSince(prev);", "marks.ops()")).toBe(0);
 });
 
-test("optional-chaining markOps read is a call site", () => {
-  expect(countIn("const ops = doc?.markOps;", "doc.markOps")).toBe(1);
+test("optional-chaining marks.ops() read is a call site", () => {
+  expect(countIn("const ops = doc?.marks?.ops();", "marks.ops()")).toBe(1);
 });
 
 test("optional-chaining store.runs() read is a call site", () => {
@@ -55,8 +55,8 @@ test("optional-chaining store.chunks() read is a call site", () => {
   expect(countIn("const chunks = doc?.store?.chunks();", "store.chunks()")).toBe(1);
 });
 
-test("markOps.push() is a local write, not a read with a receiver", () => {
-  expect(countIn("markOps.push(op);", "doc.markOps")).toBe(0);
+test("markOps construction and local writes are not whole-record reads", () => {
+  expect(countIn("const markOps = []; markOps.push(op);", "marks.ops()")).toBe(0);
 });
 
 test("a URL scheme's // does not open a line comment and swallow a real call site after it", () => {
@@ -87,7 +87,7 @@ test("INJECTION, red: the WHOLE gate catches a planted offender, not just the re
   expect(rows.map((r) => r.file)).toContain("packages/view-dom/src/planted-offender.ts");
   expect(byCallee.get("store.runs()")).toBe(1);
   expect(byCallee.get("store.chunks()")).toBe(1);
-  expect(byCallee.get("doc.markOps")).toBe(1);
+  expect(byCallee.get("marks.ops()")).toBe(1);
 });
 
 test("INJECTION, green: the planted WRITE corpus contributes nothing -- false positives are a failure", () => {

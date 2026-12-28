@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import {
+import { createDoc,
   pid, text, marker, doc, apply, tx, spliceAt, sumTree, attributesAt, attrsEqual, type Doc,
 } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
@@ -80,7 +80,7 @@ test("block-relative decoration probes only decorated inline content after an un
   const runs = Array.from({ length: 40 }, (_, index) => [
     marker(pid("b", index * 10), "paragraph"), text(pid("b", index * 10 + 1), "hello"),
   ]).flat();
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   const decos: Decoration[] = [{ block: pid("b", 0), from: 1, to: 3, className: "kw" }];
   p.project(d, decos);
   expect(p.decorationInlineVisits()).toBe(5);
@@ -109,7 +109,7 @@ test("parity: multi-chunk sumTree doc + decorations across chunk seams", () => {
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200)),
     marker(pid("b", 300), "heading"), text(pid("b", 301), "y".repeat(200)),
   ];
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   const decos: Decoration[] = [{ from: 5, to: 210, className: "kw" }]; // crosses the block/chunk seam
   expect(JSON.stringify(p.project(d, decos))).toBe(JSON.stringify(project(d, decos)));
   d = apply(d, tx({ origin: "t", peer: "a" }, spliceAt(d, 250, 3, [text(pid("a", 501), "ZZZ")], undefined, undefined, pid("a", 900))));
@@ -174,7 +174,7 @@ test("no-deco: a text edit still recomputes O(dirty) blocks, sibling block refer
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200)),
     marker(pid("b", 300), "paragraph"), text(pid("b", 301), "y".repeat(200)),
   ];
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   p.project(d);
   const aBefore = p.assembledBlocks()[0]; // block A's AssembledBlock
   // edit deep inside block B's text (offset 250) — must not touch block A's chunks
@@ -239,7 +239,7 @@ test("text edit in block B ⇒ decorated block A stays REFERENCE-STABLE across c
     marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200)),
     marker(pid("b", 300), "paragraph"), text(pid("b", 301), "y".repeat(200)),
   ];
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = createDoc(sumTree(runs));
   const decos: Decoration[] = [{ from: 5, to: 10, className: "kw" }]; // covers block A only
   const t1 = p.project(d, decos);
   expect(classesIn(rootBlocks(t1)[0]!)).toContain("kw");

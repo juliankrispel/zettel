@@ -5,7 +5,7 @@ import type { View } from "./islands/island-view.js";
 
 // What render.ts writes for editing: the block's keys (`id` beside `data-z`), a shadow's and a
 // slot's keys, an island's key, and editability. An attribute a view wrote stays.
-const BOOKKEEPING = ["data-z", "data-z-shadow", "data-z-slot", "data-z-island", "contenteditable"];
+const BOOKKEEPING = ["data-z", "data-z-shadow", "data-z-slot", "data-z-island", "data-z-text", "contenteditable"];
 
 /** The document as HTML: what the views (none when omitted), read against `schema`,
  *  draw when told they draw output (`ctx.editable` false), less render.ts's own attributes. Needs a

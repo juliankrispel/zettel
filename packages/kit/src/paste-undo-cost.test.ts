@@ -5,7 +5,7 @@
 // whole documents only to diff marks. Counted in trie nodes made (id-hamt.ts), which a document
 // apply makes in proportion to its size and the shortcut makes none of.
 import { expect, test } from "vitest";
-import { createAllocator, invert, marker, pid, sumTree, text, type Doc, type Transaction } from "@zettel/model";
+import { createDoc, createAllocator, invert, marker, pid, sumTree, text, type Doc, type Transaction } from "@zettel/model";
 import { createEditor, schemaOf } from "@zettel/editor";
 import { debugNodeAllocCount, debugResetNodeAllocCount } from "../../model/src/id-hamt.js";
 import { fromMarkdown, kit } from "./index.js";
@@ -33,7 +33,7 @@ const pasted = (seed: Doc, caretType: string): { txn: Transaction; before: Doc }
 };
 
 const cases: readonly [string, () => Doc, string][] = [
-  ["a paragraph", () => ({ store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]), markOps: [] }), "paragraph"],
+  ["a paragraph", () => (createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a")]))), "paragraph"],
   ["a todo item", () => fromMarkdown("- [ ] a"), "list-item"],
 ];
 

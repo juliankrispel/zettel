@@ -11,7 +11,7 @@ import { indent, setIslandAttr, turnInto } from "./marks.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { serialize } from "./serialize.js";
 import { sumTree } from "./sumtree.js";
-import { materialize, type Doc } from "./doc.js";
+import { createDoc, materialize, type Doc } from "./doc.js";
 import type { Skip } from "./skip.js";
 
 const base: Doc = doc(
@@ -110,7 +110,7 @@ test("in one run of mark ops, a mark the log holds is refused and the new ones b
   const skips: Skip[] = [];
   const out = apply(logged, t(before, held, after), (s) => skips.push(s));
   expect(skips.map((s) => [s.code, s.detail])).toEqual([["already-applied", expect.stringContaining("b@10")]]);
-  expect(out.markOps.map((m) => m.id.counter)).toEqual([10, 11, 12]);
+  expect([...out.marks.ops()].map((m) => m.id.counter)).toEqual([10, 11, 12]);
 });
 
 test("partial overlap: an insert some of whose ids the doc holds is refused whole; its deletes still apply", () => {
@@ -151,7 +151,7 @@ test("a large paste, re-sent or partly held, is still refused whole", () => {
 
 
 test("on the sumtree store too, a large paste re-sent is refused, and so is one re-sent after it was deleted", () => {
-  const d: Doc = { store: sumTree([marker(pid("m", 0), "paragraph"), text(pid("p", 1), "ab")]), markOps: [] };
+  const d: Doc = createDoc(sumTree([marker(pid("m", 0), "paragraph"), text(pid("p", 1), "ab")]));
   const paste = t(spliceAt(d, 2, 0, [text(pid("z", 1), "x".repeat(200))]));
   const once = apply(d, paste);
   const again: Skip[] = [];

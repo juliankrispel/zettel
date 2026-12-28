@@ -4,7 +4,7 @@
 // `projPhaseTimings`, see projector.ts) switched on, attributing the project()
 // wall-time to a specific pass with a NUMBER. Run: pnpm bench:attrib
 import {
-  sumTree, pid, text, marker, turnInto, spliceAt, applyOp,
+  createDoc, sumTree, pid, text, marker, turnInto, spliceAt, applyOp,
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
 import { setProjPhases, resetProjPhases, projPhaseTimings, type ProjPhaseTimings } from "@zettel/projection/testing";
@@ -93,11 +93,11 @@ let sink = 0;
 const runAttrib = (n: number, iters: number, seed: number): void => {
   process.stderr.write(`\n[N=${n}] building base doc…\n`);
   const { runs, markerIds } = buildBaseRuns(n);
-  const baseDoc: Doc = { store: sumTree(runs), markOps: [] };
+  const baseDoc: Doc = createDoc(sumTree(runs));
   const chunkCount = [...baseDoc.store.chunks()].length;
   let docWithMarks = baseDoc;
   for (const op of buildMarkOps(baseDoc, n)) docWithMarks = applyOp(docWithMarks, op);
-  const markOpsCount = docWithMarks.markOps.length;
+  const markOpsCount = docWithMarks.marks.size;
   process.stderr.write(`[N=${n}] chunks=${chunkCount} markOps=${markOpsCount}; generating ${iters} ops…\n`);
 
   const rnd = mulberry32(seed ^ n);

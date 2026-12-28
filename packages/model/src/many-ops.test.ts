@@ -9,7 +9,7 @@ import { doc, marker, text } from "./fixtures.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 import { sumTree } from "./sumtree.js";
-import { materialize, type Doc } from "./doc.js";
+import { createDoc, materialize, type Doc } from "./doc.js";
 import type { RunStore } from "./store.js";
 import type { Run } from "./runs.js";
 
@@ -25,7 +25,7 @@ test("applying 5,000 mark ops reads each logged mark's id a linear number of tim
     return { ...op, markOp: { ...op.markOp, id: countedId(i) } };
   });
   const after = apply(base, { ops, meta: { origin: "test", peer: "m" } });
-  expect(after.markOps).toHaveLength(N);
+  expect(after.marks.size).toBe(N);
   expect(reads).toBeLessThanOrEqual(10 * N);
 });
 
@@ -45,7 +45,7 @@ const slicedDuring = <T>(f: () => T): [T, number] => {
 
 test("a paste of 64,000 runs, about 1,000 leaves, copies a linear number of runs", () => {
   const N = 64_000;
-  const base: Doc = { store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab")]), markOps: [] };
+  const base: Doc = createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab")]));
   // One-character runs of two peers, alternating, so no two merge.
   const content: Run[] = Array.from({ length: N }, (_, i) => text(pid(i % 2 === 0 ? "p" : "q", i), "x"));
   const paste = tx({ origin: "test", peer: "p" }, spliceAt(base, 2, 0, content));
@@ -62,7 +62,7 @@ const counting = (d: Doc): { readonly doc: Doc; readonly calls: () => number } =
 };
 
 test("inverting a transaction with no mark op applies no splice", () => {
-  const base: Doc = { store: sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello world")]), markOps: [] };
+  const base: Doc = createDoc(sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello world")]));
   const withBold = apply(base, tx({ origin: "test", peer: "b" }, addMark(base, 1, 6, "bold", pid("b", 0), true)));
   const t = tx({ origin: "test", peer: "b", clock: 3 },
     spliceAt(withBold, 3, 0, [text(pid("b", 10), "XY")]),

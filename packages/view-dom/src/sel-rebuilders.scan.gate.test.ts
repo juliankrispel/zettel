@@ -49,7 +49,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "vitest";
 
-const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "mount.ts"), "utf8");
+const dir = dirname(fileURLToPath(import.meta.url));
+const source = [
+  readFileSync(join(dir, "mount.ts"), "utf8"),
+  readFileSync(join(dir, "drivers/contenteditable.ts"), "utf8"),
+  readFileSync(join(dir, "dom-selection.ts"), "utf8"),
+].join("\n");
 
 // Same discipline as write-selection.gate.test.ts's stripComments -- this file's OWN comments
 // (and mount.ts's, quoting shapes in prose) must not trip the gate they describe.
@@ -153,7 +158,7 @@ const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; rea
   {
     name: "selBefore",
     snippet: "{ lo: derived, hi: derived }",
-    reason: "commitOps's DERIVED selBefore (fix round 1, Important 2): a caret, both ends the SAME derived value (caretAfter walked back by the commit's own net position delta, then clamped) -- only computed when the caller passed no explicit selBefore, see commitOps's own comment for the full derivation and why resolveRange() is unsafe here",
+    reason: "commitOps's DERIVED selBefore: a caret, both ends the SAME derived value (caretAfter walked back by the commit's own net position delta, then clamped)",
   },
 ];
 

@@ -2,7 +2,7 @@
 // that leans after its id. The pass finds the chunks a new mark changes, sorts the mark into the
 // index, searches the index per chunk and resolves each candidate, and all four read the same place.
 import { expect, test } from "vitest";
-import { pid, text, marker, apply, sumTree, tx, type Doc, type MarkOp, type PositionId, type RunStore } from "@zettel/model";
+import { createDoc, pid, text, marker, apply, sumTree, tx, type Doc, type MarkOp, type PositionId, type RunStore } from "@zettel/model";
 import { addMark, project, projector } from "@zettel/test-islands/bound";
 
 const meta = { origin: "anchor-lookups", peer: "r" } as const;
@@ -43,17 +43,18 @@ test(`a projector pass looks each of ${P} marks' anchors up once`, () => {
   const runs = Array.from({ length: P }, (_, i) => [marker(pid("m", i), "paragraph"), text(pid("t", 100 * i), words(i))]).flat();
   const starts: number[] = [];
   for (let i = 0, at = 0; i < P; i++) { starts.push(at); at += 1 + words(i).length; }
-  const plain: Doc = { store: sumTree(runs), markOps: [] };
+  const plain: Doc = createDoc(sumTree(runs));
   const bold = Array.from({ length: P }, (_, i) => addMark(plain, starts[i]! + 4, starts[i]! + 10, "bold", pid("b", i), true));
-  const c = counted(apply(plain, tx(meta, ...bold)).store);
-  let d: Doc = { store: c.store, markOps: apply(plain, tx(meta, ...bold)).markOps };
+  const seeded = apply(plain, tx(meta, ...bold));
+  const c = counted(seeded.store);
+  let d: Doc = { store: c.store, marks: seeded.marks };
 
   // A cold pass: every mark is new. The counts are read before the plain `project`, which reads
   // the same store, runs as the oracle.
   const p = projector();
   c.reset();
   const cold = p.project(d);
-  expectPlacedOnce(c, anchorIds(d.markOps));
+  expectPlacedOnce(c, anchorIds([...d.marks.ops()]));
   expect(cold).toEqual(project(d));
 
   // A mark-only edit on the same store: the new marks are placed once each.
@@ -62,6 +63,6 @@ test(`a projector pass looks each of ${P} marks' anchors up once`, () => {
   expect(d.store).toBe(c.store);
   c.reset();
   const warm = p.project(d);
-  expectPlacedOnce(c, anchorIds(d.markOps.slice(P)));
+  expectPlacedOnce(c, anchorIds([...d.marks.ops()].slice(P)));
   expect(warm).toEqual(project(d));
 });

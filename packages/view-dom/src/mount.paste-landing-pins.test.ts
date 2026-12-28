@@ -147,46 +147,46 @@ const Q = (): void => firePaste("q\ncode", "<blockquote><p>q</p></blockquote><pr
 
 // Slice 4c: a details holds the text block, so a paste in its own text lands inside it.
 test("PIN: details summary text, R", () => {
-  expect(pin(detailsDoc(), "summary", 2, R)).toBe(
+  expect(pin(detailsDoc(), "[data-z-details-summary]", 2, R)).toBe(
     'details "su" [heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "mm", paragraph "child"]'
     + ' || caret: list-item "b|"'
     + ' || written: details "su", heading<details "T", paragraph<details "one", list<details, list-item<list "a", list-item<list "b", paragraph<details "mm", paragraph<details "child"',
   );
 });
 test("PIN: details summary text, P", () => {
-  expect(pin(detailsDoc(), "summary", 2, P)).toBe(
+  expect(pin(detailsDoc(), "[data-z-details-summary]", 2, P)).toBe(
     'details "sux" [paragraph "y", paragraph "zmm", paragraph "child"]'
     + ' || caret: paragraph "z|mm"'
     + ' || written: details "sux", paragraph<details "y", paragraph<details "zmm", paragraph<details "child"',
   );
 });
 test("PIN: details summary text, I", () => {
-  expect(pin(detailsDoc(), "summary", 2, I)).toBe(
+  expect(pin(detailsDoc(), "[data-z-details-summary]", 2, I)).toBe(
     'details "suboldmm" [paragraph "child"]'
     + ' || caret: details "subold|mm"'
     + ' || written: details "suboldmm", paragraph<details "child"'
-    + ' || bold: summary > strong "bold"',
+    + ' || bold: div > strong "bold"',
   );
 });
 
 // ---------------------------------------------------------------- 2. a paragraph in details
 
 test("PIN: paragraph inside details, R", () => {
-  expect(pin(detailsDoc(), "details p", 2, R)).toBe(
+  expect(pin(detailsDoc(), "[data-z-details] p", 2, R)).toBe(
     'details "summ" [paragraph "ch", heading "T", paragraph "one", list [list-item "a", list-item "b"], paragraph "ild"]'
     + ' || caret: list-item "b|"'
     + ' || written: details "summ", paragraph<details "ch", heading<details "T", paragraph<details "one", list<details, list-item<list "a", list-item<list "b", paragraph<details "ild"',
   );
 });
 test("PIN: paragraph inside details, P", () => {
-  expect(pin(detailsDoc(), "details p", 2, P)).toBe(
+  expect(pin(detailsDoc(), "[data-z-details] p", 2, P)).toBe(
     'details "summ" [paragraph "chx", paragraph "y", paragraph "zild"]'
     + ' || caret: paragraph "z|ild"'
     + ' || written: details "summ", paragraph<details "chx", paragraph<details "y", paragraph<details "zild"',
   );
 });
 test("PIN: paragraph inside details, I", () => {
-  expect(pin(detailsDoc(), "details p", 2, I)).toBe(
+  expect(pin(detailsDoc(), "[data-z-details] p", 2, I)).toBe(
     'details "summ" [paragraph "chboldild"]'
     + ' || caret: paragraph "chbold|ild"'
     + ' || written: details "summ", paragraph<details "chboldild"'
@@ -529,7 +529,7 @@ test("a block paste into an empty block, in each mode", () => {
     .toBe('list [list-item "x", list-item "y"] || caret: list-item "y|" || written: list, list-item<list "x", list-item<list "y"');
   handle!.destroy();
   // Inside: the empty details takes the paste as its children.
-  expect(pin(doc(marker(pid("d", 0), "details")), "summary", 0, XY))
+  expect(pin(doc(marker(pid("d", 0), "details")), "[data-z-details-summary]", 0, XY))
     .toBe('details [paragraph "x", paragraph "y"] || caret: paragraph "y|" || written: details, paragraph<details "x", paragraph<details "y"');
   handle!.destroy();
   // Beside: the empty paragraph is replaced.

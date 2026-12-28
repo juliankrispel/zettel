@@ -35,9 +35,8 @@ describe("malformed island props do not break the loop", () => {
     expect(() => { ok = loop.applyExternal(t, {}); }).not.toThrow();
     expect(ok).toBe(true);
     expect(findIsland(loop.getDoc(), pid("peer", 1))).toBeDefined();
-    // integration bypasses History, and the hint chain names exactly the applied transaction
+    // integration bypasses History
     expect(loop.getHistory()).toBe(historyBefore);
-    expect(loop.takeHints()?.map((h) => h.txn)).toEqual([t]);
     // the loop still commits and undoes normally afterwards
     const d = loop.getDoc();
     loop.commit(tx({ origin: "user", peer: "u" }, spliceAt(d, 1, 0, [text(loop.alloc.alloc(1)[0]!, "!")])), "edit");
@@ -101,7 +100,6 @@ describe("an op of a kind this version does not know does not break txn-loop int
     expect(() => loop.applyExternal([bad, next], { afterApply: () => { painted = true; } })).not.toThrow();
     expect(materialize(loop.getDoc())).toContain("X");
     expect(painted).toBe(true);
-    expect(loop.takeHints()?.map((h) => h.txn)).toEqual([bad, next]);
   });
   test("observeIds of the bad op does not throw", () => {
     const loop = createTxnLoop(probeBase(), { peer: "u" });

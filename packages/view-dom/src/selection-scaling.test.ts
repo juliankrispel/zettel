@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { marker, pid, sumTree, text, type Doc, type Run } from "@zettel/model";
+import { createDoc, marker, pid, sumTree, text, type Doc, type Run } from "@zettel/model";
 import { project, render } from "@zettel/test-islands/bound";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 
@@ -11,7 +11,7 @@ import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 const paragraphs = (n: number): Doc => {
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) runs.push(marker(pid("a", i * 10), "paragraph"), text(pid("a", i * 10 + 1), "abc"));
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 // `d` with its store's offsetOf calls counted.

@@ -123,14 +123,15 @@ test("paragraph to details moves the text into the summary; details to paragraph
   const caretText = textIn(root.querySelector("p")!);
   caretAt(caretText, 1);
   handle.run(setBlockType(defaultBlocks.details));
-  const summary = root.querySelector("details > summary")!;
+  const details = root.querySelector("[data-z-details]")!;
+  const summary = details.querySelector(":scope > [data-z-details-summary]")!;
   expect(summary.textContent).toBe("hello");
-  expect(summary.querySelectorAll("[data-z-details-toggle]").length).toBe(1);
+  expect(details.querySelectorAll(":scope > [data-z-details-toggle]").length).toBe(1);
   expect(Array.from(summary.childNodes).includes(caretText)).toBe(true);
   caretAt(caretText, 1);
   handle.run(setBlockType(defaultBlocks.paragraph));
   const p = root.querySelector("p")!;
-  expect(root.querySelector("details, summary, [data-z-details-toggle]")).toBeNull();
+  expect(root.querySelector("[data-z-details], [data-z-details-summary], [data-z-details-toggle]")).toBeNull();
   expect(p.childNodes.length).toBe(1);
   expect(p.firstChild).toBe(caretText);
 });
@@ -140,8 +141,8 @@ test("details to paragraph carries an island in the summary across, element and 
   const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
   const d = doc(marker(P, "details"), text(pid("p", 1), "hi"), tableIsland(pid("t", 0), [R], [K0], { [cellKey(R, K0)]: cell }));
   handle = mount(root, d, { views: [...kit.views, table], schema: testSchema });
-  const shell = root.querySelector("details > summary > table")!;
-  caretAt(textIn(root.querySelector("summary")!), 1);
+  const shell = root.querySelector("[data-z-details] > [data-z-details-summary] > table")!;
+  caretAt(textIn(root.querySelector("[data-z-details-summary]")!), 1);
   handle.run(setBlockType(defaultBlocks.paragraph));
   expect(root.querySelector("p > table")).toBe(shell);
   expect(shell.textContent).toBe("A");
@@ -255,19 +256,19 @@ test("two host block types whose views draw the same bare <section> do not share
   expect(root.querySelector("section")).not.toBe(before);
 });
 
-test("a details block's own text is not read from a child block whose view draws <summary>", () => {
-  const box = view(defineBlock("box", { contains: ["paragraph", "note"] }), () => document.createElement("div"));
-  const note = view(defineBlock("note"), () => document.createElement("summary"));
+test("a details block's own text is not read from a child block whose view draws a <div>", () => {
+  const box = view(defineBlock("box", { contains: ["paragraph", "note"] }), () => document.createElement("section"));
+  const note = view(defineBlock("note"), () => document.createElement("div"));
   const schema = createSchema({ name: "t", version: 1, textBlock: "paragraph", root: [...schemaOf(kit).data.root, "box"], use: [without("details"), defineBlock("details", { contains: ["paragraph", "note"] }), box.definition, note.definition] });
   const d = doc(marker(C, "box"), text(pid("c", 1), "own"), marker(K, "note", {}, C), text(pid("k", 1), "kid"));
   handle = mount(root, d, { schema, views: [...kit.views, box, note] });
-  const kid = root.querySelector("summary[data-z]")!;
+  const kid = root.querySelector("div[data-z]")!;
   const kidText = textIn(kid);
-  caretAt(textIn(root.querySelector("div")!), 1);
+  caretAt(textIn(root.querySelector("section")!), 1);
   handle.run(setBlockType(schema.block("details")!));
-  const details = root.querySelector("details")!;
-  expect(details.querySelector(":scope > summary:not([data-z])")!.textContent).toBe("own");
-  expect(details.querySelector(":scope > summary[data-z]")).toBe(kid);
+  const details = root.querySelector("[data-z-details]")!;
+  expect(details.querySelector(":scope > [data-z-details-summary]:not([data-z])")!.textContent).toBe("own");
+  expect(details.querySelector(":scope > div[data-z]")).toBe(kid);
   expect(textIn(kid)).toBe(kidText);
 });
 

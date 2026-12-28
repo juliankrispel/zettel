@@ -332,11 +332,11 @@ test("selection restore: after undoing a collapsed insert, the caret returns to 
 // field anywhere.
 // ---------------------------------------------------------------------------
 
-test("doc-purity: getDoc() is structurally just {store, markOps} -- no selection field", () => {
+test("doc-purity: getDoc() is structurally just {store, marks} -- no selection field", () => {
   handle = mount(root, oneBlockDoc());
   fireBeforeInput(0, "insertText", "a");
   const d = handle.getDoc();
-  expect(Object.keys(d).sort()).toEqual(["markOps", "store"]);
+  expect(Object.keys(d).sort()).toEqual(["marks", "store"]);
 });
 
 test("doc-purity: a HistoryEntry produced by @zettel/model's commit() (the exact function mount.ts calls) carries no caret field", () => {

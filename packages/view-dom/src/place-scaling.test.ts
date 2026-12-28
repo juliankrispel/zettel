@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
-import { marker, offsetOf, pid, sumTree, text, type Doc, type PositionId, type Run } from "@zettel/model";
+import { createDoc, marker, offsetOf, pid, sumTree, text, type Doc, type PositionId, type Run } from "@zettel/model";
 import { mount } from "@zettel/test-islands/bound";
 import type { MountHandle } from "./index.js";
 import { probe } from "./testing.js";
@@ -23,7 +23,7 @@ const documentOf = (n: number): Doc => {
     runs.push(marker(pid("p", i * 20), "paragraph"), text(para(i), "hello world"));
     if (i === n >> 1) runs.push(marker(pid("l", 0), "list"), marker(pid("l", 1), "list-item", {}, pid("l", 0)), text(ITEM_TEXT, "an item"));
   }
-  return { store: sumTree(runs), markOps: [] };
+  return createDoc(sumTree(runs));
 };
 
 let handle: MountHandle | undefined;

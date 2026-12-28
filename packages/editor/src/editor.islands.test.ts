@@ -314,8 +314,8 @@ test("a host schema without the figure definition stores a peer's width mark and
   try {
     const peerWidth = tx({ peer: "peer", origin: "remote" }, setIslandAttr(pid("image", 1), "width", 240, pid("peer", 1)));
     expect(() => editor.applyExternal(peerWidth)).not.toThrow();
-    expect(editor.doc.markOps.map((m) => [m.type, m.value])).toEqual([["width", 240]]);
-    expect(deserialize(serialize(editor.doc)).markOps).toEqual(editor.doc.markOps);
+    expect([...editor.doc.marks.ops()].map((m) => [m.type, m.value])).toEqual([["width", 240]]);
+    expect([...deserialize(serialize(editor.doc)).marks.ops()]).toEqual([...editor.doc.marks.ops()]);
     expect(el.querySelector("figure")).toBeNull();
     expect(placeholders(el)).toBe(1);
   } finally { editor.destroy(); el.remove(); }

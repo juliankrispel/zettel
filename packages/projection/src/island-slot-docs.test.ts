@@ -73,6 +73,6 @@ test("two projections of converged documents still compare equal", () => {
   const b = tx({ peer: "b", origin: "test" }, addMark(slot, 1, 4, "italic", pid("b", 0), true, path));
   const ab = apply(apply(base, a), b);
   const ba = apply(apply(base, b), a);
-  expect(islandRuns(ab)[0]!.slots["body"]!.markOps.map((m) => m.id)).not.toEqual(islandRuns(ba)[0]!.slots["body"]!.markOps.map((m) => m.id));
+  expect([...islandRuns(ab)[0]!.slots["body"]!.marks.ops()].map((m) => m.id)).not.toEqual([...islandRuns(ba)[0]!.slots["body"]!.marks.ops()].map((m) => m.id));
   expect(project(ab)).toEqual(project(ba));
 });

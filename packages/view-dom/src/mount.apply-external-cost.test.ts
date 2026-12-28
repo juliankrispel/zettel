@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import { probe } from "./testing.js";
-import { marker, materialize, pid, sumTree, text, tx, type Run } from "@zettel/model";
+import { createDoc, marker, materialize, pid, sumTree, text, tx, type Run } from "@zettel/model";
 import type { MountHandle } from "./mount.js";
 import { mount } from "@zettel/test-islands/bound";
 
@@ -17,7 +17,7 @@ test("one peer character through applyExternal reconciles exactly one block", ()
   const runs: Run[] = [];
   for (let i = 0; i < BLOCKS; i++) runs.push(marker(pid("base", i * LEAF), "paragraph"), text(pid("base", i * LEAF + 1), "x".repeat(LEAF - 1)));
   const root = document.body.appendChild(document.createElement("div"));
-  handle = mount(root, { store: sumTree(runs), markOps: [] }, { peer: "u" });
+  handle = mount(root, createDoc(sumTree(runs)), { peer: "u" });
   const elsBefore = Array.from(root.children);
 
   handle.applyExternal(tx({ origin: "z", peer: "z" }, { op: "splice", deleteIds: [pid("base", 4 * LEAF + 10)], livenessId: pid("z", 10_000) }));

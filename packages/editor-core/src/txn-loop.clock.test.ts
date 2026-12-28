@@ -115,7 +115,7 @@ describe("txn-loop chooses the clock", () => {
     const bold = addMark(loop.getDoc(), 1, 6, "bold", loop.alloc.alloc(1)[0]!, true);
     loop.commit(tx({ origin: "user", peer: "user" }, bold), "edit");
     expect(attributesAt(loop.getDoc(), 2).bold).toBe(true);
-    const markOpsBeforeDelete = loop.getDoc().markOps.length;
+    const markOpsBeforeDelete = loop.getDoc().marks.size;
 
     const d = loop.getDoc();
     loop.commit(tx({ origin: "user", peer: "user" }, spliceAt(d, 1, 5, undefined, undefined, undefined, loop.alloc.alloc(1)[0]!)), "edit");
@@ -125,7 +125,7 @@ describe("txn-loop chooses the clock", () => {
     expect(materialize(loop.getDoc())).toBe(" hello world");
     for (let off = 1; off < 6; off++) expect(attributesAt(loop.getDoc(), off).bold).toBe(true);
     expect(attributesAt(loop.getDoc(), 7).bold).toBeUndefined();
-    expect(loop.getDoc().markOps.length).toBe(markOpsBeforeDelete);
+    expect(loop.getDoc().marks.size).toBe(markOpsBeforeDelete);
   });
 });
 

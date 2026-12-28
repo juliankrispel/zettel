@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, createSchema, defineBlock, doc, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
+import { createDoc, apply, createSchema, defineBlock, doc, marker, pid, spliceAt, sumTree, text, turnInto, tx, type Doc, type PositionId } from "@zettel/model";
 import { project, projector } from "@zettel/test-islands/bound";
 import type { Decoration } from "./segment.js";
 import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
@@ -107,10 +107,7 @@ test("the leading block the reading invents for text before any marker is never 
 test("one projector, across edits: the leading block keeps the schema's text block type", () => {
   const prose = createSchema({ name: "prose-only", version: 1, textBlock: "prose", use: [defineBlock("prose")] });
   const meta = { origin: "t", peer: "t" } as const;
-  const d0: Doc = {
-    store: sumTree([text(pid("a", 0), "lead"), marker(B, "prose"), text(pid("b", 1), "s".repeat(300))]),
-    markOps: [],
-  };
+  const d0: Doc = createDoc(sumTree([text(pid("a", 0), "lead"), marker(B, "prose"), text(pid("b", 1), "s".repeat(300))]));
   const p = projector(prose);
   const steps: Doc[] = [d0];
   steps.push(apply(steps[0]!, tx(meta, spliceAt(steps[0]!, 2, 0, [text(pid("e", 301), "!")])))); // type in the leading block
@@ -152,14 +149,11 @@ test("one projector, across an edit: a parent that becomes unknown takes its chi
   // list > [paragraph P, paragraph Q]: a list holds only list-items, so both read at root.
   const meta = { origin: "t", peer: "t" } as const;
   const P = pid("p", 0), Q = pid("q", 0);
-  const d0: Doc = {
-    store: sumTree([
+  const d0: Doc = createDoc(sumTree([
       marker(A, "list"),
       marker(P, "paragraph", {}, A), text(pid("p", 1), "f".repeat(300)),
       marker(Q, "paragraph", {}, A), text(pid("q", 1), "s".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   const p = projector();
   expect(shape(p.project(d0))).toEqual([["list", []], ["paragraph", []], ["paragraph", []]]);
 
@@ -179,14 +173,11 @@ test("one projector, across an edit: an unknown child of a known container that 
   // turned into code, which a blockquote cannot hold, it reads at root.
   const meta = { origin: "t", peer: "t" } as const;
   const W = pid("w", 0), Q = pid("q", 0);
-  const d0: Doc = {
-    store: sumTree([
+  const d0: Doc = createDoc(sumTree([
       marker(A, "blockquote"),
       marker(W, "widget", {}, A), text(pid("w", 1), "w".repeat(300)),
       marker(Q, "paragraph", {}, A), text(pid("q", 1), "q".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   const p = projector();
   const t0 = p.project(d0);
   expect(shape(t0)).toEqual([["blockquote", [["widget", []], ["paragraph", []]]]]);
@@ -203,14 +194,11 @@ test("one projector, across an edit: a block that becomes unknown, and one that 
   // different chunks, so retyping P leaves Q's chunk clean and its node can be reused.
   const meta = { origin: "t", peer: "t" } as const;
   const P = pid("p", 0), Q = pid("q", 0);
-  const d0: Doc = {
-    store: sumTree([
+  const d0: Doc = createDoc(sumTree([
       marker(A, "blockquote"),
       marker(P, "paragraph", {}, A), text(pid("p", 1), "f".repeat(300)),
       marker(Q, "paragraph", {}, A), text(pid("q", 1), "s".repeat(300)),
-    ]),
-    markOps: [],
-  };
+    ]));
   const p = projector();
   const t0 = p.project(d0);
   expect(shape(t0)).toEqual([["blockquote", [["paragraph", []], ["paragraph", []]]]]);

@@ -118,7 +118,10 @@ export const blockElement = (blockType: string, attrs: Readonly<Record<string, u
       textBefore.set(host, drawn.before);
     }
     textHosts.set(el, host);
-    if (drawn.host !== undefined) namedHosts.add(host);
+    if (drawn.host !== undefined) {
+      namedHosts.add(host);
+      if (byType.editable && drawn.host !== el) drawn.host.setAttribute("data-z-text", "true");
+    }
     const walker = document.createTreeWalker(el);
     for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) if (!n.contains(host)) viewOwned.add(n);
   }

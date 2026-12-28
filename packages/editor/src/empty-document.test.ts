@@ -25,7 +25,7 @@
 // right while the model is empty. Asserting on rendered text would pass while the bug stands.
 // Every assertion below reads the MODEL (`editor.doc`) or the block structure the model owns.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
-import { isDeleted, materialize, sumTree, type Doc } from "@zettel/model";
+import { createDoc, isDeleted, materialize, sumTree, type Doc } from "@zettel/model";
 import { blocks as defaultBlocks, kit, setBlockType } from "@zettel/kit";
 import { createEditor, project, type BlockNode, type Editor } from "./index.js";
 
@@ -73,7 +73,7 @@ test("a fresh editor owns exactly one block", () => {
 // mounting a document that already has zero blocks: the state a peer's tombstone can produce
 // legitimately, and the state the backspace produces accidentally.
 
-const zeroBlockDoc = (): Doc => ({ store: sumTree([]), markOps: [] });
+const zeroBlockDoc = (): Doc => (createDoc(sumTree([])));
 
 test("mounting a document with zero blocks mints one, so there is always a block to type into", () => {
   editor = createEditor({ peer: "seat", doc: zeroBlockDoc() }).mount(el);

@@ -47,9 +47,26 @@ const same = (all: readonly Editor[]): void => {
   for (const e of all) expect(outline(e), `${e.peer} reads as ${all[0]!.peer} does`).toBe(outline(all[0]!));
 };
 
-test("connect needs a mounted editor", () => {
-  const editor = createEditor({ ...vocabulary, peer: "a", doc: start });
-  expect(() => connect(editor, { send: () => {} })).toThrow(/mount/);
+test("connect works on a headless (unmounted) editor and syncs with a mounted peer", async () => {
+  const relay = createRelay();
+  const headless = createEditor({ ...vocabulary, peer: "headless", doc: start });
+  const mounted = open("mounted");
+  let linkA!: Link;
+  let linkB!: Link;
+  const connA = relay.connect((m) => linkA.receive(m));
+  const connB = relay.connect((m) => linkB.receive(m));
+  linkA = connect(headless, { send: (m) => connA.receive(m) });
+  linkB = connect(mounted, { send: (m) => connB.receive(m) });
+
+  caret(headless, 1, 0);
+  headless.type("From headless. ");
+  await new Promise((r) => setTimeout(r, 0));
+  same([headless, mounted]);
+  linkA.close();
+  linkB.close();
+  connA.close();
+  connB.close();
+  headless.destroy();
 });
 
 test("on connect, a link says hello after 0, and sends each local change as one message", () => {

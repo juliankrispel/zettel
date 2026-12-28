@@ -61,18 +61,20 @@ const positionIdAt = (runs: readonly Run[], offset: number): PositionId => {
 // Where each id is: per peer, the runs' counter ranges in counter order, each with the live offset
 // before its run. One scan, built the first time a store is asked for an id, so a paste asking
 // once per position (ops.ts heldId) reads the runs once, not once per position.
-interface Span { readonly lo: number; readonly len: number; readonly at: number; readonly run: Run }
+interface Span { readonly lo: number; readonly len: number; readonly at: number; readonly fullAt: number; readonly run: Run }
 const spansOf = (runs: readonly Run[]): ReadonlyMap<string, readonly Span[]> => {
   const byPeer = new Map<string, Span[]>();
   let at = 0;
+  let fullAt = 0;
   for (const run of runs) {
     const len = runLength(run);
     if (len === 0) continue; // an empty text run holds no id, and would hide one sharing its start
     const { peer, counter } = atomOrTextIdAt(run, 0);
     const own = byPeer.get(peer) ?? [];
     byPeer.set(peer, own);
-    own.push({ lo: counter, len, at, run });
+    own.push({ lo: counter, len, at, fullAt, run });
     at += runLiveLength(run);
+    fullAt += len;
   }
   for (const own of byPeer.values()) own.sort((p, q) => p.lo - q.lo);
   return byPeer;
@@ -170,6 +172,10 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
     offsetOf: (id) => {
       const s = spanOf(spans(), id);
       return s === undefined ? null : s.run.deleted ? s.at : s.at + id.counter - s.lo;
+    },
+    fullOffsetOf: (id) => {
+      const s = spanOf(spans(), id);
+      return s === undefined ? null : s.fullAt + id.counter - s.lo;
     },
     isDeleted: (id) => spanOf(spans(), id)?.run.deleted === true,
     blockAt: (o) => blockAt(runs, o),

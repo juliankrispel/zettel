@@ -1,4 +1,4 @@
-import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
+import { createDoc, sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
 import { defaultPaste, keymap, mount } from "../src/index.js";
 import { probe } from "../src/testing.js";
 import { schemaOf } from "../../editor/src/index.js";
@@ -35,17 +35,14 @@ const defaultSchema = schemaOf(kit);
 // the 'e' in "hello" and become unreachable via offsetOf -- verified against
 // the actual model, not asserted from memory).
 const MID_TEXT = "second paragraph, sized to fill exactly one sumTree leaf (64)!!!";
-const start: Doc = {
-  store: sumTree([
-    marker(pid("base", 0), "paragraph"),
-    text(pid("base", 1), "hello"),
-    marker(pid("base", 10), "paragraph"),
-    text(pid("base", 11), MID_TEXT),
-    marker(pid("base", 100), "paragraph"),
-    text(pid("base", 101), "third paragraph"),
-  ]),
-  markOps: [],
-};
+const start: Doc = createDoc(sumTree([
+  marker(pid("base", 0), "paragraph"),
+  text(pid("base", 1), "hello"),
+  marker(pid("base", 10), "paragraph"),
+  text(pid("base", 11), MID_TEXT),
+  marker(pid("base", 100), "paragraph"),
+  text(pid("base", 101), "third paragraph"),
+]));
 const host = document.getElementById("editor")!;
 // Task 5 finding: with default `white-space: normal`, a real browser's
 // whitespace-collapsing model renders a trailing space at the very end of a

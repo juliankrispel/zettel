@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { createAllocator, pid, type PositionId } from "./ids.js";
 import { doc, island, marker, text } from "./fixtures.js";
-import { materialize, type Doc } from "./doc.js";
+import { createDoc, materialize, type Doc } from "./doc.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { serialize } from "./serialize.js";
 import { sumTree, debugRunsFromLeafVisits, debugResetRunsFromLeafVisits } from "./sumtree.js";
@@ -11,7 +11,7 @@ import type { Skip } from "./skip.js";
 
 const backends = [
   ["arrayStore", (runs: Run[]): Doc => doc(...runs)],
-  ["sumTree", (runs: Run[]): Doc => ({ store: sumTree(runs), markOps: [] })],
+  ["sumTree", (runs: Run[]): Doc => (createDoc(sumTree(runs)))],
 ] as const;
 
 const insert = (peer: string, after: InsertRef, content: Run[], extra: Partial<Splice> = {}): Transaction =>
@@ -143,7 +143,7 @@ for (const [name, make] of backends) {
 }
 
 test("an insert steps over a 3,000-atom concurrent sibling on sumTree", () => {
-  const base: Doc = { store: sumTree([text(pid("m", 0), "xy")]), markOps: [] };
+  const base: Doc = createDoc(sumTree([text(pid("m", 0), "xy")]));
   const long = insert("a", pid("m", 0), [text(pid("a", 10), "A".repeat(3000))]);
   const one = insert("b", pid("m", 0), [text(pid("b", 5), "B")]);
   const out = converged(base, [long, one]);
@@ -153,7 +153,7 @@ test("an insert steps over a 3,000-atom concurrent sibling on sumTree", () => {
 
 test("typing enters one store leaf: an append and a mid-text insert stop at the next atom", () => {
   const chars = "abcdefghij".repeat(300);
-  const base: Doc = { store: sumTree([text(pid("m", 0), chars)]), markOps: [] };
+  const base: Doc = createDoc(sumTree([text(pid("m", 0), chars)]));
   expect([...base.store.chunks()].length).toBeGreaterThan(1);
   for (const after of [pid("m", chars.length - 1), pid("m", 1500)] as PositionId[]) {
     debugResetRunsFromLeafVisits();

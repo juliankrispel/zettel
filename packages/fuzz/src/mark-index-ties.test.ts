@@ -9,7 +9,7 @@
 // projected twice (a foreign-lineage reset, a same-store pass). After every op the projector's
 // output must equal the pure `project`.
 import { test, expect } from "vitest";
-import {
+import { createDoc,
   sumTree, pid, text, marker, apply, tx, turnInto, indent,
   type Doc, type Op, type PositionId, type Run, type Splice,
 } from "@zettel/model";
@@ -23,7 +23,7 @@ const meta = { origin: "ties", peer: "r" } as const;
 test.each([false, true])("a revive that splits a collapse-point tie keeps every mark (insert between: %s)", (insert) => {
   const n = 150;
   const body: Run[] = [marker(pid("m", 0), "paragraph"), text(pid("x", 0), "x".repeat(10)), text(pid("b", 0), "b".repeat(n)), marker(pid("m", 1), "paragraph"), text(pid("y", 0), "y".repeat(10))];
-  const d0: Doc = { store: sumTree(body), markOps: [] };
+  const d0: Doc = createDoc(sumTree(body));
   const off = (id: PositionId): number => d0.store.offsetOf(id)!;
   const W = addMark(d0, 1, 5, "italic", pid("w", 0), true);
   const C = addMark(d0, off(pid("b", n - 10)), off(pid("b", n - 5)), "bold", pid("mc", 0), true);
@@ -206,7 +206,7 @@ const makeStep = (r: R, d: Doc, step: number): Op[] => {
 // two steps on, and some are projected twice. Returns a failure description, or undefined.
 const runSeed = (seed: number): string | undefined => {
   const r = rng(seed);
-  let d: Doc = { store: sumTree(buildBase(r)), markOps: [] };
+  let d: Doc = createDoc(sumTree(buildBase(r)));
   const p = projector();
   if (stableStringify(p.project(d)) !== stableStringify(project(d))) return `seed ${seed}: cold start differs`;
   for (let step = 0; step < 30; step++) {

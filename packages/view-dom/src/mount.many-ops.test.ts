@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach } from "vitest";
-import { createAllocator, marker, pid, positionCount, sumTree, text, type Op, type Run } from "@zettel/model";
+import { createDoc, createAllocator, marker, pid, positionCount, sumTree, text, type Op, type Run } from "@zettel/model";
 import { testSchema } from "@zettel/test-islands";
 import { mount } from "@zettel/test-islands/bound";
 import { kit } from "@zettel/kit";
@@ -23,7 +23,7 @@ test("an edit of 120,000 ops commits through the mount", () => {
   const runs: Run[] = [marker(P, "paragraph"), text(pid("p", 1), "a")];
   root = document.createElement("div");
   document.body.appendChild(root);
-  handle = mount(root, { store: sumTree(runs), markOps: [] });
+  handle = mount(root, createDoc(sumTree(runs)));
   handle.select({ anchor: { block: P, offset: 1 } });
   const ops: Op[] = [];
   for (let i = 0; i < N; i++) {

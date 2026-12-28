@@ -33,11 +33,9 @@ import {
   MAX_CLOCK,
   pid,
   propsIds,
-  recordHint,
   type Allocator,
   type Anchor,
   type Doc,
-  type HintLink,
   type History,
   type Op,
   type PositionId,
@@ -135,14 +133,6 @@ export interface TxnLoop {
   // change ping) on whether anything actually happened, without re-deriving the
   // array-normalize-and-empty-check this function already does internally.
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
-  // THE READING HINT CHAIN, drained. Every txn this loop has APPLIED since the last drain, in
-  // apply order -- hand it to `readingOf(loop.getDoc(), loop.takeHints())` and a Reading miss is
-  // repaired by folding those txns instead of re-walking the doc. `undefined` means "no usable
-  // chain": nothing was applied, or the chain outgrew its 64-link bound and was dropped.
-  //
-  // Draining is DESTRUCTIVE. A chain nobody consumed is dropped rather than retained: it is a
-  // hint, not a log, and each link pins a `Doc`.
-  takeHints(): readonly HintLink[] | undefined;
   // Advance the allocator's clock past every id `txn`
   // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
   // rendering, or notifying, so ids are observed the instant they arrive even when rendering
@@ -174,7 +164,7 @@ const idsInRun = (r: Run): PositionId[] => {
     for (const id of propsIds(r.props)) ids.push(id);
     for (const slotDoc of Object.values(r.slots)) {
       for (const slotRun of slotDoc.store.runs()) for (const id of idsInRun(slotRun)) ids.push(id);
-      for (const markOp of slotDoc.markOps) ids.push(markOp.id);
+      for (const markOp of slotDoc.marks.ops()) ids.push(markOp.id);
     }
   }
   return ids;
@@ -222,7 +212,7 @@ const observeRun = (alloc: Allocator, r: Run): void => {
 
 const observeDoc = (alloc: Allocator, d: Doc): void => {
   for (const r of d.store.runs()) observeRun(alloc, r);
-  for (const m of d.markOps) alloc.observe(m.id);
+  for (const m of d.marks.ops()) alloc.observe(m.id);
 };
 
 export const createTxnLoop = (
@@ -252,30 +242,6 @@ export const createTxnLoop = (
   // caller's single render choke point, in commit order.
   const commitListeners = new Set<CommitListener>();
   const pendingCommits: { txn: Transaction; origin: CommitOrigin }[] = [];
-
-  // ── THE READING HINT CHAIN ──────────────────────────────────────────────────────────────────
-  //
-  // Recorded at each of the three sites that actually call `apply` on the authoritative doc --
-  // `commit`, `undoRedo` and `applyExternal` -- at the moment they apply, which is the only
-  // moment both the doc BEFORE and the doc AFTER are in hand. Reconstructing them afterwards is
-  // exactly the guess `verifies` (packages/model/src/reading.ts) exists to reject, and building
-  // the link anywhere but `recordHint` is forbidden by a grep-gate for the reason that function's
-  // header states.
-  //
-  // `null` means the chain outgrew its bound and is dropped until the next drain. `observeIds`
-  // records nothing: it applies nothing, it only observes ids.
-  const HINT_CHAIN_LIMIT = 64;
-  let hints: HintLink[] | null = [];
-  const recordApplied = (before: Doc, txn: Transaction, after: Doc): void => {
-    if (hints === null) return;
-    hints.push(recordHint(before, txn, after));
-    if (hints.length > HINT_CHAIN_LIMIT) hints = null; // an undrained chain may not out-retain the memo it repairs
-  };
-  const takeHints = (): readonly HintLink[] | undefined => {
-    const chain = hints;
-    hints = [];
-    return chain === null || chain.length === 0 ? undefined : chain;
-  };
 
   const onCommit = (listener: CommitListener): (() => void) => {
     commitListeners.add(listener);
@@ -353,7 +319,6 @@ export const createTxnLoop = (
     doc = apply(doc, txn, (skip) => {
       throw new Error(`commit refused: ${skip.code}: ${skip.detail}`);
     });
-    recordApplied(before, txn, doc);
     // `dispatch` commits caller-built ops whose ids did not come from this allocator; observe
     // them, as `applyExternal` does, so a later local id outranks them. Harmless for the rest.
     observeOpIds(alloc, txn);
@@ -372,27 +337,12 @@ export const createTxnLoop = (
   // nothing is left to undo/redo -- undo()/redo() hand back the SAME history ref.
   const undoRedo = (kind: "undo" | "redo"): boolean => {
     const before = history;
-    const beforeDoc = doc;
     const clock = nextClock();
     const result = kind === "undo" ? historyUndo(history, doc, alloc, clock, schema) : historyRedo(history, doc, alloc, clock, schema);
     if (result.history === before) return false;
     doc = result.doc;
     history = result.history;
-    // undo()/redo() (history.ts) APPEND exactly one fresh entry -- the counter-transaction
-    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes its
-    // listeners, tagged with this call's own origin, and `result.doc` is what applying it
-    // produced: both endpoints in hand, at this line and nowhere else.
-    //
-    // DERIVED ONCE, PASSED TWICE. The hint used to re-derive `log[log.length - 1]!.tx`
-    // independently three lines above this `const` -- two spellings of "the txn just applied",
-    // which made `undoRedo` the ONE recording site in the repo that INFERS its transaction
-    // across a module boundary (from `history.ts`'s append contract) rather than handing over
-    // the same variable it just applied, as `commit`, `applyExternal` and `mount.ts` all do. That is exactly the residual `reading.ts`'s "one construction site"
-    // header names as caught by nothing -- a SINGLE-transaction seam recording some OTHER
-    // transaction entirely, with no batch asymmetry for a compound gate to exploit. Keep the
-    // two consumers on one binding; re-deriving either one re-opens it.
     const entry = result.history.log[result.history.log.length - 1]!;
-    recordApplied(beforeDoc, entry.tx, doc);
     pendingCommits.push({ txn: entry.tx, origin: kind });
     return true;
   };
@@ -434,9 +384,7 @@ export const createTxnLoop = (
       // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
       // authoritative doc, accumulating every txn's ops before the single afterApply hook
       // below -- no History.commit, no onCommit queueing. A peer's skips go to the host's sink.
-      const beforeThis = doc;
       doc = apply(doc, t, opts?.onSkip);
-      recordApplied(beforeThis, t, doc);
       // The next local id outranks every id this txn carries, from any peer.
       observeOpIds(alloc, t);
     }
@@ -495,6 +443,5 @@ export const createTxnLoop = (
     runExclusive,
     applyExternal,
     observeIds,
-    takeHints,
   };
 };
