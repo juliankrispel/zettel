@@ -78,6 +78,22 @@ const italicDelim = (allSpans: readonly Span[], inline: Inline, span: Span): str
   return literalBefore || literalAfter ? "*" : ITALIC;
 };
 
+// When an italic span must use `*` (because `_` would be intra-word) and shares an edge with a
+// bold span (e.g. bold over "abc" + italic over "a"), spelling bold as `**` produces a `***` run
+// that reparses as simultaneous bold+italic rather than nested bold/italic. Using `__` when safe
+// (no adjacent literal alphanumeric characters) keeps the delimiters distinct and round-trip exact.
+const boldDelim = (allSpans: readonly Span[], inline: Inline, span: Span): string => {
+  const literalBefore = !allSpans.some((s) => s !== span && s.to === span.from) && isAlnumChar(inline.text[span.from - 1]);
+  const literalAfter = !allSpans.some((s) => s !== span && s.from === span.to) && isAlnumChar(inline.text[span.to]);
+  if (literalBefore || literalAfter) return BOLD;
+  const collidesWithStarItalic = allSpans.some(
+    (s) => s.type === "italic"
+      && italicDelim(allSpans, inline, s) === "*"
+      && (s.from === span.from || s.to === span.to || s.from === span.to || s.to === span.from),
+  );
+  return collidesWithStarItalic ? "__" : BOLD;
+};
+
 // Rebuild marked-up text from plain text + spans, escaping literal special characters ONLY where
 // leaving them bare would change meaning on reparse (fix round 1, Important 5 / Pin 1 — never
 // escape everywhere; a lone `*` needs no armour). `escapeSpecials` selects between the fast path
@@ -103,7 +119,7 @@ const inlineTextRaw = (inline: Inline, escapeSpecials: boolean, host: boolean): 
     // contribute nothing via this generic ternary (their own emission is the fence, below), so
     // running this unconditionally is safe even when i === some code span's own `from`/`to`.
     for (const s of (closes.get(i) ?? []).slice().reverse()) {
-      out += s.type === "bold" ? BOLD
+      out += s.type === "bold" ? boldDelim(spans, inline, s)
         : s.type === "italic" ? italicDelim(spans, inline, s)
           : s.type === "underline" ? UNDERLINE_CLOSE
             : s.type === "strikethrough" ? STRIKETHROUGH
@@ -111,7 +127,7 @@ const inlineTextRaw = (inline: Inline, escapeSpecials: boolean, host: boolean): 
                 : s.type === "host" && host ? s.close : "";
     }
     for (const s of opens.get(i) ?? []) {
-      out += s.type === "bold" ? BOLD
+      out += s.type === "bold" ? boldDelim(spans, inline, s)
         : s.type === "italic" ? italicDelim(spans, inline, s)
           : s.type === "underline" ? UNDERLINE_OPEN
             : s.type === "strikethrough" ? STRIKETHROUGH
@@ -211,21 +227,11 @@ const inlineText = (inline: Inline): string => {
 //   not silently mangled). heading/blockquote/list-item are structurally immune to this variant —
 //   their mandatory prefix means a code span can never be the literal first thing on the line.
 // - Everything else (heading/blockquote/dash/star/plus bullets): a plain `\` prefix is always safe.
-const escapeBlockStart = (inline: Inline, line: string): string => {
+const escapeBlockStart = (_inline: Inline, line: string): string => {
   if (!BLOCK_START_CONSTRUCTS.some((c) => c.test(line))) return line;
 
   const ordered = /^(\d+)([.)])\s/.exec(line);
   if (ordered) return `${ordered[1]}\\${line.slice(ordered[1]!.length)}`;
-
-  if (/^```/.test(line)) {
-    const leadingCode = canonicalizeSpans(inline.spans).find((s) => s.type === "code" && s.from === 0);
-    if (leadingCode && codeFenceLength(inline.text.slice(leadingCode.from, leadingCode.to)) >= 3) {
-      throw new Error(
-        "serialize: a paragraph beginning with an inline code span whose own fence needs 3 or more backticks has no markdown spelling — escaping the leading backticks to dodge the block-level fence marker would break the code span's own opening-run recognition instead of preserving it (spec § 6, § 10)",
-      );
-    }
-    return `\\${line}`;
-  }
 
   return `\\${line}`;
 };
@@ -286,6 +292,13 @@ const blockText = (b: Block): string => {
     case "blockquote": return `> ${inlineText(b.inline)}`;
     case "code": return `\`\`\`${b.lang ?? ""}\n${b.text}\n\`\`\``;
     case "image": return `![${b.alt}](${b.src})`;
+    case "table": {
+      const cell = (inl: Inline) => inlineText(inl).replace(/\|/g, "\\|");
+      const headerLine = `| ${b.header.map(cell).join(" | ")} |`;
+      const delimLine = `| ${b.header.map(() => "---").join(" | ")} |`;
+      const bodyLines = b.rows.map((r) => `| ${r.map(cell).join(" | ")} |`);
+      return [headerLine, delimLine, ...bodyLines].join("\n");
+    }
     case "list": { const out: string[] = []; listLines(b.items, b.ordered, 0, out); return out.join("\n"); }
     case "raw": return b.text;
     default: {

@@ -14,6 +14,7 @@ export type Block =
   | { readonly kind: "blockquote"; readonly inline: Inline }
   | { readonly kind: "code"; readonly lang: string | undefined; readonly text: string }
   | { readonly kind: "image"; readonly alt: string; readonly src: string }
+  | { readonly kind: "table"; readonly header: readonly Inline[]; readonly rows: readonly (readonly Inline[])[]; readonly raw?: string }
   | { readonly kind: "list"; readonly ordered: boolean; readonly items: readonly ListItem[] }
   // Markdown a host's block writer already wrote, written as is.
   | { readonly kind: "raw"; readonly text: string };

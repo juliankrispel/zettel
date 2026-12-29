@@ -270,12 +270,18 @@ test("a pasted Markdown image exports back as the same Markdown line", () => {
   expect(toMarkdown(editor!.doc, { schema: editor!.schema })).toBe(`![diagram](${ASSET})\n`);
 });
 
-test("unsupported Markdown tables stay literal instead of being flattened", () => {
+test("GFM Markdown tables paste as table islands when table view is present, and stay literal otherwise", () => {
   open(emptyParaDoc());
   caretIn(root.querySelector("p")!, 0);
   firePaste("| **heading** | other |\n| --- | --- |\n| value | value |");
+  expect(root.querySelector("table")).not.toBeNull();
+  expect(root.querySelector("table strong")?.textContent).toBe("heading");
 
-  expect(root.querySelector("strong")).toBeNull();
+  // Without the table view registered, keep the raw Markdown lines verbatim.
+  open(emptyParaDoc(), { views: kit.views });
+  caretIn(root.querySelector("p")!, 0);
+  firePaste("| **heading** | other |\n| --- | --- |\n| value | value |");
+  expect(root.querySelector("table")).toBeNull();
   expect(root.textContent).toContain("**heading**");
   expect(root.textContent).toContain("| --- | --- |");
 });

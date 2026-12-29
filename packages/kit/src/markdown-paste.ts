@@ -19,14 +19,10 @@ export const markdownPaste: PasteHandler = (clipboard, state) => {
 export const landMarkdown = (state: EditorState, source: string, block = true): Edit | null =>
   landPaste(state, block, (alloc, at, parent) => markdownContent({ block }, source, alloc, at, parent, state.schema, state.views), todoSiblings(state));
 
-const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|\s*$/;
-
 interface MarkdownPaste { readonly block: boolean }
 
 /** Whether `source` reads as rich Markdown, and whether as blocks; undefined when it is plain text. */
 const recognised = (source: string): MarkdownPaste | undefined => {
-  // Unsupported constructs stay on the old literal path; partial conversion would lose data.
-  if (source.split("\n").some((line) => TABLE_DELIMITER.test(line))) return undefined;
   const blocks = parseMarkdown(source);
   if (blocks.some((b) => b.kind === "heading" && b.level > 3)) return undefined;
   if (!source.includes("\n") && blocks.length === 1 && blocks[0]?.kind === "paragraph") {
@@ -99,6 +95,54 @@ const markdownContent = (
         img.setAttribute("alt", block.alt);
         const found = claimed(img, views, alloc, schema);
         if (found === null) emit(schema.textBlock, { text: `![${block.alt}](${block.src})`, spans: [] }, parent);
+        else { content.push(marker(found.host, schema.textBlock, {}, parent), found.run); inserted += 2; }
+        return;
+      }
+      case "table": {
+        // Asked as the `<table>` it would be in HTML so any table island view in `views` claims it;
+        // unclaimed (no table view registered), keep the raw Markdown lines verbatim.
+        const hdoc = document.implementation.createHTMLDocument("");
+        const tbl = hdoc.createElement("table");
+        const fillCell = (cellEl: HTMLElement, inl: MarkdownInline): void => {
+          const p = hdoc.createElement("p");
+          const boundaries = [...new Set([0, inl.text.length, ...inl.spans.flatMap((s) => [s.from, s.to])])].sort((a, b) => a - b);
+          for (let b = 0; b + 1 < boundaries.length; b++) {
+            const from = boundaries[b]!, to = boundaries[b + 1]!;
+            const slice = inl.text.slice(from, to);
+            if (slice.length === 0) continue;
+            let node: Node = hdoc.createTextNode(slice);
+            for (const sp of inl.spans) {
+              if (!(sp.from <= from && to <= sp.to)) continue;
+              const tag = sp.type === "bold" ? "strong"
+                : sp.type === "italic" ? "em"
+                  : sp.type === "underline" ? "u"
+                    : sp.type === "strikethrough" ? "s"
+                      : sp.type === "code" ? "code"
+                        : sp.type === "link" ? "a"
+                          : null;
+              if (tag === null) continue;
+              const wrap = hdoc.createElement(tag);
+              if (tag === "a" && sp.value) wrap.setAttribute("href", sp.value);
+              wrap.appendChild(node);
+              node = wrap;
+            }
+            p.appendChild(node);
+          }
+          cellEl.appendChild(p);
+        };
+        const appendRow = (cells: readonly MarkdownInline[], tag: "th" | "td"): void => {
+          const tr = hdoc.createElement("tr");
+          for (const c of cells) {
+            const cellEl = hdoc.createElement(tag);
+            fillCell(cellEl, c);
+            tr.appendChild(cellEl);
+          }
+          tbl.appendChild(tr);
+        };
+        appendRow(block.header, "th");
+        for (const r of block.rows) appendRow(r, "td");
+        const found = claimed(tbl, views, alloc, schema);
+        if (found === null) emit(schema.textBlock, { text: block.raw ?? "", spans: [] }, parent);
         else { content.push(marker(found.host, schema.textBlock, {}, parent), found.run); inserted += 2; }
         return;
       }

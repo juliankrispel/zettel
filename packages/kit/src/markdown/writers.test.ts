@@ -71,9 +71,9 @@ test("a valued host mark is handed its value, a plain one `true`, and neither is
   expect(write(d, [colorMd, kbdMd])).toEqual({ md: "{yellow}press{/} <kbd>Enter</kbd> now\n", skips: [] });
 });
 
-test("a host mark overlapping bold, and overlapping a link, interleaves its delimiters with theirs", () => {
-  expect(write(para("abcdef", [0, 3, "highlight", "y"], [2, 5, "bold", true]), [highlightMd]).md).toBe("==ab**c==de**f\n");
-  expect(write(para("abcdef", [0, 3, "highlight", "y"], [2, 5, "link", "u"]), [highlightMd]).md).toBe("==ab[c==de](u)f\n");
+test("a host mark overlapping bold, and overlapping a link, splits cleanly so delimiters never interleave", () => {
+  expect(write(para("abcdef", [0, 3, "highlight", "y"], [2, 5, "bold", true]), [highlightMd]).md).toBe("==ab==**==c==de**f\n");
+  expect(write(para("abcdef", [0, 3, "highlight", "y"], [2, 5, "link", "u"]), [highlightMd]).md).toBe("==ab==[==c==de](u)f\n");
 });
 
 test("a host mark never puts a delimiter inside inline code: an edge inside it moves out to the code's edge", () => {

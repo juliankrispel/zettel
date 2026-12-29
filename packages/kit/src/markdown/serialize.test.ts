@@ -65,7 +65,7 @@ test("literal underline tags and strike delimiters stay literal on export", () =
 
 test("serialize REFUSES a block type outside the vocabulary rather than emitting something lossy", () => {
   // @ts-expect-error deliberately constructing an out-of-vocabulary block
-  expect(() => serialize([{ kind: "table", rows: [] }])).toThrow(/unsupported block/i);
+  expect(() => serialize([{ kind: "widget", rows: [] }])).toThrow(/unsupported block/i);
 });
 
 // ---- round-trip findings (G-2) -------------------------------------------
@@ -235,11 +235,34 @@ test("FIX ROUND 2: a paragraph whose literal text is JUST three backticks (no tr
 // outright instead of silently emitting output that corrupts on reparse (spec § 10: refusal
 // over mangling) — upgraded this round from "documented + excluded from the generator" to an
 // active, tested refusal, per the review's instruction to record a genuine boundary precisely.
-test("FIX ROUND 2: serialize REFUSES a paragraph starting with a code span whose own fence needs 3+ backticks, rather than silently corrupting", () => {
+test("a paragraph starting with a code span whose own fence needs 3+ backticks round-trips cleanly (CommonMark §4.5)", () => {
   const blocks: import("./blocks.ts").Block[] = [
     { kind: "paragraph", inline: { text: "``aa", spans: [{ type: "code", from: 0, to: 3 }] } },
   ];
-  expect(() => serialize(blocks)).toThrow(/fence|backtick/i);
+  const md = serialize(blocks);
+  expect(parse(md)).toEqual(blocks);
+});
+
+test("bold over abc with italic on a spells bold with __ and round-trips cleanly", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "abc", spans: [{ type: "bold", from: 0, to: 3 }, { type: "italic", from: 0, to: 1 }] } },
+  ];
+  const md = serialize(blocks);
+  expect(md).toBe("__*a*bc__\n");
+  expect(parse(md)).toEqual(blocks);
+});
+
+test("hard line breaks (trailing backslash or two trailing spaces) parse into newlines", () => {
+  expect(parse("line one\\\nline two")).toEqual([{ kind: "paragraph", inline: { text: "line one\nline two", spans: [] } }]);
+  expect(parse("line one  \nline two")).toEqual([{ kind: "paragraph", inline: { text: "line one\nline two", spans: [] } }]);
+});
+
+test("GFM tables parse and serialize cleanly", () => {
+  const md = "| Name | Role |\n| --- | --- |\n| **Alice** | Dev |\n| Bob | Ops |\n";
+  const blocks = parse(md);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]!.kind).toBe("table");
+  expect(serialize(blocks)).toBe(md);
 });
 
 // ---- FIX ROUND 3 (found by G-2 at a random seed) ---------------------------

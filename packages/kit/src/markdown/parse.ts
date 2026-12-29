@@ -269,7 +269,36 @@ const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 // found the moment the widened generator's alphabet could produce a `#` at all. `(?:\s+#+)?`
 // requires the mandatory space before any trailing run is treated as decoration.
 const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
-const FENCE_RE = /^```(.*)$/;
+// CommonMark §4.5: a backtick code fence's info string cannot contain backtick characters. That
+// also prevents a paragraph starting with a 3+-backtick inline code span (e.g. "``` `` ```") from
+// being misread as an opening code fence.
+const FENCE_RE = /^```([^`]*)$/;
+const TABLE_DELIM_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+
+const splitTableRow = (line: string): string[] => {
+  const trimmed = line.trim();
+  const inner = (trimmed.startsWith("|") ? trimmed.slice(1) : trimmed);
+  const body = inner.endsWith("|") && !isEscaped(inner, inner.length - 1) ? inner.slice(0, -1) : inner;
+  const cells: string[] = [];
+  let cur = "";
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "\\" && body[i + 1] === "|") { cur += "|"; i++; continue; }
+    if (body[i] === "|") { cells.push(cur.trim()); cur = ""; continue; }
+    cur += body[i];
+  }
+  cells.push(cur.trim());
+  return cells;
+};
+
+const isTableStart = (lines: readonly string[], at: number): boolean => {
+  const header = lines[at];
+  const delim = lines[at + 1];
+  if (header === undefined || delim === undefined) return false;
+  if (!header.includes("|") || !TABLE_DELIM_RE.test(delim)) return false;
+  const hCols = splitTableRow(header).length;
+  const dCols = splitTableRow(delim).length;
+  return hCols > 0 && hCols === dCols;
+};
 const QUOTE_RE = /^>\s?(.*)$/;
 // Deliberately block-only for the first image slice. Inline images would make a text cursor
 // carry a replaced element through every editing and selection seam; a standalone image is an
@@ -417,13 +446,36 @@ export const parseMarkdown = (src: string): Block[] => {
       continue;
     }
 
-    // paragraph: gather consecutive plain lines
-    const para: string[] = [];
-    while (i < lines.length && lines[i]!.trim() !== "" && !startsNewBlock(lines[i]!)) {
-      para.push(lines[i]!.trim());
+    if (isTableStart(lines, i)) {
+      const start = i;
+      const header = splitTableRow(lines[i]!).map(parseInline);
+      i += 2; // consume header + delimiter row
+      const rows: (readonly Inline[])[] = [];
+      while (i < lines.length && lines[i]!.trim() !== "" && lines[i]!.includes("|") && !startsNewBlock(lines[i]!)) {
+        const parsed = splitTableRow(lines[i]!).map(parseInline);
+        while (parsed.length < header.length) parsed.push({ text: "", spans: [] });
+        rows.push(parsed.slice(0, header.length));
+        i++;
+      }
+      blocks.push({ kind: "table", header, rows, raw: lines.slice(start, i).join("\n") });
+      continue;
+    }
+
+    // paragraph: gather consecutive plain lines; CommonMark hard line breaks (trailing `\` or
+    // two+ trailing spaces) join with "\n" instead of collapsing to a space.
+    let para = "";
+    while (i < lines.length && lines[i]!.trim() !== "" && !startsNewBlock(lines[i]!) && !isTableStart(lines, i)) {
+      const raw = lines[i]!;
+      const leadTrimmed = raw.trimStart();
+      const hardSlash = leadTrimmed.endsWith("\\") && !isEscaped(leadTrimmed, leadTrimmed.length - 1);
+      const hardSpaces = !hardSlash && /  +$/.test(leadTrimmed);
+      const content = hardSlash ? leadTrimmed.slice(0, -1) : leadTrimmed.trimEnd();
+      const hasNext = i + 1 < lines.length && lines[i + 1]!.trim() !== "" && !startsNewBlock(lines[i + 1]!) && !isTableStart(lines, i + 1);
+      para += content;
+      if (hasNext) para += hardSlash || hardSpaces ? "\n" : " ";
       i++;
     }
-    blocks.push({ kind: "paragraph", inline: parseInline(para.join(" ")) });
+    blocks.push({ kind: "paragraph", inline: parseInline(para) });
   }
   return blocks;
 };

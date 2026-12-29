@@ -76,19 +76,22 @@ const coalesce = (spans: readonly Span[]): Span[] => {
   return out;
 };
 
-// The serializer writes a span's open at `from` and its close at `to`, so built-in spans must nest.
-// Links are placed first, so a link is never cut while cutting the mark it crosses works; then the
-// other marks, each cut at the edges of the placed spans it crosses (so of two, the later is cut);
-// then code, cut at every edge inside it, since no delimiter can go inside inline code and two code
-// spans with a delimiter between them read back as one. Host spans neither cut nor are cut: their
-// delimiters are written as is and may interleave, and serialize checks its draft without them.
+// The serializer writes a span's open at `from` and its close at `to`, so spans must nest cleanly.
+// Links are placed first, so a link is never cut while cutting the mark it crosses works; then
+// built-in marks, each cut at the edges of placed spans it crosses; then host marks (cut at built-in
+// edges they cross so host delimiters never interleave with `**` or `[...](...)`, without ever
+// cutting a built-in mark); then code, cut at every edge inside it, since no delimiter can go
+// inside inline code and two code spans with a delimiter between them read back as one.
 const nest = (spans: readonly Span[]): Span[] => {
-  const rank = (s: Span) => (s.type === "link" ? 0 : s.type === "code" ? 2 : 1);
+  const rank = (s: Span) => (s.type === "link" ? 0 : s.type === "code" ? 3 : s.type === "host" ? 2 : 1);
   const placed: Span[][] = [];
   for (const i of [...spans.keys()].sort((a, b) => rank(spans[a]!) - rank(spans[b]!))) {
     const s = spans[i]!;
-    const edges = s.type === "host" ? [] : placed.flat().flatMap((p) =>
-      p.type === "host" || (s.type !== "code" && s.from <= p.from && p.to <= s.to) ? [] : [p.from, p.to]);
+    const edges = placed.flat().flatMap((p) => {
+      if (s.type !== "code" && s.type !== "host" && p.type === "host") return [];
+      if (s.type !== "code" && s.from <= p.from && p.to <= s.to) return [];
+      return [p.from, p.to];
+    });
     const cuts = [...new Set(edges)].filter((e) => s.from < e && e < s.to).sort((a, b) => a - b);
     placed[i] = [s.from, ...cuts].map((from, k) => ({ ...s, from, to: cuts[k] ?? s.to }));
   }

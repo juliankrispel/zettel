@@ -131,8 +131,8 @@ test("a whole vocabulary drawn as output carries no control or editing attribute
   for (const editing of ["<button", "tabindex", "contenteditable", "data-z=", "data-z-island", "data-z-slot", "data-z-shadow", ' id="']) expect(html).not.toContain(editing);
   expect(toHtml(whole(), { schema, views })).toBe(
     "<p>hi </p>"
-    + `<p><figure style="margin-inline: 0; max-width: 100%;"><div class="fig-media" style="position: relative; width: fit-content; max-width: 100%;"><img src="${SRC}" alt="Map" style="display: block; max-width: 100%; height: auto;"></div><figcaption><p>A caption</p></figcaption></figure></p>`
-    + "<p><table><tr><td><p>cell</p></td></tr></table></p>",
+    + `<figure style="margin-inline: 0; max-width: 100%;"><div class="fig-media" style="position: relative; width: fit-content; max-width: 100%;"><img src="${SRC}" alt="Map" style="display: block; max-width: 100%; height: auto;"></div><figcaption><p>A caption</p></figcaption></figure>`
+    + "<table><tr><td><p>cell</p></td></tr></table>",
   );
 });
 
@@ -155,15 +155,12 @@ test("a block's leading and trailing spaces are drawn, and trimmed by paste", ()
   expect(outline(pasted(html))).toBe('paragraph "a"');
 });
 
-// PINNED, not round-tripping exactly: an island sits in its host text block, so a figure is drawn
-// inside a <p>, which HTML cannot hold. The parser closes the <p> at the <figure>, so the paste
-// reads an empty paragraph before the figure's host and one after it.
-test("a figure is drawn as its image and caption inside its host paragraph, and pastes back between two empty paragraphs", () => {
+test("a standalone figure unwraps its host paragraph to valid HTML and pastes back cleanly without extra empty paragraphs", () => {
   const d = build([{ type: "paragraph", island: island(pid("f", 0), "figure", { src: SRC, alt: "Map" }, { caption, media: doc() }) }]);
   const html = toHtml(d, { schema, views });
-  expect(html).toMatch(/^<p><figure style="[^"]*"><div class="fig-media" style="[^"]*"><img src="https:\/\/example\.test\/map\.png" alt="Map"[^>]*><\/div><figcaption><p>A caption<\/p><\/figcaption><\/figure><\/p>$/);
+  expect(html).toMatch(/^<figure style="[^"]*"><div class="fig-media" style="[^"]*"><img src="https:\/\/example\.test\/map\.png" alt="Map"[^>]*><\/div><figcaption><p>A caption<\/p><\/figcaption><\/figure>$/);
   const back = pasted(html);
-  expect(outline(back)).toBe('paragraph\nparagraph "{figure}"\nparagraph');
+  expect(outline(back)).toBe('paragraph "{figure}"');
   expect([...back.store.runs()].some((r) => r.kind === "island" && r.props["src"] === SRC && r.props["alt"] === "Map")).toBe(true);
 });
 

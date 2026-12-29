@@ -169,9 +169,9 @@ test("pinned: crossing and splitting marks, now one span per mark and nested", (
     const host = marks.find((m) => m[2] === "kbd");
     expect(read(md.replace("<kbd>", "").replace("</kbd>", ""))).toEqual(inDoc(build(body, marks.filter((m) => m !== host)), body));
   }
-  // Bold over all with italic on the first letter: one bold span now, but serialize spells the
-  // italic `*` (a letter follows it) and `***` does not read back (exclusion 2).
+  // Bold over all with italic on the first letter: serialize switches bold to `__` so `*` italic
+  // does not collide into `***`, and the output round-trips back to the exact marks.
   const d = build("abc", [[0, 3, "bold", true], [0, 1, "italic", true]]);
-  expect(write(d)).toBe("***a*bc**\n");
-  expect(starItalicMeetsBold(spansOf(d))).toBe(true);
+  expect(write(d)).toBe("__*a*bc__\n");
+  expect(read(write(d))).toEqual(inDoc(d, "abc"));
 });

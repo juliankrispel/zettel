@@ -546,12 +546,8 @@ Private and pre-release. The API changes without notice. Nothing is published to
 Known not to work:
 
 - Markdown is written but not read for your own blocks and marks: `fromMarkdown` reads the callout's Markdown as a quote and the highlight as text with `==` in it.
-- `fromMarkdown` reads no table and no hard line break: a table is one paragraph of its text, and a hard break is a space.
-- Bold over `abc` with italic on `a` is written as `***a*bc**`, which does not read back as written.
-- A host mark that crosses bold or a link is written with the delimiters interleaved, as `==ab**c==de**f`.
-- `toMarkdown` throws for a paragraph that starts with inline code holding two backticks in a row.
-- `toHtml` draws a table or a figure inside its paragraph's `<p>`, so reading that HTML back adds an empty paragraph before and after it. A figure with no image comes back as its caption, and review's mention as its text.
-- `fromMarkdown` and `createEditor(kit)` read and draw no images or tables unless the host lists the island views, as `{ ...kit, views: [...kit.views, figure] }`: without the figure, an image in Markdown reads, and pastes, as a paragraph holding its line as written.
+- `toHtml` round-trips tables and figures cleanly when their island views are registered, but a figure with no image comes back as its caption, and review's mention as its text.
+- `fromMarkdown` and `createEditor(kit)` read and draw no images or tables unless the host lists the island views, as `{ ...kit, views: [...kit.views, table, figure] }`: without those views, a Markdown image or table reads, and pastes, as a paragraph holding its lines as written.
 - The kit's Markdown reads and writes an image only as a line of its own, `![alt](src)`, with a `src` that has no whitespace and no parenthesis; a figure with any other `src` is skipped on export and reported.
 - The kit's list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
 - Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
