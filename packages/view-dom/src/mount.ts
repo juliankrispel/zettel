@@ -303,6 +303,11 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
   document.addEventListener("selectionchange", onDocumentSelectionChange);
 
   rootEl.setAttribute("contenteditable", "true");
+  // Blink and WebKit collapse trailing ASCII spaces under `white-space: normal`, snapping a
+  // collapsed caret backward before the space on subsequent keystrokes. Ensure `pre-wrap` unless
+  // the host explicitly configured `style.whiteSpace`.
+  const addedWhiteSpace = rootEl.style.whiteSpace === "";
+  if (addedWhiteSpace) rootEl.style.whiteSpace = "pre-wrap";
   while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild);
 
   const byType = viewsByType(views, (definition, el, id, name, value) => {
@@ -976,6 +981,7 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
       document.removeEventListener("selectionchange", onDocumentSelectionChange);
       slots.destroy();
       rootBinding.destroy();
+      if (addedWhiteSpace && rootEl.style.whiteSpace === "pre-wrap") rootEl.style.removeProperty("white-space");
       listeners.clear();
       selListeners.clear();
     },

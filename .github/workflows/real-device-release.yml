@@ -1,0 +1,99 @@
+name: Real-Device Mobile Release Gate
+
+# Runs ONLY on release tags (`v*`) or manual trigger — never burns device minutes on normal PRs.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Device target (browserstack or local-ios-simulator)"
+        required: true
+        default: "local-ios-simulator"
+        type: choice
+        options:
+          - local-ios-simulator
+          - browserstack
+
+jobs:
+  # Free on GitHub Actions macOS runners: runs real MobileSafari + Apple soft keyboard in iOS Simulator.
+  ios-simulator:
+    if: github.event_name == 'push' || inputs.target == 'local-ios-simulator'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build & serve mobile test harness
+        run: |
+          npx esbuild packages/kitchen-sink/src/main.ts packages/kitchen-sink/src/mobile-harness.ts \
+            --bundle --format=esm --outdir=packages/kitchen-sink/public \
+            --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600 < /dev/zero &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:5600/mobile-harness.html && break; sleep 1; done
+      - name: Install Appium + XCUITest driver
+        run: |
+          npm install -g appium
+          appium driver install xcuitest
+          appium --port 4723 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:4723/status && break; sleep 1; done
+      - name: Run mobile keyboard torture suite on iOS Simulator
+        working-directory: device-tests
+        env:
+          DEVICE_TARGET: local
+          LOCAL_PLATFORM: ios
+          LOCAL_DEVICE_NAME: "iPhone 16"
+          HARNESS_URL: "http://127.0.0.1:5600/mobile-harness.html"
+        run: |
+          npm install
+          npm run test:local
+      - name: Upload captured event traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-traces
+          path: device-tests/artifacts/
+          if-no-files-found: ignore
+
+  # Physical iPhone 16 + Pixel 9 + Galaxy S24 via BrowserStack (Free OSS program or paid).
+  # Skipped automatically if BROWSERSTACK_USERNAME secret is not configured.
+  browserstack-real-devices:
+    if: (github.event_name == 'push' || inputs.target == 'browserstack') && secrets.BROWSERSTACK_USERNAME != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build & serve mobile test harness
+        run: |
+          npx esbuild packages/kitchen-sink/src/main.ts packages/kitchen-sink/src/mobile-harness.ts \
+            --bundle --format=esm --outdir=packages/kitchen-sink/public \
+            --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600 < /dev/zero &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:5600/mobile-harness.html && break; sleep 1; done
+      - name: Run mobile keyboard torture suite on real iOS + Android phones
+        working-directory: device-tests
+        env:
+          DEVICE_TARGET: browserstack
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          HARNESS_URL: "http://127.0.0.1:5600/mobile-harness.html"
+        run: |
+          npm install
+          npm run test:browserstack
+      - name: Upload captured event traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browserstack-real-device-traces
+          path: device-tests/artifacts/
+          if-no-files-found: ignore

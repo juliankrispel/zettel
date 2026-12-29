@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>Zettel — Real-Device &amp; IME Test Harness</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #111;
+      background: #fafafa;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    #status {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+      background: #dcfce7;
+      color: #166534;
+    }
+    #status[data-in-sync="false"] {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    #toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    #toolbar button {
+      min-height: 36px;
+      min-width: 40px;
+      padding: 4px 10px;
+      border: 1px solid #d4d4d8;
+      border-radius: 6px;
+      background: #fff;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    #toolbar button[aria-pressed="true"] {
+      background: #18181b;
+      color: #fff;
+      border-color: #18181b;
+    }
+    #editor {
+      min-height: 220px;
+      padding: 14px;
+      border: 1px solid #d4d4d8;
+      border-radius: 8px;
+      background: #fff;
+      outline: none;
+      white-space: pre-wrap;
+    }
+    #editor p { margin: 0 0 0.6em; }
+    #editor h1 { margin: 0 0 0.5em; font-size: 1.4em; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Zettel Mobile &amp; IME Harness</strong>
+    <span id="status" data-in-sync="true">in sync</span>
+    <span id="meta"></span>
+  </header>
+  <div id="toolbar" role="toolbar" aria-label="Formatting"></div>
+  <div id="editor" aria-label="Editor surface"></div>
+  <script type="module" src="./mobile-harness.js"></script>
+</body>
+</html>

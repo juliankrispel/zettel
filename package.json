@@ -10,6 +10,7 @@
     "build:packages": "node scripts/build-packages.mjs",
     "verify:tarballs": "node scripts/verify-tarballs.mjs",
     "bench:bundles": "node scripts/measure-bundles.mjs",
+    "bench:typing": "node --import tsx scripts/bench-typing.mjs",
     "play": "tsx packages/fuzz/src/playground.ts",
     "bench": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/store-bench.ts",
     "bench:projection": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/projection-bench.ts",
