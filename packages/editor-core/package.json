@@ -1,7 +1,6 @@
 {
   "name": "@zettel/editor-core",
-  "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "type": "module",
   "description": "DOM-free headless editing session, transaction loop, command primitives, and undo selection store for Zettel.",
   "main": "./src/index.ts",
