@@ -34,11 +34,12 @@ mkdirSync(nmScope, { recursive: true });
 try {
   for (const name of SHIPPED) {
     const pkgDir = join(ROOT, "packages", name);
+    const srcPkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
     const tgzDir = join(work, "tarballs");
     mkdirSync(tgzDir, { recursive: true });
     execFileSync("pnpm", ["pack", "--pack-destination", tgzDir], { cwd: pkgDir, stdio: "pipe" });
 
-    const expectedTgz = join(tgzDir, `zettel-${name}-0.0.0.tgz`);
+    const expectedTgz = join(tgzDir, `zettel-${name}-${srcPkg.version}.tgz`);
     if (!existsSync(expectedTgz)) throw new Error(`Missing packed tarball: ${expectedTgz}`);
 
     const extractDir = join(work, "unpacked", name);

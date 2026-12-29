@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Unit/Fuzz Tests & Tarball Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck (packages + e2e)
+        run: pnpm typecheck:all
+      - name: Full Vitest suite (unit, differential, fuzz, gates)
+        run: pnpm test
+      - name: Build, pack & verify all 12 npm tarballs + ESM smoke test
+        run: pnpm verify:tarballs
+      - name: Bundle size report
+        run: pnpm bench:bundles
+
+  e2e:
+    name: Real-Browser E2E (Chromium & WebKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium & WebKit
+        run: npx playwright install --with-deps chromium webkit
+      - name: Run Playwright e2e suite (Chromium + WebKit)
+        run: |
+          npx playwright test \
+            --project=view-dom \
+            --project=view-dom-webkit \
+            --project=kitchen-sink \
+            --project=kitchen-sink-webkit
