@@ -140,6 +140,24 @@ const toolDefs: [string, string, () => void, (() => boolean)?][] = [
   ["undo", "Undo", () => { editor.undo(); }],
   ["redo", "Redo", () => { editor.redo(); }],
   ["reset", "Reset", () => { mountFresh(); }],
+  ["save-trace", "Send Trace", () => {
+    const payload = {
+      capturedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      state: readState(),
+      trace: [...traceLog],
+    };
+    void fetch("/trace", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((res) => {
+      metaEl.textContent = res.ok ? `saved ${traceLog.length} events to Mac!` : `save failed (${res.status})`;
+    }, () => {
+      void navigator.clipboard?.writeText(JSON.stringify(payload, null, 2));
+      metaEl.textContent = `copied ${traceLog.length} events to clipboard`;
+    });
+  }],
 ];
 
 for (const [id, label, act, active] of toolDefs) {

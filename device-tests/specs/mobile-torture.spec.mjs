@@ -19,6 +19,22 @@ const assertInSync = async () => {
   return s;
 };
 
+// Switches into NATIVE_APP context on iOS to tap real physical keys on the iOS soft keyboard
+// (QuickType / real WebKit input pipeline), then restores the Safari WebView context.
+const tapIosSoftKeys = async (keys) => {
+  const originalContext = await browser.getContext();
+  await browser.switchContext("NATIVE_APP");
+  try {
+    for (const label of keys) {
+      const keyEl = await $(`//XCUIElementTypeKeyboard//XCUIElementTypeKey[@name="${label}"]`);
+      await keyEl.waitForExist({ timeout: 5_000 });
+      await keyEl.click();
+    }
+  } finally {
+    if (originalContext) await browser.switchContext(originalContext);
+  }
+};
+
 describe("Zettel real-device mobile keyboard torture suite", () => {
   beforeEach(async () => {
     await browser.url(browser.options.baseUrl);
@@ -28,39 +44,56 @@ describe("Zettel real-device mobile keyboard torture suite", () => {
     );
   });
 
-  it("types prose with spaces and punctuation cleanly and stays in sync with CRDT mirror", async () => {
+  it("types prose cleanly via the real OS keyboard and stays in sync with CRDT mirror", async () => {
     await reset("Hello ");
     const editor = await $("#editor");
     await editor.click();
     await placeCaret(0, 6);
-    await browser.keys("world from mobile.");
 
-    const s = await assertInSync();
-    assert.ok(s.text.includes("Hello world from mobile."), `Unexpected text: ${s.text}`);
+    if (browser.isIOS) {
+      // Tap real iOS soft-keyboard keys ("h", "i", space, "o", "k") + Backspace ("delete")!
+      await tapIosSoftKeys(["h", "i", "space", "o", "k", "delete", "k"]);
+      const s = await assertInSync();
+      assert.ok(s.text.toLowerCase().includes("hello hi ok"), `Unexpected iOS soft-keyboard text: ${s.text}`);
+      assert.ok(s.eventCount > 0, "Expected recorded real iOS input events");
+    } else {
+      await browser.keys("world from mobile.");
+      const s = await assertInSync();
+      assert.ok(s.text.includes("Hello world from mobile."), `Unexpected text: ${s.text}`);
+    }
   });
 
-  it("handles Backspace mid-word and across a paragraph boundary (block join)", async () => {
+  it("handles Backspace across a paragraph boundary (block join)", async () => {
     await reset("Alpha\n\nBeta");
     const editor = await $("#editor");
     await editor.click();
     await placeCaret(1, 0);
-    await browser.keys(["Backspace"]);
+
+    if (browser.isIOS) {
+      await tapIosSoftKeys(["delete"]);
+    } else {
+      await browser.keys(["Backspace"]);
+    }
 
     const s = await assertInSync();
     assert.equal(s.html, "<p>AlphaBeta</p>");
   });
 
-  it("splits paragraphs on Enter and formats headings and lists from the touch toolbar", async () => {
+  it("splits paragraphs on Enter and formats headings from the touch toolbar", async () => {
     await reset("FirstSecond");
     const editor = await $("#editor");
     await editor.click();
     await placeCaret(0, 5);
-    await browser.keys(["Enter"]);
+
+    if (browser.isIOS) {
+      await tapIosSoftKeys(["return"]);
+    } else {
+      await browser.keys(["Enter"]);
+    }
 
     const split = await assertInSync();
     assert.equal(split.html, "<p>First</p><p>Second</p>");
 
-    // Tap H1 on the first paragraph while focus remains inside the editor.
     await placeCaret(0, 2);
     await $('button[data-tool="h1"]').click();
     const headed = await assertInSync();
@@ -73,26 +106,36 @@ describe("Zettel real-device mobile keyboard torture suite", () => {
     await editor.click();
     await placeCaret(0, 6);
     await $('button[data-tool="bold"]').click();
-    await browser.keys("strong");
+
+    if (browser.isIOS) {
+      await tapIosSoftKeys(["b", "o", "l", "d"]);
+    } else {
+      await browser.keys("bold");
+    }
 
     const bolded = await assertInSync();
-    assert.ok(bolded.html.includes("<strong>strong</strong>"), `Expected bold text, got: ${bolded.html}`);
+    assert.ok(bolded.html.toLowerCase().includes("<strong>bold</strong>"), `Expected bold text, got: ${bolded.html}`);
 
     await $('button[data-tool="undo"]').click();
     const undone = await assertInSync();
-    assert.ok(!undone.html.includes("strong"), `Expected undo to remove typed word, got: ${undone.html}`);
+    assert.ok(!undone.html.toLowerCase().includes("bold"), `Expected undo to remove typed word, got: ${undone.html}`);
 
     await $('button[data-tool="redo"]').click();
     const redone = await assertInSync();
-    assert.ok(redone.html.includes("<strong>strong</strong>"), `Expected redo to restore bold word, got: ${redone.html}`);
+    assert.ok(redone.html.toLowerCase().includes("<strong>bold</strong>"), `Expected redo to restore bold word, got: ${redone.html}`);
   });
 
-  it("records input events for the capture-to-Vitest regression flywheel", async () => {
+  it("records input events and visualViewport metrics for the capture-to-Vitest flywheel", async () => {
     await reset("Trace ");
     const editor = await $("#editor");
     await editor.click();
     await placeCaret(0, 6);
-    await browser.keys("ok");
+
+    if (browser.isIOS) {
+      await tapIosSoftKeys(["o", "k"]);
+    } else {
+      await browser.keys("ok");
+    }
 
     const s = await assertInSync();
     assert.ok(s.eventCount > 0, "Expected harness to record input/composition/key events");

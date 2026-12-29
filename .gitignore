@@ -16,6 +16,14 @@ packages/view-dom/demo/m1-ime-fixture.bundle.js
 packages/view-dom/demo/typing.bundle.js
 packages/view-dom/demo/paste-views.bundle.js
 packages/view-dom/demo/grouped.bundle.js
+packages/kitchen-sink/public/main.js
+packages/kitchen-sink/public/main.js.map
+packages/kitchen-sink/public/mobile-harness.js
+packages/kitchen-sink/public/mobile-harness.js.map
+packages/kitchen-sink/public/showcase.js
+packages/kitchen-sink/public/showcase.js.map
+device-tests/artifacts/
+device-tests/package-lock.json
 test-results
 playwright-report
 blob-report

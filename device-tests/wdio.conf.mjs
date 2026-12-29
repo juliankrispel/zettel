@@ -66,14 +66,19 @@ const localCapabilities = [
         platformName: "Android",
         browserName: "Chrome",
         "appium:automationName": "UiAutomator2",
-        "appium:deviceName": process.env.LOCAL_DEVICE_NAME ?? "emulator-5554",
+        "appium:deviceName": process.env.LOCAL_DEVICE_NAME ?? "Android",
+        ...(process.env.LOCAL_UDID ? { "appium:udid": process.env.LOCAL_UDID } : {}),
       }
     : {
         platformName: "iOS",
         browserName: "Safari",
         "appium:automationName": "XCUITest",
-        "appium:deviceName": process.env.LOCAL_DEVICE_NAME ?? "iPhone 16",
-        "appium:platformVersion": process.env.LOCAL_OS_VERSION ?? "18.0",
+        "appium:deviceName": process.env.LOCAL_DEVICE_NAME ?? "iPhone",
+        ...(process.env.LOCAL_OS_VERSION ? { "appium:platformVersion": process.env.LOCAL_OS_VERSION } : {}),
+        ...(process.env.LOCAL_UDID ? { "appium:udid": process.env.LOCAL_UDID } : {}),
+        ...(process.env.XCODE_ORG_ID ? { "appium:xcodeOrgId": process.env.XCODE_ORG_ID } : {}),
+        ...(process.env.XCODE_SIGNING_ID ? { "appium:xcodeSigningId": process.env.XCODE_SIGNING_ID } : {}),
+        "appium:useNewWDA": process.env.USE_NEW_WDA === "1",
       },
 ];
 
