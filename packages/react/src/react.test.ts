@@ -67,6 +67,8 @@ test("useZettelEditor + ZettelEditor are StrictMode-safe and clean up on real un
   expect(host).not.toBeNull();
   expect(host.style.whiteSpace).toBe("pre-wrap");
   expect(host.getAttribute("contenteditable")).toBe("true");
+  expect(host.getAttribute("role")).toBe("textbox");
+  expect(host.getAttribute("aria-multiline")).toBe("true");
   // StrictMode double-invoked effects must NOT have torn down the extension setup.
   await Promise.resolve();
   expect(lifecycle).toEqual(["setup"]);
@@ -316,12 +318,19 @@ test("FloatingToolbar appears only on non-collapsed selections and runs commands
   act(() => { captured.selectAll(); });
   const toolbar = container.querySelector(".ft");
   expect(toolbar).not.toBeNull();
+  expect(toolbar!.getAttribute("aria-label")).toBe("Formatting toolbar");
 
   act(() => { toolbar!.querySelector("button")!.click(); });
   expect(container.querySelector("strong")?.textContent).toBe("hello");
+
+  // Pressing Escape dismisses the floating toolbar for the current selection.
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }));
+  });
+  expect(container.querySelector(".ft")).toBeNull();
 });
 
-test("SlashMenu filters on /query, removes trigger text, and runs chosen item via keyboard", () => {
+test("SlashMenu filters on /query, exposes ARIA listbox/activedescendant, removes trigger text, and runs chosen item via keyboard", () => {
   let captured!: Editor;
   const items: SlashMenuItem[] = [
     { id: "h1", label: "Heading 1", keywords: ["title"], run: (e) => { e.run(setBlockType(blocks.heading)); } },
@@ -338,15 +347,32 @@ test("SlashMenu filters on /query, removes trigger text, and runs chosen item vi
   };
 
   renderReact(createElement(App));
-  act(() => { captured.type("/he"); });
+  act(() => { captured.type("/"); });
+  const listbox = container.querySelector('[role="listbox"]')!;
+  expect(listbox).not.toBeNull();
+  expect(listbox.getAttribute("aria-label")).toBe("Insert commands");
+  const editorEl = container.querySelector('[role="textbox"]')!;
+  expect(editorEl.getAttribute("aria-expanded")).toBe("true");
+  expect(editorEl.getAttribute("aria-controls")).toBe(listbox.id);
+
+  // End jumps to the last option ("Quote") and updates aria-activedescendant.
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "End", cancelable: true, bubbles: true }));
+  });
+  const quoteOpt = [...container.querySelectorAll('[role="option"]')][1]!;
+  expect(quoteOpt.getAttribute("aria-selected")).toBe("true");
+  expect(editorEl.getAttribute("aria-activedescendant")).toBe(quoteOpt.id);
+
+  // Filtering down to "he" resets selection to Heading 1 and Enter executes it.
+  act(() => { captured.type("he"); });
   const options = [...container.querySelectorAll('[role="option"]')];
   expect(options.map((o) => o.textContent)).toEqual(["Heading 1"]);
 
-  // Pressing Enter removes "/he" and converts the block into a heading.
   act(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
   });
   expect(container.querySelector("h1")).not.toBeNull();
   expect(container.querySelector("h1")?.textContent).toBe("");
   expect(container.querySelector('[role="listbox"]')).toBeNull();
+  expect(editorEl.getAttribute("aria-expanded")).toBeNull();
 });

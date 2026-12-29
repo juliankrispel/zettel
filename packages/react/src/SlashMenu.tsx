@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type MouseEvent, type ReactElement } from "react";
+import { useEffect, useId, useState, type CSSProperties, type MouseEvent, type ReactElement } from "react";
 import { deleteText, type Editor, type PositionId } from "@zettel/editor";
 import { shallowEqual, useEditorState, useSelectionRect } from "./hooks.ts";
 
@@ -12,6 +12,8 @@ export interface SlashMenuItem {
 export interface SlashMenuProps {
   readonly editor: Editor;
   readonly items: readonly SlashMenuItem[];
+  /** Accessible label for the command listbox (default: `"Insert commands"`). */
+  readonly ariaLabel?: string | undefined;
   /** Character that opens the menu at block start or after whitespace (default: `"/"`). */
   readonly trigger?: string | undefined;
   /** Vertical gap in pixels below the caret (default: 6). */
@@ -48,18 +50,21 @@ const matchesQuery = (item: SlashMenuItem, query: string): boolean => {
 };
 
 /**
- * Keyboard- and pointer-driven slash command menu anchored to `editor`'s caret via
- * `useSelectionRect`. Selecting an item removes the `/query` trigger text as an undoable edit
- * before running `item.run(editor)`.
+ * Accessible keyboard- and pointer-driven slash command menu anchored to `editor`'s caret via
+ * `useSelectionRect`. Reflects `aria-expanded`, `aria-controls`, and `aria-activedescendant`
+ * onto the active editor element while open. Selecting an item removes the `/query` trigger text
+ * as an undoable edit before running `item.run(editor)`.
  */
 export const SlashMenu = ({
   editor,
   items,
+  ariaLabel = "Insert commands",
   trigger = "/",
   offset = 6,
   className,
   style,
 }: SlashMenuProps): ReactElement | null => {
+  const listId = useId();
   const match = useEditorState(editor, (e) => findSlashMatch(e, trigger), shallowEqual);
   const rect = useSelectionRect(editor);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -68,6 +73,9 @@ export const SlashMenu = ({
   const matchKey = match === null ? null : `${match.block.peer}:${match.block.counter}:${match.start}`;
   const open = match !== null && rect !== null && dismissedAt !== matchKey;
   const filtered = open ? items.filter((item) => matchesQuery(item, match.query)) : [];
+  const clampedIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
+  const activeOption = filtered[clampedIndex];
+  const activeOptionId = activeOption !== undefined ? `${listId}-opt-${activeOption.id}` : undefined;
 
   useEffect(() => {
     setActiveIndex(0);
@@ -76,6 +84,23 @@ export const SlashMenu = ({
   useEffect(() => {
     if (matchKey === null) setDismissedAt(null);
   }, [matchKey]);
+
+  // Wire ARIA combobox/listbox attributes onto the active editor element while the menu is open.
+  useEffect(() => {
+    if (!open || filtered.length === 0) return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    const anchor = sel?.anchorNode ?? null;
+    const el = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest<HTMLElement>('[contenteditable="true"]') ?? null;
+    if (el === null) return;
+    el.setAttribute("aria-expanded", "true");
+    el.setAttribute("aria-controls", listId);
+    if (activeOptionId !== undefined) el.setAttribute("aria-activedescendant", activeOptionId);
+    return () => {
+      el.removeAttribute("aria-expanded");
+      el.removeAttribute("aria-controls");
+      el.removeAttribute("aria-activedescendant");
+    };
+  }, [open, filtered.length, listId, activeOptionId]);
 
   const execute = (item: SlashMenuItem): void => {
     if (match === null) return;
@@ -97,10 +122,18 @@ export const SlashMenu = ({
         e.preventDefault();
         e.stopPropagation();
         setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveIndex(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveIndex(filtered.length - 1);
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        const chosen = filtered[Math.min(activeIndex, filtered.length - 1)];
+        const chosen = filtered[clampedIndex];
         if (chosen !== undefined) execute(chosen);
       } else if (e.key === "Escape") {
         e.preventDefault();
@@ -110,17 +143,20 @@ export const SlashMenu = ({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [open, filtered, activeIndex, matchKey, match]);
+  }, [open, filtered, clampedIndex, matchKey, match]);
 
   if (!open || filtered.length === 0) return null;
 
-  const preventFocusLoss = (e: MouseEvent): void => {
+  const preventFocusLoss = (e: MouseEvent<HTMLDivElement>): void => {
     e.preventDefault();
   };
 
   return (
     <div
+      id={listId}
       role="listbox"
+      aria-label={ariaLabel}
+      aria-activedescendant={activeOptionId}
       className={className}
       onMouseDown={preventFocusLoss}
       style={{
@@ -134,9 +170,10 @@ export const SlashMenu = ({
       {filtered.map((item, i) => (
         <button
           key={item.id}
+          id={`${listId}-opt-${item.id}`}
           type="button"
           role="option"
-          aria-selected={i === activeIndex}
+          aria-selected={i === clampedIndex}
           onMouseEnter={() => setActiveIndex(i)}
           onClick={() => execute(item)}
         >

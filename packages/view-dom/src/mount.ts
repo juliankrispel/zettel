@@ -303,6 +303,10 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
   document.addEventListener("selectionchange", onDocumentSelectionChange);
 
   rootEl.setAttribute("contenteditable", "true");
+  const addedRole = !rootEl.hasAttribute("role");
+  if (addedRole) rootEl.setAttribute("role", "textbox");
+  const addedMultiline = !rootEl.hasAttribute("aria-multiline");
+  if (addedMultiline) rootEl.setAttribute("aria-multiline", "true");
   // Blink and WebKit collapse trailing ASCII spaces under `white-space: normal`, snapping a
   // collapsed caret backward before the space on subsequent keystrokes. Ensure `pre-wrap` unless
   // the host explicitly configured `style.whiteSpace`.
@@ -981,6 +985,8 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts: MountOptions):
       document.removeEventListener("selectionchange", onDocumentSelectionChange);
       slots.destroy();
       rootBinding.destroy();
+      if (addedRole) rootEl.removeAttribute("role");
+      if (addedMultiline) rootEl.removeAttribute("aria-multiline");
       if (addedWhiteSpace && rootEl.style.whiteSpace === "pre-wrap") rootEl.style.removeProperty("white-space");
       listeners.clear();
       selListeners.clear();
