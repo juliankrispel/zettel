@@ -141,8 +141,8 @@ test("GAP: a table and a figure as they draw themselves, and a mention, do not c
     marker(pid("x", 6), "paragraph"), island(pid("x", 7), "figure", {}, { media: doc(), caption: cell("caption") }),
   );
   expect(shape(d)).toBe('paragraph "A {mention}"\nparagraph "{table}"\nparagraph "{figure}"');
-  // The mention comes back as its text; the figure (with no image) as its caption. The table
-  // comes back, but `toHtml` draws an island inside its host `<p>`, which an HTML parser closes
-  // before the `<table>` and `<figure>`, so each brings an empty paragraph before and after it.
-  expect(shape(fromHtml(toHtml(d)))).toBe('paragraph "A @ada"\nparagraph\nparagraph "{table}"\nparagraph\nparagraph "caption"\nparagraph');
+  // The table comes back cleanly with zero spurious empty paragraphs (`toHtml` unwraps standalone
+  // block islands from their host `<p>`). The mention still comes back as its text, and a figure
+  // with no image still comes back as its caption.
+  expect(shape(fromHtml(toHtml(d)))).toBe('paragraph "A @ada"\nparagraph "{table}"\nparagraph "caption"');
 });
