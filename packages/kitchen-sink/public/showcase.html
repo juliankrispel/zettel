@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zettel — Collaborative Rich-Text CRDT Editor Playground</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f6f5f2, #101114);
+    --surface: light-dark(#ffffff, #181a1f);
+    --subtle: light-dark(#f0eee9, #22252c);
+    --border: light-dark(#e2dfd8, #2e323c);
+    --ink: light-dark(#18181b, #eceef2);
+    --muted: light-dark(#646670, #9aa0ae);
+    --accent: light-dark(#2563eb, #60a5fa);
+    --alice: #e11d48;
+    --bob: #2563eb;
+    --ok-bg: light-dark(#dcfce7, #14532d);
+    --ok-fg: light-dark(#166534, #bbf7d0);
+    --warn-bg: light-dark(#fee2e2, #7f1d1d);
+    --warn-fg: light-dark(#991b1b, #fecaca);
+    --shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .shell { max-width: 1320px; margin: 0 auto; padding: 20px 20px 48px; }
+  .hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .hero h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+  .hero p { margin: 4px 0 0; color: var(--muted); font-size: 0.92rem; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px; }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .stat strong { color: var(--ink); font-weight: 600; }
+
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+  }
+  .controls-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+  }
+  .badge[data-same="false"] { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill {
+    font-size: 0.78rem;
+    color: var(--muted);
+    background: var(--subtle);
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  button:hover { background: var(--subtle); }
+  button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--surface);
+    border-color: var(--ink);
+  }
+
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 920px) { .panes { grid-template-columns: 1fr; } }
+  .pane {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--subtle);
+  }
+  .peer-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+    font-size: 0.88rem;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .dot-a { background: var(--alice); }
+  .dot-b { background: var(--bob); }
+  .pane-head label { display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem; color: var(--muted); cursor: pointer; }
+  .table-bar {
+    display: none;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--subtle);
+    font-size: 0.78rem;
+  }
+  .table-bar[data-visible="true"] { display: flex; }
+  .editor-wrap { position: relative; padding: 16px 18px 24px; flex: 1; }
+  .editor {
+    outline: none;
+    min-height: 320px;
+    white-space: pre-wrap;
+  }
+  .editor h1 { font-size: 1.5rem; margin: 0 0 0.5rem; line-height: 1.25; }
+  .editor h2 { font-size: 1.18rem; margin: 1rem 0 0.35rem; }
+  .editor p { margin: 0.45rem 0; }
+  .editor blockquote { margin: 0.6rem 0; padding-left: 0.9rem; border-left: 3px solid var(--border); color: var(--muted); }
+  .editor code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; background: var(--subtle); padding: 1px 4px; border-radius: 4px; }
+  .editor pre { background: var(--subtle); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
+  .editor pre code { background: none; padding: 0; }
+  .editor mark { background: light-dark(#fef08a, #654f12); color: inherit; padding: 0 2px; border-radius: 2px; }
+  .editor table { width: 100%; border-collapse: collapse; margin: 0.6rem 0; }
+  .editor th, .editor td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+  .editor th { background: var(--subtle); font-weight: 600; }
+  .editor aside.callout { margin: 0.6rem 0; padding: 8px 12px; border-radius: 8px; border-left: 4px solid var(--accent); background: var(--subtle); }
+  .editor aside.callout[data-tone="warn"] { border-color: #d97706; }
+  .editor .callout-tone { float: right; font-size: 0.75rem; }
+  .editor li.z-task-list-item { list-style: none; margin-left: -1.3rem; }
+  .editor li.z-task-list-item > input { margin: 0 0.45rem 0 0; }
+  .editor .z-details { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; margin: 0.5rem 0; position: relative; }
+  .editor .z-details-summary { font-weight: 600; padding-left: 1.4rem; }
+  .editor .z-details:not([data-open]) > :not(.z-details-summary):not(.z-details-toggle) { display: none; }
+  .editor .z-details-toggle { position: absolute; left: 8px; top: 6px; padding: 0 5px; }
+  .editor .z-details-toggle::before { content: "\25B8"; }
+  .editor .z-details[data-open] > .z-details-toggle::before { content: "\25BE"; }
+
+  .z-remote-selection-a { background: rgba(225, 29, 72, 0.22); border-radius: 2px; }
+  .z-remote-selection-b { background: rgba(37, 99, 235, 0.22); border-radius: 2px; }
+  .z-remote-caret-label {
+    position: absolute;
+    top: -1.2rem;
+    left: -2px;
+    font-size: 0.68rem;
+    line-height: 1.25;
+    padding: 1px 5px;
+    border-radius: 3px 3px 3px 0;
+    color: #fff;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+
+  .floating-toolbar {
+    position: fixed;
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    transform: translate(-50%, -100%);
+    z-index: 1200;
+  }
+  .floating-toolbar[data-open="true"] { display: flex; }
+
+  .slash-menu {
+    position: fixed;
+    display: none;
+    flex-direction: column;
+    min-width: 210px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    z-index: 1200;
+  }
+  .slash-menu[data-open="true"] { display: flex; }
+  .slash-menu button {
+    border: none;
+    text-align: left;
+    padding: 6px 10px;
+    border-radius: 6px;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .slash-menu button[aria-selected="true"] {
+    background: var(--subtle);
+    font-weight: 600;
+  }
+  .slash-menu small { color: var(--muted); font-weight: 400; }
+
+  .inspector {
+    margin-top: 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .inspector[hidden] { display: none; }
+  .inspector-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--subtle);
+  }
+  .inspector-body {
+    padding: 12px 14px;
+    max-height: 280px;
+    overflow: auto;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    margin: 0;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="hero">
+    <div>
+      <h1>Zettel Playground</h1>
+      <p>Model-authoritative CRDT rich-text editor. Select text for the floating toolbar, type <code>/</code> for commands, or take a peer offline.</p>
+    </div>
+    <div class="stats">
+      <span class="stat"><strong>79 kB</strong> gzip (full stack)</span>
+      <span class="stat"><strong>0</strong> external deps</span>
+      <span class="stat"><strong>1.0 ms</strong> p50 @ 100k chars</span>
+      <span class="stat"><strong>Built-in</strong> CRDT + Presence</span>
+    </div>
+  </header>
+
+  <div class="controls-bar">
+    <div class="controls-group">
+      <span id="sync-badge" class="badge" data-same="true">In sync</span>
+      <span id="relay-stats" class="pill">seq: 0 · base: 0 · tail: 0</span>
+      <span id="crdt-stats" class="pill">live runs: 0 · tombstones: 0</span>
+    </div>
+    <div class="controls-group">
+      <button type="button" id="btn-compact">Compact Snapshot</button>
+      <button type="button" id="btn-inspector" aria-pressed="true">CRDT Inspector</button>
+    </div>
+  </div>
+
+  <div class="panes">
+    <section class="pane" id="pane-a">
+      <div class="pane-head">
+        <span class="peer-tag"><span class="dot dot-a"></span>Alice (Peer A)</span>
+        <label><input type="checkbox" class="online-toggle" checked> Online</label>
+      </div>
+      <div class="table-bar" data-visible="false"></div>
+      <div class="editor-wrap"><div class="editor" aria-label="Alice editor"></div></div>
+    </section>
+
+    <section class="pane" id="pane-b">
+      <div class="pane-head">
+        <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B)</span>
+        <label><input type="checkbox" class="online-toggle" checked> Online</label>
+      </div>
+      <div class="table-bar" data-visible="false"></div>
+      <div class="editor-wrap"><div class="editor" aria-label="Bob editor"></div></div>
+    </section>
+  </div>
+
+  <section class="inspector" id="inspector">
+    <div class="inspector-head">
+      <div class="controls-group" id="inspector-tabs">
+        <button type="button" data-tab="wire" aria-pressed="true">Wire Frames</button>
+        <button type="button" data-tab="markdown" aria-pressed="false">Markdown</button>
+        <button type="button" data-tab="html" aria-pressed="false">HTML</button>
+        <button type="button" data-tab="crdt" aria-pressed="false">CRDT JSON</button>
+      </div>
+      <span class="pill" id="wire-count">0 frames</span>
+    </div>
+    <pre class="inspector-body" id="inspector-body"></pre>
+  </section>
+</div>
+
+<div id="floating-toolbar" class="floating-toolbar" role="toolbar" aria-label="Selection formatting" data-open="false"></div>
+<div id="slash-menu" class="slash-menu" role="listbox" aria-label="Insert commands" data-open="false"></div>
+<script type="module" src="./showcase.js"></script>
+</body>
+</html>

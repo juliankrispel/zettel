@@ -60,7 +60,7 @@ export default defineConfig({
     url: "http://127.0.0.1:5599",
     reuseExistingServer: true,
   }, {
-    command: "npx esbuild packages/kitchen-sink/src/main.ts packages/kitchen-sink/src/mobile-harness.ts --bundle --format=esm --outdir=packages/kitchen-sink/public --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600 < /dev/zero",
+    command: "npx esbuild packages/kitchen-sink/src/main.ts packages/kitchen-sink/src/mobile-harness.ts packages/kitchen-sink/src/showcase.ts --bundle --format=esm --outdir=packages/kitchen-sink/public --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600 < /dev/zero",
     url: "http://127.0.0.1:5600",
     reuseExistingServer: true,
   }],
