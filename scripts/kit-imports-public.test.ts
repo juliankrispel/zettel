@@ -57,15 +57,23 @@ const specifiersOf = (src: string): string[] =>
   [...src.matchAll(/\b(?:import|export)\b[^;"]*?\bfrom\s*"([^"]+)"|\bimport\s*"([^"]+)"/g)].map((m) => (m[1] ?? m[2])!);
 
 /** The modules `src` names that are neither `@zettel/editor` nor a relative path. */
-const otherPackages = (src: string): string[] =>
-  specifiersOf(src).filter((s) => s !== "@zettel/editor" && !s.startsWith("."));
+const otherPackages = (src: string, allowNodeBuiltins = false): string[] =>
+  specifiersOf(src).filter((s) => s !== "@zettel/editor" && !s.startsWith(".") && !(allowNodeBuiltins && s.startsWith("node:")));
 
 /** The names `file` imports that are neither public nor the kit's own. */
-const privateImports = (_file: string, src: string, allowed: ReadonlySet<string>): string[] =>
-  importsOf(src).flatMap((i) => i.names.filter((n) => !allowed.has(n)).map((n) => `${n} from "${i.from}"`));
+const privateImports = (_file: string, src: string, allowed: ReadonlySet<string>, allowNodeBuiltins = false): string[] =>
+  importsOf(src).flatMap((i) =>
+    allowNodeBuiltins && i.from.startsWith("node:")
+      ? []
+      : i.names.filter((n) => !allowed.has(n)).map((n) => `${n} from "${i.from}"`),
+  );
 
 /** What is wrong with `kit`'s imports, given the names the index exports: one line each. */
-const violations = (kit: readonly { readonly file: string; readonly src: string }[], index: ReadonlySet<string>): string[] => {
+const violations = (
+  kit: readonly { readonly file: string; readonly src: string }[],
+  index: ReadonlySet<string>,
+  nodeBuiltinFiles: ReadonlySet<string> = new Set(),
+): string[] => {
   // The kit's own names: those a kit file declares, or re-exports from another kit file.
   const isKit = (dir: string, from: string): boolean => from.startsWith(".") && kit.some(({ file }) => resolve(REPO, file) === resolve(REPO, dir, from).replace(/\.js$/, ".ts"));
   const own = kit.flatMap(({ file, src }) => [
@@ -73,13 +81,16 @@ const violations = (kit: readonly { readonly file: string; readonly src: string 
     ...[...src.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)].flatMap((m) => (isKit(dirname(file), m[2]!) ? names(m[1]!, "right") : [])),
   ]);
   const allowed = new Set([...index, ...own]);
-  return kit.flatMap(({ file, src }) => [
-    // Every import is one the reader reads: no default, namespace or side-effect import, no import().
-    ...((src.match(/^import\s/gm)?.length ?? 0) === importsOf(src).length ? [] : [`${file}: an import the reader cannot read`]),
-    ...(/\bimport\s*\(/.test(src) ? [`${file}: a dynamic import()`] : []),
-    ...otherPackages(src).map((s) => `${file}: names "${s}", a package other than @zettel/editor`),
-    ...privateImports(file, src, allowed).map((n) => `${file}: ${n}`),
-  ]);
+  return kit.flatMap(({ file, src }) => {
+    const allowNode = nodeBuiltinFiles.has(file);
+    return [
+      // Every import is one the reader reads: no default, namespace or side-effect import, no import().
+      ...((src.match(/^import\s/gm)?.length ?? 0) === importsOf(src).length ? [] : [`${file}: an import the reader cannot read`]),
+      ...(/\bimport\s*\(/.test(src) ? [`${file}: a dynamic import()`] : []),
+      ...otherPackages(src, allowNode).map((s) => `${file}: names "${s}", a package other than @zettel/editor`),
+      ...privateImports(file, src, allowed, allowNode).map((n) => `${file}: ${n}`),
+    ];
+  });
 };
 
 test("a name a kit file re-exports from a package is not the kit's own", () => {
@@ -125,6 +136,11 @@ test("every review file imports only names @zettel/editor exports, or review's o
 });
 
 test("every sync file imports only names @zettel/editor exports, or sync's own", () => {
-  expect(SYNC, "the walk found sync's files, the testing helpers included").toEqual(expect.arrayContaining(["packages/sync/src/index.ts", "packages/sync/src/presence.ts", "packages/sync/src/testing.ts"]));
-  expect(violations(SYNC.map((file) => ({ file, src: read(file) })), exportsOf(read(INDEX))), "A sync file imports a name @zettel/editor does not export. Use or add a public helper.").toEqual([]);
+  expect(SYNC, "the walk found sync's files, the testing helpers included").toEqual(expect.arrayContaining([
+    "packages/sync/src/index.ts", "packages/sync/src/presence.ts", "packages/sync/src/room.ts", "packages/sync/src/server.ts", "packages/sync/src/testing.ts",
+  ]));
+  expect(
+    violations(SYNC.map((file) => ({ file, src: read(file) })), exportsOf(read(INDEX)), new Set(["packages/sync/src/server.ts"])),
+    "A sync file imports a name @zettel/editor does not export. Use or add a public helper.",
+  ).toEqual([]);
 });

@@ -7,7 +7,9 @@
 //                   {"id": "...", "txn": "..."}  a change: an id unique to this link, and the
 //                                            transaction as `encodeTransaction` wrote it
 //   from the relay  the change as sent, with "seq": its number in the log
+//                   {"snapshot": "...", "seq": n}  sent when `after` is behind the relay's compacted base
 import { decodeTransaction, encodeTransaction, type Editor, type Transaction } from "@zettel/editor";
+import { isSnapshotMessage, type RelaySnapshot } from "./room.js";
 
 export {
   createPresence, isPresenceMessage, mountPresenceOverlay,
@@ -15,8 +17,29 @@ export {
   type ResolvedPeerPresence, type PresenceOverlayOptions,
 } from "./presence.js";
 
+export {
+  createRoom, compactSnapshot, isSnapshotMessage,
+  type Room, type RoomOptions, type Connection, type RelaySnapshot,
+} from "./room.js";
+
+/** Options for `connect`. */
+export interface ConnectOptions {
+  /** Sends a JSON frame to the relay. */
+  readonly send: (message: string) => void;
+  /** Sequence number already reflected in `editor.doc` (default `0`). Pass `snapshot.seq` when
+   *  starting from a snapshot so the relay streams only tail changes after it. */
+  readonly after?: number;
+  /** Called if the relay compacted past `applied` and sent a snapshot frame. When omitted, a
+   *  snapshot frame throws so staleness is never silently ignored. */
+  readonly onSnapshot?: (snapshot: RelaySnapshot) => void;
+}
+
 /** An editor's connection to a relay, made by `connect`. */
 export interface Link {
+  /** Sequence number of the last logged change applied (starts at `options.after ?? 0`). */
+  readonly applied: number;
+  /** Local change frames committed by this editor that the relay has not yet echoed back. */
+  readonly pending: readonly string[];
   /** Hands the link a message the relay sent. */
   receive(message: string): void;
   /** Starts over on a new connection to the relay: says which change it has applied up to, then
@@ -49,14 +72,19 @@ const linkId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
 
 /**
- * Connects `editor` (headless or mounted) to a relay through `send`, and says hello: "after 0".
- * Each change the editor commits (undo and redo included) is sent; each change the relay sends is
- * applied once, in the relay's order, and a change that arrives early waits for the ones before it.
+ * Connects `editor` (headless or mounted) to a relay through `send`, and says hello:
+ * `{"after": options.after ?? 0}`. Each change the editor commits (undo and redo included) is sent;
+ * each change the relay sends is applied once, in the relay's order, and a change that arrives
+ * early waits for the ones before it.
  */
-export const connect = (editor: Editor, options: { readonly send: (message: string) => void }): Link => {
+export const connect = (editor: Editor, options: ConnectOptions): Link => {
+  const initialAfter = options.after ?? 0;
+  if (!Number.isSafeInteger(initialAfter) || initialAfter < 0) {
+    throw new Error(`@zettel/sync: invalid after seq ${String(initialAfter)}`);
+  }
   let send = options.send;
   let closed = false;
-  let applied = 0; // the number of the last logged change applied
+  let applied = initialAfter; // the number of the last logged change applied
   const early = new Map<number, Logged>(); // changes that came before the one after `applied`
   const tag = linkId();
   let sent = 0;
@@ -79,8 +107,21 @@ export const connect = (editor: Editor, options: { readonly send: (message: stri
   hello();
 
   return {
+    get applied() { return applied; },
+    get pending() { return [...unechoed.values()]; },
     receive(message) {
       if (closed) return;
+      if (isSnapshotMessage(message)) {
+        const parsed = JSON.parse(message) as { readonly seq: number; readonly snapshot: string };
+        const snap: RelaySnapshot = Object.freeze({ seq: parsed.seq, doc: parsed.snapshot });
+        if (options.onSnapshot !== undefined) {
+          options.onSnapshot(snap);
+          return;
+        }
+        throw new Error(
+          `@zettel/sync: relay compacted through seq ${snap.seq} (client at ${applied}); pass onSnapshot or load the snapshot first`,
+        );
+      }
       const m = read(message);
       if (m.seq <= applied) return;
       early.set(m.seq, m);

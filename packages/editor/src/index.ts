@@ -17,7 +17,7 @@ import { anchorAt as modelAnchorAt, type Anchor, type Bias, type Doc } from "@ze
 export const anchorAt = (doc: Doc, offset: number, bias: Bias): Anchor => modelAnchorAt(doc, offset, bias);
 
 export {
-  defineBlock, defineMark, defineInlineObject, defineIsland, createSchema, ROOT, pidEquals, resolveAnchor,
+  defineBlock, defineMark, defineInlineObject, defineIsland, createSchema, ROOT, pidEquals, resolveAnchor, apply,
   type Schema, type Definition, type BlockDef, type MarkDef, type InlineObjectDef, type IslandDef, type AttrTypes, type AttrType, type AttrValues, type PositionId, type Anchor, type Bias, type Doc, type Op, type Skip, type SkipSink,
   type Transaction, type Allocator, type Splice, type MarkChange, type Run, type IslandRun, type Definitions, type AttrValue,
 } from "@zettel/model";

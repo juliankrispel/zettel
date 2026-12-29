@@ -336,7 +336,7 @@ export const pair = (left: HTMLElement, right: HTMLElement): [Editor, Editor] =>
 };
 ```
 
-`serialize(doc)` writes a document as one canonical JSON string and `deserialize` reads it back; `encodeTransaction(txn)` and `decodeTransaction` do the same for a transaction. To carry transactions between machines, `@zettel/sync` connects an editor to a relay, below. Zettel has no relay server and no storage of its own.
+`serialize(doc)` writes a document as one canonical JSON string and `deserialize` reads it back; `encodeTransaction(txn)` and `decodeTransaction` do the same for a transaction. To carry transactions between machines, `@zettel/sync` connects an editor to a relay (and ships a zero-dependency reference Node WebSocket relay server at `@zettel/sync/server`), below. Zettel has no built-in storage engine of its own.
 
 ## Sync through a relay
 
@@ -375,7 +375,7 @@ A relay can be written in any language. Every message is a JSON object, and the 
 - When a connection sends any other message, it adds `"seq"` (the next number) to the object, appends it to the log, and sends it to every connection that has said `after`, the sender included.
 - It sends each connection its messages in log order, over a transport that keeps order, such as a WebSocket. Messages lost with a dropped connection are recovered when the client reconnects.
 
-`@zettel/sync/testing` has `createRelay()`, a relay in memory, which the kitchen sink uses.
+`@zettel/sync/testing` has `createRelay()`, a relay in memory, which the kitchen sink uses. For production deployments, `@zettel/sync` supports snapshot + tail-seq handshakes (`connect(editor, { send, after, onSnapshot })`, `compactSnapshot`, `createRoom` with `compact()` and `autoCompactEvery`), and `@zettel/sync/server` provides `createRelayServer`, a zero-dependency Node HTTP + RFC 6455 WebSocket multi-room relay with `GET /<room>?snapshot=1` and `loadSnapshot`/`onCompact` persistence hooks.
 
 ## Extensions, decorations and geometry
 
@@ -515,8 +515,8 @@ Measured production bundle sizes (`pnpm bench:bundles`, esbuild ESM, zero extern
 | `@zettel/model` (headless CRDT engine) | 60.7 kB | 21.1 kB | 19.2 kB |
 | `@zettel/editor` (plain-text CRDT editor + DOM view) | 178.2 kB | 62.1 kB | 55.0 kB |
 | `@zettel/editor + @zettel/kit` (full rich-text + Markdown) | 213.7 kB | 74.0 kB | 65.2 kB |
-| `@zettel/editor + @zettel/kit + @zettel/sync` (rich-text + CRDT sync + presence) | 219.2 kB | 76.1 kB | 66.9 kB |
-| `@zettel/editor + @zettel/kit + @zettel/sync + @zettel/react` (React external) | 225.6 kB | 78.2 kB | 68.8 kB |
+| `@zettel/editor + @zettel/kit + @zettel/sync` (rich-text + CRDT sync + presence) | 221.8 kB | 76.9 kB | 67.6 kB |
+| `@zettel/editor + @zettel/kit + @zettel/sync + @zettel/react` (React external) | 228.3 kB | 79.1 kB | 69.5 kB |
 
 The browser tests run in Chromium, Firefox and WebKit. Firefox is the one installed on the machine (Playwright's `moz-firefox` channel), so Firefox must be installed. The paste tests use the system clipboard and overwrite it.
 
@@ -525,7 +525,7 @@ The packages:
 - `editor`: `createEditor` and the public surface; start here. It also exports `winningMarkAt` and `MarkOp` for packages like `review` that read who marked what.
 - `kit`: the built-in vocabulary (blocks, marks, their views, keys, commands and Markdown typing and paste) and the Markdown reader and writer, built on `editor`'s public surface only.
 - `review`: proposed edits, replies and mentions (the `suggest-insert`, `suggest-delete` and `in-reply-to` marks and the `mention` inline object) and who wrote what (`authorOf`, `authorship`, `markOpAt`, `deleterOf`), built on `editor`'s public surface only.
-- `sync`: keeps an editor in step with others through a relay plus ephemeral collaborative presence (`createPresence`, `mountPresenceOverlay`), built on `editor`'s public surface only; its `testing` entry has a relay in memory.
+- `sync`: keeps an editor in step with others through a relay with snapshot/compaction support (`connect`, `createRoom`, `compactSnapshot`) plus ephemeral collaborative presence (`createPresence`, `mountPresenceOverlay`), built on `editor`'s public surface only; its `server` entry has a zero-dependency Node WebSocket relay server (`createRelayServer`), and its `testing` entry has a relay in memory.
 - `react`: React 18/19 hooks (`useZettelEditor`, `useEditorState`, `useSelectionRect`, `useDecorations`), `<ZettelEditor />`, `<FloatingToolbar />`, `<SlashMenu />`, and React-portal block/island views, built on `editor`'s public surface only.
 - `model`: the document, ids, operations, transactions, history, the schema and serialisation. No DOM.
 - `projection`: reads a document against a schema into a tree of blocks.
@@ -555,4 +555,4 @@ Known not to work:
 - The kit's Markdown reads and writes an image only as a line of its own, `![alt](src)`, with a `src` that has no whitespace and no parenthesis; a figure with any other `src` is skipped on export and reported.
 - The kit's list keys act on blocks named `list`, `ordered-list` and `list-item`, whatever the schema.
 - Zettel makes islands and inline objects non-editable, but not a block view's own controls: the callout's tone button is editable unless its view sets `contenteditable="false"` on it.
-- No relay server and no storage: `@zettel/sync` is the client, and its relay in `@zettel/sync/testing` runs in memory.
+- No built-in storage engine: `@zettel/sync/server` provides a zero-dependency multi-room Node WebSocket relay with `loadSnapshot` and `onCompact` hooks, and hosts wire their own database or object store into those hooks.

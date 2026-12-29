@@ -45,15 +45,16 @@ for (const name of SHIPPED) {
   collect(pkg.exports ?? pkg.main);
   for (const entry of entries) {
     const out = entry.replace(/^\.\/src\//, "./dist/").replace(/\.tsx?$/, ".js");
+    const isNodeEntry = entry.endsWith("/server.ts");
     await build({
       entryPoints: [join(pkgDir, entry)],
       outfile: join(pkgDir, out),
       bundle: true,
       format: "esm",
-      platform: "neutral",
+      platform: isNodeEntry ? "node" : "neutral",
       target: "es2022",
       sourcemap: true,
-      external: externals,
+      external: isNodeEntry ? [...externals, "node:*"] : externals,
     });
   }
   console.log(`built ${pkg.name} (${[...entries].length} entrypoint${entries.size === 1 ? "" : "s"})`);

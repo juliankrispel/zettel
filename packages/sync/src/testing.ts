@@ -1,60 +1,20 @@
 // A relay in memory, and a network that is bad at carrying messages to and from it, for tests and
 // demos.
+import { createRoom, type Connection, type RelaySnapshot, type Room, type RoomOptions } from "./room.js";
 
-/** One connection to a relay: hand it what the client sends, and close it when the client goes. */
-export interface Connection {
-  /** Hands the relay one message the client sent; ignored once closed. */
-  receive(message: string): void;
-  /** Closes the connection: nothing more is sent to the client on it. */
-  close(): void;
-}
+export type { Connection, RelaySnapshot };
 
 /** A relay: `connect` takes what sends to the client and returns the connection. */
-export interface Relay {
-  /** Opens a connection whose messages to the client go to `send`. */
-  connect(send: (message: string) => void): Connection;
-  /** Every logged change, in order, as sent to clients. */
-  readonly log: readonly string[];
-}
+export type Relay = Room;
+
+/** Options for `createRelay`. */
+export type RelayOptions = Omit<RoomOptions, "deliver">;
 
 /** A relay in memory. A connection is sent changes once it has said hello; it is sent the logged
  *  ones after the number it gives, then each new one. Like a relay over a network, it never
  *  answers at once: what it sends is delivered on a microtask, in order. */
-export const createRelay = (): Relay => {
-  const log: string[] = [];
-  const listening = new Set<(message: string) => void>();
-  return {
-    log,
-    connect(send) {
-      let open = true;
-      // A function of its own, so one `send` connected twice is two connections.
-      const to = (message: string): void => queueMicrotask(() => { if (open) send(message); });
-      return {
-        receive(message) {
-          if (!open) return;
-          const m = JSON.parse(message) as Record<string, unknown>;
-          if (typeof m["after"] === "number") {
-            for (const logged of log.slice(m["after"])) to(logged);
-            listening.add(to);
-            return;
-          }
-          // Ephemeral presence frames broadcast to live listeners without entering the durable log.
-          if (typeof m["presence"] === "object" && m["presence"] !== null) {
-            for (const listener of [...listening]) listener(message);
-            return;
-          }
-          const logged = JSON.stringify({ ...m, seq: log.length + 1 });
-          log.push(logged);
-          for (const listener of [...listening]) listener(logged);
-        },
-        close() {
-          open = false;
-          listening.delete(to);
-        },
-      };
-    },
-  };
-};
+export const createRelay = (options: RelayOptions = {}): Relay =>
+  createRoom({ ...options, deliver: queueMicrotask });
 
 /** One client's end of a `faultyNetwork`. */
 export interface Plug {
