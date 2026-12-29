@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Playground — Zettel</title>
   <meta name="description" content="Interactive two-pane collaborative CRDT rich-text editor playground for Zettel.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://zettel.software/playground/">
+  <meta property="og:title" content="Zettel Live CRDT Playground">
+  <meta property="og:description" content="Test offline chaos convergence, Dual-Schema Lens lossless projection, and 100k-char typing live in your browser.">
+  <meta property="og:image" content="https://zettel.software/assets/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../assets/site.css">
 </head>
@@ -14,6 +20,7 @@
       <a class="brand" href="../"><span class="brand-mark">Z</span><span>Zettel</span></a>
       <div class="navlinks">
         <a href="./" aria-current="page">Playground</a>
+        <a href="../blog/no-tree-editor/">Why No Tree?</a>
         <a href="../docs/">Docs</a>
         <a href="https://github.com/juliankrispel/zettel">GitHub</a>
       </div>
@@ -25,9 +32,13 @@
       <div class="controls-group">
         <span id="sync-badge" class="badge" data-same="true">In sync</span>
         <span id="relay-stats" class="pill">seq: 0 · base: 0 · tail: 0</span>
-        <span id="crdt-stats" class="pill">live runs: 0 · tombstones: 0</span>
+        <span id="crdt-stats" class="pill">0 chars · 0 runs · 0 tombstones</span>
+        <span id="latency-hud" class="pill">keystroke: —</span>
       </div>
       <div class="controls-group">
+        <button type="button" id="btn-chaos">Simulate Offline Chaos</button>
+        <button type="button" id="btn-dual-schema" aria-pressed="false">Dual-Schema Lens</button>
+        <button type="button" id="btn-stress" aria-pressed="false">Load 100k Chars</button>
         <button type="button" id="btn-compact">Compact Snapshot</button>
         <button type="button" id="btn-inspector" aria-pressed="true">CRDT Inspector</button>
       </div>
@@ -45,7 +56,7 @@
 
       <section class="pane" id="pane-b">
         <div class="pane-head">
-          <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B)</span>
+          <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B) <span id="pane-b-schema-tag" class="pill" hidden></span></span>
           <label><input type="checkbox" class="online-toggle" checked> Online</label>
         </div>
         <div class="table-bar" data-visible="false"></div>

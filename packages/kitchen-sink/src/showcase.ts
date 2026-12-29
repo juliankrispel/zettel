@@ -1,15 +1,17 @@
 // Interactive Zettel showcase playground:
 //   - Two collaborative editors (Alice & Bob) over `@zettel/sync`'s `createRoom` with live
 //     presence cursors, offline/reconnect toggle, and on-demand snapshot compaction.
+//   - 1-click "Simulate Offline Chaos" concurrent CRDT merge demo, "Dual-Schema Lens" lossless
+//     projection demo, and "Load 100k Chars" stress test with a live ms/keystroke latency HUD.
 //   - Floating selection toolbar (`editor.selectionRect()`), `/` slash-command menu, and
 //     contextual `@zettel/island-table` controls + Tab/Shift-Tab cell navigation.
 //   - Live CRDT & wire-frame inspector (Wire Frames / Markdown / HTML / Canonical CRDT JSON).
 import {
-  deleteText, fromHtml, landPaste, markAt, serialize, toHtml, toggleMark,
-  type Editor, type PositionId, type Vocabulary,
+  createEditor, deleteText, deserialize, fromHtml, landPaste, markAt, serialize, toHtml, toggleMark,
+  type Doc, type Editor, type EditorOptions, type PositionId, type Vocabulary,
 } from "@zettel/editor";
 import {
-  blocks, kit, marks, setBlockType, toggleList, toggleTodoList, toMarkdown, wrapInDetails,
+  blocks, fromMarkdown, kit, marks, setBlockType, toggleList, toggleTodoList, toMarkdown, wrapInDetails,
 } from "@zettel/kit";
 import {
   addColumnAfter, addRowAfter, attachTableNavigation, createTableRuns, deleteCurrentColumn,
@@ -21,23 +23,58 @@ import {
 } from "@zettel/outsider-probe";
 import {
   connect, createPresence, createRoom, isPresenceMessage, mountPresenceOverlay,
+  type Connection, type Link, type Presence, type Room,
 } from "@zettel/sync";
 
-const views = [...kit.views, tableView, figure, callout, highlight];
-const vocabulary: Vocabulary = { ...kit, views };
+const fullViews = [...kit.views, tableView, figure, callout, highlight];
+const fullVocabulary: Vocabulary = { ...kit, views: fullViews };
 
-const seedDoc = fromHtml([
+// Restricted schema for the "Dual-Schema Lens" demo: paragraphs, headings, bold, and italic ONLY.
+// No callout, no highlight, no details, no tables — yet Zettel preserves every unknown block,
+// mark, and island losslessly in the CRDT while Pane B edits the shared document!
+const restrictedNames = new Set(["paragraph", "heading", "heading-2", "bold", "italic"]);
+const restrictedOptions: EditorOptions = {
+  textBlock: kit.textBlock,
+  views: kit.views.filter((v) => restrictedNames.has(v.definition.name)),
+  keys: kit.keys,
+  paste: kit.paste,
+};
+
+const makeWelcomeDoc = (): Doc => fromHtml([
   "<h1>Welcome to Zettel</h1>",
-  "<p>Select any text for the <strong>floating toolbar</strong>, type <code>/</code> for commands, or take <em>Bob</em> offline and edit both panes concurrently.</p>",
-  "<ul><li><input type='checkbox' checked><p>Model-authoritative CRDT sequence + incremental projection</p></li><li><input type='checkbox'><p>Try <code>Tab</code> inside the table below to jump cells or append rows</p></li></ul>",
+  "<p>Select any text for the <strong>floating toolbar</strong>, type <code>/</code> for commands, or click <strong>Simulate Offline Chaos</strong> above to watch concurrent CRDT edits converge.</p>",
+  "<ul><li><input type='checkbox' checked><p>Flat peer-indexed CRDT sequence + incremental projection</p></li><li><input type='checkbox'><p>Try <code>Tab</code> inside the table below to jump cells or append rows</p></li></ul>",
   "<table><tr><th>Feature</th><th>Status</th></tr><tr><td>CRDT Sync + Presence</td><td>Built-in (~79 kB gzip)</td></tr><tr><td>100k-char typing p50</td><td>~1.0 ms</td></tr></table>",
-  "<aside class='callout' data-tone='info'>Architecture note<p>Every position has a permanent peer+counter ID. Open the CRDT Inspector below to watch wire frames live.</p></aside>",
-].join(""), vocabulary);
+  "<aside class='callout' data-tone='info'>Architecture note<p>Every position has a permanent peer+counter ID. Toggle Dual-Schema Lens to see Pane B hide this callout without losing a single byte.</p></aside>",
+].join(""), fullVocabulary);
 
-const room = createRoom({
-  snapshot: { seq: 0, doc: serialize(seedDoc) },
-  deliver: queueMicrotask,
-});
+const make100kDoc = (): Doc => {
+  const words = [
+    "zettel", "keeps", "every", "edit", "as", "a", "flat", "peer", "indexed", "sequence",
+    "while", "incremental", "projection", "reconciles", "only", "the", "changed", "blocks",
+    "keeping", "keystroke", "latency", "near", "one", "millisecond", "at", "scale",
+  ];
+  const chunks: string[] = ["# 100k-Character Stress Test\n\nType anywhere in this document and watch the live latency HUD above."];
+  let chars = chunks[0]!.length;
+  for (let i = 0; chars < 102_000; i++) {
+    if (i % 40 === 0) {
+      const h = `## Section ${Math.floor(i / 40) + 1}`;
+      chunks.push(h);
+      chars += h.length;
+    } else if (i % 25 === 5) {
+      const lst = `- List item ${i}a with **bold** context\n- List item ${i}b with _italic_ prose\n- List item ${i}c with \`inline code\``;
+      chunks.push(lst);
+      chars += lst.length;
+    } else {
+      let line = "";
+      for (let w = 0; w < 22; w++) line += (w === 0 ? "" : " ") + words[(i * 7 + w * 3) % words.length]!;
+      const p = line.charAt(0).toUpperCase() + line.slice(1) + ".";
+      chunks.push(p);
+      chars += p.length;
+    }
+  }
+  return fromMarkdown(chunks.join("\n\n"), fullVocabulary);
+};
 
 interface WireEntry {
   readonly dir: "tx" | "presence";
@@ -62,9 +99,17 @@ interface Side {
   readonly cls: string;
   readonly pane: HTMLElement;
   readonly editorEl: HTMLElement;
+  readonly wrapEl: HTMLElement;
   readonly tableBar: HTMLElement;
-  readonly editor: Editor;
-  readonly setOnline: (on: boolean) => void;
+  readonly toggleEl: HTMLInputElement;
+  editor: Editor;
+  link: Link;
+  presence: Presence<{ readonly name: string; readonly color: string; readonly cls: string }>;
+  conn: Connection;
+  stopOverlay: () => void;
+  stopTableNav: () => void;
+  isOnline: boolean;
+  setOnline: (on: boolean) => void;
 }
 
 const peerConfig = [
@@ -72,16 +117,32 @@ const peerConfig = [
   { id: "b" as const, name: "Bob", color: "#2563eb", cls: "z-remote-selection-b", paneId: "pane-b" },
 ];
 
+let room: Room = createRoom({ snapshot: { seq: 0, doc: serialize(makeWelcomeDoc()) }, deliver: queueMicrotask });
+let dualSchema = false;
+let stressMode = false;
+let chaosRunning = false;
 let activeSide: Side | null = null;
 const sides: Side[] = [];
+const keyLatencies: number[] = [];
 
 const syncBadge = document.getElementById("sync-badge")!;
 const relayStats = document.getElementById("relay-stats")!;
 const crdtStats = document.getElementById("crdt-stats")!;
+const latencyHud = document.getElementById("latency-hud");
 const wireCount = document.getElementById("wire-count")!;
 const inspectorEl = document.getElementById("inspector")!;
 const inspectorBody = document.getElementById("inspector-body")!;
+const paneBLabel = document.getElementById("pane-b-schema-tag");
 let inspectorTab: "wire" | "markdown" | "html" | "crdt" = "wire";
+
+const recordKeyLatency = (ms: number): void => {
+  keyLatencies.push(ms);
+  if (keyLatencies.length > 50) keyLatencies.shift();
+  if (!latencyHud) return;
+  const sorted = [...keyLatencies].sort((a, b) => a - b);
+  const p50 = sorted[Math.floor(sorted.length / 2)]!;
+  latencyHud.textContent = `keystroke: ${ms.toFixed(1)} ms (p50 ${p50.toFixed(1)} ms)`;
+};
 
 const refreshInspector = (): void => {
   if (sides.length < 2) return;
@@ -94,122 +155,182 @@ const refreshInspector = (): void => {
 
   let liveRuns = 0;
   let tombstones = 0;
+  let liveChars = 0;
   for (const r of a.editor.doc.store.runs()) {
     if (r.deleted) tombstones++;
-    else liveRuns++;
+    else {
+      liveRuns++;
+      if (r.kind === "text") liveChars += r.text.length;
+    }
   }
-  crdtStats.textContent = `live runs: ${liveRuns} · tombstones: ${tombstones}`;
+  crdtStats.textContent = `${liveChars.toLocaleString()} chars · ${liveRuns} runs · ${tombstones} tombstones`;
   wireCount.textContent = `${wireLog.length} recent frames`;
 
   if (inspectorEl.hidden) return;
   if (inspectorTab === "wire") {
     inspectorBody.textContent = wireLog.length === 0
-      ? "Type, select text, or toggle offline mode to see live CRDT & presence frames..."
+      ? "Type, select text, or click Simulate Offline Chaos to watch live CRDT & presence frames..."
       : wireLog.map((w) => w.summary).join("\n");
   } else if (inspectorTab === "markdown") {
     inspectorBody.textContent = toMarkdown(a.editor.doc, {
       schema: a.editor.schema,
       writers: [calloutMd, highlightMd],
-    });
+    }).slice(0, 8000);
   } else if (inspectorTab === "html") {
-    inspectorBody.textContent = toHtml(a.editor.doc, vocabulary);
+    inspectorBody.textContent = toHtml(a.editor.doc, fullVocabulary).slice(0, 8000);
   } else {
     inspectorBody.textContent = JSON.stringify(JSON.parse(bytesA), null, 2).slice(0, 6000);
   }
 };
 
-// --- Mount both editors with presence + table navigation ---
-for (const cfg of peerConfig) {
-  const pane = document.getElementById(cfg.paneId)!;
-  const editorEl = pane.querySelector<HTMLElement>(".editor")!;
-  const wrapEl = pane.querySelector<HTMLElement>(".editor-wrap")!;
-  const tableBar = pane.querySelector<HTMLElement>(".table-bar")!;
-  const editor = createCalloutEditor({ peer: cfg.id, doc: seedDoc, views }).mount(editorEl);
-  attachTableNavigation(editor, editorEl);
-
-  let isOnline = true;
-  let conn = room.connect((msg) => {
-    if (isPresenceMessage(msg)) presence.receive(msg);
-    else link.receive(msg);
-    refreshInspector();
-  });
-  const send = (msg: string): void => {
-    if (!isOnline) return;
-    pushWire(isPresenceMessage(msg) ? "presence" : "tx", cfg.name, msg);
-    conn.receive(msg);
-    refreshInspector();
-  };
-  const link = connect(editor, { send });
-  const presence = createPresence(editor, {
-    user: { name: cfg.name, color: cfg.color, cls: cfg.cls },
-    send,
-    selectionClass: (p) => p.user.cls,
-  });
-  mountPresenceOverlay(presence, wrapEl);
-
-  // Contextual table action bar when caret is inside a table cell.
-  const tableActions: [string, () => void][] = [
-    ["+ Row", () => { addRowAfter(editor); }],
-    ["- Row", () => { deleteCurrentRow(editor); }],
-    ["+ Col", () => { addColumnAfter(editor); }],
-    ["- Col", () => { deleteCurrentColumn(editor); }],
-    ["Toggle Header", () => { toggleHeaderRow(editor); }],
-  ];
-  for (const [label, run] of tableActions) {
-    const btn = tableBar.appendChild(document.createElement("button"));
-    btn.type = "button";
-    btn.textContent = label;
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-    btn.addEventListener("click", () => { run(); refreshInspector(); });
-  }
-
-  const side: Side = {
-    id: cfg.id,
-    name: cfg.name,
-    color: cfg.color,
-    cls: cfg.cls,
-    pane,
-    editorEl,
-    tableBar,
-    editor,
-    setOnline: (on) => {
-      isOnline = on;
-      conn.close();
-      if (on) {
-        conn = room.connect((msg) => {
-          if (isPresenceMessage(msg)) presence.receive(msg);
-          else link.receive(msg);
-          refreshInspector();
-        });
-        link.reconnect(send);
-        presence.broadcast();
-      }
-      refreshInspector();
-    },
-  };
-  sides.push(side);
-
-  editorEl.addEventListener("focusin", () => { activeSide = side; });
-  const toggle = pane.querySelector<HTMLInputElement>(".online-toggle")!;
-  toggle.addEventListener("change", () => side.setOnline(toggle.checked));
-
-  editor.subscribe(() => {
-    refreshTableBar(side);
-    refreshFloatingToolbar();
-    refreshSlashMenu();
-    refreshInspector();
-  });
-  editor.onSelectionChange(() => {
-    if (editor.state !== undefined) activeSide = side;
-    refreshTableBar(side);
-    refreshFloatingToolbar();
-    refreshSlashMenu();
-  });
-}
-
 const refreshTableBar = (side: Side): void => {
   const ctx = tableContext(side.editor);
   side.tableBar.dataset["visible"] = String(ctx !== null);
+};
+
+const makePeerEditor = (id: "a" | "b", doc: Doc, peerSuffix: string): Editor => {
+  const peer = `${id}/${peerSuffix}`;
+  if (id === "b" && dualSchema) {
+    return createEditor({ ...restrictedOptions, peer, doc });
+  }
+  return createCalloutEditor({ peer, doc, views: fullViews });
+};
+
+let mountEpoch = 0;
+
+const teardownSides = (): void => {
+  for (const s of sides.splice(0)) {
+    s.stopOverlay();
+    s.stopTableNav();
+    s.presence.destroy();
+    s.link.close();
+    s.conn.close();
+    s.editor.destroy();
+    s.tableBar.replaceChildren();
+  }
+  activeSide = null;
+};
+
+const mountSession = (seedDoc: Doc, afterSeq = 0): void => {
+  teardownSides();
+  mountEpoch++;
+  const epochTag = String(mountEpoch);
+
+  for (const cfg of peerConfig) {
+    const pane = document.getElementById(cfg.paneId)!;
+    const editorEl = pane.querySelector<HTMLElement>(".editor")!;
+    const wrapEl = pane.querySelector<HTMLElement>(".editor-wrap")!;
+    const tableBar = pane.querySelector<HTMLElement>(".table-bar")!;
+    const toggleEl = pane.querySelector<HTMLInputElement>(".online-toggle")!;
+    toggleEl.checked = true;
+
+    const editor = makePeerEditor(cfg.id, seedDoc, epochTag).mount(editorEl);
+    const stopTableNav = attachTableNavigation(editor, editorEl);
+
+    let isOnline = true;
+    let conn = room.connect((msg) => {
+      if (isPresenceMessage(msg)) presence.receive(msg);
+      else link.receive(msg);
+      refreshInspector();
+    });
+    const send = (msg: string): void => {
+      if (!isOnline) return;
+      pushWire(isPresenceMessage(msg) ? "presence" : "tx", cfg.name, msg);
+      conn.receive(msg);
+      refreshInspector();
+    };
+    const link = connect(editor, { send, after: afterSeq });
+    const presence = createPresence(editor, {
+      user: { name: cfg.name, color: cfg.color, cls: cfg.cls },
+      send,
+      selectionClass: (p) => p.user.cls,
+    });
+    const stopOverlay = mountPresenceOverlay(presence, wrapEl);
+
+    // Measure local input->commit latency in real time for the live HUD.
+    let pendingInputAt: number | null = null;
+    editorEl.addEventListener("beforeinput", () => { pendingInputAt = performance.now(); }, true);
+    editor.onCommit(() => {
+      if (pendingInputAt !== null) {
+        recordKeyLatency(performance.now() - pendingInputAt);
+        pendingInputAt = null;
+      }
+    });
+
+    const tableActions: [string, () => void][] = [
+      ["+ Row", () => { addRowAfter(editor); }],
+      ["- Row", () => { deleteCurrentRow(editor); }],
+      ["+ Col", () => { addColumnAfter(editor); }],
+      ["- Col", () => { deleteCurrentColumn(editor); }],
+      ["Toggle Header", () => { toggleHeaderRow(editor); }],
+    ];
+    for (const [label, run] of tableActions) {
+      const btn = tableBar.appendChild(document.createElement("button"));
+      btn.type = "button";
+      btn.textContent = label;
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => { run(); refreshInspector(); });
+    }
+
+    const side: Side = {
+      id: cfg.id,
+      name: cfg.name,
+      color: cfg.color,
+      cls: cfg.cls,
+      pane,
+      editorEl,
+      wrapEl,
+      tableBar,
+      toggleEl,
+      editor,
+      link,
+      presence,
+      conn,
+      stopOverlay,
+      stopTableNav,
+      isOnline,
+      setOnline: (on) => {
+        isOnline = on;
+        side.isOnline = on;
+        toggleEl.checked = on;
+        conn.close();
+        if (on) {
+          conn = room.connect((msg) => {
+            if (isPresenceMessage(msg)) presence.receive(msg);
+            else link.receive(msg);
+            refreshInspector();
+          });
+          side.conn = conn;
+          link.reconnect(send);
+          presence.broadcast();
+        }
+        refreshInspector();
+      },
+    };
+    sides.push(side);
+
+    editorEl.addEventListener("focusin", () => { activeSide = side; });
+    toggleEl.onchange = () => side.setOnline(toggleEl.checked);
+
+    editor.subscribe(() => {
+      refreshTableBar(side);
+      refreshFloatingToolbar();
+      refreshSlashMenu();
+      refreshInspector();
+    });
+    editor.onSelectionChange(() => {
+      if (editor.state !== undefined) activeSide = side;
+      refreshTableBar(side);
+      refreshFloatingToolbar();
+      refreshSlashMenu();
+    });
+  }
+
+  if (paneBLabel) {
+    paneBLabel.textContent = dualSchema ? "Restricted schema (no callouts/tables)" : "";
+    paneBLabel.hidden = !dualSchema;
+  }
+  refreshInspector();
 };
 
 // --- Floating Selection Toolbar ---
@@ -358,6 +479,7 @@ const refreshSlashMenu = (): void => {
   const query = before.slice(idx + 1);
   if (/\s/.test(query)) {
     currentSlash = null;
+    slashDismissedKey = null;
     slashEl.dataset["open"] = "false";
     return;
   }
@@ -422,7 +544,69 @@ document.addEventListener("keydown", (e) => {
   }
 }, true);
 
-// --- Controls Bar & Inspector Tabs ---
+// --- 1-Click Interactive Demo Controls ---
+const liveBlockIds = (editor: Editor): PositionId[] =>
+  [...editor.doc.store.runs()].flatMap((r) => (r.kind === "marker" && !r.deleted ? [r.id] : []));
+
+const chaosBtn = document.getElementById("btn-chaos");
+chaosBtn?.addEventListener("click", () => {
+  if (chaosRunning || sides.length < 2) return;
+  chaosRunning = true;
+  const [a, b] = sides as [Side, Side];
+  chaosBtn.textContent = "Diverging offline…";
+
+  // 1. Take Bob offline so edits diverge cleanly.
+  b.setOnline(false);
+
+  // 2. Concurrent edits by Alice and Bob on the same paragraph + overlapping formatting!
+  const blocksA = liveBlockIds(a.editor);
+  const blocksB = liveBlockIds(b.editor);
+  const pA = blocksA[1] ?? blocksA[0]!;
+  const pB = blocksB[1] ?? blocksB[0]!;
+
+  a.editor.select({ anchor: { block: pA, offset: 0 } });
+  a.editor.type("[Alice online] ");
+  a.editor.select({ anchor: { block: pA, offset: 0 }, focus: { block: pA, offset: 14 } });
+  a.editor.run(toggleMark(marks.bold));
+
+  b.editor.select({ anchor: { block: pB, offset: 0 } });
+  b.editor.type("[Bob offline] ");
+  b.editor.select({ anchor: { block: pB, offset: 0 }, focus: { block: pB, offset: 13 } });
+  b.editor.run(toggleMark(marks.italic));
+
+  refreshInspector();
+
+  // 3. Reconnect Bob after 900ms so visitors watch byte-identical CRDT convergence live.
+  setTimeout(() => {
+    b.setOnline(true);
+    chaosBtn.textContent = "Simulate Offline Chaos";
+    chaosRunning = false;
+    refreshInspector();
+  }, 900);
+});
+
+const dualBtn = document.getElementById("btn-dual-schema");
+dualBtn?.addEventListener("click", () => {
+  dualSchema = !dualSchema;
+  dualBtn.setAttribute("aria-pressed", String(dualSchema));
+  // Re-mount both peers from the exact live CRDT snapshot at the current relay seq.
+  const snap = room.compact();
+  mountSession(deserialize(snap.doc), snap.seq);
+});
+
+const stressBtn = document.getElementById("btn-stress");
+stressBtn?.addEventListener("click", () => {
+  stressMode = !stressMode;
+  stressBtn.setAttribute("aria-pressed", String(stressMode));
+  stressBtn.textContent = stressMode ? "Back to Welcome Doc" : "Load 100k Chars";
+  keyLatencies.length = 0;
+  if (latencyHud) latencyHud.textContent = stressMode ? "100k loaded — type anywhere!" : "keystroke: —";
+  const nextDoc = stressMode ? make100kDoc() : makeWelcomeDoc();
+  wireLog.length = 0;
+  room = createRoom({ snapshot: { seq: 0, doc: serialize(nextDoc) }, deliver: queueMicrotask });
+  mountSession(nextDoc, 0);
+});
+
 document.getElementById("btn-compact")!.addEventListener("click", () => {
   room.compact();
   refreshInspector();
@@ -445,4 +629,4 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("#inspector-tabs 
   });
 }
 
-refreshInspector();
+mountSession(makeWelcomeDoc(), 0);

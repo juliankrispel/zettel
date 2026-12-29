@@ -4,7 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Zettel — Model-Authoritative CRDT Rich-Text Editor Framework</title>
-  <meta name="description" content="Zero-dependency TypeScript CRDT rich-text editor framework with incremental projection, built-in real-time sync & presence, React 18/19 hooks, and headless editing.">
+  <meta name="description" content="Zero-dependency TypeScript CRDT rich-text editor built on a flat sequence instead of a tree. 79 kB gzip full stack, 1.0 ms p50 at 100k chars, built-in sync & presence.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://zettel.software/">
+  <meta property="og:title" content="Zettel — A CRDT rich-text editor with no tree model">
+  <meta property="og:description" content="Zero external dependencies. 79 kB gzip for rich text, CRDT sync, live presence, and React 18/19. 1.0 ms p50 typing on 100k-char documents.">
+  <meta property="og:image" content="https://zettel.software/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Zettel — A CRDT rich-text editor with no tree model">
+  <meta name="twitter:description" content="Zero dependencies. 79 kB gzip full stack. 1.0 ms p50 at 100k chars. Try the live two-pane CRDT playground.">
+  <meta name="twitter:image" content="https://zettel.software/assets/og-card.png">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./assets/site.css">
 </head>
@@ -14,10 +25,10 @@
       <a class="brand" href="./"><span class="brand-mark">Z</span><span>Zettel</span></a>
       <div class="navlinks">
         <a href="#playground">Playground</a>
+        <a href="./blog/no-tree-editor/">Why No Tree?</a>
         <a href="./docs/">Docs</a>
         <a href="#comparison">Compare</a>
         <a href="#benchmarks">Benchmarks</a>
-        <a href="#packages">Packages</a>
         <a href="https://github.com/juliankrispel/zettel">GitHub</a>
       </div>
     </div>
@@ -26,10 +37,10 @@
   <header class="hero-band">
     <div class="container">
       <div class="eyebrow-pill">Pre-beta · MIT License · Zero External Runtime Dependencies</div>
-      <h1>A model-authoritative CRDT rich-text editor framework.</h1>
+      <h1>A CRDT rich-text editor with no tree model.</h1>
       <p class="hero-sub">
-        Zettel stores your document as a flat peer-indexed position sequence and projects it incrementally through your schema.
-        Real-time sync, peer presence, React 18/19 adapters, editable tables, and headless Node editing are all first-class — in <strong>79 kB gzip</strong> total.
+        Instead of bolting a CRDT onto a mutable tree editor, Zettel stores your document as a flat peer-indexed position sequence and projects it incrementally through your schema.
+        Real-time sync, peer presence, React 18/19 adapters, editable tables, and headless Node editing ship in <strong>79 kB gzip</strong> total.
       </p>
       <div class="hero-actions">
         <div class="install-box">
@@ -37,8 +48,8 @@
           <button type="button" class="btn btn-sm" id="copy-install">Copy</button>
         </div>
         <a class="btn btn-primary" href="#playground">Try Live Playground</a>
-        <a class="btn" href="./docs/">Read Docs</a>
-        <a class="btn" href="https://github.com/juliankrispel/zettel">GitHub</a>
+        <a class="btn" href="./blog/no-tree-editor/">Read the Architecture Essay</a>
+        <a class="btn" href="./docs/">Docs</a>
       </div>
 
       <div class="metrics-grid">
@@ -75,9 +86,13 @@
         <div class="controls-group">
           <span id="sync-badge" class="badge" data-same="true">In sync</span>
           <span id="relay-stats" class="pill">seq: 0 · base: 0 · tail: 0</span>
-          <span id="crdt-stats" class="pill">live runs: 0 · tombstones: 0</span>
+          <span id="crdt-stats" class="pill">0 chars · 0 runs · 0 tombstones</span>
+          <span id="latency-hud" class="pill">keystroke: —</span>
         </div>
         <div class="controls-group">
+          <button type="button" id="btn-chaos">Simulate Offline Chaos</button>
+          <button type="button" id="btn-dual-schema" aria-pressed="false">Dual-Schema Lens</button>
+          <button type="button" id="btn-stress" aria-pressed="false">Load 100k Chars</button>
           <button type="button" id="btn-compact">Compact Snapshot</button>
           <button type="button" id="btn-inspector" aria-pressed="true">CRDT Inspector</button>
         </div>
@@ -95,7 +110,7 @@
 
         <section class="pane" id="pane-b">
           <div class="pane-head">
-            <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B)</span>
+            <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B) <span id="pane-b-schema-tag" class="pill" hidden></span></span>
             <label><input type="checkbox" class="online-toggle" checked> Online</label>
           </div>
           <div class="table-bar" data-visible="false"></div>

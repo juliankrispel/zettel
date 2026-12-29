@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Why our rich-text editor has no tree — Zettel</title>
+  <meta name="description" content="How Zettel replaces the traditional mutable tree + bolted-on CRDT binding with a flat peer-indexed sequence, persistent MarkStore, and 4-stage incremental projection.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://zettel.software/blog/no-tree-editor/">
+  <meta property="og:title" content="Why our rich-text editor has no tree (and types in 1ms at 100k chars)">
+  <meta property="og:description" content="What happens when the CRDT flat sequence IS your editor's document model, and schema rules run at projection time instead of mutating storage.">
+  <meta property="og:image" content="https://zettel.software/assets/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a class="brand" href="../../"><span class="brand-mark">Z</span><span>Zettel</span></a>
+      <div class="navlinks">
+        <a href="../../playground/">Playground</a>
+        <a href="./" aria-current="page">Why No Tree?</a>
+        <a href="../../docs/">Docs</a>
+        <a href="https://github.com/juliankrispel/zettel">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container" style="max-width: 780px; padding-top: 48px; padding-bottom: 84px;">
+    <p class="section-eyebrow">Architecture Essay</p>
+    <h1 style="margin: 0 0 14px; font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.12; letter-spacing: -0.03em;">
+      Why our rich-text editor has no tree (and types in 1 ms at 100k chars)
+    </h1>
+    <p style="color: var(--muted); font-size: 1.02rem; margin: 0 0 32px;">
+      Every developer who has wired Yjs or Automerge into a rich-text editor eventually hits the same wall: two separate state engines fighting over the same document. Zettel is an experiment in deleting one of them.
+    </p>
+
+    <div class="docs-content">
+      <h2>1. The Two-Engine Tax</h2>
+      <p>
+        ProseMirror, Lexical, and Slate are all built around a <strong>nested tree</strong> enforced eagerly by a schema. When you want real-time collaboration, you bolt a CRDT binding on top (<code>y-prosemirror</code>, <code>@lexical/yjs</code>). Now every keystroke, paste, undo step, and remote transaction has to cross a translation bridge between a tree with strict invariants and a CRDT with concurrent merges.
+      </p>
+      <p>
+        That bridge is where the hardest bugs live:
+      </p>
+      <ul>
+        <li>Two offline peers concurrently split a list item or change a block's type, and the binding has to repair illegal trees after the fact — often differently on different clients.</li>
+        <li>A client running an older schema opens a document containing a new block type (a callout, a Kanban card, a review annotation) and silently drops or flattens it on load.</li>
+        <li>Bundle sizes creep past 150–300 kB gzip once you combine the editor core, framework wrapper, CRDT library, binding, and presence awareness layer.</li>
+      </ul>
+
+      <h2>2. A Flat Sequence, Not a Tree</h2>
+      <p>
+        In Zettel, the document stored in <code>@zettel/model</code> is <strong>not a tree</strong>. It is a single persistent B-tree (<code>SumTree</code>) over a flat sequence of positions:
+      </p>
+      <pre class="code"><code>[marker(a:0, "heading")] "Welcome"
+[marker(a:8, "paragraph")] "Hello world"
+[marker(a:20, "list")]
+[marker(a:21, "list-item", parent=a:20)] "First item"
+[marker(a:32, "paragraph")] [island(a:33, "table", slots={...})]</code></pre>
+      <p>
+        Every position has an immutable <code>peer:counter</code> ID. Deletions flip a liveness register instead of removing IDs, so tombstones keep causal anchors stable forever. Nesting is just a parent ID reference on a block marker, and inline formatting + block attributes live in a single persistent <code>MarkStore</code> indexed by position IDs rather than spliced into the text stream.
+      </p>
+      <p>
+        Because every edit reduces to deterministic CRDT operations on that flat sequence, <strong>convergence is a property of the editor's own model</strong> — not a binding layer. Our fuzz suite in <code>packages/fuzz</code> applies concurrent edits (text, marks, block splits, reparenting, undo/redo, and tables) in both orders and asserts byte-identical canonical JSON serialization.
+      </p>
+
+      <h2>3. Schema as a Projection, Not a Gatekeeper</h2>
+      <p>
+        If storage is flat and schema-free, where do schema rules live? In <strong>projection</strong> (<code>@zettel/projection</code>).
+      </p>
+      <p>
+        When the editor renders, a 4-stage incremental projector reads the flat sequence against your active schema and builds the normalized block tree:
+      </p>
+      <ol>
+        <li><strong>Chunk segmentation:</strong> only the dirty region touched by an edit is re-segmented; untouched chunks are reused verbatim.</li>
+        <li><strong>Block assembly:</strong> markers collect their inline text, islands, and winning marks from <code>MarkStore</code>.</li>
+        <li><strong>Forest &amp; schema repair:</strong> illegal nesting (such as a lone <code>list-item</code> without a parent <code>list</code>) is wrapped in a synthesized shadow container or lifted — purely in the view, never mutating the underlying CRDT.</li>
+        <li><strong>Decoration overlay:</strong> search hits and remote peer selections are applied as block-relative <code>BlockDecoration</code>s in <code>O(decorated + depth)</code> time.</li>
+      </ol>
+      <p>
+        Try the <a href="../../#playground"><strong>Dual-Schema Lens</strong> button on the homepage</a>: Pane B switches to a stripped schema that knows nothing about callouts or tables, yet editing in Pane B syncs cleanly back to Pane A without losing a single byte of the callout or table.
+      </p>
+
+      <h2>4. Two Real Browser War Stories</h2>
+      <p>
+        Clean data models are only half the battle — <code>contenteditable</code> is where theories meet browser engines. Two bugs we hit and pinned along the way:
+      </p>
+      <ul>
+        <li>
+          <strong>Native <code>&lt;details&gt;</code> drag selection disagrees across all three engines:</strong> dragging a selection past a closed HTML <code>&lt;details&gt;</code> element puts the selection endpoint inside the hidden body in Firefox, on the toggle button in WebKit, and drops the selection in Chromium. Moving collapsible details to a non-native ARIA block view (ADR-0002) deleted hundreds of lines of browser-specific workarounds and made selection uniform across Chromium, Firefox, and WebKit.
+        </li>
+        <li>
+          <strong>Trailing spaces bounce the caret backward in Blink and WebKit:</strong> when a host mounts an editor inside a plain <code>&lt;div&gt;</code> without <code>white-space: pre-wrap</code>, typing a space after a CJK IME composition causes Chromium and Safari to collapse the trailing space and snap the collapsed caret <em>before</em> the space — turning <code>" ok"</code> into <code>"ok "</code>. Catching this in our cross-engine Korean Hangul e2e test led us to default <code>white-space: pre-wrap</code> automatically on mount.
+        </li>
+      </ul>
+
+      <h2>5. Honest Numbers &amp; Trade-Offs</h2>
+      <p>
+        Measuring our own production builds (<code>pnpm bench:bundles</code> and <code>pnpm bench:typing</code>):
+      </p>
+      <ul>
+        <li><strong>Bundle size:</strong> <code>21.1 kB</code> gzip for the headless CRDT engine (<code>@zettel/model</code>); <code>79.1 kB</code> gzip for the entire stack (<code>editor + kit + sync + presence + react</code>), with <strong>zero external runtime dependencies</strong>.</li>
+        <li><strong>Latency on 100,738 live chars (933 blocks):</strong> <code>0.07–0.11 ms</code> p50 headless CRDT + incremental projection; <code>0.98–1.01 ms</code> p50 (<code>1.46 ms</code> p99) mounted DOM editor; <code>0.62 ms</code> p50 remote CRDT <code>applyExternal</code>.</li>
+      </ul>
+      <p>
+        <strong>When you should NOT use Zettel yet:</strong> Zettel is pre-beta (<code>0.1.0-alpha.1</code>). ProseMirror and Lexical have years of battle-tested real-world mobile keyboard mileage and huge plugin ecosystems. If you need a drop-in editor for a production mobile app tomorrow morning, pick ProseMirror or Lexical. If you want to explore a native-CRDT, zero-dependency, schema-projected architecture — or help shape it before <code>1.0</code> — try the <a href="../../playground/">live playground</a> or dig into the <a href="https://github.com/juliankrispel/zettel">source on GitHub</a>.
+      </p>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>Zettel</strong> — MIT Licensed · <a href="https://zettel.software">zettel.software</a></span>
+      <span><a href="../../">Home</a> · <a href="../../docs/">Docs</a> · <a href="../../playground/">Playground</a> · <a href="https://github.com/juliankrispel/zettel">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>
