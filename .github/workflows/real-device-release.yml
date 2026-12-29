@@ -61,26 +61,44 @@ jobs:
           if-no-files-found: ignore
 
   # Physical iPhone 16 + Pixel 9 + Galaxy S24 via BrowserStack (Free OSS program or paid).
-  # Skipped automatically if BROWSERSTACK_USERNAME secret is not configured.
+  # Skips cleanly if BROWSERSTACK_USERNAME secret is not configured.
   browserstack-real-devices:
-    if: (github.event_name == 'push' || inputs.target == 'browserstack') && secrets.BROWSERSTACK_USERNAME != ''
+    if: github.event_name == 'push' || inputs.target == 'browserstack'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Check BrowserStack credentials
+        id: creds
+        env:
+          BS_USER: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+        run: |
+          if [ -n "$BS_USER" ] && [ -n "$BS_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping BrowserStack real-device run (BROWSERSTACK_USERNAME/ACCESS_KEY secrets not set)."
+          fi
       - uses: actions/checkout@v4
+        if: steps.creds.outputs.enabled == 'true'
       - uses: pnpm/action-setup@v4
+        if: steps.creds.outputs.enabled == 'true'
       - uses: actions/setup-node@v4
+        if: steps.creds.outputs.enabled == 'true'
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: steps.creds.outputs.enabled == 'true'
       - name: Build & serve mobile test harness
+        if: steps.creds.outputs.enabled == 'true'
         run: |
           npx esbuild packages/kitchen-sink/src/main.ts packages/kitchen-sink/src/mobile-harness.ts \
             --bundle --format=esm --outdir=packages/kitchen-sink/public \
             --servedir=packages/kitchen-sink/public --serve=127.0.0.1:5600 < /dev/zero &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:5600/mobile-harness.html && break; sleep 1; done
       - name: Run mobile keyboard torture suite on real iOS + Android phones
+        if: steps.creds.outputs.enabled == 'true'
         working-directory: device-tests
         env:
           DEVICE_TARGET: browserstack
@@ -91,7 +109,7 @@ jobs:
           npm install
           npm run test:browserstack
       - name: Upload captured event traces on failure
-        if: failure()
+        if: failure() && steps.creds.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: browserstack-real-device-traces
