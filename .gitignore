@@ -24,6 +24,8 @@ packages/kitchen-sink/public/showcase.js
 packages/kitchen-sink/public/showcase.js.map
 device-tests/artifacts/
 device-tests/package-lock.json
+packages/*/LICENSE
+packages/editor/README.md
 test-results
 playwright-report
 blob-report

@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "The DOM-free editor core: transaction loop, intent planner, commands, anchor-backed undo selection, and headless EditingSession. Depends only on @zettel/model and @zettel/projection; carries zero DOM surface (grep-gated). The DOM mount (@zettel/view-dom) drives it.",
+  "description": "DOM-free headless editing session, transaction loop, command primitives, and undo selection store for Zettel.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
@@ -23,7 +23,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -35,5 +36,20 @@
         "import": "./dist/index.js"
       }
     }
+  },
+  "keywords": [
+    "zettel",
+    "headless-editor",
+    "crdt",
+    "rich-text"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/editor-core"
   }
 }

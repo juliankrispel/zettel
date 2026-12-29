@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playground — Zettel</title>
+  <meta name="description" content="Interactive two-pane collaborative CRDT rich-text editor playground for Zettel.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a class="brand" href="../"><span class="brand-mark">Z</span><span>Zettel</span></a>
+      <div class="navlinks">
+        <a href="./" aria-current="page">Playground</a>
+        <a href="../docs/">Docs</a>
+        <a href="https://github.com/juliankrispel/zettel">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container" style="padding-top: 22px; padding-bottom: 44px;">
+    <div class="controls-bar">
+      <div class="controls-group">
+        <span id="sync-badge" class="badge" data-same="true">In sync</span>
+        <span id="relay-stats" class="pill">seq: 0 · base: 0 · tail: 0</span>
+        <span id="crdt-stats" class="pill">live runs: 0 · tombstones: 0</span>
+      </div>
+      <div class="controls-group">
+        <button type="button" id="btn-compact">Compact Snapshot</button>
+        <button type="button" id="btn-inspector" aria-pressed="true">CRDT Inspector</button>
+      </div>
+    </div>
+
+    <div class="panes">
+      <section class="pane" id="pane-a">
+        <div class="pane-head">
+          <span class="peer-tag"><span class="dot dot-a"></span>Alice (Peer A)</span>
+          <label><input type="checkbox" class="online-toggle" checked> Online</label>
+        </div>
+        <div class="table-bar" data-visible="false"></div>
+        <div class="editor-wrap"><div class="editor" aria-label="Alice editor" style="min-height: 420px;"></div></div>
+      </section>
+
+      <section class="pane" id="pane-b">
+        <div class="pane-head">
+          <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B)</span>
+          <label><input type="checkbox" class="online-toggle" checked> Online</label>
+        </div>
+        <div class="table-bar" data-visible="false"></div>
+        <div class="editor-wrap"><div class="editor" aria-label="Bob editor" style="min-height: 420px;"></div></div>
+      </section>
+    </div>
+
+    <section class="inspector" id="inspector">
+      <div class="inspector-head">
+        <div class="controls-group" id="inspector-tabs">
+          <button type="button" data-tab="wire" aria-pressed="true">Wire Frames</button>
+          <button type="button" data-tab="markdown" aria-pressed="false">Markdown</button>
+          <button type="button" data-tab="html" aria-pressed="false">HTML</button>
+          <button type="button" data-tab="crdt" aria-pressed="false">CRDT JSON</button>
+        </div>
+        <span class="pill" id="wire-count">0 frames</span>
+      </div>
+      <pre class="inspector-body" id="inspector-body"></pre>
+    </section>
+  </main>
+
+  <div id="floating-toolbar" class="floating-toolbar" role="toolbar" aria-label="Selection formatting" data-open="false"></div>
+  <div id="slash-menu" class="slash-menu" role="listbox" aria-label="Insert commands" data-open="false"></div>
+
+  <script type="module" src="../assets/showcase.js"></script>
+</body>
+</html>

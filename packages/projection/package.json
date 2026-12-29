@@ -20,7 +20,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -40,5 +41,22 @@
         "import": "./dist/internal.js"
       }
     }
+  },
+  "description": "Incremental schema-driven projection from a flat Zettel CRDT sequence into a block tree with O(decorated + depth) decorations.",
+  "keywords": [
+    "zettel",
+    "projection",
+    "crdt",
+    "rich-text",
+    "decorations"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/projection"
   }
 }

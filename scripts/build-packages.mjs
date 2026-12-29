@@ -4,7 +4,7 @@
 // deduplicate cleanly without pulling internal duplicates.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { copyFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,5 +57,7 @@ for (const name of SHIPPED) {
       external: isNodeEntry ? [...externals, "node:*"] : externals,
     });
   }
+  copyFileSync(join(ROOT, "LICENSE"), join(pkgDir, "LICENSE"));
+  if (name === "editor") copyFileSync(join(ROOT, "README.md"), join(pkgDir, "README.md"));
   console.log(`built ${pkg.name} (${[...entries].length} entrypoint${entries.size === 1 ? "" : "s"})`);
 }

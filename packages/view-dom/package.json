@@ -35,7 +35,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -55,5 +56,22 @@
         "import": "./dist/testing.js"
       }
     }
+  },
+  "description": "Model-authoritative contenteditable surface, swappable InputDriver seam, views, paste handlers, and clean HTML output for Zettel.",
+  "keywords": [
+    "zettel",
+    "contenteditable",
+    "dom",
+    "rich-text",
+    "editor"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/view-dom"
   }
 }

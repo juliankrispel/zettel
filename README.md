@@ -1,6 +1,14 @@
 # Zettel
 
-Zettel is a TypeScript framework for building rich-text editors for the browser. It is not an editor: it gives you a document, a contenteditable surface that edits it, and the commands, and you decide what the document may hold and how it is drawn.
+[zettel.software](https://zettel.software) · [Playground](https://zettel.software/playground/) · [Docs](https://zettel.software/docs/) · [GitHub](https://github.com/juliankrispel/zettel)
+
+Zettel is a zero-dependency TypeScript CRDT framework for building rich-text editors for the browser and headless runtimes. It is not a single opinionated editor: it gives you a collaborative document model, a model-authoritative contenteditable surface, and plain-data commands, while you decide what the document may hold and how it is drawn.
+
+```sh
+npm install @zettel/editor @zettel/kit
+# Optional packages:
+npm install @zettel/sync @zettel/react @zettel/island-table @zettel/island-figure @zettel/review
+```
 
 Every position in the document has an id, and changes are transactions over those ids. Two editors that send each other their transactions end at the same document, with no server deciding the order: randomised tests in `packages/fuzz` apply pairs of concurrent transactions in both orders and check that both orders give the same document, byte for byte once serialised, for text, marks, block changes and tables.
 
@@ -541,7 +549,7 @@ The packages:
 
 ## Status
 
-Private and pre-release. The API changes without notice. Nothing is published to npm: every package is marked `private`.
+Pre-beta (`alpha`). APIs may still evolve before `1.0`. Run `pnpm release:prepare <semver> --public` to prepare all 12 `@zettel/*` packages for npm publishing.
 
 Known not to work:
 

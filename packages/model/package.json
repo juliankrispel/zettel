@@ -17,7 +17,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -33,5 +34,23 @@
         "import": "./dist/testing.js"
       }
     }
+  },
+  "description": "Headless, zero-dependency CRDT rich-text document engine, schema, transactions, undo history, and canonical serialization.",
+  "keywords": [
+    "zettel",
+    "crdt",
+    "rich-text",
+    "editor",
+    "document-model",
+    "collaborative"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/model"
   }
 }

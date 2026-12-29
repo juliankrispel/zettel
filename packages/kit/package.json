@@ -18,7 +18,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -30,5 +31,21 @@
         "import": "./dist/index.js"
       }
     }
+  },
+  "description": "Built-in rich-text vocabulary (blocks, marks, keymaps, commands, Markdown reader/writer, and paste) for @zettel/editor.",
+  "keywords": [
+    "zettel",
+    "markdown",
+    "rich-text",
+    "editor-kit"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/kit"
   }
 }

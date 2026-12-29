@@ -19,7 +19,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -39,5 +40,22 @@
         "import": "./dist/testing.js"
       }
     }
+  },
+  "description": "Collaborative CRDT sync protocol, snapshot compaction, ephemeral peer presence, and zero-dependency Node WebSocket relay server for @zettel/editor.",
+  "keywords": [
+    "zettel",
+    "crdt-sync",
+    "collaboration",
+    "presence",
+    "websocket-relay"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/sync"
   }
 }

@@ -24,7 +24,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -36,5 +37,23 @@
         "import": "./dist/index.js"
       }
     }
+  },
+  "description": "StrictMode-safe React 18/19 hooks, <ZettelEditor />, <FloatingToolbar />, <SlashMenu />, and portal block/island views for @zettel/editor.",
+  "keywords": [
+    "zettel",
+    "react",
+    "rich-text-editor",
+    "hooks",
+    "slash-menu",
+    "floating-toolbar"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/react"
   }
 }

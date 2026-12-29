@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zettel — Model-Authoritative CRDT Rich-Text Editor Framework</title>
+  <meta name="description" content="Zero-dependency TypeScript CRDT rich-text editor framework with incremental projection, built-in real-time sync & presence, React 18/19 hooks, and headless editing.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./assets/site.css">
+</head>
+<body>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a class="brand" href="./"><span class="brand-mark">Z</span><span>Zettel</span></a>
+      <div class="navlinks">
+        <a href="#playground">Playground</a>
+        <a href="./docs/">Docs</a>
+        <a href="#comparison">Compare</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#packages">Packages</a>
+        <a href="https://github.com/juliankrispel/zettel">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero-band">
+    <div class="container">
+      <div class="eyebrow-pill">Pre-beta · MIT License · Zero External Runtime Dependencies</div>
+      <h1>A model-authoritative CRDT rich-text editor framework.</h1>
+      <p class="hero-sub">
+        Zettel stores your document as a flat peer-indexed position sequence and projects it incrementally through your schema.
+        Real-time sync, peer presence, React 18/19 adapters, editable tables, and headless Node editing are all first-class — in <strong>79 kB gzip</strong> total.
+      </p>
+      <div class="hero-actions">
+        <div class="install-box">
+          <code id="install-cmd">npm install @zettel/editor @zettel/kit</code>
+          <button type="button" class="btn btn-sm" id="copy-install">Copy</button>
+        </div>
+        <a class="btn btn-primary" href="#playground">Try Live Playground</a>
+        <a class="btn" href="./docs/">Read Docs</a>
+        <a class="btn" href="https://github.com/juliankrispel/zettel">GitHub</a>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-val">21.1 kB</div>
+          <div class="metric-label">gzip · headless CRDT engine (<code>@zettel/model</code>)</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">79.1 kB</div>
+          <div class="metric-label">gzip · full rich-text + sync + presence + React</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">1.0 ms</div>
+          <div class="metric-label">p50 keystroke latency on 100,000-char docs</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val">0 deps</div>
+          <div class="metric-label">zero external runtime dependencies across all packages</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="band" id="playground">
+    <div class="container">
+      <p class="section-eyebrow">Interactive Demo</p>
+      <h2 class="section-title">Two peers, one CRDT document — right in your browser.</h2>
+      <p class="section-lead">
+        Select text for the floating toolbar, type <code>/</code> for the slash command menu, press <code>Tab</code> inside the table to navigate or append rows, or toggle <strong>Bob</strong> offline and edit both panes concurrently.
+        <a href="./playground/">Open full-screen playground →</a>
+      </p>
+
+      <div class="controls-bar">
+        <div class="controls-group">
+          <span id="sync-badge" class="badge" data-same="true">In sync</span>
+          <span id="relay-stats" class="pill">seq: 0 · base: 0 · tail: 0</span>
+          <span id="crdt-stats" class="pill">live runs: 0 · tombstones: 0</span>
+        </div>
+        <div class="controls-group">
+          <button type="button" id="btn-compact">Compact Snapshot</button>
+          <button type="button" id="btn-inspector" aria-pressed="true">CRDT Inspector</button>
+        </div>
+      </div>
+
+      <div class="panes">
+        <section class="pane" id="pane-a">
+          <div class="pane-head">
+            <span class="peer-tag"><span class="dot dot-a"></span>Alice (Peer A)</span>
+            <label><input type="checkbox" class="online-toggle" checked> Online</label>
+          </div>
+          <div class="table-bar" data-visible="false"></div>
+          <div class="editor-wrap"><div class="editor" aria-label="Alice editor"></div></div>
+        </section>
+
+        <section class="pane" id="pane-b">
+          <div class="pane-head">
+            <span class="peer-tag"><span class="dot dot-b"></span>Bob (Peer B)</span>
+            <label><input type="checkbox" class="online-toggle" checked> Online</label>
+          </div>
+          <div class="table-bar" data-visible="false"></div>
+          <div class="editor-wrap"><div class="editor" aria-label="Bob editor"></div></div>
+        </section>
+      </div>
+
+      <section class="inspector" id="inspector">
+        <div class="inspector-head">
+          <div class="controls-group" id="inspector-tabs">
+            <button type="button" data-tab="wire" aria-pressed="true">Wire Frames</button>
+            <button type="button" data-tab="markdown" aria-pressed="false">Markdown</button>
+            <button type="button" data-tab="html" aria-pressed="false">HTML</button>
+            <button type="button" data-tab="crdt" aria-pressed="false">CRDT JSON</button>
+          </div>
+          <span class="pill" id="wire-count">0 frames</span>
+        </div>
+        <pre class="inspector-body" id="inspector-body"></pre>
+      </section>
+    </div>
+  </section>
+
+  <section class="band" id="architecture">
+    <div class="container">
+      <p class="section-eyebrow">Architecture</p>
+      <h2 class="section-title">Designed from first principles for collaboration and predictability.</h2>
+      <p class="section-lead">
+        Most rich-text editors bolt a CRDT onto a mutable DOM or tree model after the fact. Zettel flips the stack: the CRDT sequence is the single source of truth, and the DOM is a pure incremental projection of it.
+      </p>
+      <div class="cards-2">
+        <div class="card">
+          <h3>Native CRDT sequence, fuzz-verified</h3>
+          <p>Every character, block marker, and island carries a permanent <code>peer:counter</code> ID. Concurrent edits applied in either order converge byte-for-byte — continuously tested across 3,180+ unit, property, and differential fuzz tests.</p>
+        </div>
+        <div class="card">
+          <h3>Schema-independent lossless storage</h3>
+          <p>Nesting is a reference, marks are anchored to position IDs, and schema rules are enforced at projection time rather than dropping unknown data. One document reads cleanly under multiple schemas without losing custom blocks or metadata.</p>
+        </div>
+        <div class="card">
+          <h3>Incremental 4-stage projection</h3>
+          <p>Typing in a 100k-character document only re-projects dirty chunks and updates affected DOM nodes. Block-relative decorations run in <code>O(decorated + depth)</code> time, keeping keystrokes near 1 ms.</p>
+        </div>
+        <div class="card">
+          <h3>Plain data, headless core, swappable driver</h3>
+          <p>Extensions, edits, decorations, and transactions are plain frozen objects and functions. Run the full editing session headless in Node or Workers, or mount into React 18/19 with StrictMode-safe hooks and portals.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="comparison">
+    <div class="container">
+      <p class="section-eyebrow">Comparison</p>
+      <h2 class="section-title">How Zettel compares to established frameworks.</h2>
+      <p class="section-lead">
+        ProseMirror, Lexical, and Slate are battle-tested workhorses. Zettel is built for teams who want native CRDT convergence, tiny zero-dependency bundles, and plain-data extensibility without gluing two separate state engines together.
+      </p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>Zettel</th>
+              <th>ProseMirror + Yjs</th>
+              <th>Lexical + Yjs</th>
+              <th>Slate</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="highlight-row">
+              <td>Collaboration model</td>
+              <td>Native CRDT document model + built-in relay &amp; presence</td>
+              <td>Separate tree state synced via <code>y-prosemirror</code> binding</td>
+              <td>Separate node map synced via <code>@lexical/yjs</code> binding</td>
+              <td>JSON tree; external CRDT adapter required</td>
+            </tr>
+            <tr>
+              <td>External runtime deps</td>
+              <td><strong>0</strong> across all packages</td>
+              <td>Multiple packages + Yjs</td>
+              <td>Multiple packages + Yjs</td>
+              <td>React + Immer + helpers</td>
+            </tr>
+            <tr>
+              <td>Unknown schema data</td>
+              <td>Preserved losslessly; repaired at projection</td>
+              <td>Dropped/transformed on parse</td>
+              <td>Requires registered node classes</td>
+              <td>Custom normalization</td>
+            </tr>
+            <tr>
+              <td>Headless / server editing</td>
+              <td>First-class DOM-free <code>EditingSession</code> + <code>apply()</code></td>
+              <td>Headless state (no DOM)</td>
+              <td>Headless editor package</td>
+              <td>Headless core</td>
+            </tr>
+            <tr>
+              <td>React integration</td>
+              <td>Optional <code>@zettel/react</code> hooks, floating UI &amp; portals</td>
+              <td>Community wrappers (TipTap, etc.)</td>
+              <td>First-class <code>@lexical/react</code></td>
+              <td>React-coupled view</td>
+            </tr>
+            <tr>
+              <td>Maturity (honest)</td>
+              <td>Pre-beta (<code>alpha</code>); core heavily fuzz-tested</td>
+              <td>Very mature (10+ years)</td>
+              <td>Mature (Meta-backed)</td>
+              <td>Mature (long-running beta)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="benchmarks">
+    <div class="container">
+      <p class="section-eyebrow">Measured Numbers</p>
+      <h2 class="section-title">Honest bundle sizes and 100k-char keystroke latency.</h2>
+      <p class="section-lead">
+        Reproducible directly from the repository with <code>pnpm bench:bundles</code> and <code>pnpm bench:typing</code>.
+      </p>
+      <div class="cards-2">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Bundle (esbuild ESM)</th>
+                <th class="num">Min</th>
+                <th class="num">Gzip</th>
+                <th class="num">Brotli</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>@zettel/model</code> (headless CRDT)</td>
+                <td class="num">60.7 kB</td>
+                <td class="num"><strong>21.1 kB</strong></td>
+                <td class="num">19.2 kB</td>
+              </tr>
+              <tr>
+                <td><code>@zettel/editor</code> (plain-text + DOM)</td>
+                <td class="num">178.2 kB</td>
+                <td class="num"><strong>62.1 kB</strong></td>
+                <td class="num">55.0 kB</td>
+              </tr>
+              <tr>
+                <td><code>editor + kit</code> (full rich-text + MD)</td>
+                <td class="num">213.7 kB</td>
+                <td class="num"><strong>74.0 kB</strong></td>
+                <td class="num">65.3 kB</td>
+              </tr>
+              <tr>
+                <td><code>editor + kit + sync</code> (+ presence)</td>
+                <td class="num">221.8 kB</td>
+                <td class="num"><strong>76.9 kB</strong></td>
+                <td class="num">67.6 kB</td>
+              </tr>
+              <tr class="highlight-row">
+                <td><code>editor + kit + sync + react</code></td>
+                <td class="num">228.3 kB</td>
+                <td class="num"><strong>79.1 kB</strong></td>
+                <td class="num">69.5 kB</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>100,738 live chars (933 blocks)</th>
+                <th class="num">p50</th>
+                <th class="num">p95</th>
+                <th class="num">p99</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Headless CRDT + Projector (start)</td>
+                <td class="num"><strong>0.11 ms</strong></td>
+                <td class="num">0.23 ms</td>
+                <td class="num">1.33 ms</td>
+              </tr>
+              <tr>
+                <td>Headless CRDT + Projector (middle)</td>
+                <td class="num"><strong>0.07 ms</strong></td>
+                <td class="num">0.15 ms</td>
+                <td class="num">0.79 ms</td>
+              </tr>
+              <tr>
+                <td>Mounted DOM Editor (start)</td>
+                <td class="num"><strong>1.01 ms</strong></td>
+                <td class="num">1.36 ms</td>
+                <td class="num">1.46 ms</td>
+              </tr>
+              <tr>
+                <td>Mounted DOM Editor (middle / end)</td>
+                <td class="num"><strong>0.98 ms</strong></td>
+                <td class="num">1.32 ms</td>
+                <td class="num">1.44 ms</td>
+              </tr>
+              <tr class="highlight-row">
+                <td>Remote CRDT <code>applyExternal</code></td>
+                <td class="num"><strong>0.62 ms</strong></td>
+                <td class="num">0.85 ms</td>
+                <td class="num">0.95 ms</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="packages">
+    <div class="container">
+      <p class="section-eyebrow">Modular Stack</p>
+      <h2 class="section-title">12 focused packages — take only what you need.</h2>
+      <p class="section-lead">
+        Higher-level packages (<code>kit</code>, <code>sync</code>, <code>review</code>, <code>react</code>) are gated by CI to import exclusively from <code>@zettel/editor</code>'s public surface.
+      </p>
+      <div class="cards-3">
+        <div class="card"><span class="pkg-name">@zettel/editor</span><p>Main entry point: <code>createEditor</code>, extensions, commands, decorations, geometry, and HTML I/O.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/kit</span><p>Built-in blocks, marks, keymaps, Markdown shortcuts, paste, GFM tables, and Markdown reader/writer.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/sync</span><p>CRDT sync link, snapshot compaction, ephemeral presence, and zero-dep Node WebSocket relay (<code>/server</code>).</p></div>
+        <div class="card"><span class="pkg-name">@zettel/react</span><p>StrictMode-safe React 18/19 hooks, <code>&lt;ZettelEditor /&gt;</code>, <code>&lt;FloatingToolbar /&gt;</code>, <code>&lt;SlashMenu /&gt;</code>, and portal views.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/island-table</span><p>Editable CRDT table island with <code>headerRow</code>, Tab/Shift-Tab navigation, and row/column commands.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/island-figure</span><p>Figure island with media slot and editable caption.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/review</span><p>Track-changes suggestions (<code>suggest-insert</code> / <code>suggest-delete</code>), mentions, and character authorship.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/model</span><p>Headless CRDT document sequence, <code>MarkStore</code>, schema, undo history, and canonical JSON serialization.</p></div>
+        <div class="card"><span class="pkg-name">@zettel/editor-core</span><p>DOM-free <code>EditingSession</code>, transaction loop, command builders, and undo selection store.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>Zettel</strong> — MIT Licensed · <a href="https://zettel.software">zettel.software</a></span>
+      <span><a href="./docs/">Docs</a> · <a href="./playground/">Playground</a> · <a href="https://github.com/juliankrispel/zettel">GitHub</a></span>
+    </div>
+  </footer>
+
+  <div id="floating-toolbar" class="floating-toolbar" role="toolbar" aria-label="Selection formatting" data-open="false"></div>
+  <div id="slash-menu" class="slash-menu" role="listbox" aria-label="Insert commands" data-open="false"></div>
+
+  <script>
+    document.getElementById("copy-install")?.addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      const text = document.getElementById("install-cmd")?.textContent ?? "";
+      navigator.clipboard?.writeText(text).then(() => {
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = "Copy"; }, 1400);
+      });
+    });
+  </script>
+  <script type="module" src="./assets/showcase.js"></script>
+</body>
+</html>

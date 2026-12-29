@@ -24,7 +24,9 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "README.md"
   ],
   "publishConfig": {
     "access": "public",
@@ -40,5 +42,23 @@
         "import": "./dist/testing.js"
       }
     }
+  },
+  "description": "Model-authoritative CRDT rich-text editor with zero external dependencies, plain-data extensions, decorations, and headless editing.",
+  "keywords": [
+    "zettel",
+    "rich-text-editor",
+    "crdt",
+    "collaborative-editing",
+    "wysiwyg",
+    "contenteditable"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/editor"
   }
 }

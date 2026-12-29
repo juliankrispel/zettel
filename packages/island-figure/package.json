@@ -18,7 +18,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -30,5 +31,22 @@
         "import": "./dist/index.js"
       }
     }
+  },
+  "description": "Figure island with media slot and editable caption for @zettel/editor.",
+  "keywords": [
+    "zettel",
+    "figure",
+    "image",
+    "rich-text",
+    "island"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/island-figure"
   }
 }

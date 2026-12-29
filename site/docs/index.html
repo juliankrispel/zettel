@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs — Zettel</title>
+  <meta name="description" content="Documentation for Zettel: quickstart, React hooks, extensions, decorations, tables, collaborative sync, presence, and CRDT architecture.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a class="brand" href="../"><span class="brand-mark">Z</span><span>Zettel</span></a>
+      <div class="navlinks">
+        <a href="../playground/">Playground</a>
+        <a href="./" aria-current="page">Docs</a>
+        <a href="../#comparison">Compare</a>
+        <a href="../#benchmarks">Benchmarks</a>
+        <a href="https://github.com/juliankrispel/zettel">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar">
+      <strong>Getting Started</strong>
+      <a href="#install">Installation</a>
+      <a href="#vanilla">Vanilla TypeScript</a>
+      <a href="#react">React 18 / 19</a>
+      <strong>Extensibility</strong>
+      <a href="#extensions">Extensions &amp; Geometry</a>
+      <a href="#decorations">Decorations &amp; Anchors</a>
+      <a href="#tables">Editable Tables</a>
+      <strong>Collaboration</strong>
+      <a href="#sync">Sync &amp; Snapshots</a>
+      <a href="#presence">Live Presence</a>
+      <a href="#server">Node WebSocket Relay</a>
+      <strong>Internals</strong>
+      <a href="#headless">Headless &amp; Testing</a>
+      <a href="#architecture">How Zettel Works</a>
+    </aside>
+
+    <main class="docs-content">
+      <h1>Zettel Documentation</h1>
+      <p>
+        Zettel is a modular, zero-dependency CRDT rich-text editor framework. Every example below uses only the public surface exported by <code>@zettel/editor</code> and its companion packages.
+      </p>
+
+      <h2 id="install">Installation</h2>
+      <pre class="code"><code>npm install @zettel/editor @zettel/kit
+
+# Optional add-ons:
+npm install @zettel/sync @zettel/react @zettel/island-table @zettel/island-figure @zettel/review</code></pre>
+
+      <h2 id="vanilla">Vanilla TypeScript Quickstart</h2>
+      <p>
+        <code>createEditor(kit)</code> gives you paragraphs, headings (H1–H3), bullet/ordered/task lists, blockquotes, code blocks, details, and inline marks (bold, italic, underline, strikethrough, code, links) with Markdown shortcuts and paste.
+      </p>
+      <pre class="code"><code>import { createEditor, toHtml } from "@zettel/editor";
+import { fromMarkdown, kit, toMarkdown } from "@zettel/kit";
+
+const editor = createEditor({
+  ...kit,
+  doc: fromMarkdown("# Notes\n\nSome **bold** text."),
+}).mount(document.getElementById("editor")!);
+
+const html = toHtml(editor.doc, kit);
+const markdown = toMarkdown(editor.doc, { schema: editor.schema });</code></pre>
+
+      <h2 id="react">React 18 / 19</h2>
+      <p>
+        <code>@zettel/react</code> provides StrictMode-safe hooks (<code>useZettelEditor</code>, <code>useEditorState</code>, <code>useSelectionRect</code>, <code>useDecorations</code>), accessible floating UI primitives (<code>&lt;FloatingToolbar /&gt;</code>, <code>&lt;SlashMenu /&gt;</code>), and React portal views for custom blocks and islands (<code>reactBlockView</code>, <code>reactIslandView</code>).
+      </p>
+      <pre class="code"><code>import { markAt, toggleMark } from "@zettel/editor";
+import { blocks, kit, marks, setBlockType } from "@zettel/kit";
+import {
+  FloatingToolbar, shallowEqual, SlashMenu,
+  useEditorState, useZettelEditor, ZettelEditor,
+  type SlashMenuItem,
+} from "@zettel/react";
+
+const slashItems: readonly SlashMenuItem[] = [
+  { id: "h1", label: "Heading 1", run: (e) => { e.run(setBlockType(blocks.heading)); } },
+  { id: "quote", label: "Quote", run: (e) => { e.run(setBlockType(blocks.blockquote)); } },
+];
+
+export const App = () => {
+  const editor = useZettelEditor(() => ({ extensions: [kit] }));
+  const { bold } = useEditorState(
+    editor,
+    (e) => ({ bold: e.state !== undefined && markAt(e.state, marks.bold) === true }),
+    shallowEqual,
+  );
+  return (
+    &lt;&gt;
+      &lt;FloatingToolbar editor={editor}&gt;
+        &lt;button type="button" aria-pressed={bold} onClick={() => editor.run(toggleMark(marks.bold))}&gt;
+          Bold
+        &lt;/button&gt;
+      &lt;/FloatingToolbar&gt;
+      &lt;ZettelEditor editor={editor} /&gt;
+      &lt;SlashMenu editor={editor} items={slashItems} /&gt;
+    &lt;/&gt;
+  );
+};</code></pre>
+
+      <h2 id="extensions">Extensions, Decorations &amp; Geometry</h2>
+      <p>
+        An <code>Extension</code> is plain frozen data carrying any combination of <code>views</code>, <code>definitions</code>, <code>keys</code>, <code>paste</code>, <code>decorations</code>, and optional lifecycle <code>setup(editor)</code>. Later extensions override earlier ones for views, <code>textBlock</code>, key priority, and paste priority.
+      </p>
+      <pre class="code"><code>import { createEditor, type Editor, type Extension } from "@zettel/editor";
+import { kit } from "@zettel/kit";
+
+const selectionTracker: Extension = Object.freeze({
+  setup(editor: Editor) {
+    return editor.onSelectionChange(() => {
+      const rect = editor.selectionRect(); // viewport Rect or null when blurred/headless
+      void rect;
+    });
+  },
+});
+
+const editor = createEditor({ extensions: [kit, selectionTracker] }).mount(el);</code></pre>
+
+      <h2 id="decorations">Decorations &amp; Durable Anchors</h2>
+      <p>
+        Attach non-persistent overlays (search hits, lint squiggles, remote selections) with <code>editor.addDecorations(source)</code>. Prefer block-relative <code>BlockDecoration</code>s (<code>{ block, from, to, className }</code>) for <code>O(decorated + depth)</code> updates. Use <code>anchorAt(doc, offset, bias)</code> and <code>resolveAnchor(doc, anchor)</code> for durable positions that survive concurrent edits.
+      </p>
+
+      <h2 id="tables">Editable Tables</h2>
+      <p>
+        Register <code>table</code> from <code>@zettel/island-table</code> in your views and attach <code>attachTableNavigation(editor, hostEl)</code> for <code>Tab</code> / <code>Shift+Tab</code> cell navigation (auto-appending a new row from the bottom-right cell). Use <code>addRowAfter</code>, <code>deleteCurrentRow</code>, <code>addColumnAfter</code>, <code>deleteCurrentColumn</code>, and <code>toggleHeaderRow</code> for toolbar controls.
+      </p>
+
+      <h2 id="sync">Collaborative Sync &amp; Snapshot Compaction</h2>
+      <p>
+        <code>connect(editor, { send, after, onSnapshot })</code> from <code>@zettel/sync</code> streams local commits to a relay, deduplicates echoes, buffers out-of-order frames, and replays un-echoed local edits on <code>link.reconnect(nextSend)</code>. Pass <code>after: snapshot.seq</code> when booting from a server snapshot so late joiners skip historical log replay.
+      </p>
+      <pre class="code"><code>import { createEditor, deserialize } from "@zettel/editor";
+import { kit } from "@zettel/kit";
+import { connect, type RelaySnapshot } from "@zettel/sync";
+
+const snap: RelaySnapshot = await fetch("/docs/readme?snapshot=1").then((r) => r.json());
+const editor = createEditor({ ...kit, doc: deserialize(snap.doc) }).mount(el);
+const ws = new WebSocket("wss://relay.example/docs/readme");
+const link = connect(editor, {
+  send: (msg) => { if (ws.readyState === WebSocket.OPEN) ws.send(msg); },
+  after: snap.seq,
+});
+ws.onopen = () => link.reconnect((msg) => ws.send(msg));
+ws.onmessage = (e) => link.receive(String(e.data));</code></pre>
+
+      <h2 id="presence">Live Peer Presence</h2>
+      <p>
+        <code>createPresence(editor, { user, send })</code> broadcasts local selections as durable <code>Anchor</code> pairs, highlights remote selections via <code>BlockDecoration</code>s, and resolves viewport caret rectangles via <code>editor.rectAt</code>. Presence frames (<code>isPresenceMessage</code>) are ephemeral and never enter the document log.
+      </p>
+
+      <h2 id="server">Zero-Dependency Node WebSocket Relay</h2>
+      <p>
+        <code>@zettel/sync/server</code> exports <code>createRelayServer</code>: a zero-dependency Node HTTP + RFC 6455 WebSocket multi-room relay with automatic tail compaction (<code>autoCompactEvery</code>), HTTP snapshot serving (<code>GET /&lt;room&gt;?snapshot=1</code>), and pluggable persistence hooks (<code>loadSnapshot</code>, <code>onCompact</code>).
+      </p>
+      <pre class="code"><code>import { createRelayServer } from "@zettel/sync/server";
+
+const relay = createRelayServer({
+  autoCompactEvery: 200,
+  loadSnapshot: async (roomId) => db.loadSnapshot(roomId),
+  onCompact: async (roomId, snapshot) => db.saveSnapshot(roomId, snapshot),
+});
+
+const { url } = await relay.listen(8080, "0.0.0.0");
+console.log(`Zettel relay listening on ${url}`);</code></pre>
+
+      <h2 id="headless">Headless Editing &amp; Testing</h2>
+      <p>
+        Every editor works without a DOM: omit <code>.mount(el)</code> to edit, run commands, sync over <code>@zettel/sync</code>, and fold transactions with <code>apply(doc, txn)</code> in Node or Edge Workers. <code>@zettel/editor/testing</code> provides <code>press</code>, <code>outline</code>, and document builders; <code>@zettel/sync/testing</code> provides <code>createRelay()</code> and seeded <code>faultyNetwork()</code>.
+      </p>
+
+      <h2 id="architecture">How Zettel Works</h2>
+      <p>
+        A Zettel document is a flat sequence of positions (characters, one marker per block, and islands whose slots are nested documents). Each position has a permanent <code>peer:counter</code> ID; deletions flip a liveness register rather than removing IDs. Marks and block attributes live in a persistent <code>MarkStore</code> anchored to position IDs. At render time, <code>@zettel/projection</code> reads the flat sequence through your schema into a normalized block tree, and <code>@zettel/view-dom</code> reconciles only the changed elements while keeping a strict model-authoritative input loop.
+      </p>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>Zettel</strong> — MIT Licensed · <a href="https://zettel.software">zettel.software</a></span>
+      <span><a href="../">Home</a> · <a href="../playground/">Playground</a> · <a href="https://github.com/juliankrispel/zettel">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>

@@ -14,7 +14,8 @@
   },
   "license": "MIT",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public",
@@ -26,5 +27,22 @@
         "import": "./dist/index.js"
       }
     }
+  },
+  "description": "Suggested edits, replies, mentions, and character-level authorship attribution for @zettel/editor.",
+  "keywords": [
+    "zettel",
+    "track-changes",
+    "suggestions",
+    "mentions",
+    "authorship"
+  ],
+  "homepage": "https://zettel.software",
+  "bugs": {
+    "url": "https://github.com/juliankrispel/zettel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juliankrispel/zettel.git",
+    "directory": "packages/review"
   }
 }

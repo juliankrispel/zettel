@@ -9,6 +9,7 @@
     "typecheck:all": "node scripts/typecheck-all.mjs",
     "build:packages": "node scripts/build-packages.mjs",
     "build:playground": "node scripts/build-playground.mjs",
+    "build:site": "node scripts/build-site.mjs",
     "verify:tarballs": "node scripts/verify-tarballs.mjs",
     "release:prepare": "node scripts/release.mjs",
     "bench:bundles": "node scripts/measure-bundles.mjs",
